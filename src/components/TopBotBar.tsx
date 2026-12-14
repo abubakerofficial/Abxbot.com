@@ -267,6 +267,23 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           )}
         </div>
       )}
+
+      {!signal && livePattern && !scanError && (
+        <div className="px-4 py-2 border-t border-slate-800/80 bg-[#0B0F17]/65 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <p
+            dir={lang === 'ur' ? 'rtl' : 'ltr'}
+            className={`text-slate-300 ${lang === 'ur' ? 'urdu-text' : ''}`}
+          >
+            {lang === 'ur' ? livePattern.reasonUr : livePattern.reasonEn}
+          </p>
+          <span
+            dir={lang === 'ur' ? 'rtl' : 'ltr'}
+            className={`text-[11px] text-slate-400 ${lang === 'ur' ? 'urdu-text' : ''}`}
+          >
+            {lang === 'ur' ? livePattern.experienceNoteUr : livePattern.experienceNoteEn}
+          </span>
+        </div>
+      )}
     </section>
   );
 };

@@ -244,11 +244,35 @@ export function detectCandlestickPatterns(candles: Candle[]): DetectedPattern[] 
     });
   }
 
-  const range2 = Math.max(c2.high - c2.low, 1e-9);
+  // ICT / Wyckoff Liquidity Sweep Reversal (wick sweeps prior 2-bar low/high and snaps back)
+  if (patterns.length === 0 && candles.length >= 6) {
+    const recentLow = Math.min(...candles.slice(-6, -1).map((c) => c.low));
+    const recentHigh = Math.max(...candles.slice(-6, -1).map((c) => c.high));
+    if (c1.low < recentLow && c1.close > recentLow && lowerWick1 > body1 * 1.1) {
+      patterns.push({
+        name: 'Bullish Liquidity Sweep',
+        nameUr: 'بلش لیکویڈیٹی سویپ (سپورٹ ریجیکشن)',
+        bias: 'BULLISH',
+        bookReference: 'Smart Money Concepts / Wyckoff Spring',
+        strength: 85,
+      });
+    } else if (c1.high > recentHigh && c1.close < recentHigh && upperWick1 > body1 * 1.1) {
+      patterns.push({
+        name: 'Bearish Liquidity Sweep',
+        nameUr: 'بیرش لیکویڈیٹی سویپ (مزاحمت ریجیکشن)',
+        bias: 'BEARISH',
+        bookReference: 'Smart Money Concepts / Wyckoff Upthrust',
+        strength: 85,
+      });
+    }
+  }
 
-  // Doji Indecision (only when both live bar and prior closed bar lack directional body)
+  const range2 = Math.max(c2.high - c2.low, 1e-9);
+  const range3 = Math.max(c3.high - c3.low, 1e-9);
+
+  // Doji Indecision (only when live bar and prior 2 closed bars lack clear directional body)
   if (body1 / range1 <= 0.1 && patterns.length === 0) {
-    if (body2 / range2 > 0.55 && isBull2) {
+    if (body2 / range2 > 0.45 && isBull2) {
       patterns.push({
         name: 'Bullish Momentum Continuation',
         nameUr: 'بلش مومینٹم تسلسل (مضبوط بائے)',
@@ -256,13 +280,29 @@ export function detectCandlestickPatterns(candles: Candle[]): DetectedPattern[] 
         bookReference: 'Reading Price Charts Bar by Bar — Al Brooks',
         strength: 76,
       });
-    } else if (body2 / range2 > 0.55 && isBear2) {
+    } else if (body2 / range2 > 0.45 && isBear2) {
       patterns.push({
         name: 'Bearish Momentum Continuation',
         nameUr: 'بیرش مومینٹم تسلسل (مضبوط سیل)',
         bias: 'BEARISH',
         bookReference: 'Reading Price Charts Bar by Bar — Al Brooks',
         strength: 76,
+      });
+    } else if (body3 / range3 > 0.5 && isBull3 && c1.close >= c3.close) {
+      patterns.push({
+        name: 'Bullish Structure Hold',
+        nameUr: 'بلش سٹرکچر ہولڈ (بائے سپورٹ)',
+        bias: 'BULLISH',
+        bookReference: 'Dow Theory & Price Action',
+        strength: 72,
+      });
+    } else if (body3 / range3 > 0.5 && isBear3 && c1.close <= c3.close) {
+      patterns.push({
+        name: 'Bearish Structure Hold',
+        nameUr: 'بیرش سٹرکچر ہولڈ (سیل پریشر)',
+        bias: 'BEARISH',
+        bookReference: 'Dow Theory & Price Action',
+        strength: 72,
       });
     } else {
       patterns.push({
@@ -318,6 +358,42 @@ export function findSupportResistance(
   return { support, resistance };
 }
 
+export function calculateATR(candles: Candle[], period = 14): number {
+  if (candles.length < 2) return 0;
+  const trueRanges: number[] = [];
+  for (let i = 1; i < candles.length; i++) {
+    const cur = candles[i];
+    const prevClose = candles[i - 1].close;
+    const tr = Math.max(
+      cur.high - cur.low,
+      Math.abs(cur.high - prevClose),
+      Math.abs(cur.low - prevClose)
+    );
+    trueRanges.push(tr);
+  }
+  const slice = trueRanges.slice(-period);
+  if (slice.length === 0) return 0;
+  return slice.reduce((acc, v) => acc + v, 0) / slice.length;
+}
+
+export function detectMarketStructure(
+  candles: Candle[]
+): 'BULLISH' | 'BEARISH' | 'NEUTRAL' {
+  if (candles.length < 10) return 'NEUTRAL';
+  const prevHalf = candles.slice(-12, -6);
+  const recentHalf = candles.slice(-6);
+  if (prevHalf.length < 3 || recentHalf.length < 3) return 'NEUTRAL';
+
+  const prevHigh = Math.max(...prevHalf.map((c) => c.high));
+  const prevLow = Math.min(...prevHalf.map((c) => c.low));
+  const recentHigh = Math.max(...recentHalf.map((c) => c.high));
+  const recentLow = Math.min(...recentHalf.map((c) => c.low));
+
+  if (recentHigh > prevHigh && recentLow >= prevLow) return 'BULLISH';
+  if (recentLow < prevLow && recentHigh <= prevHigh) return 'BEARISH';
+  return 'NEUTRAL';
+}
+
 export function computeTechnicalSummary(candles: Candle[]): TechnicalSummary {
   if (candles.length === 0) {
     return {
@@ -339,6 +415,9 @@ export function computeTechnicalSummary(candles: Candle[]): TechnicalSummary {
       resistanceLevel: 0,
       trend: 'SIDEWAYS',
       patterns: [],
+      atr14: 0,
+      volumeRatio: 1,
+      structureBias: 'NEUTRAL',
     };
   }
 
@@ -362,12 +441,30 @@ export function computeTechnicalSummary(candles: Candle[]): TechnicalSummary {
   const stoch = calculateStochastic(candles, 14);
   const sr = findSupportResistance(candles, 30);
   const patterns = detectCandlestickPatterns(candles);
+  const atr14 = calculateATR(candles, 14);
+  const structureBias = detectMarketStructure(candles);
 
+  // Volume Price Analysis (Anna Coulling): latest closed/live volume vs 15-bar average
+  const volSlice = candles.slice(-16, -1).map((c) => c.volume);
+  const avgVol =
+    volSlice.length > 0 ? volSlice.reduce((a, b) => a + b, 0) / volSlice.length : 0;
+  const latestVol = Math.max(
+    candles[candles.length - 1]?.volume ?? 0,
+    candles[candles.length - 2]?.volume ?? 0
+  );
+  const volumeRatio = avgVol > 0 ? Number((latestVol / avgVol).toFixed(2)) : 1;
+
+  // ATR-normalized EMA trend detection (accurately handles 1m Forex pips AND Crypto/Gold volatility)
   let trend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' = 'SIDEWAYS';
-  const spreadPct = ema21 !== 0 ? ((ema9 - ema21) / ema21) * 100 : 0;
-  if (ema9 > ema21 && currentPrice >= ema21 && spreadPct > 0.015) {
+  const emaSpread = ema9 - ema21;
+  const minSpread = Math.max(atr14 * 0.12, Math.abs(ema21) * 0.00003);
+  if (ema9 > ema21 && currentPrice >= ema21 && emaSpread >= minSpread) {
     trend = 'UPTREND';
-  } else if (ema9 < ema21 && currentPrice <= ema21 && spreadPct < -0.015) {
+  } else if (ema9 < ema21 && currentPrice <= ema21 && -emaSpread >= minSpread) {
+    trend = 'DOWNTREND';
+  } else if (ema9 > ema21 && ema21 > ema50 && structureBias === 'BULLISH') {
+    trend = 'UPTREND';
+  } else if (ema9 < ema21 && ema21 < ema50 && structureBias === 'BEARISH') {
     trend = 'DOWNTREND';
   }
 
@@ -390,6 +487,9 @@ export function computeTechnicalSummary(candles: Candle[]): TechnicalSummary {
     resistanceLevel: sr.resistance,
     trend,
     patterns,
+    atr14,
+    volumeRatio,
+    structureBias,
   };
 }
 

@@ -691,6 +691,26 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
                     ? 'لائیو چارٹ پیٹرن اسکین ہو رہا ہے...'
                     : 'Scanning live candle structure...'}
             </p>
+
+            {(displaySignal?.experienceNote || livePattern?.experienceNoteEn) && (
+              <div
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`pt-2 border-t border-slate-800/80 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2 ${lang === 'ur' ? 'urdu-text' : ''}`}
+              >
+                <span>
+                  {displaySignal
+                    ? displaySignal.experienceNote
+                    : lang === 'ur'
+                      ? livePattern?.experienceNoteUr
+                      : livePattern?.experienceNoteEn}
+                </span>
+                {!displaySignal && livePattern && livePattern.factorsAligned.length > 0 && (
+                  <span className="font-mono text-[10px] text-slate-500">
+                    {livePattern.factorsAligned.slice(0, 3).join(' · ')}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Primary Mobile 2-Step Action Buttons (min-h-52px thumb targets) */}

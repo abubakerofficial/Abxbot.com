@@ -51,6 +51,9 @@ export interface TechnicalSummary {
   resistanceLevel: number;
   trend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
   patterns: DetectedPattern[];
+  atr14?: number;
+  volumeRatio?: number;
+  structureBias?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
 }
 
 export interface TradingBook {

@@ -136,3 +136,72 @@ test('evaluateLivePattern tightens to SKIP after consecutive losses on weak edge
   assert.equal(result.direction, 'SKIP');
   assert.equal(result.consecutiveLosses, 2);
 });
+
+test('evaluateLivePattern boosts proven winning patterns from journal experience memory', () => {
+  const now = Date.now();
+  const wins: TradeRecord[] = [
+    {
+      id: 'w1',
+      asset: 'EUR/USD',
+      symbol: 'EURUSDT',
+      timeframe: '1m',
+      direction: 'UP',
+      stake: 50,
+      payoutRate: 0.89,
+      entryPrice: 1.082,
+      exitPrice: 1.083,
+      entryTime: now - 1000,
+      expirySeconds: 60,
+      expiryTime: now - 500,
+      outcome: 'PROFIT',
+      profitLoss: 44.5,
+      patternName: 'Bullish Engulfing',
+      confidence: 82,
+      sourceMode: 'live-chart',
+    },
+    {
+      id: 'w2',
+      asset: 'EUR/USD',
+      symbol: 'EURUSDT',
+      timeframe: '1m',
+      direction: 'UP',
+      stake: 50,
+      payoutRate: 0.89,
+      entryPrice: 1.081,
+      exitPrice: 1.082,
+      entryTime: now - 5000,
+      expirySeconds: 60,
+      expiryTime: now - 4000,
+      outcome: 'PROFIT',
+      profitLoss: 44.5,
+      patternName: 'Bullish Engulfing',
+      confidence: 80,
+      sourceMode: 'live-chart',
+    },
+  ];
+
+  const tech = makeTechnical({
+    trend: 'UPTREND',
+    structureBias: 'BULLISH',
+    volumeRatio: 1.4,
+    rsi14: 58,
+    macdHistogram: 0.0002,
+    patterns: [
+      {
+        name: 'Bullish Engulfing',
+        nameUr: 'بلش اینگلفنگ',
+        bias: 'BULLISH',
+        bookReference: 'Steve Nison',
+        strength: 86,
+      },
+    ],
+  });
+
+  const baseline = evaluateLivePattern(tech, 'EUR/USD', '1m', []);
+  const learned = evaluateLivePattern(tech, 'EUR/USD', '1m', wins);
+  assert.ok(baseline && learned);
+  assert.equal(learned.direction, 'UP');
+  assert.ok(learned.confidence >= baseline.confidence);
+  assert.match(learned.experienceNoteEn, /won 2\/2/i);
+  assert.ok(learned.factorsAligned.length >= 2);
+});
