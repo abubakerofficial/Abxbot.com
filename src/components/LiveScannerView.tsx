@@ -41,6 +41,8 @@ interface LiveScannerViewProps {
 
 const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1h'];
 const EXPIRY_OPTIONS = [
+  { label: '5s', seconds: 5 },
+  { label: '15s', seconds: 15 },
   { label: '30s', seconds: 30 },
   { label: '1m', seconds: 60 },
   { label: '2m', seconds: 120 },
@@ -365,7 +367,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             <span className="block text-[11px] font-medium text-slate-400">
               {t(lang, 'expiry')}
             </span>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               {EXPIRY_OPTIONS.map((opt) => (
                 <button
                   key={opt.seconds}

@@ -33,6 +33,7 @@ import {
   renderPipWidgetCanvas,
 } from './utils/pipWidget';
 import { evaluateLivePattern } from './utils/patternEngine';
+import { parseSafeJsonText } from './utils/imagePrep';
 
 const STORAGE_TRADES_KEY = 'ab_bot_trades_v2';
 const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
@@ -160,6 +161,7 @@ export default function App() {
   const [voiceAlerts, setVoiceAlerts] = useState(false);
   const [pipActive, setPipActive] = useState(false);
   const [pipNotice, setPipNotice] = useState<string | null>(null);
+  const [pipStream, setPipStream] = useState<MediaStream | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const pipWindowRef = useRef<Window | null>(null);
   const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -214,10 +216,12 @@ export default function App() {
         `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}&limit=80`
       );
       if (!resp.ok) throw new Error('Failed to load candles');
-      const data = (await resp.json()) as {
+      const parsed = parseSafeJsonText<{
         source: 'live' | 'simulated';
         candles: Candle[];
-      };
+      }>(await resp.text(), resp.status);
+      if (!parsed.ok) throw new Error(parsed.error);
+      const data = parsed.data;
       if (Array.isArray(data.candles) && data.candles.length > 0) {
         setCandles(data.candles);
         setFeedSource(data.source);
@@ -287,11 +291,17 @@ export default function App() {
           })),
         }),
       });
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data.error || 'AI scan failed.');
+      const parsed = parseSafeJsonText<AISignal & { error?: string }>(
+        await resp.text(),
+        resp.status
+      );
+      if (!parsed.ok) {
+        throw new Error(parsed.error);
       }
-      const nextSignal = data as AISignal;
+      if (!resp.ok) {
+        throw new Error(parsed.data.error || 'AI scan failed.');
+      }
+      const nextSignal = parsed.data as AISignal;
       setLiveSignal(nextSignal);
       if (voiceAlerts || pipActive) {
         playSignalSoundAndVoice(nextSignal, lang, voiceAlerts);
@@ -337,11 +347,17 @@ export default function App() {
             })),
           }),
         });
-        const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data.error || 'Quotex Vision AI scan failed.');
+        const parsed = parseSafeJsonText<AISignal & { error?: string }>(
+          await resp.text(),
+          resp.status
+        );
+        if (!parsed.ok) {
+          throw new Error(parsed.error);
         }
-        const nextSignal = data as AISignal;
+        if (!resp.ok) {
+          throw new Error(parsed.data.error || 'Quotex Vision AI scan failed.');
+        }
+        const nextSignal = parsed.data as AISignal;
         setVisionSignal(nextSignal);
         if (voiceAlerts || pipActive) {
           playSignalSoundAndVoice(nextSignal, lang, voiceAlerts);
@@ -541,91 +557,112 @@ export default function App() {
     redrawMobilePipCanvas();
   }, [redrawMobilePipCanvas]);
 
+  // Pre-warm canvas MediaStream once on mount so the visible PiP video monitor stays continuously alive while PiP is open
   useEffect(() => {
-    const video = pipVideoRef.current as SafariVideoElement | null;
-    if (!video) return;
-    const handleLeavePip = () => setPipActive(false);
-    const handleWebkitChange = () => {
-      if (video.webkitPresentationMode !== 'picture-in-picture') {
-        setPipActive(false);
+    const canvas = pipCanvasRef.current;
+    const hiddenVideo = pipVideoRef.current as SafariVideoElement | null;
+    if (canvas && typeof canvas.captureStream === 'function' && !pipStreamRef.current) {
+      try {
+        const stream = canvas.captureStream(4);
+        pipStreamRef.current = stream;
+        setPipStream(stream);
+        if (hiddenVideo) {
+          hiddenVideo.srcObject = stream;
+          hiddenVideo.play().catch(() => {});
+        }
+      } catch {
+        // captureStream unavailable in some headless environments
       }
-    };
-    video.addEventListener('leavepictureinpicture', handleLeavePip);
-    video.addEventListener('webkitpresentationmodechanged', handleWebkitChange);
+    }
+
+    const handleLeavePip = () => setPipActive(false);
+    document.addEventListener('leavepictureinpicture', handleLeavePip);
     return () => {
-      video.removeEventListener('leavepictureinpicture', handleLeavePip);
-      video.removeEventListener('webkitpresentationmodechanged', handleWebkitChange);
+      document.removeEventListener('leavepictureinpicture', handleLeavePip);
       pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
       pipStreamRef.current = null;
     };
   }, []);
 
-  const launchMobileVideoPip = useCallback(async (): Promise<boolean> => {
-    const canvas = pipCanvasRef.current;
-    const video = pipVideoRef.current as SafariVideoElement | null;
-    if (!canvas || !video || typeof canvas.captureStream !== 'function') {
+  const launchMobileVideoPip = useCallback(
+    async (targetVideoEl?: HTMLVideoElement | null): Promise<boolean> => {
+      const canvas = pipCanvasRef.current;
+      const video = (targetVideoEl ?? pipVideoRef.current) as SafariVideoElement | null;
+      if (!canvas || !video || typeof canvas.captureStream !== 'function') {
+        return false;
+      }
+
+      try {
+        redrawMobilePipCanvas();
+        if (!pipStreamRef.current) {
+          const stream = canvas.captureStream(4);
+          pipStreamRef.current = stream;
+          setPipStream(stream);
+        }
+        if (video.srcObject !== pipStreamRef.current && pipStreamRef.current) {
+          video.srcObject = pipStreamRef.current;
+        }
+
+        if (document.pictureInPictureElement === video) {
+          setPipActive(true);
+          return true;
+        }
+
+        // Only await play() if video isn't already decoded; calling requestPictureInPicture synchronously preserves Android/iOS user gesture!
+        if (video.readyState < 2 || video.paused) {
+          await video.play();
+        }
+
+        if (typeof video.requestPictureInPicture === 'function' && document.pictureInPictureEnabled) {
+          await video.requestPictureInPicture();
+          setPipActive(true);
+          setPipNotice(
+            lang === 'ur'
+              ? 'موبائل فلوٹنگ بوٹ (PiP) آن ہو گیا ہے! اب "2. quotex.com/en کھولیں" دبائیں یا اپنی کوٹیکس ٹیب پر جائیں — AB Bot اسکرین کے اوپر چلتا رہے گا۔'
+              : 'Mobile Floating Bot (PiP) is active! Now tap "2. Open quotex.com/en" or switch to your Quotex tab — AB Bot stays floating on top.'
+          );
+          return true;
+        }
+
+        if (
+          typeof video.webkitSupportsPresentationMode === 'function' &&
+          video.webkitSupportsPresentationMode('picture-in-picture') &&
+          typeof video.webkitSetPresentationMode === 'function'
+        ) {
+          video.webkitSetPresentationMode('picture-in-picture');
+          setPipActive(true);
+          setPipNotice(
+            lang === 'ur'
+              ? 'آئی فون / سفاری فلوٹنگ بوٹ (PiP) آن ہو گیا ہے! اب quotex.com/en کھول لیں۔'
+              : 'Safari Floating Bot (PiP) is active! Now switch to quotex.com/en.'
+          );
+          return true;
+        }
+      } catch {
+        return false;
+      }
       return false;
-    }
+    },
+    [redrawMobilePipCanvas, lang]
+  );
 
-    try {
-      redrawMobilePipCanvas();
-      if (!pipStreamRef.current) {
-        const stream = canvas.captureStream(4);
-        pipStreamRef.current = stream;
-        video.srcObject = stream;
-      }
-      await video.play();
-
-      if (document.pictureInPictureElement === video) {
-        setPipActive(true);
-        return true;
-      }
-
-      if (typeof video.requestPictureInPicture === 'function' && document.pictureInPictureEnabled) {
-        await video.requestPictureInPicture();
-        setPipActive(true);
-        setPipNotice(
-          lang === 'ur'
-            ? 'موبائل فلوٹنگ بوٹ (PiP) آن ہو گیا ہے! اب "2. quotex.com/en کھولیں" یا اپنی کوٹیکس ایپ کھول لیں — AB Bot اسکرین کے اوپر چلتا رہے گا۔'
-            : 'Mobile Floating Bot (PiP) is active! Now tap "2. Open quotex.com/en" or switch to your Quotex app — AB Bot stays floating on top.'
-        );
-        return true;
-      }
-
-      if (
-        typeof video.webkitSupportsPresentationMode === 'function' &&
-        video.webkitSupportsPresentationMode('picture-in-picture') &&
-        typeof video.webkitSetPresentationMode === 'function'
-      ) {
-        video.webkitSetPresentationMode('picture-in-picture');
-        setPipActive(true);
-        setPipNotice(
-          lang === 'ur'
-            ? 'آئی فون / سفاری فلوٹنگ بوٹ (PiP) آن ہو گیا ہے! اب quotex.com/en کھول لیں۔'
-            : 'Safari Floating Bot (PiP) is active! Now switch to quotex.com/en.'
-        );
-        return true;
-      }
-    } catch {
-      return false;
-    }
-    return false;
-  }, [redrawMobilePipCanvas, lang]);
-
-  const handleLaunchFloatBar = async (preferVideoPip = false) => {
+  const handleLaunchFloatBar = async (
+    preferVideoPip = false,
+    targetVideoEl?: HTMLVideoElement | null
+  ) => {
     setPipNotice(null);
 
     const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
     if (preferVideoPip || isMobileViewport || !window.documentPictureInPicture) {
-      const ok = await launchMobileVideoPip();
+      const ok = await launchMobileVideoPip(targetVideoEl);
       if (ok) return;
 
       if (!window.documentPictureInPicture) {
         setFloatingHudOpen(true);
         setPipNotice(
           lang === 'ur'
-            ? 'اس براؤزر ونڈو میں سسٹم PiP بند ہے، اس لیے اوپر ان-ایپ فلوٹنگ بار کھول دی گئی ہے۔ موبائل میں کوٹیکس کے اوپر فلوٹنگ کے لیے ایپ کو براہِ راست Chrome یا Safari میں کھولیں یا Android Split-Screen استعمال کریں۔'
-            : 'System PiP is restricted inside this embedded browser frame, so the compact in-app floating bar is active above. For system-level floating over Quotex on mobile, open this URL directly in Chrome/Safari or use Android Split-Screen.'
+            ? 'اگر سسٹم PiP خود نہ کھلے تو اوپر موجود لائیو سگنل ویڈیو پر موجود PiP/Fullscreen آئیکون دبائیں یا ایپ کو براہِ راست Chrome میں کھول کر Android Split-Screen استعمال کریں۔'
+            : 'If system PiP is blocked in this frame, tap the PiP/fullscreen icon on the live signal video monitor above, or open this URL directly in Chrome and use Android Split-Screen.'
         );
         return;
       }
@@ -932,6 +969,7 @@ export default function App() {
               onToggleVoiceAlerts={() => setVoiceAlerts((v) => !v)}
               pipActive={pipActive}
               pipNotice={pipNotice}
+              pipStream={pipStream}
               onAnalyzeImage={handleAnalyzeVisionImage}
               onLaunchFloatBar={handleLaunchFloatBar}
               onOpenDesk={() => setActiveView('desk')}

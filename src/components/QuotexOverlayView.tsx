@@ -22,6 +22,7 @@ import {
 import { QUOTEX_ASSETS } from '../data/assets';
 import type { AISignal, Language, Timeframe, TradeDirection } from '../types/trading';
 import { t } from '../utils/i18n';
+import { compressImageBlobToJpeg } from '../utils/imagePrep';
 import type { LivePatternReadout } from '../utils/patternEngine';
 import { detectQuotexConnectMode } from '../utils/pipWidget';
 
@@ -44,8 +45,9 @@ interface QuotexOverlayViewProps {
   onToggleVoiceAlerts: () => void;
   pipActive: boolean;
   pipNotice: string | null;
+  pipStream: MediaStream | null;
   onAnalyzeImage: (base64: string, mimeType: string, assetLabel: string) => Promise<void>;
-  onLaunchFloatBar: (preferVideoPip?: boolean) => void;
+  onLaunchFloatBar: (preferVideoPip?: boolean, targetVideoEl?: HTMLVideoElement | null) => void;
   onOpenDesk: () => void;
   onLogExternalOutcome: (
     direction: TradeDirection,
@@ -177,6 +179,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   onToggleVoiceAlerts,
   pipActive,
   pipNotice,
+  pipStream,
   onAnalyzeImage,
   onLaunchFloatBar,
   onOpenDesk,
@@ -184,6 +187,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   lang,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pipPreviewVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -241,6 +245,16 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
     }
   }, [stream]);
 
+  // Bind live AB Bot PiP canvas stream onto the visible Mobile Monitor <video> so Android Chrome & iOS Safari PiP activate synchronously inside user tap
+  useEffect(() => {
+    const el = pipPreviewVideoRef.current;
+    if (!el || !pipStream) return;
+    if (el.srcObject !== pipStream) {
+      el.srcObject = pipStream;
+    }
+    el.play().catch(() => {});
+  }, [pipStream, connectMode]);
+
   useEffect(() => {
     return () => {
       if (stream) {
@@ -248,6 +262,27 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
       }
     };
   }, [stream]);
+
+  const processAndAnalyzeBlob = useCallback(
+    async (blob: Blob) => {
+      setCaptureError(null);
+      try {
+        const prepared = await compressImageBlobToJpeg(blob, 1280, 0.82);
+        setCapturedPreview(prepared.dataUrl);
+        setCapturedMime(prepared.mimeType);
+        if (autoScanOnUpload) {
+          await onAnalyzeImage(prepared.base64, prepared.mimeType, selectedAssetName);
+        }
+      } catch (err) {
+        setCaptureError(
+          err instanceof Error
+            ? err.message
+            : 'Could not read image. Please upload a PNG or JPG screenshot.'
+        );
+      }
+    },
+    [autoScanOnUpload, onAnalyzeImage, selectedAssetName]
+  );
 
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
@@ -257,30 +292,14 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
         if (items[i].type.startsWith('image/')) {
           const blob = items[i].getAsFile();
           if (!blob) continue;
-          const reader = new FileReader();
-          reader.onload = () => {
-            if (typeof reader.result === 'string') {
-              const dataUrl = reader.result;
-              const mime = blob.type || 'image/png';
-              setCapturedPreview(dataUrl);
-              setCapturedMime(mime);
-              setCaptureError(null);
-              if (autoScanOnUpload) {
-                const base64 = dataUrl.split(',')[1] ?? '';
-                if (base64) {
-                  onAnalyzeImage(base64, mime, selectedAssetName);
-                }
-              }
-            }
-          };
-          reader.readAsDataURL(blob);
+          processAndAnalyzeBlob(blob);
           break;
         }
       }
     };
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [autoScanOnUpload, onAnalyzeImage, selectedAssetName]);
+  }, [processAndAnalyzeBlob]);
 
   const stopActiveStream = useCallback(() => {
     setStream((prev) => {
@@ -411,30 +430,11 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
     return () => window.clearInterval(id);
   }, [autoScanFeed, stream, isScanningVision, captureVideoAndScan]);
 
-  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      setCaptureError('Please upload a PNG, JPEG, or WebP image.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        const dataUrl = reader.result;
-        setCapturedPreview(dataUrl);
-        setCapturedMime(file.type);
-        setCaptureError(null);
-        if (autoScanOnUpload) {
-          const base64 = dataUrl.split(',')[1] ?? '';
-          if (base64) {
-            onAnalyzeImage(base64, file.type, selectedAssetName);
-          }
-        }
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    await processAndAnalyzeBlob(file);
   };
 
   const handleQuickLog = (direction: TradeDirection, outcome: 'PROFIT' | 'LOSS') => {
@@ -610,13 +610,26 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             </button>
           </div>
 
+          {/* Live On-Screen Floating Signal Monitor Video (drives real Android Chrome & iOS Safari PiP over quotex.com/en/trade) */}
+          <div className="rounded-xl overflow-hidden border border-slate-700/90 bg-[#0B0F17]">
+            <video
+              ref={pipPreviewVideoRef}
+              muted
+              playsInline
+              autoPlay
+              controls
+              aria-label="AB Bot Live Floating Signal Bar Video"
+              className="w-full max-w-[440px] mx-auto aspect-[640/220] block bg-[#0B0F17]"
+            />
+          </div>
+
           {/* Primary Mobile 2-Step Action Buttons (min-h-52px thumb targets) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               type="button"
               onClick={() => {
                 if (!autoScan) onToggleAutoScan();
-                onLaunchFloatBar(true);
+                onLaunchFloatBar(true, pipPreviewVideoRef.current);
               }}
               className={`min-h-[52px] px-4 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer ${
                 pipActive
@@ -631,7 +644,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             </button>
 
             <a
-              href="https://quotex.com/en"
+              href="https://quotex.com/en/trade"
               target="_blank"
               rel="noopener noreferrer"
               className="min-h-[52px] px-4 py-3 rounded-xl bg-[#0B0F17] hover:bg-slate-800/90 border border-slate-700 font-bold text-sm text-slate-100 flex items-center justify-center gap-2 transition-colors"

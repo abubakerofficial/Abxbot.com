@@ -109,6 +109,13 @@ async function fetchMarketCandles(
   interval: string,
   limit: number
 ): Promise<{ source: 'live' | 'simulated'; candles: Candle[] }> {
+  if (symbol.endsWith('_OTC')) {
+    return {
+      source: 'simulated',
+      candles: generateFallbackCandles(symbol, interval, limit),
+    };
+  }
+
   const endpoints = [
     `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`,
     `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`,
@@ -218,7 +225,7 @@ const SIGNAL_SCHEMA = {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', app: 'AB Bot by Abubakar' });
@@ -407,6 +414,25 @@ async function startServer() {
 
       res.status(statusCode).json({ error: friendly });
     }
+  });
+
+  // Always return clean JSON for /api errors (e.g. 413 Payload Too Large or malformed JSON)
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!req.path.startsWith('/api')) {
+      next(err);
+      return;
+    }
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    const message =
+      status === 413
+        ? 'Uploaded chart image is too large. Please try again — AB Bot will compress it automatically.'
+        : err instanceof Error
+          ? err.message
+          : 'Unexpected API server error.';
+    res.status(status).json({ error: message });
   });
 
   if (process.env.NODE_ENV !== 'production') {
