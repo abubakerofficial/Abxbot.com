@@ -34,6 +34,7 @@ import {
 } from './utils/pipWidget';
 import { evaluateLivePattern } from './utils/patternEngine';
 import { parseSafeJsonText } from './utils/imagePrep';
+import { fetchMarketCandlesData } from './utils/marketFeed';
 
 const STORAGE_TRADES_KEY = 'ab_bot_trades_v2';
 const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
@@ -216,19 +217,33 @@ export default function App() {
         `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}&limit=80`,
         { credentials: 'same-origin' }
       );
-      if (!resp.ok) throw new Error('Failed to load candles');
-      const parsed = parseSafeJsonText<{
-        source: 'live' | 'simulated';
-        candles: Candle[];
-      }>(await resp.text(), resp.status);
-      if (!parsed.ok) throw new Error(parsed.error);
-      const data = parsed.data;
-      if (Array.isArray(data.candles) && data.candles.length > 0) {
-        setCandles(data.candles);
-        setFeedSource(data.source);
+      if (resp.ok) {
+        const parsed = parseSafeJsonText<{
+          source: 'live' | 'simulated';
+          candles: Candle[];
+        }>(await resp.text(), resp.status);
+        if (parsed.ok && Array.isArray(parsed.data.candles) && parsed.data.candles.length > 0) {
+          setCandles(parsed.data.candles);
+          setFeedSource(parsed.data.source);
+          return;
+        }
+      }
+      // Direct browser fallback (ensures live Binance + OTC charts work on Vercel / static hosts even if /api is unreachable)
+      const direct = await fetchMarketCandlesData(sym, tf, 80);
+      if (direct.candles.length > 0) {
+        setCandles(direct.candles);
+        setFeedSource(direct.source);
       }
     } catch {
-      // keep existing candles
+      try {
+        const direct = await fetchMarketCandlesData(sym, tf, 80);
+        if (direct.candles.length > 0) {
+          setCandles(direct.candles);
+          setFeedSource(direct.source);
+        }
+      } catch {
+        // keep existing candles
+      }
     } finally {
       if (showSpinner) setIsLoadingCandles(false);
     }
