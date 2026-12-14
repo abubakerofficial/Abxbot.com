@@ -27,12 +27,23 @@ import {
   evaluateTradeOutcome,
   formatSignedCurrency,
 } from './utils/indicators';
+import {
+  buildPipWidgetModel,
+  playSignalSoundAndVoice,
+  renderPipWidgetCanvas,
+} from './utils/pipWidget';
 
 const STORAGE_TRADES_KEY = 'ab_bot_trades_v2';
 const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
 
 interface DocumentPictureInPictureAPI {
   requestWindow: (options?: { width?: number; height?: number }) => Promise<Window>;
+}
+
+interface SafariVideoElement extends HTMLVideoElement {
+  webkitSupportsPresentationMode?: (mode: string) => boolean;
+  webkitSetPresentationMode?: (mode: string) => void;
+  webkitPresentationMode?: string;
 }
 
 declare global {
@@ -145,8 +156,14 @@ export default function App() {
   const [visionScanError, setVisionScanError] = useState<string | null>(null);
 
   const [floatingHudOpen, setFloatingHudOpen] = useState(false);
+  const [voiceAlerts, setVoiceAlerts] = useState(false);
+  const [pipActive, setPipActive] = useState(false);
+  const [pipNotice, setPipNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const pipWindowRef = useRef<Window | null>(null);
+  const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pipVideoRef = useRef<HTMLVideoElement | null>(null);
+  const pipStreamRef = useRef<MediaStream | null>(null);
 
   const asset = useMemo(() => getAssetBySymbol(selectedSymbol), [selectedSymbol]);
   const technical = useMemo(() => computeTechnicalSummary(candles), [candles]);
@@ -269,18 +286,22 @@ export default function App() {
       if (!resp.ok) {
         throw new Error(data.error || 'AI scan failed.');
       }
-      setLiveSignal(data as AISignal);
+      const nextSignal = data as AISignal;
+      setLiveSignal(nextSignal);
+      if (voiceAlerts || pipActive) {
+        playSignalSoundAndVoice(nextSignal, lang, voiceAlerts);
+      }
     } catch (err) {
       setLiveScanError(err instanceof Error ? err.message : 'Unable to complete AI scan.');
       setAutoScan(false); // Stop auto-scan loop cleanly if API key/quota error occurs
     } finally {
       setIsScanningLive(false);
     }
-  }, [candles, asset.displayName, timeframe, technical, trades]);
+  }, [candles, asset.displayName, timeframe, technical, trades, voiceAlerts, pipActive, lang]);
 
-  // Automatic 15-second live desk scanning when Auto-Scan is toggled ON
+  // Automatic 15-second live scanning on both Trading Desk and Connect Quotex (keeps mobile PiP bar updated over Quotex)
   useEffect(() => {
-    if (!autoScan || activeView !== 'desk') return;
+    if (!autoScan || activeView === 'journal') return;
     const id = window.setInterval(() => {
       if (!isScanningLive) {
         handleScanLiveChart();
@@ -315,7 +336,11 @@ export default function App() {
         if (!resp.ok) {
           throw new Error(data.error || 'Quotex Vision AI scan failed.');
         }
-        setVisionSignal(data as AISignal);
+        const nextSignal = data as AISignal;
+        setVisionSignal(nextSignal);
+        if (voiceAlerts || pipActive) {
+          playSignalSoundAndVoice(nextSignal, lang, voiceAlerts);
+        }
       } catch (err) {
         setVisionScanError(
           err instanceof Error ? err.message : 'Unable to analyze Quotex chart frame.'
@@ -324,7 +349,7 @@ export default function App() {
         setIsScanningVision(false);
       }
     },
-    [timeframe, trades]
+    [timeframe, trades, voiceAlerts, pipActive, lang]
   );
 
   const handlePlaceTrade = useCallback(
@@ -469,17 +494,144 @@ export default function App() {
     updatePipWindow(pipWindowRef.current, activeDisplaySignal, lastSettledTrade);
   }, [activeDisplaySignal, lastSettledTrade, updatePipWindow]);
 
-  const handleLaunchFloatBar = async () => {
-    if (!window.documentPictureInPicture) {
-      setFloatingHudOpen((v) => !v);
-      return;
+  // Keep Mobile Canvas-to-Video PiP frame freshly rendered whenever signals, prices, or active trade timer tick
+  const redrawMobilePipCanvas = useCallback(() => {
+    const canvas = pipCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const model = buildPipWidgetModel({
+      assetName: asset.displayName,
+      timeframe,
+      currentPrice: technical.currentPrice,
+      decimals: asset.decimals,
+      signal: activeDisplaySignal,
+      activeTrade,
+      lastSettledTrade,
+      nowMs,
+      isScanning: activeScanning,
+      autoScan,
+      winRate: stats.winRate,
+      lang,
+    });
+    renderPipWidgetCanvas(ctx, canvas.width, canvas.height, model);
+  }, [
+    asset.displayName,
+    asset.decimals,
+    timeframe,
+    technical.currentPrice,
+    activeDisplaySignal,
+    activeTrade,
+    lastSettledTrade,
+    nowMs,
+    activeScanning,
+    autoScan,
+    stats.winRate,
+    lang,
+  ]);
+
+  useEffect(() => {
+    redrawMobilePipCanvas();
+  }, [redrawMobilePipCanvas]);
+
+  useEffect(() => {
+    const video = pipVideoRef.current as SafariVideoElement | null;
+    if (!video) return;
+    const handleLeavePip = () => setPipActive(false);
+    const handleWebkitChange = () => {
+      if (video.webkitPresentationMode !== 'picture-in-picture') {
+        setPipActive(false);
+      }
+    };
+    video.addEventListener('leavepictureinpicture', handleLeavePip);
+    video.addEventListener('webkitpresentationmodechanged', handleWebkitChange);
+    return () => {
+      video.removeEventListener('leavepictureinpicture', handleLeavePip);
+      video.removeEventListener('webkitpresentationmodechanged', handleWebkitChange);
+      pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+      pipStreamRef.current = null;
+    };
+  }, []);
+
+  const launchMobileVideoPip = useCallback(async (): Promise<boolean> => {
+    const canvas = pipCanvasRef.current;
+    const video = pipVideoRef.current as SafariVideoElement | null;
+    if (!canvas || !video || typeof canvas.captureStream !== 'function') {
+      return false;
     }
+
+    try {
+      redrawMobilePipCanvas();
+      if (!pipStreamRef.current) {
+        const stream = canvas.captureStream(4);
+        pipStreamRef.current = stream;
+        video.srcObject = stream;
+      }
+      await video.play();
+
+      if (document.pictureInPictureElement === video) {
+        setPipActive(true);
+        return true;
+      }
+
+      if (typeof video.requestPictureInPicture === 'function' && document.pictureInPictureEnabled) {
+        await video.requestPictureInPicture();
+        setPipActive(true);
+        setPipNotice(
+          lang === 'ur'
+            ? 'موبائل فلوٹنگ بوٹ (PiP) آن ہو گیا ہے! اب "2. quotex.com/en کھولیں" یا اپنی کوٹیکس ایپ کھول لیں — AB Bot اسکرین کے اوپر چلتا رہے گا۔'
+            : 'Mobile Floating Bot (PiP) is active! Now tap "2. Open quotex.com/en" or switch to your Quotex app — AB Bot stays floating on top.'
+        );
+        return true;
+      }
+
+      if (
+        typeof video.webkitSupportsPresentationMode === 'function' &&
+        video.webkitSupportsPresentationMode('picture-in-picture') &&
+        typeof video.webkitSetPresentationMode === 'function'
+      ) {
+        video.webkitSetPresentationMode('picture-in-picture');
+        setPipActive(true);
+        setPipNotice(
+          lang === 'ur'
+            ? 'آئی فون / سفاری فلوٹنگ بوٹ (PiP) آن ہو گیا ہے! اب quotex.com/en کھول لیں۔'
+            : 'Safari Floating Bot (PiP) is active! Now switch to quotex.com/en.'
+        );
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }, [redrawMobilePipCanvas, lang]);
+
+  const handleLaunchFloatBar = async (preferVideoPip = false) => {
+    setPipNotice(null);
+
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
+    if (preferVideoPip || isMobileViewport || !window.documentPictureInPicture) {
+      const ok = await launchMobileVideoPip();
+      if (ok) return;
+
+      if (!window.documentPictureInPicture) {
+        setFloatingHudOpen(true);
+        setPipNotice(
+          lang === 'ur'
+            ? 'اس براؤزر ونڈو میں سسٹم PiP بند ہے، اس لیے اوپر ان-ایپ فلوٹنگ بار کھول دی گئی ہے۔ موبائل میں کوٹیکس کے اوپر فلوٹنگ کے لیے ایپ کو براہِ راست Chrome یا Safari میں کھولیں یا Android Split-Screen استعمال کریں۔'
+            : 'System PiP is restricted inside this embedded browser frame, so the compact in-app floating bar is active above. For system-level floating over Quotex on mobile, open this URL directly in Chrome/Safari or use Android Split-Screen.'
+        );
+        return;
+      }
+    }
+
     try {
       const pipWin = await window.documentPictureInPicture.requestWindow({
         width: 460,
         height: 146,
       });
       pipWindowRef.current = pipWin;
+      setPipActive(true);
+      pipWin.addEventListener('pagehide', () => setPipActive(false));
       const doc = pipWin.document;
       doc.title = 'AB Bot by Abubakar';
       doc.body.style.margin = '0';
@@ -559,7 +711,8 @@ export default function App() {
       doc.body.append(topRow, verdictDiv, btnRow);
       updatePipWindow(pipWin, activeDisplaySignal, lastSettledTrade);
     } catch {
-      setFloatingHudOpen((v) => !v);
+      const ok = await launchMobileVideoPip();
+      if (!ok) setFloatingHudOpen((v) => !v);
     }
   };
 
@@ -726,7 +879,7 @@ export default function App() {
               currentPrice={technical.currentPrice}
               nowMs={nowMs}
               onManualSettle={handleManualSettle}
-              onLaunchFloatBar={handleLaunchFloatBar}
+              onLaunchFloatBar={() => handleLaunchFloatBar(false)}
               lang={lang}
             />
           )}
@@ -756,10 +909,23 @@ export default function App() {
               selectedAssetName={asset.displayName}
               selectedSymbol={selectedSymbol}
               onSelectAsset={setSelectedSymbol}
+              timeframe={timeframe}
+              onSelectTimeframe={setTimeframe}
               visionSignal={visionSignal}
+              liveSignal={liveSignal}
+              visionError={visionScanError ?? liveScanError}
               isScanningVision={isScanningVision}
+              isScanningLive={isScanningLive}
+              autoScan={autoScan}
+              onToggleAutoScan={() => setAutoScan((v) => !v)}
+              onScanLiveNow={handleScanLiveChart}
+              voiceAlerts={voiceAlerts}
+              onToggleVoiceAlerts={() => setVoiceAlerts((v) => !v)}
+              pipActive={pipActive}
+              pipNotice={pipNotice}
               onAnalyzeImage={handleAnalyzeVisionImage}
               onLaunchFloatBar={handleLaunchFloatBar}
+              onOpenDesk={() => setActiveView('desk')}
               onLogExternalOutcome={handleLogExternalOutcome}
               lang={lang}
             />
@@ -832,6 +998,23 @@ export default function App() {
           onClose={() => setFloatingHudOpen(false)}
         />
       )}
+
+      {/* Offscreen Canvas + Video elements driving native Mobile Picture-in-Picture (Android Chrome / iOS Safari) */}
+      <canvas
+        ref={pipCanvasRef}
+        width={640}
+        height={220}
+        aria-hidden="true"
+        className="fixed -left-[9999px] top-0 pointer-events-none opacity-0"
+      />
+      <video
+        ref={pipVideoRef}
+        muted
+        playsInline
+        autoPlay
+        aria-hidden="true"
+        className="fixed -left-[9999px] top-0 w-px h-px pointer-events-none opacity-0"
+      />
     </div>
   );
 }

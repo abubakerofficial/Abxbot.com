@@ -1,26 +1,49 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  Ban,
   Camera,
   ExternalLink,
+  Laptop,
   Monitor,
   PictureInPicture2,
+  Power,
   RefreshCw,
   ScanLine,
+  Smartphone,
   StopCircle,
   Upload,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { QUOTEX_ASSETS } from '../data/assets';
-import type { AISignal, Language, TradeDirection } from '../types/trading';
+import type { AISignal, Language, Timeframe, TradeDirection } from '../types/trading';
 import { t } from '../utils/i18n';
+import { detectQuotexConnectMode } from '../utils/pipWidget';
 
 interface QuotexOverlayViewProps {
   selectedAssetName: string;
-  onSelectAsset: (symbol: string) => void;
   selectedSymbol: string;
+  onSelectAsset: (symbol: string) => void;
+  timeframe: Timeframe;
+  onSelectTimeframe: (tf: Timeframe) => void;
   visionSignal: AISignal | null;
+  liveSignal: AISignal | null;
+  visionError: string | null;
   isScanningVision: boolean;
+  isScanningLive: boolean;
+  autoScan: boolean;
+  onToggleAutoScan: () => void;
+  onScanLiveNow: () => void;
+  voiceAlerts: boolean;
+  onToggleVoiceAlerts: () => void;
+  pipActive: boolean;
+  pipNotice: string | null;
   onAnalyzeImage: (base64: string, mimeType: string, assetLabel: string) => Promise<void>;
-  onLaunchFloatBar: () => void;
+  onLaunchFloatBar: (preferVideoPip?: boolean) => void;
+  onOpenDesk: () => void;
   onLogExternalOutcome: (
     direction: TradeDirection,
     outcome: 'PROFIT' | 'LOSS',
@@ -31,6 +54,8 @@ interface QuotexOverlayViewProps {
   ) => void;
   lang: Language;
 }
+
+const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1h'];
 
 function generateSampleQuotexChartDataUrl(): string {
   const canvas = document.createElement('canvas');
@@ -132,12 +157,25 @@ function generateSampleQuotexChartDataUrl(): string {
 
 export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   selectedAssetName,
-  onSelectAsset,
   selectedSymbol,
+  onSelectAsset,
+  timeframe,
+  onSelectTimeframe,
   visionSignal,
+  liveSignal,
+  visionError,
   isScanningVision,
+  isScanningLive,
+  autoScan,
+  onToggleAutoScan,
+  onScanLiveNow,
+  voiceAlerts,
+  onToggleVoiceAlerts,
+  pipActive,
+  pipNotice,
   onAnalyzeImage,
   onLaunchFloatBar,
+  onOpenDesk,
   onLogExternalOutcome,
   lang,
 }) => {
@@ -145,11 +183,40 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
+  const deviceProfile = useMemo(() => {
+    const isCoarsePointer =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1440;
+    const hasDisplayMedia = Boolean(
+      typeof navigator !== 'undefined' && navigator.mediaDevices?.getDisplayMedia
+    );
+    const hasDocumentPip = Boolean(
+      typeof window !== 'undefined' && 'documentPictureInPicture' in window
+    );
+    const hasVideoPip = Boolean(
+      typeof document !== 'undefined' &&
+        ('pictureInPictureEnabled' in document ||
+          'webkitSetPresentationMode' in HTMLVideoElement.prototype)
+    );
+    return detectQuotexConnectMode({
+      isCoarsePointer,
+      viewportWidth,
+      hasDisplayMedia,
+      hasDocumentPip,
+      hasVideoPip,
+    });
+  }, []);
+
+  const [connectMode, setConnectMode] = useState<'mobile' | 'desktop'>(
+    deviceProfile.recommendedMode
+  );
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [capturedPreview, setCapturedPreview] = useState<string | null>(null);
   const [capturedMime, setCapturedMime] = useState<string>('image/png');
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [autoScanTab, setAutoScanTab] = useState(true);
+  const [autoScanOnUpload, setAutoScanOnUpload] = useState(true);
   const [quickStake, setQuickStake] = useState(50);
   const [loggedFeedback, setLoggedFeedback] = useState<string | null>(null);
 
@@ -179,9 +246,17 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
           const reader = new FileReader();
           reader.onload = () => {
             if (typeof reader.result === 'string') {
-              setCapturedPreview(reader.result);
-              setCapturedMime(blob.type || 'image/png');
+              const dataUrl = reader.result;
+              const mime = blob.type || 'image/png';
+              setCapturedPreview(dataUrl);
+              setCapturedMime(mime);
               setCaptureError(null);
+              if (autoScanOnUpload) {
+                const base64 = dataUrl.split(',')[1] ?? '';
+                if (base64) {
+                  onAnalyzeImage(base64, mime, selectedAssetName);
+                }
+              }
             }
           };
           reader.readAsDataURL(blob);
@@ -191,7 +266,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
     };
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, []);
+  }, [autoScanOnUpload, onAnalyzeImage, selectedAssetName]);
 
   const stopScreenCapture = useCallback(() => {
     setStream((prev) => {
@@ -205,9 +280,10 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
     if (!navigator.mediaDevices?.getDisplayMedia) {
       setCaptureError(
         lang === 'ur'
-          ? 'یہ براؤزر لائیو اسکرین کیپچر سپورٹ نہیں کرتا۔ براہ کرم کوٹیکس کا اسکرین شاٹ اپ لوڈ یا پیسٹ کریں۔'
-          : 'Live screen capture is unavailable in this browser. Upload or paste a Quotex screenshot instead.'
+          ? 'موبائل براؤزر لائیو ٹیب شیئر سپورٹ نہیں کرتا۔ اوپر "موبائل فلوٹنگ موڈ" استعمال کریں (فلوٹنگ PiP بوٹ کوٹیکس کے اوپر چلے گا) یا اسکرین شاٹ اپ لوڈ کریں۔'
+          : 'Mobile browsers do not support live tab sharing. Use Mobile Floating Mode above (PiP widget floats over Quotex) or upload a Quotex screenshot below.'
       );
+      setConnectMode('mobile');
       return;
     }
     try {
@@ -257,7 +333,6 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
     }
   }, [stream, capturedPreview, capturedMime, onAnalyzeImage, selectedAssetName]);
 
-  // Automatic 15-second live Quotex scanning once the user's real Quotex tab is connected
   useEffect(() => {
     if (!autoScanTab || !stream) return;
     const id = window.setInterval(() => {
@@ -278,9 +353,16 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setCapturedPreview(reader.result);
+        const dataUrl = reader.result;
+        setCapturedPreview(dataUrl);
         setCapturedMime(file.type);
         setCaptureError(null);
+        if (autoScanOnUpload) {
+          const base64 = dataUrl.split(',')[1] ?? '';
+          if (base64) {
+            onAnalyzeImage(base64, file.type, selectedAssetName);
+          }
+        }
       }
     };
     reader.readAsDataURL(file);
@@ -288,13 +370,14 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   };
 
   const handleQuickLog = (direction: TradeDirection, outcome: 'PROFIT' | 'LOSS') => {
+    const refSignal = visionSignal ?? liveSignal;
     onLogExternalOutcome(
       direction,
       outcome,
       quickStake,
       selectedAssetName,
-      visionSignal?.patternDetected ?? 'Quotex Auto-Scan',
-      visionSignal?.confidence ?? 80
+      refSignal?.patternDetected ?? 'Quotex Trade',
+      refSignal?.confidence ?? 80
     );
     setLoggedFeedback(
       `${direction} logged as ${outcome} (${outcome === 'PROFIT' ? '+' : '-'}$${quickStake})`
@@ -302,99 +385,302 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
     window.setTimeout(() => setLoggedFeedback(null), 4000);
   };
 
+  const displaySignal = visionSignal ?? liveSignal;
+
   return (
-    <div className="space-y-5">
-      {/* 3-Step Direct Real Quotex Connection Bar */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <a
-          href="https://qxbroker.com/en/sign-in"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center justify-between px-4 py-3.5 rounded-xl bg-[#101726] hover:bg-slate-800/80 border border-slate-700/90 transition-colors"
+    <div className="space-y-4">
+      {/* Mode Switch Header: Mobile Floating Mode vs Desktop Tab Scan */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Quotex connection mode"
+          className="inline-flex items-center p-1 bg-[#101726] border border-slate-800 rounded-xl"
         >
-          <div>
-            <div className="text-sm font-bold text-slate-100">
-              {t(lang, 'openQuotexLogin')}
-            </div>
-            <div className="text-xs text-slate-400 mt-0.5">
-              {lang === 'ur'
-                ? 'اپنے اصل کوٹیکس اکاؤنٹ میں محفوظ لاگ ان کریں'
-                : 'Sign in securely to your real Quotex account'}
-            </div>
-          </div>
-          <ExternalLink className="w-4 h-4 text-blue-400 shrink-0 ml-2" />
-        </a>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={connectMode === 'mobile'}
+            onClick={() => setConnectMode('mobile')}
+            className={`inline-flex items-center gap-1.5 px-3.5 min-h-[40px] text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+              connectMode === 'mobile'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Smartphone className="w-3.5 h-3.5" />
+            <span>{t(lang, 'mobileModeLabel')}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={connectMode === 'desktop'}
+            onClick={() => setConnectMode('desktop')}
+            className={`inline-flex items-center gap-1.5 px-3.5 min-h-[40px] text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+              connectMode === 'desktop'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Laptop className="w-3.5 h-3.5" />
+            <span>{t(lang, 'desktopModeLabel')}</span>
+          </button>
+        </div>
 
         <button
           type="button"
-          onClick={stream ? stopScreenCapture : startScreenCapture}
-          className={`flex items-center justify-between text-left px-4 py-3.5 rounded-xl border transition-colors cursor-pointer ${
-            stream
-              ? 'bg-red-950/40 hover:bg-red-950/60 border-red-700/70'
-              : 'bg-blue-600/15 hover:bg-blue-600/25 border-blue-500/50'
+          onClick={onToggleVoiceAlerts}
+          aria-pressed={voiceAlerts}
+          className={`inline-flex items-center gap-1.5 px-3 min-h-[40px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+            voiceAlerts
+              ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-300'
+              : 'bg-[#101726] border-slate-800 text-slate-300 hover:bg-slate-800'
           }`}
         >
-          <div>
-            <div className="text-sm font-bold text-slate-100">
-              {stream ? t(lang, 'stopScreenScan') : t(lang, 'startScreenScan')}
-            </div>
-            <div className="text-xs text-slate-300 mt-0.5">
-              {stream
-                ? lang === 'ur'
-                  ? 'کوٹیکس ٹیب لائیو کنیکٹ ہے (ہر 15 سیکنڈ آٹو سکین)'
-                  : 'Quotex tab connected (auto-scanning every 15s)'
-                : lang === 'ur'
-                  ? 'لاگ ان کے بعد اپنا کوٹیکس ٹیب منتخب کریں'
-                  : 'Select your logged-in Quotex tab to auto-scan'}
-            </div>
-          </div>
-          {stream ? (
-            <StopCircle className="w-5 h-5 text-red-400 shrink-0 ml-2" />
-          ) : (
-            <Monitor className="w-5 h-5 text-blue-400 shrink-0 ml-2" />
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={onLaunchFloatBar}
-          className="flex items-center justify-between text-left px-4 py-3.5 rounded-xl bg-[#101726] hover:bg-slate-800/80 border border-slate-700/90 transition-colors cursor-pointer"
-        >
-          <div>
-            <div className="text-sm font-bold text-slate-100">
-              {t(lang, 'popOutBar')}
-            </div>
-            <div className="text-xs text-slate-400 mt-0.5">
-              {lang === 'ur'
-                ? 'کوٹیکس کے اوپر چھوٹی فلوٹنگ بار کھلی رہے گی'
-                : 'Keeps compact AB Bot bar floating above Quotex'}
-            </div>
-          </div>
-          <PictureInPicture2 className="w-5 h-5 text-emerald-400 shrink-0 ml-2" />
+          {voiceAlerts ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+          <span>{voiceAlerts ? t(lang, 'voiceAlertsOn') : t(lang, 'voiceAlertsOff')}</span>
         </button>
       </div>
 
-      {/* Live Quotex Screen Feed + Quick Screenshot / Result Controls */}
+      {/* MOBILE-FIRST FLOATING PIP OVER QUOTEX */}
+      {connectMode === 'mobile' ? (
+        <section
+          aria-label="Mobile Floating Bot Setup"
+          data-testid="mobile-quotex-panel"
+          className="border border-slate-700/90 rounded-2xl bg-[#101726] p-4 sm:p-5 space-y-4"
+        >
+          <div className="space-y-1.5">
+            <h2
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+              className={`text-base sm:text-lg font-bold font-display text-slate-100 ${lang === 'ur' ? 'urdu-text' : ''}`}
+            >
+              {lang === 'ur'
+                ? 'موبائل پر کوٹیکس کے اوپر فلوٹنگ AB Bot چلائیں'
+                : 'Float AB Bot Directly Over Quotex on Your Phone'}
+            </h2>
+            <p
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+              className={`text-xs sm:text-sm text-slate-300 leading-relaxed ${lang === 'ur' ? 'urdu-text' : ''}`}
+            >
+              {lang === 'ur'
+                ? 'کوٹیکس کی سیکیورٹی (Cloudflare) کسی دوسری ویب سائٹ کے اندر لاگ ان نہیں کھلنے دیتی — اس لیے پہلے فلوٹنگ بوٹ (PiP) آن کریں اور پھر quotex.com/en یا کوٹیکس ایپ کھول لیں۔ اے بی بوٹ کا سگنل بار آپ کی اسکرین پر کوٹیکس کے اوپر چلتا رہے گا!'
+                : 'Quotex security blocks login inside another website’s frame, so launch AB Bot’s Mobile Floating Widget (Picture-in-Picture) first — then switch to quotex.com/en or your Quotex app. The live UP / DOWN signal bar stays floating right on top of your screen.'}
+            </p>
+          </div>
+
+          {/* Sync Pair & Timeframe to Match Quotex */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="sr-only" htmlFor="mobile-sync-asset">
+              Match Quotex asset
+            </label>
+            <select
+              id="mobile-sync-asset"
+              value={selectedSymbol}
+              onChange={(e) => onSelectAsset(e.target.value)}
+              className="h-11 px-3 bg-[#0B0F17] border border-slate-700 rounded-xl text-sm font-mono font-semibold text-slate-100"
+            >
+              {QUOTEX_ASSETS.map((a) => (
+                <option key={a.symbol} value={a.symbol}>
+                  {a.displayName} ({Math.round(a.payout * 100)}%)
+                </option>
+              ))}
+            </select>
+
+            <div className="inline-flex items-center p-1 bg-[#0B0F17] border border-slate-800 rounded-xl">
+              {TIMEFRAMES.map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => onSelectTimeframe(tf)}
+                  className={`px-3 min-h-[36px] text-xs font-mono font-semibold rounded-lg cursor-pointer transition-colors ${
+                    timeframe === tf
+                      ? 'bg-slate-800 text-slate-100'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={onToggleAutoScan}
+              aria-pressed={autoScan}
+              className={`inline-flex items-center gap-1.5 px-3.5 h-11 text-xs font-semibold rounded-xl border transition-colors cursor-pointer whitespace-nowrap ${
+                autoScan
+                  ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-300'
+                  : 'bg-[#0B0F17] border-slate-700 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Power className="w-4 h-4" />
+              <span>{autoScan ? t(lang, 'autoScanOn') : t(lang, 'autoScanOff')}</span>
+            </button>
+          </div>
+
+          {/* Primary Mobile 2-Step Action Buttons (min-h-48px thumb targets) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                if (!autoScan) onToggleAutoScan();
+                onLaunchFloatBar(true);
+              }}
+              className={`min-h-[52px] px-4 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                pipActive
+                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                  : 'bg-blue-600 hover:bg-blue-500 text-white'
+              }`}
+            >
+              <PictureInPicture2 className="w-4 h-4 shrink-0" />
+              <span dir={lang === 'ur' ? 'rtl' : 'ltr'} className={lang === 'ur' ? 'urdu-text' : ''}>
+                {pipActive ? t(lang, 'pipActiveLabel') : t(lang, 'launchMobilePip')}
+              </span>
+            </button>
+
+            <a
+              href="https://quotex.com/en"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[52px] px-4 py-3 rounded-xl bg-[#0B0F17] hover:bg-slate-800/90 border border-slate-700 font-bold text-sm text-slate-100 flex items-center justify-center gap-2 transition-colors"
+            >
+              <ExternalLink className="w-4 h-4 text-blue-400 shrink-0" />
+              <span dir={lang === 'ur' ? 'rtl' : 'ltr'} className={lang === 'ur' ? 'urdu-text' : ''}>
+                {t(lang, 'openQuotexAfterPip')}
+              </span>
+            </a>
+          </div>
+
+          {pipNotice && (
+            <div
+              role="status"
+              className="px-3.5 py-2.5 rounded-xl bg-blue-950/35 border border-blue-800/60 text-xs text-blue-200 leading-relaxed"
+            >
+              {pipNotice}
+            </div>
+          )}
+
+          {/* Compact Android Split-Screen & Live Desk Option */}
+          <div className="pt-2 border-t border-slate-800/90 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+            <p dir={lang === 'ur' ? 'rtl' : 'ltr'} className={lang === 'ur' ? 'urdu-text' : ''}>
+              {lang === 'ur'
+                ? 'اینڈرائیڈ ٹپ: موبائل کی Split Screen کھول کر اوپر AB Bot اور نیچے Quotex رکھیں — دونوں ایک ساتھ لائیو چلیں گے۔'
+                : 'Android tip: Use phone Split-Screen to keep AB Bot on the top half and Quotex on the bottom half simultaneously.'}
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onScanLiveNow}
+                disabled={isScanningLive}
+                className="px-3 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                {isScanningLive ? t(lang, 'scanningBtn') : t(lang, 'scanNowBtn')}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenDesk}
+                className="px-3 py-1.5 text-xs font-semibold border border-slate-700 hover:bg-slate-800 text-slate-300 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                {t(lang, 'navDesk')}
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : (
+        /* DESKTOP 3-STEP REAL QUOTEX TAB AUTO-SCANNER */
+        <div
+          data-testid="desktop-quotex-panel"
+          className="grid grid-cols-1 md:grid-cols-3 gap-3"
+        >
+          <a
+            href="https://quotex.com/en"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between px-4 py-3.5 rounded-xl bg-[#101726] hover:bg-slate-800/80 border border-slate-700/90 transition-colors"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-100">
+                {t(lang, 'openQuotexLogin')}
+              </div>
+              <div className="text-xs text-slate-400 mt-0.5">
+                {lang === 'ur'
+                  ? 'quotex.com/en کھولیں اور اپنا اکاؤنٹ لاگ ان کریں'
+                  : 'Open quotex.com/en and log in to your account'}
+              </div>
+            </div>
+            <ExternalLink className="w-4 h-4 text-blue-400 shrink-0 ml-2" />
+          </a>
+
+          <button
+            type="button"
+            onClick={stream ? stopScreenCapture : startScreenCapture}
+            className={`flex items-center justify-between text-left px-4 py-3.5 rounded-xl border transition-colors cursor-pointer ${
+              stream
+                ? 'bg-red-950/40 hover:bg-red-950/60 border-red-700/70'
+                : 'bg-blue-600/15 hover:bg-blue-600/25 border-blue-500/50'
+            }`}
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-100">
+                {stream ? t(lang, 'stopScreenScan') : t(lang, 'startScreenScan')}
+              </div>
+              <div className="text-xs text-slate-300 mt-0.5">
+                {stream
+                  ? lang === 'ur'
+                    ? 'کوٹیکس ٹیب لائیو کنیکٹ ہے (ہر 15 سیکنڈ آٹو سکین)'
+                    : 'Quotex tab connected (auto-scanning every 15s)'
+                  : lang === 'ur'
+                    ? 'لاگ ان کے بعد اپنا کوٹیکس ٹیب منتخب کریں'
+                    : 'Select your logged-in Quotex tab to auto-scan'}
+              </div>
+            </div>
+            {stream ? (
+              <StopCircle className="w-5 h-5 text-red-400 shrink-0 ml-2" />
+            ) : (
+              <Monitor className="w-5 h-5 text-blue-400 shrink-0 ml-2" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onLaunchFloatBar(false)}
+            className="flex items-center justify-between text-left px-4 py-3.5 rounded-xl bg-[#101726] hover:bg-slate-800/80 border border-slate-700/90 transition-colors cursor-pointer"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-100">
+                {t(lang, 'popOutBar')}
+              </div>
+              <div className="text-xs text-slate-400 mt-0.5">
+                {lang === 'ur'
+                  ? 'کوٹیکس کے اوپر چھوٹی فلوٹنگ بار کھلی رہے گی'
+                  : 'Keeps compact AB Bot bar floating above Quotex'}
+              </div>
+            </div>
+            <PictureInPicture2 className="w-5 h-5 text-emerald-400 shrink-0 ml-2" />
+          </button>
+        </div>
+      )}
+
+      {/* Quotex Screenshot / Camera / Live Tab Scanner + Direct Below-Chart Verdict */}
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-4 items-start">
-        <div className="border border-slate-800/90 rounded-xl bg-[#101726] overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800/90 bg-[#0D131F]">
+        <div className="border border-slate-800/90 rounded-2xl bg-[#101726] overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-800/90 bg-[#0D131F]">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold bg-blue-600/20 hover:bg-blue-600/30 text-blue-200 border border-blue-500/40 rounded-xl cursor-pointer whitespace-nowrap"
               >
-                <Upload className="w-3.5 h-3.5" />
+                <Upload className="w-4 h-4" />
                 <span>{t(lang, 'uploadScreenshot')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => cameraInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg cursor-pointer whitespace-nowrap sm:hidden"
+                className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl cursor-pointer whitespace-nowrap"
               >
-                <Camera className="w-3.5 h-3.5" />
-                <span>Camera</span>
+                <Camera className="w-4 h-4" />
+                <span>{t(lang, 'cameraScan')}</span>
               </button>
 
               <button
@@ -407,31 +693,25 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
                     setCaptureError(null);
                   }
                 }}
-                className="px-3 py-1.5 text-xs font-medium border border-slate-700 hover:bg-slate-800 text-slate-300 rounded-lg cursor-pointer whitespace-nowrap"
+                className="px-3 min-h-[44px] text-xs font-medium border border-slate-700 hover:bg-slate-800 text-slate-300 rounded-xl cursor-pointer whitespace-nowrap"
               >
                 {t(lang, 'loadSampleChart')}
               </button>
             </div>
 
             <div className="flex items-center gap-3">
-              <label className="sr-only" htmlFor="overlay-asset-select">
-                Quotex asset label
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={autoScanOnUpload}
+                  onChange={(e) => setAutoScanOnUpload(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-900 text-blue-600"
+                />
+                <span>{lang === 'ur' ? 'فوری سکین' : 'Instant Scan'}</span>
               </label>
-              <select
-                id="overlay-asset-select"
-                value={selectedSymbol}
-                onChange={(e) => onSelectAsset(e.target.value)}
-                className="h-8 px-2.5 bg-[#111827] border border-slate-700 rounded-md text-xs font-mono text-slate-200"
-              >
-                {QUOTEX_ASSETS.map((a) => (
-                  <option key={a.symbol} value={a.symbol}>
-                    {a.displayName}
-                  </option>
-                ))}
-              </select>
 
               {stream && (
-                <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer whitespace-nowrap">
                   <input
                     type="checkbox"
                     checked={autoScanTab}
@@ -460,76 +740,136 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             />
           </div>
 
-          <div className="relative bg-[#0B0F17] min-h-[340px] flex items-center justify-center p-4">
+          <div className="relative bg-[#0B0F17] min-h-[260px] sm:min-h-[320px] flex items-center justify-center p-4">
             {stream ? (
               <video
                 ref={videoRef}
                 autoPlay
                 playsInline
                 muted
-                className="w-full max-h-[420px] object-contain rounded-lg border border-slate-800"
+                className="w-full max-h-[400px] object-contain rounded-xl border border-slate-800"
               />
             ) : capturedPreview ? (
               <img
                 src={capturedPreview}
                 alt="Quotex chart preview ready for AB Bot scan"
                 referrerPolicy="no-referrer"
-                className="w-full max-h-[420px] object-contain rounded-lg border border-slate-800"
+                className="w-full max-h-[400px] object-contain rounded-xl border border-slate-800"
               />
             ) : (
-              <div className="max-w-md text-center space-y-2.5 py-8">
-                <Monitor className="w-9 h-9 text-slate-500 mx-auto" />
+              <div className="max-w-md text-center space-y-2 py-6">
+                <Smartphone className="w-8 h-8 text-slate-500 mx-auto" />
                 <p
                   dir={lang === 'ur' ? 'rtl' : 'ltr'}
                   className={`text-sm font-medium text-slate-200 ${lang === 'ur' ? 'urdu-text' : ''}`}
                 >
                   {lang === 'ur'
-                    ? 'اوپر "1. کوٹیکس لاگ ان کھولیں" پھر "2. کوٹیکس ٹیب آٹو سکین" دبائیں — یا اسکرین شاٹ پیسٹ (Ctrl+V) کریں۔'
-                    : 'Click "1. Open Quotex Login" then "2. Connect & Auto-Scan Quotex Tab" — or paste any screenshot (Ctrl+V).'}
-                </p>
-                <p className="text-xs text-slate-400">
-                  {lang === 'ur'
-                    ? 'سیکیورٹی کی وجہ سے کوٹیکس اپنا لاگ ان کسی دوسری سائٹ کے اندر iframe میں نہیں کھولتا، لیکن اسکرین کنیکٹ + فلوٹنگ بوٹ بار کے ذریعے اے بی بوٹ آپ کے اصل کوٹیکس کے اوپر لائیو چلتا ہے۔'
-                    : 'Quotex blocks third-party iframe embedding for account security, so connecting your logged-in Quotex tab + Floating Bot Bar lets AB Bot run live right above your real Quotex account.'}
+                    ? 'اپنے کوٹیکس چارٹ کا اسکرین شاٹ اپ لوڈ کریں یا کیمرہ سے تصویر لیں — AB Bot فوری سکین کر کے نیچے اپ (UP) یا ڈاؤن (DOWN) بتا دے گا۔'
+                    : 'Upload a Quotex chart screenshot or snap it with your camera — AB Bot scans immediately and shows UP or DOWN directly below.'}
                 </p>
               </div>
             )}
           </div>
 
           {captureError && (
-            <div className="px-4 py-2 bg-amber-950/40 border-t border-amber-800/50 text-xs text-amber-200">
+            <div className="px-4 py-2.5 bg-amber-950/40 border-t border-amber-800/50 text-xs text-amber-200">
               {captureError}
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-800/90 bg-[#0D131F]">
-            <span className="text-xs text-slate-400">
-              {stream
-                ? 'Live Quotex stream active — Top AB Bot Bar updates automatically.'
-                : capturedPreview
-                  ? 'Chart frame ready — press Scan Quotex Now.'
-                  : 'Connect your Quotex tab or load a screenshot.'}
-            </span>
-            <button
-              type="button"
-              onClick={captureVideoAndScan}
-              disabled={isScanningVision || (!stream && !capturedPreview)}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-45 text-white rounded-lg cursor-pointer whitespace-nowrap"
-            >
-              {isScanningVision ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <ScanLine className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {isScanningVision ? t(lang, 'scanningBtn') : t(lang, 'scanFrameNow')}
-              </span>
-            </button>
+          {/* Direct Below-Chart UP / DOWN / SKIP Signal Strip */}
+          <div
+            data-testid="quotex-direct-verdict"
+            className="border-t border-slate-800/90 bg-[#0D131F] px-4 py-3.5 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-mono text-slate-400">
+                  {lang === 'ur'
+                    ? `AB Bot ڈائریکٹ فیصلہ · ${selectedAssetName} (quotex.com/en)`
+                    : `AB Bot Direct Verdict · ${selectedAssetName} (quotex.com/en)`}
+                </div>
+                {displaySignal ? (
+                  <div
+                    className={`mt-0.5 flex flex-wrap items-center gap-1.5 text-lg font-extrabold font-display ${
+                      displaySignal.signal === 'UP'
+                        ? 'text-emerald-400'
+                        : displaySignal.signal === 'DOWN'
+                          ? 'text-red-400'
+                          : 'text-amber-400'
+                    }`}
+                  >
+                    {displaySignal.signal === 'UP' && <ArrowUpRight className="w-5 h-5" />}
+                    {displaySignal.signal === 'DOWN' && <ArrowDownRight className="w-5 h-5" />}
+                    {displaySignal.signal === 'SKIP' && <Ban className="w-4 h-4" />}
+                    <span>
+                      {displaySignal.signal === 'UP'
+                        ? t(lang, 'takeUp')
+                        : displaySignal.signal === 'DOWN'
+                          ? t(lang, 'takeDown')
+                          : t(lang, 'skipTrade')}
+                    </span>
+                    <span className="text-xs font-mono font-semibold text-slate-300 tabular-nums">
+                      {displaySignal.confidence}% · {displaySignal.suggestedExpiry}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="mt-0.5 text-xs text-slate-400">
+                    {capturedPreview || stream
+                      ? lang === 'ur'
+                        ? 'گراف تیار ہے — اپ یا ڈاؤن جاننے کے لیے ابھی کوٹیکس سکین کریں دبائیں۔'
+                        : 'Chart ready — tap Scan Quotex Now for an instant UP or DOWN verdict.'
+                      : lang === 'ur'
+                        ? 'اوپر فلوٹنگ بوٹ آن کریں یا کوٹیکس اسکرین شاٹ اپ لوڈ کریں۔'
+                        : 'Launch the floating bot above or upload a Quotex screenshot.'}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={capturedPreview || stream ? captureVideoAndScan : onScanLiveNow}
+                disabled={isScanningVision || isScanningLive}
+                className="inline-flex items-center gap-2 px-4 min-h-[44px] text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-45 text-white rounded-xl cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {isScanningVision || isScanningLive ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ScanLine className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {isScanningVision || isScanningLive
+                    ? t(lang, 'scanningBtn')
+                    : t(lang, 'scanFrameNow')}
+                </span>
+              </button>
+            </div>
+
+            {displaySignal && (
+              <div className="pt-2 border-t border-slate-800/80 space-y-1 text-xs">
+                {displaySignal.summaryUr && (
+                  <p dir="rtl" className="urdu-text text-slate-100">
+                    {displaySignal.summaryUr}
+                  </p>
+                )}
+                <p className="text-slate-400">{displaySignal.summaryEn}</p>
+              </div>
+            )}
+
+            {visionError && (
+              <div
+                role="alert"
+                className="pt-2 border-t border-red-900/50 text-xs text-red-200 flex items-center gap-2 break-words"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                <span>{visionError}</span>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Right: Quick Quotex PROFIT / LOSS Result Logger */}
-        <div className="border border-slate-800/90 rounded-xl bg-[#101726] p-4 space-y-3.5">
+        {/* Right / Bottom: Quick Quotex PROFIT / LOSS Result Logger */}
+        <div className="border border-slate-800/90 rounded-2xl bg-[#101726] p-4 space-y-3.5">
           <h2 className="text-sm font-bold text-slate-100 font-display">
             {lang === 'ur' ? 'کوٹیکس ٹریڈ کا رزلٹ درج کریں' : 'Log Real Quotex Outcome'}
           </h2>
@@ -552,26 +892,26 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
               min={1}
               value={quickStake}
               onChange={(e) => setQuickStake(Math.max(1, Number(e.target.value) || 1))}
-              className="w-full h-9 px-3 bg-[#0B0F17] border border-slate-700 rounded-lg text-sm font-mono tabular-nums text-slate-100"
+              className="w-full h-11 px-3 bg-[#0B0F17] border border-slate-700 rounded-xl text-sm font-mono tabular-nums text-slate-100"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2 pt-1">
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
             <button
               type="button"
               onClick={() =>
-                handleQuickLog(visionSignal?.signal === 'DOWN' ? 'DOWN' : 'UP', 'PROFIT')
+                handleQuickLog(displaySignal?.signal === 'DOWN' ? 'DOWN' : 'UP', 'PROFIT')
               }
-              className="py-2.5 px-3 text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 rounded-lg cursor-pointer"
+              className="min-h-[48px] px-3 text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 rounded-xl cursor-pointer"
             >
               {t(lang, 'markProfit')}
             </button>
             <button
               type="button"
               onClick={() =>
-                handleQuickLog(visionSignal?.signal === 'DOWN' ? 'DOWN' : 'UP', 'LOSS')
+                handleQuickLog(displaySignal?.signal === 'DOWN' ? 'DOWN' : 'UP', 'LOSS')
               }
-              className="py-2.5 px-3 text-xs font-bold bg-red-600/20 hover:bg-red-600/35 text-red-300 border border-red-500/40 rounded-lg cursor-pointer"
+              className="min-h-[48px] px-3 text-xs font-bold bg-red-600/20 hover:bg-red-600/35 text-red-300 border border-red-500/40 rounded-xl cursor-pointer"
             >
               {t(lang, 'markLoss')}
             </button>
