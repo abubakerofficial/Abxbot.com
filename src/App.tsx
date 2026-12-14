@@ -32,6 +32,7 @@ import {
   playSignalSoundAndVoice,
   renderPipWidgetCanvas,
 } from './utils/pipWidget';
+import { evaluateLivePattern } from './utils/patternEngine';
 
 const STORAGE_TRADES_KEY = 'ab_bot_trades_v2';
 const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
@@ -168,6 +169,10 @@ export default function App() {
   const asset = useMemo(() => getAssetBySymbol(selectedSymbol), [selectedSymbol]);
   const technical = useMemo(() => computeTechnicalSummary(candles), [candles]);
   const stats = useMemo(() => computeJournalStats(trades), [trades]);
+  const livePattern = useMemo(
+    () => evaluateLivePattern(technical, asset.displayName, timeframe, trades),
+    [technical, asset.displayName, timeframe, trades]
+  );
 
   const activeTrade = useMemo(
     () => trades.find((tr) => tr.outcome === 'ACTIVE' && tr.symbol === selectedSymbol) ?? null,
@@ -506,6 +511,7 @@ export default function App() {
       currentPrice: technical.currentPrice,
       decimals: asset.decimals,
       signal: activeDisplaySignal,
+      livePattern,
       activeTrade,
       lastSettledTrade,
       nowMs,
@@ -521,6 +527,7 @@ export default function App() {
     timeframe,
     technical.currentPrice,
     activeDisplaySignal,
+    livePattern,
     activeTrade,
     lastSettledTrade,
     nowMs,
@@ -869,6 +876,7 @@ export default function App() {
             <TopBotBar
               assetName={asset.displayName}
               signal={activeDisplaySignal}
+              livePattern={livePattern}
               isScanning={activeScanning}
               scanError={activeDisplayError}
               autoScan={autoScan}
@@ -913,6 +921,7 @@ export default function App() {
               onSelectTimeframe={setTimeframe}
               visionSignal={visionSignal}
               liveSignal={liveSignal}
+              livePattern={livePattern}
               visionError={visionScanError ?? liveScanError}
               isScanningVision={isScanningVision}
               isScanningLive={isScanningLive}

@@ -12,10 +12,12 @@ import {
 import type { AISignal, Language, TradeRecord } from '../types/trading';
 import { t } from '../utils/i18n';
 import { formatSignedCurrency } from '../utils/indicators';
+import type { LivePatternReadout } from '../utils/patternEngine';
 
 interface TopBotBarProps {
   assetName: string;
   signal: AISignal | null;
+  livePattern: LivePatternReadout | null;
   isScanning: boolean;
   scanError: string | null;
   autoScan: boolean;
@@ -33,6 +35,7 @@ interface TopBotBarProps {
 export const TopBotBar: React.FC<TopBotBarProps> = ({
   assetName,
   signal,
+  livePattern,
   isScanning,
   scanError,
   autoScan,
@@ -61,21 +64,23 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         (activeTrade.direction === 'DOWN' && currentPrice < activeTrade.entryPrice))
   );
 
-  const verdictLabel = !signal
+  const effectiveDir = signal?.signal ?? livePattern?.direction ?? null;
+
+  const verdictLabel = !effectiveDir
     ? lang === 'ur'
       ? 'سکین کے لیے تیار'
       : 'READY TO SCAN'
-    : signal.signal === 'UP'
+    : effectiveDir === 'UP'
       ? t(lang, 'takeUp')
-      : signal.signal === 'DOWN'
+      : effectiveDir === 'DOWN'
         ? t(lang, 'takeDown')
         : t(lang, 'skipTrade');
 
-  const verdictClass = !signal
+  const verdictClass = !effectiveDir
     ? 'text-slate-200'
-    : signal.signal === 'UP'
+    : effectiveDir === 'UP'
       ? 'text-emerald-400'
-      : signal.signal === 'DOWN'
+      : effectiveDir === 'DOWN'
         ? 'text-red-400'
         : 'text-amber-400';
 
@@ -90,19 +95,24 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         <div className="flex items-center gap-3.5 min-w-0 lg:flex-1">
           <div className="shrink-0">
             <div className="text-[11px] font-mono text-slate-400">
-              AB Bot · {assetName}
+              AB Bot · {assetName} ·{' '}
+              {signal ? '100Y AI Brain' : livePattern ? 'Live Pattern' : 'Scanner'}
             </div>
             <div
               data-testid="ai-signal-result"
               className={`flex flex-wrap items-center gap-1.5 text-base sm:text-lg font-extrabold font-display tracking-tight ${verdictClass}`}
             >
-              {signal?.signal === 'UP' && <ArrowUpRight className="w-5 h-5 shrink-0" />}
-              {signal?.signal === 'DOWN' && <ArrowDownRight className="w-5 h-5 shrink-0" />}
-              {signal?.signal === 'SKIP' && <Ban className="w-4 h-4 shrink-0" />}
+              {effectiveDir === 'UP' && <ArrowUpRight className="w-5 h-5 shrink-0" />}
+              {effectiveDir === 'DOWN' && <ArrowDownRight className="w-5 h-5 shrink-0" />}
+              {effectiveDir === 'SKIP' && <Ban className="w-4 h-4 shrink-0" />}
               <span className="whitespace-nowrap">{verdictLabel}</span>
-              {signal && (
+              {(signal || livePattern) && (
                 <span className="text-xs font-mono font-semibold text-slate-300 ml-1 tabular-nums">
-                  {signal.confidence}% · {signal.suggestedExpiry}
+                  {signal
+                    ? `${signal.confidence}% · ${signal.suggestedExpiry}`
+                    : livePattern
+                      ? `${livePattern.confidence}% · ${livePattern.suggestedExpiry}`
+                      : ''}
                 </span>
               )}
             </div>
@@ -120,6 +130,13 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 {lang === 'ur'
                   ? signal.shortVerdictUr || signal.summaryUr
                   : signal.shortVerdictEn || signal.summaryEn}
+              </p>
+            ) : livePattern ? (
+              <p
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`text-xs text-slate-200 truncate ${lang === 'ur' ? 'urdu-text' : ''}`}
+              >
+                {lang === 'ur' ? livePattern.headlineUr : livePattern.headlineEn}
               </p>
             ) : (
               <p

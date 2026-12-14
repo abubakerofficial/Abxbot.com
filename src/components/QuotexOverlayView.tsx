@@ -14,6 +14,7 @@ import {
   ScanLine,
   Smartphone,
   StopCircle,
+  SwitchCamera,
   Upload,
   Volume2,
   VolumeX,
@@ -21,6 +22,7 @@ import {
 import { QUOTEX_ASSETS } from '../data/assets';
 import type { AISignal, Language, Timeframe, TradeDirection } from '../types/trading';
 import { t } from '../utils/i18n';
+import type { LivePatternReadout } from '../utils/patternEngine';
 import { detectQuotexConnectMode } from '../utils/pipWidget';
 
 interface QuotexOverlayViewProps {
@@ -31,6 +33,7 @@ interface QuotexOverlayViewProps {
   onSelectTimeframe: (tf: Timeframe) => void;
   visionSignal: AISignal | null;
   liveSignal: AISignal | null;
+  livePattern: LivePatternReadout | null;
   visionError: string | null;
   isScanningVision: boolean;
   isScanningLive: boolean;
@@ -163,6 +166,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   onSelectTimeframe,
   visionSignal,
   liveSignal,
+  livePattern,
   visionError,
   isScanningVision,
   isScanningLive,
@@ -182,6 +186,14 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isEmbeddedPreview = useMemo(() => {
+    try {
+      return typeof window !== 'undefined' && window.self !== window.top;
+    } catch {
+      return true;
+    }
+  }, []);
 
   const deviceProfile = useMemo(() => {
     const isCoarsePointer =
@@ -212,10 +224,12 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
     deviceProfile.recommendedMode
   );
   const [stream, setStream] = useState<MediaStream | null>(null);
+  const [streamKind, setStreamKind] = useState<'screen' | 'camera' | null>(null);
+  const [cameraFacing, setCameraFacing] = useState<'environment' | 'user'>('environment');
   const [capturedPreview, setCapturedPreview] = useState<string | null>(null);
   const [capturedMime, setCapturedMime] = useState<string>('image/png');
   const [captureError, setCaptureError] = useState<string | null>(null);
-  const [autoScanTab, setAutoScanTab] = useState(true);
+  const [autoScanFeed, setAutoScanFeed] = useState(true);
   const [autoScanOnUpload, setAutoScanOnUpload] = useState(true);
   const [quickStake, setQuickStake] = useState(50);
   const [loggedFeedback, setLoggedFeedback] = useState<string | null>(null);
@@ -268,20 +282,71 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
     return () => window.removeEventListener('paste', handlePaste);
   }, [autoScanOnUpload, onAnalyzeImage, selectedAssetName]);
 
-  const stopScreenCapture = useCallback(() => {
+  const stopActiveStream = useCallback(() => {
     setStream((prev) => {
       prev?.getTracks().forEach((tr) => tr.stop());
       return null;
     });
+    setStreamKind(null);
   }, []);
+
+  const startLiveCamera = async (desiredFacing: 'environment' | 'user' = cameraFacing) => {
+    setCaptureError(null);
+    stopActiveStream();
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCaptureError(
+        lang === 'ur'
+          ? 'اس براؤزر میں لائیو کیمرہ دستیاب نہیں — نیچے "تصویر کھینچیں" بٹن یا مکمل براؤزر میں کھول کر کوشش کریں۔'
+          : 'Live camera stream is unavailable in this browser — use Take Photo or open the app directly in Chrome/Safari.'
+      );
+      cameraInputRef.current?.click();
+      return;
+    }
+
+    try {
+      let mediaStream: MediaStream;
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: desiredFacing },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
+      } catch {
+        // Fallback to any available camera (e.g. desktop webcam or front phone camera)
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
+
+      mediaStream.getVideoTracks()[0]?.addEventListener('ended', () => {
+        setStream(null);
+        setStreamKind(null);
+      });
+      setStream(mediaStream);
+      setStreamKind('camera');
+      setCameraFacing(desiredFacing);
+    } catch {
+      setCaptureError(
+        lang === 'ur'
+          ? 'کیمرہ کی اجازت نہیں ملی یا پریویو فریم میں کیمرہ بلاک ہے۔ اوپر "مکمل ایپ براؤزر میں کھولیں" دبائیں یا نیچے "تصویر کھینچیں" استعمال کریں۔'
+          : 'Camera permission was denied or blocked inside the preview frame. Tap "Open Full App in Browser" or use "Take Photo" instead.'
+      );
+    }
+  };
 
   const startScreenCapture = async () => {
     setCaptureError(null);
+    stopActiveStream();
     if (!navigator.mediaDevices?.getDisplayMedia) {
       setCaptureError(
         lang === 'ur'
-          ? 'موبائل براؤزر لائیو ٹیب شیئر سپورٹ نہیں کرتا۔ اوپر "موبائل فلوٹنگ موڈ" استعمال کریں (فلوٹنگ PiP بوٹ کوٹیکس کے اوپر چلے گا) یا اسکرین شاٹ اپ لوڈ کریں۔'
-          : 'Mobile browsers do not support live tab sharing. Use Mobile Floating Mode above (PiP widget floats over Quotex) or upload a Quotex screenshot below.'
+          ? 'موبائل براؤزر لائیو ٹیب شیئر سپورٹ نہیں کرتا۔ اوپر "موبائل فلوٹنگ بوٹ (PiP)" آن کریں یا "لائیو کیمرہ آٹو سکین" استعمال کریں۔'
+          : 'Mobile browsers do not support live tab sharing. Use Mobile Floating Bot (PiP) or Live Camera Auto-Scan instead.'
       );
       setConnectMode('mobile');
       return;
@@ -293,13 +358,15 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
       });
       mediaStream.getVideoTracks()[0]?.addEventListener('ended', () => {
         setStream(null);
+        setStreamKind(null);
       });
       setStream(mediaStream);
+      setStreamKind('screen');
     } catch {
       setCaptureError(
         lang === 'ur'
-          ? 'کوٹیکس ٹیب شیئر نہیں ہو سکا۔ دوبارہ کوشش کریں یا اسکرین شاٹ اپ لوڈ کریں۔'
-          : 'Could not attach Quotex tab. Try again or upload/paste a Quotex screenshot.'
+          ? 'کوٹیکس ٹیب شیئر نہیں ہو سکا۔ دوبارہ کوشش کریں یا لائیو کیمرہ / اسکرین شاٹ استعمال کریں۔'
+          : 'Could not attach Quotex tab. Try again or use Live Camera / Screenshot scan.'
       );
     }
   };
@@ -333,15 +400,16 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
     }
   }, [stream, capturedPreview, capturedMime, onAnalyzeImage, selectedAssetName]);
 
+  // Automatic 12s live scan for connected Camera or Screen stream
   useEffect(() => {
-    if (!autoScanTab || !stream) return;
+    if (!autoScanFeed || !stream) return;
     const id = window.setInterval(() => {
       if (!isScanningVision) {
         captureVideoAndScan();
       }
-    }, 15000);
+    }, 12000);
     return () => window.clearInterval(id);
-  }, [autoScanTab, stream, isScanningVision, captureVideoAndScan]);
+  }, [autoScanFeed, stream, isScanningVision, captureVideoAndScan]);
 
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -376,8 +444,8 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
       outcome,
       quickStake,
       selectedAssetName,
-      refSignal?.patternDetected ?? 'Quotex Trade',
-      refSignal?.confidence ?? 80
+      refSignal?.patternDetected ?? livePattern?.patternName ?? 'Quotex Trade',
+      refSignal?.confidence ?? livePattern?.confidence ?? 80
     );
     setLoggedFeedback(
       `${direction} logged as ${outcome} (${outcome === 'PROFIT' ? '+' : '-'}$${quickStake})`
@@ -386,9 +454,34 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   };
 
   const displaySignal = visionSignal ?? liveSignal;
+  const activeDirection: 'UP' | 'DOWN' | 'SKIP' | null =
+    displaySignal?.signal ?? livePattern?.direction ?? null;
 
   return (
     <div className="space-y-4">
+      {/* Embedded Preview Iframe Helper — lets mobile users open full browser for Camera + PiP */}
+      {isEmbeddedPreview && (
+        <div className="border border-blue-800/60 rounded-2xl bg-blue-950/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <p
+            dir={lang === 'ur' ? 'rtl' : 'ltr'}
+            className={`text-xs text-blue-100 leading-relaxed flex-1 min-w-[220px] ${lang === 'ur' ? 'urdu-text' : ''}`}
+          >
+            {lang === 'ur'
+              ? 'آپ ابھی پریویو فریم کے اندر ہیں — موبائل کیمرہ، فلوٹنگ PiP بوٹ اور کوٹیکس کے اوپر مکمل سگنل چلانے کے لیے اسے براہِ راست اپنے موبائل براؤزر (Chrome/Safari) میں کھولیں۔'
+              : 'You are viewing inside an embedded preview frame. Open AB Bot directly in Chrome or Safari to unlock full Mobile Camera, Floating PiP, and Screen Auto-Scan.'}
+          </p>
+          <a
+            href={typeof window !== 'undefined' ? window.location.href : '#'}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3.5 min-h-[40px] text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white rounded-xl whitespace-nowrap shrink-0"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>{t(lang, 'openFullBrowser')}</span>
+          </a>
+        </div>
+      )}
+
       {/* Mode Switch Header: Mobile Floating Mode vs Desktop Tab Scan */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
@@ -454,16 +547,16 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
               className={`text-base sm:text-lg font-bold font-display text-slate-100 ${lang === 'ur' ? 'urdu-text' : ''}`}
             >
               {lang === 'ur'
-                ? 'موبائل پر کوٹیکس کے اوپر فلوٹنگ AB Bot چلائیں'
-                : 'Float AB Bot Directly Over Quotex on Your Phone'}
+                ? 'موبائل پر کوٹیکس کے اوپر خودکار AB Bot چلائیں'
+                : 'Auto-Scan Live Patterns Over Quotex on Your Phone'}
             </h2>
             <p
               dir={lang === 'ur' ? 'rtl' : 'ltr'}
               className={`text-xs sm:text-sm text-slate-300 leading-relaxed ${lang === 'ur' ? 'urdu-text' : ''}`}
             >
               {lang === 'ur'
-                ? 'کوٹیکس کی سیکیورٹی (Cloudflare) کسی دوسری ویب سائٹ کے اندر لاگ ان نہیں کھلنے دیتی — اس لیے پہلے فلوٹنگ بوٹ (PiP) آن کریں اور پھر quotex.com/en یا کوٹیکس ایپ کھول لیں۔ اے بی بوٹ کا سگنل بار آپ کی اسکرین پر کوٹیکس کے اوپر چلتا رہے گا!'
-                : 'Quotex security blocks login inside another website’s frame, so launch AB Bot’s Mobile Floating Widget (Picture-in-Picture) first — then switch to quotex.com/en or your Quotex app. The live UP / DOWN signal bar stays floating right on top of your screen.'}
+                ? 'کوٹیکس کی سیکیورٹی (Cloudflare) کسی دوسری ایپ کے اندر لاگ ان نہیں کھلنے دیتی، اس لیے اپنا پیئر منتخب کر کے پہلے فلوٹنگ بوٹ (PiP) آن کریں اور پھر quotex.com/en یا کوٹیکس ایپ کھول لیں — بوٹ لائیو کینڈل پیٹرن خود سکین کر کے اوپر UP یا DOWN بتاتا رہے گا۔'
+                : 'Quotex security blocks third-party login inside another website frame. Select your pair below, launch the Mobile Floating Bot (PiP), and switch to quotex.com/en or your Quotex app — AB Bot auto-scans the live pattern and floats UP / DOWN right on top.'}
             </p>
           </div>
 
@@ -517,7 +610,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             </button>
           </div>
 
-          {/* Primary Mobile 2-Step Action Buttons (min-h-48px thumb targets) */}
+          {/* Primary Mobile 2-Step Action Buttons (min-h-52px thumb targets) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               type="button"
@@ -612,28 +705,28 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
 
           <button
             type="button"
-            onClick={stream ? stopScreenCapture : startScreenCapture}
+            onClick={streamKind === 'screen' ? stopActiveStream : startScreenCapture}
             className={`flex items-center justify-between text-left px-4 py-3.5 rounded-xl border transition-colors cursor-pointer ${
-              stream
+              streamKind === 'screen'
                 ? 'bg-red-950/40 hover:bg-red-950/60 border-red-700/70'
                 : 'bg-blue-600/15 hover:bg-blue-600/25 border-blue-500/50'
             }`}
           >
             <div>
               <div className="text-sm font-bold text-slate-100">
-                {stream ? t(lang, 'stopScreenScan') : t(lang, 'startScreenScan')}
+                {streamKind === 'screen' ? t(lang, 'stopScreenScan') : t(lang, 'startScreenScan')}
               </div>
               <div className="text-xs text-slate-300 mt-0.5">
-                {stream
+                {streamKind === 'screen'
                   ? lang === 'ur'
-                    ? 'کوٹیکس ٹیب لائیو کنیکٹ ہے (ہر 15 سیکنڈ آٹو سکین)'
-                    : 'Quotex tab connected (auto-scanning every 15s)'
+                    ? 'کوٹیکس ٹیب لائیو کنیکٹ ہے (ہر 12 سیکنڈ آٹو سکین)'
+                    : 'Quotex tab connected (auto-scanning every 12s)'
                   : lang === 'ur'
                     ? 'لاگ ان کے بعد اپنا کوٹیکس ٹیب منتخب کریں'
                     : 'Select your logged-in Quotex tab to auto-scan'}
               </div>
             </div>
-            {stream ? (
+            {streamKind === 'screen' ? (
               <StopCircle className="w-5 h-5 text-red-400 shrink-0 ml-2" />
             ) : (
               <Monitor className="w-5 h-5 text-blue-400 shrink-0 ml-2" />
@@ -660,11 +753,43 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
         </div>
       )}
 
-      {/* Quotex Screenshot / Camera / Live Tab Scanner + Direct Below-Chart Verdict */}
+      {/* Live Camera Auto-Scanner + Screen Share + Screenshot Scanner + Direct Below-Chart Verdict */}
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-4 items-start">
         <div className="border border-slate-800/90 rounded-2xl bg-[#101726] overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-800/90 bg-[#0D131F]">
             <div className="flex flex-wrap items-center gap-2">
+              {streamKind === 'camera' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={stopActiveStream}
+                    className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold bg-red-600/20 hover:bg-red-600/35 text-red-200 border border-red-500/40 rounded-xl cursor-pointer whitespace-nowrap"
+                  >
+                    <StopCircle className="w-4 h-4" />
+                    <span>{t(lang, 'stopCamera')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      startLiveCamera(cameraFacing === 'environment' ? 'user' : 'environment')
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 min-h-[44px] text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl cursor-pointer whitespace-nowrap"
+                  >
+                    <SwitchCamera className="w-4 h-4" />
+                    <span>{t(lang, 'flipCamera')}</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => startLiveCamera('environment')}
+                  className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-200 border border-emerald-500/40 rounded-xl cursor-pointer whitespace-nowrap"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>{t(lang, 'cameraScan')}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -676,16 +801,8 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => cameraInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl cursor-pointer whitespace-nowrap"
-              >
-                <Camera className="w-4 h-4" />
-                <span>{t(lang, 'cameraScan')}</span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => {
+                  stopActiveStream();
                   const sample = generateSampleQuotexChartDataUrl();
                   if (sample) {
                     setCapturedPreview(sample);
@@ -711,14 +828,14 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
               </label>
 
               {stream && (
-                <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer whitespace-nowrap">
+                <label className="inline-flex items-center gap-1.5 text-xs text-emerald-300 cursor-pointer whitespace-nowrap">
                   <input
                     type="checkbox"
-                    checked={autoScanTab}
-                    onChange={(e) => setAutoScanTab(e.target.checked)}
-                    className="rounded border-slate-600 bg-slate-900 text-blue-600"
+                    checked={autoScanFeed}
+                    onChange={(e) => setAutoScanFeed(e.target.checked)}
+                    className="rounded border-slate-600 bg-slate-900 text-emerald-500"
                   />
-                  <span>Auto 15s</span>
+                  <span>Auto 12s</span>
                 </label>
               )}
             </div>
@@ -742,13 +859,27 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
 
           <div className="relative bg-[#0B0F17] min-h-[260px] sm:min-h-[320px] flex items-center justify-center p-4">
             {stream ? (
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                className="w-full max-h-[400px] object-contain rounded-xl border border-slate-800"
-              />
+              <div className="relative w-full">
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="w-full max-h-[400px] object-contain rounded-xl border border-slate-700"
+                />
+                <div className="mt-2 flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>
+                    {streamKind === 'camera'
+                      ? lang === 'ur'
+                        ? 'لائیو کیمرہ آن ہے — کیمرہ کوٹیکس چارٹ کی طرف رکھیں'
+                        : 'Live Camera Active — point steadily at your Quotex chart'
+                      : lang === 'ur'
+                        ? 'کوٹیکس ٹیب لائیو کنیکٹ ہے'
+                        : 'Live Quotex Tab Connected'}
+                  </span>
+                  <span>{autoScanFeed ? 'Auto-Scan 12s' : 'Manual'}</span>
+                </div>
+              </div>
             ) : capturedPreview ? (
               <img
                 src={capturedPreview}
@@ -757,27 +888,36 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
                 className="w-full max-h-[400px] object-contain rounded-xl border border-slate-800"
               />
             ) : (
-              <div className="max-w-md text-center space-y-2 py-6">
-                <Smartphone className="w-8 h-8 text-slate-500 mx-auto" />
+              <div className="max-w-md text-center space-y-2.5 py-6">
+                <Camera className="w-8 h-8 text-slate-500 mx-auto" />
                 <p
                   dir={lang === 'ur' ? 'rtl' : 'ltr'}
                   className={`text-sm font-medium text-slate-200 ${lang === 'ur' ? 'urdu-text' : ''}`}
                 >
                   {lang === 'ur'
-                    ? 'اپنے کوٹیکس چارٹ کا اسکرین شاٹ اپ لوڈ کریں یا کیمرہ سے تصویر لیں — AB Bot فوری سکین کر کے نیچے اپ (UP) یا ڈاؤن (DOWN) بتا دے گا۔'
-                    : 'Upload a Quotex chart screenshot or snap it with your camera — AB Bot scans immediately and shows UP or DOWN directly below.'}
+                    ? 'اوپر "لائیو کیمرہ آٹو سکین" دبا کر اپنے کوٹیکس چارٹ کی طرف کیمرہ کریں، یا اسکرین شاٹ اپ لوڈ کریں — AB Bot خودکار پیٹرن پڑھ کر نیچے UP یا DOWN بتائے گا۔'
+                    : 'Tap "Live Camera Auto-Scan" to point at any Quotex screen, or upload a screenshot — AB Bot reads the chart pattern and shows UP or DOWN directly below.'}
                 </p>
               </div>
             )}
           </div>
 
           {captureError && (
-            <div className="px-4 py-2.5 bg-amber-950/40 border-t border-amber-800/50 text-xs text-amber-200">
-              {captureError}
+            <div className="px-4 py-2.5 bg-amber-950/40 border-t border-amber-800/50 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+              <span dir={lang === 'ur' ? 'rtl' : 'ltr'} className={lang === 'ur' ? 'urdu-text' : ''}>
+                {captureError}
+              </span>
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="px-3 py-1.5 text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-100 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                {t(lang, 'photoFallback')}
+              </button>
             </div>
           )}
 
-          {/* Direct Below-Chart UP / DOWN / SKIP Signal Strip */}
+          {/* Direct Below-Chart UP / DOWN / SKIP Signal Strip (Shows Gemini AI Brain OR Continuous Real-Time Pattern Engine) */}
           <div
             data-testid="quotex-direct-verdict"
             className="border-t border-slate-800/90 bg-[#0D131F] px-4 py-3.5 space-y-2.5"
@@ -785,43 +925,48 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-[11px] font-mono text-slate-400">
-                  {lang === 'ur'
-                    ? `AB Bot ڈائریکٹ فیصلہ · ${selectedAssetName} (quotex.com/en)`
-                    : `AB Bot Direct Verdict · ${selectedAssetName} (quotex.com/en)`}
+                  {displaySignal
+                    ? lang === 'ur'
+                      ? `AB Bot 100Y AI فیصلہ · ${selectedAssetName} (quotex.com/en)`
+                      : `AB Bot 100Y AI Brain · ${selectedAssetName} (quotex.com/en)`
+                    : lang === 'ur'
+                      ? `AB Bot لائیو پیٹرن سکینر (خودکار) · ${selectedAssetName}`
+                      : `AB Bot Live Pattern Auto-Scanner · ${selectedAssetName}`}
                 </div>
-                {displaySignal ? (
+
+                {activeDirection ? (
                   <div
                     className={`mt-0.5 flex flex-wrap items-center gap-1.5 text-lg font-extrabold font-display ${
-                      displaySignal.signal === 'UP'
+                      activeDirection === 'UP'
                         ? 'text-emerald-400'
-                        : displaySignal.signal === 'DOWN'
+                        : activeDirection === 'DOWN'
                           ? 'text-red-400'
                           : 'text-amber-400'
                     }`}
                   >
-                    {displaySignal.signal === 'UP' && <ArrowUpRight className="w-5 h-5" />}
-                    {displaySignal.signal === 'DOWN' && <ArrowDownRight className="w-5 h-5" />}
-                    {displaySignal.signal === 'SKIP' && <Ban className="w-4 h-4" />}
+                    {activeDirection === 'UP' && <ArrowUpRight className="w-5 h-5" />}
+                    {activeDirection === 'DOWN' && <ArrowDownRight className="w-5 h-5" />}
+                    {activeDirection === 'SKIP' && <Ban className="w-4 h-4" />}
                     <span>
-                      {displaySignal.signal === 'UP'
+                      {activeDirection === 'UP'
                         ? t(lang, 'takeUp')
-                        : displaySignal.signal === 'DOWN'
+                        : activeDirection === 'DOWN'
                           ? t(lang, 'takeDown')
                           : t(lang, 'skipTrade')}
                     </span>
                     <span className="text-xs font-mono font-semibold text-slate-300 tabular-nums">
-                      {displaySignal.confidence}% · {displaySignal.suggestedExpiry}
+                      {displaySignal
+                        ? `${displaySignal.confidence}% · ${displaySignal.suggestedExpiry}`
+                        : livePattern
+                          ? `${livePattern.confidence}% · ${livePattern.suggestedExpiry} · ${livePattern.patternName}`
+                          : ''}
                     </span>
                   </div>
                 ) : (
                   <div className="mt-0.5 text-xs text-slate-400">
-                    {capturedPreview || stream
-                      ? lang === 'ur'
-                        ? 'گراف تیار ہے — اپ یا ڈاؤن جاننے کے لیے ابھی کوٹیکس سکین کریں دبائیں۔'
-                        : 'Chart ready — tap Scan Quotex Now for an instant UP or DOWN verdict.'
-                      : lang === 'ur'
-                        ? 'اوپر فلوٹنگ بوٹ آن کریں یا کوٹیکس اسکرین شاٹ اپ لوڈ کریں۔'
-                        : 'Launch the floating bot above or upload a Quotex screenshot.'}
+                    {lang === 'ur'
+                      ? 'لائیو مارکیٹ کینڈلز لوڈ ہو رہی ہیں...'
+                      : 'Loading live market candles...'}
                   </div>
                 )}
               </div>
@@ -845,7 +990,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
               </button>
             </div>
 
-            {displaySignal && (
+            {displaySignal ? (
               <div className="pt-2 border-t border-slate-800/80 space-y-1 text-xs">
                 {displaySignal.summaryUr && (
                   <p dir="rtl" className="urdu-text text-slate-100">
@@ -854,7 +999,14 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
                 )}
                 <p className="text-slate-400">{displaySignal.summaryEn}</p>
               </div>
-            )}
+            ) : livePattern ? (
+              <div className="pt-2 border-t border-slate-800/80 space-y-1 text-xs">
+                <p dir="rtl" className="urdu-text text-slate-100">
+                  {livePattern.reasonUr}
+                </p>
+                <p className="text-slate-400">{livePattern.reasonEn}</p>
+              </div>
+            ) : null}
 
             {visionError && (
               <div
@@ -900,7 +1052,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             <button
               type="button"
               onClick={() =>
-                handleQuickLog(displaySignal?.signal === 'DOWN' ? 'DOWN' : 'UP', 'PROFIT')
+                handleQuickLog(activeDirection === 'DOWN' ? 'DOWN' : 'UP', 'PROFIT')
               }
               className="min-h-[48px] px-3 text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 rounded-xl cursor-pointer"
             >
@@ -909,7 +1061,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             <button
               type="button"
               onClick={() =>
-                handleQuickLog(displaySignal?.signal === 'DOWN' ? 'DOWN' : 'UP', 'LOSS')
+                handleQuickLog(activeDirection === 'DOWN' ? 'DOWN' : 'UP', 'LOSS')
               }
               className="min-h-[48px] px-3 text-xs font-bold bg-red-600/20 hover:bg-red-600/35 text-red-300 border border-red-500/40 rounded-xl cursor-pointer"
             >

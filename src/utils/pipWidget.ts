@@ -1,5 +1,6 @@
 import type { AISignal, Language, Timeframe, TradeRecord } from '../types/trading';
 import { formatPrice, formatSignedCurrency } from './indicators';
+import type { LivePatternReadout } from './patternEngine';
 
 export interface DeviceCapabilities {
   isCoarsePointer: boolean;
@@ -43,6 +44,7 @@ export interface PipWidgetInput {
   currentPrice: number;
   decimals: number;
   signal: AISignal | null;
+  livePattern?: LivePatternReadout | null;
   activeTrade: TradeRecord | null;
   lastSettledTrade: TradeRecord | null;
   nowMs: number;
@@ -72,6 +74,7 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     currentPrice,
     decimals,
     signal,
+    livePattern,
     activeTrade,
     lastSettledTrade,
     nowMs,
@@ -83,24 +86,30 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
 
   const priceStr = currentPrice > 0 ? formatPrice(currentPrice, decimals) : '---';
   const headerLeft = `AB Bot · ${assetName} (${timeframe})`;
-  const headerRight = `${priceStr} · ${autoScan ? 'AUTO 15s' : 'MANUAL'}`;
+  const headerRight = `${priceStr} · ${autoScan ? 'AUTO' : 'LIVE'}`;
 
   let headline = lang === 'ur' ? 'سکین کے لیے تیار' : 'READY TO SCAN';
   let accentColor = '#60A5FA';
   let bgTint = 'rgba(37, 99, 235, 0.14)';
   let confidenceText = '';
 
+  const effectiveDirection = signal?.signal ?? livePattern?.direction ?? null;
+
   if (isScanning) {
     headline = lang === 'ur' ? 'چارٹ سکین ہو رہا ہے...' : 'SCANNING CHART...';
     accentColor = '#60A5FA';
     bgTint = 'rgba(37, 99, 235, 0.18)';
-  } else if (signal) {
-    confidenceText = `${signal.confidence}% · ${signal.suggestedExpiry}`;
-    if (signal.signal === 'UP') {
+  } else if (effectiveDirection) {
+    confidenceText = signal
+      ? `${signal.confidence}% · ${signal.suggestedExpiry}`
+      : livePattern
+        ? `${livePattern.confidence}% · ${livePattern.suggestedExpiry}`
+        : '';
+    if (effectiveDirection === 'UP') {
       headline = lang === 'ur' ? '▲ اپ (UP / BUY) لگائیں' : '▲ TAKE TRADE: UP (BUY)';
       accentColor = '#34D399';
       bgTint = 'rgba(16, 185, 129, 0.18)';
-    } else if (signal.signal === 'DOWN') {
+    } else if (effectiveDirection === 'DOWN') {
       headline = lang === 'ur' ? '▼ ڈاؤن (DOWN / SELL) لگائیں' : '▼ TAKE TRADE: DOWN (SELL)';
       accentColor = '#F87171';
       bgTint = 'rgba(239, 68, 68, 0.18)';
@@ -133,6 +142,9 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
       lang === 'ur'
         ? signal.shortVerdictUr || signal.shortVerdictEn || signal.patternDetected
         : signal.shortVerdictEn || signal.patternDetected;
+    subline = verdict.length > 56 ? `${verdict.slice(0, 53)}...` : verdict;
+  } else if (livePattern) {
+    const verdict = lang === 'ur' ? livePattern.headlineUr : livePattern.headlineEn;
     subline = verdict.length > 56 ? `${verdict.slice(0, 53)}...` : verdict;
   }
 

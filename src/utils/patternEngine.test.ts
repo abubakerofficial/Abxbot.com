@@ -1,0 +1,138 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { evaluateLivePattern } from './patternEngine';
+import type { TechnicalSummary, TradeRecord } from '../types/trading';
+
+function makeTechnical(overrides: Partial<TechnicalSummary> = {}): TechnicalSummary {
+  return {
+    currentPrice: 1.084,
+    priceChangePct: 0.12,
+    rsi14: 50,
+    ema9: 1.084,
+    ema21: 1.0835,
+    ema50: 1.083,
+    macdLine: 0.0002,
+    macdSignal: 0.0001,
+    macdHistogram: 0.0001,
+    bollingerUpper: 1.086,
+    bollingerMiddle: 1.084,
+    bollingerLower: 1.082,
+    stochasticK: 55,
+    stochasticD: 50,
+    supportLevel: 1.082,
+    resistanceLevel: 1.086,
+    trend: 'SIDEWAYS',
+    patterns: [],
+    ...overrides,
+  };
+}
+
+test('evaluateLivePattern outputs UP when Bullish Engulfing aligns with uptrend and support', () => {
+  const tech = makeTechnical({
+    currentPrice: 1.0824,
+    trend: 'UPTREND',
+    rsi14: 32,
+    macdHistogram: 0.0003,
+    patterns: [
+      {
+        name: 'Bullish Engulfing',
+        nameUr: 'بلش اینگلفنگ',
+        bias: 'BULLISH',
+        bookReference: 'Steve Nison',
+        strength: 86,
+      },
+    ],
+  });
+
+  const result = evaluateLivePattern(tech, 'EUR/USD', '1m', []);
+  assert.ok(result);
+  assert.equal(result.direction, 'UP');
+  assert.ok(result.confidence >= 75);
+  assert.equal(result.patternName, 'Bullish Engulfing');
+});
+
+test('evaluateLivePattern outputs DOWN when Shooting Star aligns with downtrend and resistance', () => {
+  const tech = makeTechnical({
+    currentPrice: 1.0858,
+    trend: 'DOWNTREND',
+    rsi14: 72,
+    macdHistogram: -0.0004,
+    patterns: [
+      {
+        name: 'Shooting Star / Bearish Pin Bar',
+        nameUr: 'شوٹنگ سٹار',
+        bias: 'BEARISH',
+        bookReference: 'Al Brooks',
+        strength: 80,
+      },
+    ],
+  });
+
+  const result = evaluateLivePattern(tech, 'EUR/USD', '5m', []);
+  assert.ok(result);
+  assert.equal(result.direction, 'DOWN');
+  assert.equal(result.suggestedExpiry, '5m');
+});
+
+test('evaluateLivePattern tightens to SKIP after consecutive losses on weak edge', () => {
+  const now = Date.now();
+  const losses: TradeRecord[] = [
+    {
+      id: 'l1',
+      asset: 'EUR/USD',
+      symbol: 'EURUSDT',
+      timeframe: '1m',
+      direction: 'UP',
+      stake: 50,
+      payoutRate: 0.89,
+      entryPrice: 1.084,
+      exitPrice: 1.083,
+      entryTime: now - 1000,
+      expirySeconds: 60,
+      expiryTime: now - 500,
+      outcome: 'LOSS',
+      profitLoss: -50,
+      patternName: 'Pullback',
+      confidence: 70,
+      sourceMode: 'live-chart',
+    },
+    {
+      id: 'l2',
+      asset: 'EUR/USD',
+      symbol: 'EURUSDT',
+      timeframe: '1m',
+      direction: 'UP',
+      stake: 50,
+      payoutRate: 0.89,
+      entryPrice: 1.084,
+      exitPrice: 1.083,
+      entryTime: now - 5000,
+      expirySeconds: 60,
+      expiryTime: now - 4000,
+      outcome: 'LOSS',
+      profitLoss: -50,
+      patternName: 'Pullback',
+      confidence: 70,
+      sourceMode: 'live-chart',
+    },
+  ];
+
+  const weakBull = makeTechnical({
+    trend: 'UPTREND',
+    rsi14: 52,
+    patterns: [
+      {
+        name: 'Consolidation Bar',
+        nameUr: 'سائیڈ ویز کینڈل',
+        bias: 'NEUTRAL',
+        bookReference: 'Mark Douglas',
+        strength: 52,
+      },
+    ],
+  });
+
+  const result = evaluateLivePattern(weakBull, 'EUR/USD', '1m', losses);
+  assert.ok(result);
+  assert.equal(result.direction, 'SKIP');
+  assert.equal(result.consecutiveLosses, 2);
+});
