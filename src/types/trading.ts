@@ -1,0 +1,119 @@
+export type SignalDirection = 'UP' | 'DOWN' | 'SKIP';
+export type TradeDirection = 'UP' | 'DOWN';
+export type TradeOutcome = 'ACTIVE' | 'PROFIT' | 'LOSS' | 'TIE';
+export type Timeframe = '1m' | '5m' | '15m' | '1h';
+export type Language = 'en' | 'ur';
+export type ActiveView = 'desk' | 'quotex' | 'journal';
+
+export interface Candle {
+  time: number; // unix timestamp in seconds
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface AssetPair {
+  id: string;
+  symbol: string;
+  displayName: string;
+  category: 'Forex' | 'Crypto' | 'Commodities';
+  payout: number;
+  decimals: number;
+  basePrice: number;
+}
+
+export interface DetectedPattern {
+  name: string;
+  nameUr: string;
+  bias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  bookReference: string;
+  strength: number;
+}
+
+export interface TechnicalSummary {
+  currentPrice: number;
+  priceChangePct: number;
+  rsi14: number;
+  ema9: number;
+  ema21: number;
+  ema50: number;
+  macdLine: number;
+  macdSignal: number;
+  macdHistogram: number;
+  bollingerUpper: number;
+  bollingerMiddle: number;
+  bollingerLower: number;
+  stochasticK: number;
+  stochasticD: number;
+  supportLevel: number;
+  resistanceLevel: number;
+  trend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  patterns: DetectedPattern[];
+}
+
+export interface TradingBook {
+  id: string;
+  title: string;
+  author: string;
+  year: number;
+  category: 'Candlesticks' | 'Technical Analysis' | 'Price Action' | 'Smart Money' | 'Volume' | 'Psychology';
+  corePhilosophyEn: string;
+  corePhilosophyUr: string;
+  keyRules: string[];
+  signalBiasNote: string;
+}
+
+export interface AISignal {
+  id: string;
+  timestamp: number;
+  asset: string;
+  timeframe: string;
+  sourceMode: 'live-chart' | 'quotex-vision';
+  signal: SignalDirection; // UP (BUY), DOWN (SELL), or SKIP (DO NOT TRADE)
+  shouldTrade: boolean;
+  confidence: number;
+  suggestedExpiry: string;
+  patternDetected: string;
+  shortVerdictEn: string;
+  shortVerdictUr: string;
+  summaryEn: string;
+  summaryUr: string;
+  experienceNote: string;
+  riskWarning: string;
+}
+
+export interface TradeRecord {
+  id: string;
+  asset: string;
+  symbol: string;
+  timeframe: Timeframe;
+  direction: TradeDirection;
+  stake: number;
+  payoutRate: number;
+  entryPrice: number;
+  exitPrice?: number;
+  entryTime: number;
+  expirySeconds: number;
+  expiryTime: number;
+  outcome: TradeOutcome;
+  profitLoss: number;
+  patternName: string;
+  confidence: number;
+  sourceMode: 'live-chart' | 'quotex-vision';
+}
+
+export interface JournalStats {
+  totalTrades: number;
+  settledTrades: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  active: number;
+  winRate: number;
+  netPnL: number;
+  totalVolume: number;
+  currentStreak: number;
+  bestPattern: { name: string; winRate: number; count: number } | null;
+}

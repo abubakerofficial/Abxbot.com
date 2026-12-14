@@ -1,0 +1,472 @@
+import React, { useState } from 'react';
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  CheckCircle2,
+  TrendingDown,
+  TrendingUp,
+  XCircle,
+} from 'lucide-react';
+import { QUOTEX_ASSETS } from '../data/assets';
+import type {
+  AssetPair,
+  Candle,
+  Language,
+  TechnicalSummary,
+  Timeframe,
+  TradeDirection,
+  TradeRecord,
+} from '../types/trading';
+import { t } from '../utils/i18n';
+import { formatPrice, formatSignedCurrency } from '../utils/indicators';
+import { CandlestickChart } from './CandlestickChart';
+
+interface LiveScannerViewProps {
+  asset: AssetPair;
+  onSelectAsset: (symbol: string) => void;
+  timeframe: Timeframe;
+  onSelectTimeframe: (tf: Timeframe) => void;
+  candles: Candle[];
+  feedSource: 'live' | 'simulated';
+  isLoadingCandles: boolean;
+  technical: TechnicalSummary;
+  trades: TradeRecord[];
+  activeTrade: TradeRecord | null;
+  lastSettledTrade: TradeRecord | null;
+  nowMs: number;
+  onPlaceTrade: (direction: TradeDirection, stake: number, expirySeconds: number) => void;
+  onManualSettle: (tradeId: string, outcome: 'PROFIT' | 'LOSS') => void;
+  lang: Language;
+}
+
+const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1h'];
+const EXPIRY_OPTIONS = [
+  { label: '30s', seconds: 30 },
+  { label: '1m', seconds: 60 },
+  { label: '2m', seconds: 120 },
+  { label: '5m', seconds: 300 },
+];
+const STAKE_PRESETS = [10, 25, 50, 100];
+
+export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
+  asset,
+  onSelectAsset,
+  timeframe,
+  onSelectTimeframe,
+  candles,
+  feedSource,
+  isLoadingCandles,
+  technical,
+  trades,
+  activeTrade,
+  lastSettledTrade,
+  nowMs,
+  onPlaceTrade,
+  onManualSettle,
+  lang,
+}) => {
+  const [showEMA, setShowEMA] = useState(true);
+  const [showBollinger, setShowBollinger] = useState(true);
+  const [stake, setStake] = useState<number>(50);
+  const [expirySeconds, setExpirySeconds] = useState<number>(60);
+
+  const primaryPattern = technical.patterns[0];
+  const remainingSec = activeTrade
+    ? Math.min(
+        activeTrade.expirySeconds,
+        Math.max(0, Math.ceil((activeTrade.expiryTime - nowMs) / 1000))
+      )
+    : 0;
+  const activeIsTie = Boolean(activeTrade && technical.currentPrice === activeTrade.entryPrice);
+  const activeIsProfit = Boolean(
+    activeTrade &&
+      !activeIsTie &&
+      ((activeTrade.direction === 'UP' && technical.currentPrice > activeTrade.entryPrice) ||
+        (activeTrade.direction === 'DOWN' && technical.currentPrice < activeTrade.entryPrice))
+  );
+
+  return (
+    <div className="space-y-4">
+      {/* Compact Asset & Timeframe Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <label className="sr-only" htmlFor="asset-select">
+            Select Quotex Asset Pair
+          </label>
+          <select
+            id="asset-select"
+            value={asset.symbol}
+            onChange={(e) => onSelectAsset(e.target.value)}
+            className="h-9 px-3 bg-[#111827] border border-slate-700/80 rounded-lg text-sm font-semibold text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+          >
+            {QUOTEX_ASSETS.map((item) => (
+              <option key={item.symbol} value={item.symbol} className="bg-[#111827]">
+                {item.displayName} ({Math.round(item.payout * 100)}%)
+              </option>
+            ))}
+          </select>
+
+          <div
+            role="group"
+            aria-label="Chart timeframe"
+            className="flex items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-lg"
+          >
+            {TIMEFRAMES.map((tf) => (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => onSelectTimeframe(tf)}
+                className={`px-2.5 py-1.5 text-xs font-mono font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  timeframe === tf
+                    ? 'bg-slate-800 text-slate-100'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
+
+          <div className="hidden sm:flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowEMA((v) => !v)}
+              aria-pressed={showEMA}
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                showEMA
+                  ? 'bg-slate-800/80 border-slate-700 text-amber-300'
+                  : 'border-slate-800 text-slate-500 hover:text-slate-300'
+              }`}
+            >
+              EMA 9/21
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBollinger((v) => !v)}
+              aria-pressed={showBollinger}
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                showBollinger
+                  ? 'bg-slate-800/80 border-slate-700 text-blue-300'
+                  : 'border-slate-800 text-slate-500 hover:text-slate-300'
+              }`}
+            >
+              Bollinger
+            </button>
+          </div>
+        </div>
+
+        {/* Clean Unboxed Price Telemetry */}
+        <div className="flex items-center gap-3.5 text-xs font-mono tabular-nums">
+          <div className="flex items-baseline gap-2">
+            <span className="text-base font-bold text-slate-100">
+              {formatPrice(technical.currentPrice, asset.decimals)}
+            </span>
+            <span
+              className={
+                technical.priceChangePct >= 0 ? 'text-emerald-400' : 'text-red-400'
+              }
+            >
+              {technical.priceChangePct >= 0 ? '+' : ''}
+              {technical.priceChangePct.toFixed(2)}%
+            </span>
+          </div>
+          <span className="text-slate-600" aria-hidden="true">
+            ·
+          </span>
+          <span className="text-slate-400 font-sans">
+            {feedSource === 'live' ? t(lang, 'liveFeed') : t(lang, 'demoFeed')}
+          </span>
+          <span className="hidden md:inline text-slate-600" aria-hidden="true">
+            ·
+          </span>
+          <span className="hidden md:inline text-slate-400 font-sans">
+            Payout {Math.round(asset.payout * 100)}%
+          </span>
+        </div>
+      </div>
+
+      {/* Quotex-Style Trading Viewport Below the Top Bot Bar */}
+      <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-4 items-start">
+        {/* Left: Live Candlestick Chart + Indicators */}
+        <div className="border border-slate-800/90 rounded-xl bg-[#0D131F] overflow-hidden">
+          {isLoadingCandles && candles.length === 0 ? (
+            <div className="h-[360px] sm:h-[420px] flex items-center justify-center text-sm text-slate-400">
+              Loading market candles...
+            </div>
+          ) : (
+            <CandlestickChart
+              candles={candles}
+              asset={asset}
+              trades={trades}
+              showEMA={showEMA}
+              showBollinger={showBollinger}
+              nowMs={nowMs}
+            />
+          )}
+
+          {/* Flat 5-Column Market Telemetry Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-800/90 border-t border-slate-800/90 bg-[#101726]">
+            <div className="px-3.5 py-2.5">
+              <div className="text-[11px] text-slate-400">RSI (14)</div>
+              <div
+                className={`mt-0.5 text-sm font-semibold font-mono tabular-nums ${
+                  technical.rsi14 >= 70
+                    ? 'text-red-400'
+                    : technical.rsi14 <= 30
+                      ? 'text-emerald-400'
+                      : 'text-slate-100'
+                }`}
+              >
+                {technical.rsi14.toFixed(1)}
+              </div>
+            </div>
+
+            <div className="px-3.5 py-2.5">
+              <div className="text-[11px] text-slate-400">MACD Hist</div>
+              <div
+                className={`mt-0.5 text-sm font-semibold font-mono tabular-nums ${
+                  technical.macdHistogram >= 0 ? 'text-emerald-400' : 'text-red-400'
+                }`}
+              >
+                {technical.macdHistogram >= 0 ? '+' : ''}
+                {technical.macdHistogram.toFixed(asset.decimals > 3 ? 5 : 2)}
+              </div>
+            </div>
+
+            <div className="px-3.5 py-2.5">
+              <div className="text-[11px] text-slate-400">Trend</div>
+              <div className="mt-0.5 flex items-center gap-1 text-sm font-semibold">
+                {technical.trend === 'UPTREND' && (
+                  <>
+                    <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-emerald-400">Uptrend</span>
+                  </>
+                )}
+                {technical.trend === 'DOWNTREND' && (
+                  <>
+                    <TrendingDown className="w-4 h-4 text-red-400 shrink-0" />
+                    <span className="text-red-400">Downtrend</span>
+                  </>
+                )}
+                {technical.trend === 'SIDEWAYS' && (
+                  <span className="text-amber-400">Sideways</span>
+                )}
+              </div>
+            </div>
+
+            <div className="px-3.5 py-2.5">
+              <div className="text-[11px] text-slate-400">Support / Resist</div>
+              <div className="mt-0.5 text-xs font-mono tabular-nums text-emerald-400">
+                S {formatPrice(technical.supportLevel, asset.decimals)}
+              </div>
+              <div className="text-xs font-mono tabular-nums text-red-400">
+                R {formatPrice(technical.resistanceLevel, asset.decimals)}
+              </div>
+            </div>
+
+            <div className="col-span-2 sm:col-span-1 px-3.5 py-2.5">
+              <div className="text-[11px] text-slate-400">Setup</div>
+              <div className="mt-0.5 text-xs font-semibold text-slate-100 truncate">
+                {primaryPattern ? primaryPattern.name : 'Scanning...'}
+              </div>
+              <div className="text-[11px] text-slate-400 truncate">
+                {primaryPattern ? (lang === 'ur' ? primaryPattern.nameUr : primaryPattern.bias) : '—'}
+              </div>
+            </div>
+          </div>
+
+          {/* Latest Settled PROFIT / LOSS Banner */}
+          {lastSettledTrade && (
+            <div
+              data-testid="latest-trade-outcome"
+              className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-t border-slate-800/90 text-xs ${
+                lastSettledTrade.outcome === 'PROFIT'
+                  ? 'bg-emerald-950/35 text-emerald-200'
+                  : lastSettledTrade.outcome === 'LOSS'
+                    ? 'bg-red-950/35 text-red-200'
+                    : 'bg-slate-900 text-slate-300'
+              }`}
+            >
+              <div className="flex items-center gap-2 font-semibold">
+                {lastSettledTrade.outcome === 'PROFIT' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <XCircle className="w-4 h-4 text-red-400 shrink-0" />
+                )}
+                <span>
+                  {lastSettledTrade.outcome === 'PROFIT'
+                    ? lang === 'ur'
+                      ? 'آخری ٹریڈ: پرافٹ (PROFIT)'
+                      : 'Last Trade: PROFIT'
+                    : lang === 'ur'
+                      ? 'آخری ٹریڈ: لاس (LOSS)'
+                      : 'Last Trade: LOSS'}
+                </span>
+                <span className="text-slate-400 font-normal">·</span>
+                <span className="font-mono">
+                  {lastSettledTrade.asset} {lastSettledTrade.direction}
+                </span>
+              </div>
+              <div className="font-mono font-bold tabular-nums">
+                {formatSignedCurrency(lastSettledTrade.profitLoss)}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Quotex-Style UP / DOWN Trade Execution Panel */}
+        <div className="border border-slate-800/90 rounded-xl bg-[#101726] p-4 space-y-4">
+          <div className="flex items-center justify-between pb-2.5 border-b border-slate-800/90">
+            <span className="text-sm font-bold text-slate-100 font-display">
+              {asset.displayName}
+            </span>
+            <span className="text-xs font-mono font-semibold text-emerald-400 tabular-nums">
+              +{Math.round(asset.payout * 100)}%
+            </span>
+          </div>
+
+          {/* Stake Selector */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="trade-stake-input"
+              className="block text-[11px] font-medium text-slate-400"
+            >
+              {t(lang, 'stake')}
+            </label>
+            <input
+              id="trade-stake-input"
+              type="number"
+              min={1}
+              max={100000}
+              value={stake}
+              onChange={(e) => setStake(Math.max(1, Number(e.target.value) || 1))}
+              className="w-full h-10 px-3 bg-[#0B0F17] border border-slate-700/80 rounded-lg text-sm font-mono font-semibold tabular-nums text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <div className="grid grid-cols-4 gap-1.5">
+              {STAKE_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setStake(preset)}
+                  className={`py-1.5 text-xs font-mono rounded-md border transition-colors cursor-pointer ${
+                    stake === preset
+                      ? 'bg-slate-800 border-slate-600 text-slate-100'
+                      : 'border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  ${preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Time Expiry Selector */}
+          <div className="space-y-1.5">
+            <span className="block text-[11px] font-medium text-slate-400">
+              {t(lang, 'expiry')}
+            </span>
+            <div className="grid grid-cols-4 gap-1.5">
+              {EXPIRY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.seconds}
+                  type="button"
+                  onClick={() => setExpirySeconds(opt.seconds)}
+                  className={`py-2 text-xs font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
+                    expirySeconds === opt.seconds
+                      ? 'bg-slate-800 border-blue-500/70 text-slate-100'
+                      : 'bg-[#0B0F17] border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Quotex-Style Payout Summary */}
+          <div className="py-2.5 px-3 rounded-lg bg-[#0B0F17] border border-slate-800/80 flex items-center justify-between text-xs font-mono tabular-nums">
+            <span className="text-slate-400 font-sans">Est. Payout</span>
+            <span className="text-emerald-400 font-bold">
+              +${(stake * asset.payout).toFixed(2)}
+            </span>
+          </div>
+
+          {/* Active Trade Countdown OR Big Quotex UP / DOWN Buttons */}
+          {activeTrade ? (
+            <div
+              data-testid="active-trade-panel"
+              className="p-3.5 rounded-lg bg-[#0B0F17] border border-slate-700 space-y-3"
+            >
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-200">
+                  {t(lang, 'activeTradeTitle')} · {activeTrade.direction}
+                </span>
+                <span className="font-mono font-bold text-blue-400 tabular-nums">
+                  {String(Math.floor(remainingSec / 60)).padStart(2, '0')}:
+                  {String(remainingSec % 60).padStart(2, '0')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                <span className="text-slate-400">
+                  Entry {formatPrice(activeTrade.entryPrice, asset.decimals)}
+                </span>
+                <span
+                  className={
+                    activeIsTie
+                      ? 'text-amber-400 font-bold'
+                      : activeIsProfit
+                        ? 'text-emerald-400 font-bold'
+                        : 'text-red-400 font-bold'
+                  }
+                >
+                  {activeIsTie
+                    ? 'AT ENTRY'
+                    : activeIsProfit
+                      ? `PROFIT +$${(activeTrade.stake * activeTrade.payoutRate).toFixed(2)}`
+                      : `LOSS -$${activeTrade.stake.toFixed(2)}`}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onManualSettle(activeTrade.id, 'PROFIT')}
+                  className="py-2 px-3 text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 rounded-lg transition-colors cursor-pointer"
+                >
+                  {t(lang, 'markProfit')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onManualSettle(activeTrade.id, 'LOSS')}
+                  className="py-2 px-3 text-xs font-bold bg-red-600/20 hover:bg-red-600/35 text-red-300 border border-red-500/40 rounded-lg transition-colors cursor-pointer"
+                >
+                  {t(lang, 'markLoss')}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => onPlaceTrade('UP', stake, expirySeconds)}
+                disabled={technical.currentPrice <= 0}
+                className="w-full flex items-center justify-center gap-2 py-3.5 px-4 text-sm font-extrabold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ArrowUpRight className="w-5 h-5" />
+                <span>{t(lang, 'upBtn')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onPlaceTrade('DOWN', stake, expirySeconds)}
+                disabled={technical.currentPrice <= 0}
+                className="w-full flex items-center justify-center gap-2 py-3.5 px-4 text-sm font-extrabold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ArrowDownRight className="w-5 h-5" />
+                <span>{t(lang, 'downBtn')}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

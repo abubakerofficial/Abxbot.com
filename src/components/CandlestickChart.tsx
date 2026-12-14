@@ -1,0 +1,414 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type { AssetPair, Candle, TradeRecord } from '../types/trading';
+import { calculateBollingerBands, calculateEMA, formatPrice, formatSignedCurrency } from '../utils/indicators';
+
+interface CandlestickChartProps {
+  candles: Candle[];
+  asset: AssetPair;
+  trades: TradeRecord[];
+  showEMA: boolean;
+  showBollinger: boolean;
+  nowMs: number;
+}
+
+export const CandlestickChart: React.FC<CandlestickChartProps> = ({
+  candles,
+  asset,
+  trades,
+  showEMA,
+  showBollinger,
+  nowMs,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [size, setSize] = useState({ width: 800, height: 420 });
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setSize({ width: Math.floor(rect.width), height: Math.floor(rect.height) });
+      }
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || candles.length === 0) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const width = size.width;
+    const height = size.height;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Clear dark canvas
+    ctx.fillStyle = '#0D131F';
+    ctx.fillRect(0, 0, width, height);
+
+    const padLeft = 14;
+    const padRight = 76;
+    const padTop = width < 520 ? 48 : 34;
+    const padBottom = 30;
+    const chartW = Math.max(100, width - padLeft - padRight);
+    const chartH = Math.max(120, height - padTop - padBottom);
+    const priceAreaH = chartH * 0.82;
+    const volAreaTop = padTop + priceAreaH + 8;
+    const volAreaH = chartH - priceAreaH - 8;
+
+    const visibleCandles = candles.slice(-65);
+    const allCloses = candles.map((c) => c.close);
+    const ema9All = calculateEMA(allCloses, 9);
+    const ema21All = calculateEMA(allCloses, 21);
+    const offset = candles.length - visibleCandles.length;
+
+    const bbUpperSeries: number[] = [];
+    const bbLowerSeries: number[] = [];
+    for (let i = offset; i < candles.length; i++) {
+      const slice = allCloses.slice(Math.max(0, i - 19), i + 1);
+      const bb = calculateBollingerBands(slice, 20, 2);
+      bbUpperSeries.push(bb.upper);
+      bbLowerSeries.push(bb.lower);
+    }
+
+    const assetTrades = trades.filter((t) => t.symbol === asset.symbol);
+    const activeTrades = assetTrades.filter((t) => t.outcome === 'ACTIVE');
+
+    let minPrice = Infinity;
+    let maxPrice = -Infinity;
+    let maxVol = 0;
+
+    for (let i = 0; i < visibleCandles.length; i++) {
+      const c = visibleCandles[i];
+      if (c.low < minPrice) minPrice = c.low;
+      if (c.high > maxPrice) maxPrice = c.high;
+      if (c.volume > maxVol) maxVol = c.volume;
+      if (showBollinger) {
+        if (bbLowerSeries[i] < minPrice) minPrice = bbLowerSeries[i];
+        if (bbUpperSeries[i] > maxPrice) maxPrice = bbUpperSeries[i];
+      }
+    }
+
+    for (const t of activeTrades) {
+      if (t.entryPrice < minPrice) minPrice = t.entryPrice;
+      if (t.entryPrice > maxPrice) maxPrice = t.entryPrice;
+    }
+
+    const rawRange = Math.max(maxPrice - minPrice, asset.basePrice * 0.0005);
+    minPrice -= rawRange * 0.08;
+    maxPrice += rawRange * 0.08;
+    const priceRange = maxPrice - minPrice;
+
+    const priceToY = (p: number) =>
+      padTop + ((maxPrice - p) / priceRange) * priceAreaH;
+    const stepX = chartW / Math.max(visibleCandles.length, 1);
+    const indexToX = (idx: number) => padLeft + idx * stepX + stepX / 2;
+
+    // Horizontal gridlines & right-axis prices
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.font = '11px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#64748B';
+    ctx.textAlign = 'left';
+
+    const gridRows = 5;
+    for (let i = 0; i <= gridRows; i++) {
+      const y = padTop + (priceAreaH / gridRows) * i;
+      const val = maxPrice - (priceRange / gridRows) * i;
+      ctx.beginPath();
+      ctx.moveTo(padLeft, y);
+      ctx.lineTo(width - padRight, y);
+      ctx.stroke();
+
+      ctx.fillText(formatPrice(val, asset.decimals), width - padRight + 8, y + 4);
+    }
+
+    // Time axis labels
+    ctx.textAlign = 'center';
+    const labelEvery = Math.max(6, Math.floor(visibleCandles.length / 6));
+    for (let i = 0; i < visibleCandles.length; i += labelEvery) {
+      const c = visibleCandles[i];
+      const x = indexToX(i);
+      const dt = new Date(c.time * 1000);
+      const timeStr = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      ctx.fillStyle = '#64748B';
+      ctx.fillText(timeStr, x, height - 10);
+    }
+
+    // Bollinger Bands channel
+    if (showBollinger && visibleCandles.length > 1) {
+      ctx.beginPath();
+      for (let i = 0; i < visibleCandles.length; i++) {
+        const x = indexToX(i);
+        const y = priceToY(bbUpperSeries[i]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      for (let i = visibleCandles.length - 1; i >= 0; i--) {
+        const x = indexToX(i);
+        const y = priceToY(bbLowerSeries[i]);
+        ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.06)';
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(59, 130, 246, 0.35)';
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      for (let i = 0; i < visibleCandles.length; i++) {
+        const x = indexToX(i);
+        const y = priceToY(bbUpperSeries[i]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      ctx.beginPath();
+      for (let i = 0; i < visibleCandles.length; i++) {
+        const x = indexToX(i);
+        const y = priceToY(bbLowerSeries[i]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Volume histogram
+    const bodyWidth = Math.max(3, Math.min(11, stepX * 0.65));
+    for (let i = 0; i < visibleCandles.length; i++) {
+      const c = visibleCandles[i];
+      const x = indexToX(i);
+      const isUp = c.close >= c.open;
+      const vh = maxVol > 0 ? (c.volume / maxVol) * volAreaH : 0;
+      ctx.fillStyle = isUp ? 'rgba(16, 185, 129, 0.22)' : 'rgba(239, 68, 68, 0.22)';
+      ctx.fillRect(x - bodyWidth / 2, volAreaTop + volAreaH - vh, bodyWidth, vh);
+    }
+
+    // Candlesticks
+    for (let i = 0; i < visibleCandles.length; i++) {
+      const c = visibleCandles[i];
+      const x = indexToX(i);
+      const isUp = c.close >= c.open;
+      const color = isUp ? '#10B981' : '#EF4444';
+
+      const yHigh = priceToY(c.high);
+      const yLow = priceToY(c.low);
+      const yOpen = priceToY(c.open);
+      const yClose = priceToY(c.close);
+
+      // Wick
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(x, yHigh);
+      ctx.lineTo(x, yLow);
+      ctx.stroke();
+
+      // Body
+      const top = Math.min(yOpen, yClose);
+      const bodyH = Math.max(1.5, Math.abs(yClose - yOpen));
+      ctx.fillStyle = color;
+      ctx.fillRect(x - bodyWidth / 2, top, bodyWidth, bodyH);
+    }
+
+    // EMA lines
+    if (showEMA && visibleCandles.length > 1) {
+      const drawLine = (series: number[], stroke: string) => {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let i = 0; i < visibleCandles.length; i++) {
+          const x = indexToX(i);
+          const y = priceToY(series[offset + i]);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      };
+      drawLine(ema9All, '#F59E0B');
+      drawLine(ema21All, '#38BDF8');
+    }
+
+    // Current Price Line
+    const lastCandle = visibleCandles[visibleCandles.length - 1];
+    const lastY = priceToY(lastCandle.close);
+    const isLastUp = lastCandle.close >= lastCandle.open;
+    const lastColor = isLastUp ? '#10B981' : '#EF4444';
+
+    ctx.strokeStyle = lastColor;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(padLeft, lastY);
+    ctx.lineTo(width - padRight, lastY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Right-axis price tag
+    ctx.fillStyle = lastColor;
+    ctx.fillRect(width - padRight + 2, lastY - 10, padRight - 6, 20);
+    ctx.fillStyle = '#0B0F17';
+    ctx.font = '600 11px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(formatPrice(lastCandle.close, asset.decimals), width - padRight + 6, lastY + 4);
+
+    // Active trade entry horizontal line + live IN PROFIT / AT ENTRY / IN LOSS banner
+    for (const trade of activeTrades) {
+      const ey = priceToY(trade.entryPrice);
+      const isTie = lastCandle.close === trade.entryPrice;
+      const isCurrentlyWinning =
+        !isTie &&
+        ((trade.direction === 'UP' && lastCandle.close > trade.entryPrice) ||
+          (trade.direction === 'DOWN' && lastCandle.close < trade.entryPrice));
+      const lineColor = trade.direction === 'UP' ? '#10B981' : '#EF4444';
+
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(padLeft, ey);
+      ctx.lineTo(width - padRight, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const remainingSec = Math.min(
+        trade.expirySeconds,
+        Math.max(0, Math.ceil((trade.expiryTime - nowMs) / 1000))
+      );
+      const statusText = isTie ? 'AT ENTRY' : isCurrentlyWinning ? 'IN PROFIT' : 'IN LOSS';
+      const label = `${trade.direction} ENTRY ${formatPrice(trade.entryPrice, asset.decimals)} · ${remainingSec}s · ${statusText}`;
+      ctx.font = '600 11px "JetBrains Mono", monospace';
+      const textW = ctx.measureText(label).width;
+      const tagX = padLeft + 10;
+      const tagY = Math.max(padTop + 4, Math.min(padTop + priceAreaH - 22, ey - 22));
+
+      ctx.fillStyle = isTie
+        ? 'rgba(120, 53, 15, 0.94)'
+        : isCurrentlyWinning
+          ? 'rgba(6, 78, 59, 0.94)'
+          : 'rgba(127, 29, 29, 0.94)';
+      ctx.strokeStyle = isTie ? '#F59E0B' : isCurrentlyWinning ? '#10B981' : '#EF4444';
+      ctx.lineWidth = 1;
+      ctx.fillRect(tagX, tagY, textW + 16, 20);
+      ctx.strokeRect(tagX, tagY, textW + 16, 20);
+
+      ctx.fillStyle = '#F8FAFC';
+      ctx.textAlign = 'left';
+      ctx.fillText(label, tagX + 8, tagY + 14);
+    }
+
+    // Settled trade PROFIT / LOSS markers stamped directly onto the chart
+    const settledTrades = assetTrades
+      .filter((t) => t.outcome === 'PROFIT' || t.outcome === 'LOSS')
+      .slice(0, 6);
+
+    settledTrades.forEach((trade, idx) => {
+      const targetSec = Math.floor(trade.entryTime / 1000);
+      let matchIdx = visibleCandles.findIndex((c) => c.time >= targetSec);
+      if (matchIdx === -1) {
+        matchIdx = Math.max(2, visibleCandles.length - 3 - idx * 6);
+      }
+      const candle = visibleCandles[matchIdx];
+      if (!candle) return;
+
+      const x = indexToX(matchIdx);
+      const isProfit = trade.outcome === 'PROFIT';
+      const yAnchor = isProfit ? priceToY(candle.high) - 18 : priceToY(candle.low) + 18;
+      const clampedY = Math.max(padTop + 14, Math.min(padTop + priceAreaH - 14, yAnchor));
+
+      const stamp = `${isProfit ? 'PROFIT' : 'LOSS'} ${formatSignedCurrency(trade.profitLoss)}`;
+      ctx.font = '700 10px "JetBrains Mono", monospace';
+      const tw = ctx.measureText(stamp).width + 12;
+      const bx = Math.max(padLeft + 4, Math.min(width - padRight - tw - 4, x - tw / 2));
+
+      ctx.fillStyle = isProfit ? '#059669' : '#DC2626';
+      ctx.fillRect(bx, clampedY - 9, tw, 18);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.fillText(stamp, bx + tw / 2, clampedY + 3.5);
+    });
+
+    // Hover crosshair
+    if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < visibleCandles.length) {
+      const hx = indexToX(hoverIdx);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(hx, padTop);
+      ctx.lineTo(hx, padTop + chartH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }, [candles, asset, trades, showEMA, showBollinger, hoverIdx, size, nowMs]);
+
+  const visibleCandles = candles.slice(-65);
+  const inspected =
+    hoverIdx !== null && visibleCandles[hoverIdx]
+      ? visibleCandles[hoverIdx]
+      : visibleCandles[visibleCandles.length - 1];
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const padLeft = 14;
+    const padRight = 76;
+    const chartW = Math.max(100, size.width - padLeft - padRight);
+    if (x < padLeft || x > padLeft + chartW || visibleCandles.length === 0) {
+      setHoverIdx(null);
+      return;
+    }
+    const idx = Math.min(
+      visibleCandles.length - 1,
+      Math.max(0, Math.floor(((x - padLeft) / chartW) * visibleCandles.length))
+    );
+    setHoverIdx(idx);
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      data-testid="candlestick-chart"
+      className="relative w-full h-[360px] sm:h-[420px] bg-[#0D131F] overflow-hidden select-none"
+    >
+      {inspected && (
+        <div className="pointer-events-none absolute top-2 left-3 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-slate-400">
+          <span className="text-slate-200 font-semibold">{asset.displayName}</span>
+          <span>O {formatPrice(inspected.open, asset.decimals)}</span>
+          <span>H {formatPrice(inspected.high, asset.decimals)}</span>
+          <span>L {formatPrice(inspected.low, asset.decimals)}</span>
+          <span className={inspected.close >= inspected.open ? 'text-emerald-400' : 'text-red-400'}>
+            C {formatPrice(inspected.close, asset.decimals)}
+          </span>
+          {showEMA && (
+            <>
+              <span className="text-amber-400">EMA 9</span>
+              <span className="text-sky-400">EMA 21</span>
+            </>
+          )}
+        </div>
+      )}
+      <canvas
+        ref={canvasRef}
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => setHoverIdx(null)}
+        className="block w-full h-full cursor-crosshair"
+      />
+    </div>
+  );
+};

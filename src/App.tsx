@@ -1,0 +1,837 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  ClipboardList,
+  Globe,
+  MonitorUp,
+} from 'lucide-react';
+import { FloatingOverlayHUD } from './components/FloatingOverlayHUD';
+import { LiveScannerView } from './components/LiveScannerView';
+import { QuotexOverlayView } from './components/QuotexOverlayView';
+import { TopBotBar } from './components/TopBotBar';
+import { TradeJournalView } from './components/TradeJournalView';
+import { getAssetBySymbol } from './data/assets';
+import type {
+  AISignal,
+  ActiveView,
+  Candle,
+  Language,
+  Timeframe,
+  TradeDirection,
+  TradeRecord,
+} from './types/trading';
+import { t } from './utils/i18n';
+import {
+  computeJournalStats,
+  computeTechnicalSummary,
+  evaluateTradeOutcome,
+  formatSignedCurrency,
+} from './utils/indicators';
+
+const STORAGE_TRADES_KEY = 'ab_bot_trades_v2';
+const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
+
+interface DocumentPictureInPictureAPI {
+  requestWindow: (options?: { width?: number; height?: number }) => Promise<Window>;
+}
+
+declare global {
+  interface Window {
+    documentPictureInPicture?: DocumentPictureInPictureAPI;
+  }
+}
+
+function createInitialSeedTrades(): TradeRecord[] {
+  const now = Date.now();
+  return [
+    {
+      id: 'seed-1',
+      asset: 'EUR/USD',
+      symbol: 'EURUSDT',
+      timeframe: '1m',
+      direction: 'UP',
+      stake: 50,
+      payoutRate: 0.89,
+      entryPrice: 1.0836,
+      exitPrice: 1.0844,
+      entryTime: now - 1000 * 60 * 14,
+      expirySeconds: 60,
+      expiryTime: now - 1000 * 60 * 13,
+      outcome: 'PROFIT',
+      profitLoss: 44.5,
+      patternName: 'Bullish Engulfing',
+      confidence: 86,
+      sourceMode: 'live-chart',
+    },
+    {
+      id: 'seed-2',
+      asset: 'BTC/USD',
+      symbol: 'BTCUSDT',
+      timeframe: '1m',
+      direction: 'DOWN',
+      stake: 50,
+      payoutRate: 0.91,
+      entryPrice: 94380.0,
+      exitPrice: 94290.0,
+      entryTime: now - 1000 * 60 * 9,
+      expirySeconds: 60,
+      expiryTime: now - 1000 * 60 * 8,
+      outcome: 'PROFIT',
+      profitLoss: 45.5,
+      patternName: 'Shooting Star / Bearish Pin Bar',
+      confidence: 82,
+      sourceMode: 'live-chart',
+    },
+    {
+      id: 'seed-3',
+      asset: 'GBP/USD',
+      symbol: 'GBPUSDT',
+      timeframe: '5m',
+      direction: 'UP',
+      stake: 25,
+      payoutRate: 0.87,
+      entryPrice: 1.2722,
+      exitPrice: 1.2714,
+      entryTime: now - 1000 * 60 * 4,
+      expirySeconds: 300,
+      expiryTime: now - 1000 * 60 * 1,
+      outcome: 'LOSS',
+      profitLoss: -25.0,
+      patternName: 'EMA Pullback Continuation',
+      confidence: 71,
+      sourceMode: 'quotex-vision',
+    },
+  ];
+}
+
+function loadSavedTrades(): TradeRecord[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_TRADES_KEY);
+    if (!raw) return createInitialSeedTrades();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : createInitialSeedTrades();
+  } catch {
+    return createInitialSeedTrades();
+  }
+}
+
+function loadSavedLang(): Language {
+  try {
+    const raw = localStorage.getItem(STORAGE_LANG_KEY);
+    return raw === 'ur' ? 'ur' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+export default function App() {
+  const [activeView, setActiveView] = useState<ActiveView>('desk');
+  const [lang, setLang] = useState<Language>(loadSavedLang);
+  const [selectedSymbol, setSelectedSymbol] = useState<string>('EURUSDT');
+  const [timeframe, setTimeframe] = useState<Timeframe>('1m');
+  const [candles, setCandles] = useState<Candle[]>([]);
+  const [feedSource, setFeedSource] = useState<'live' | 'simulated'>('live');
+  const [isLoadingCandles, setIsLoadingCandles] = useState(true);
+
+  const [trades, setTrades] = useState<TradeRecord[]>(loadSavedTrades);
+  const [autoScan, setAutoScan] = useState(false);
+
+  const [liveSignal, setLiveSignal] = useState<AISignal | null>(null);
+  const [isScanningLive, setIsScanningLive] = useState(false);
+  const [liveScanError, setLiveScanError] = useState<string | null>(null);
+
+  const [visionSignal, setVisionSignal] = useState<AISignal | null>(null);
+  const [isScanningVision, setIsScanningVision] = useState(false);
+  const [visionScanError, setVisionScanError] = useState<string | null>(null);
+
+  const [floatingHudOpen, setFloatingHudOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const pipWindowRef = useRef<Window | null>(null);
+
+  const asset = useMemo(() => getAssetBySymbol(selectedSymbol), [selectedSymbol]);
+  const technical = useMemo(() => computeTechnicalSummary(candles), [candles]);
+  const stats = useMemo(() => computeJournalStats(trades), [trades]);
+
+  const activeTrade = useMemo(
+    () => trades.find((tr) => tr.outcome === 'ACTIVE' && tr.symbol === selectedSymbol) ?? null,
+    [trades, selectedSymbol]
+  );
+
+  const lastSettledTrade = useMemo(
+    () => trades.find((tr) => tr.outcome === 'PROFIT' || tr.outcome === 'LOSS') ?? null,
+    [trades]
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_TRADES_KEY, JSON.stringify(trades));
+    } catch {
+      // ignore storage errors
+    }
+  }, [trades]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_LANG_KEY, lang);
+    } catch {
+      // ignore
+    }
+  }, [lang]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const fetchCandles = useCallback(async (sym: string, tf: Timeframe, showSpinner: boolean) => {
+    if (showSpinner) setIsLoadingCandles(true);
+    try {
+      const resp = await fetch(
+        `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}&limit=80`
+      );
+      if (!resp.ok) throw new Error('Failed to load candles');
+      const data = (await resp.json()) as {
+        source: 'live' | 'simulated';
+        candles: Candle[];
+      };
+      if (Array.isArray(data.candles) && data.candles.length > 0) {
+        setCandles(data.candles);
+        setFeedSource(data.source);
+      }
+    } catch {
+      // keep existing candles
+    } finally {
+      if (showSpinner) setIsLoadingCandles(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchCandles(selectedSymbol, timeframe, true);
+    const intervalId = window.setInterval(() => {
+      fetchCandles(selectedSymbol, timeframe, false);
+    }, 4000);
+    return () => window.clearInterval(intervalId);
+  }, [selectedSymbol, timeframe, fetchCandles]);
+
+  // Auto-settle active trades on expiry
+  useEffect(() => {
+    if (technical.currentPrice <= 0) return;
+    setTrades((prev) => {
+      let changed = false;
+      const updated = prev.map((tr) => {
+        if (tr.outcome === 'ACTIVE' && tr.symbol === selectedSymbol && nowMs >= tr.expiryTime) {
+          changed = true;
+          const settled = evaluateTradeOutcome(
+            tr.direction,
+            tr.entryPrice,
+            technical.currentPrice,
+            tr.stake,
+            tr.payoutRate
+          );
+          return {
+            ...tr,
+            exitPrice: technical.currentPrice,
+            outcome: settled.outcome,
+            profitLoss: settled.profitLoss,
+          };
+        }
+        return tr;
+      });
+      return changed ? updated : prev;
+    });
+  }, [nowMs, technical.currentPrice, selectedSymbol]);
+
+  const handleScanLiveChart = useCallback(async () => {
+    if (candles.length === 0) return;
+    setIsScanningLive(true);
+    setLiveScanError(null);
+    try {
+      const resp = await fetch('/api/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          asset: asset.displayName,
+          timeframe,
+          sourceMode: 'live-chart',
+          technicalSummary: technical,
+          recentCandles: candles.slice(-15),
+          recentTrades: trades.slice(0, 12).map((tr) => ({
+            asset: tr.asset,
+            direction: tr.direction,
+            outcome: tr.outcome,
+            patternName: tr.patternName,
+          })),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data.error || 'AI scan failed.');
+      }
+      setLiveSignal(data as AISignal);
+    } catch (err) {
+      setLiveScanError(err instanceof Error ? err.message : 'Unable to complete AI scan.');
+      setAutoScan(false); // Stop auto-scan loop cleanly if API key/quota error occurs
+    } finally {
+      setIsScanningLive(false);
+    }
+  }, [candles, asset.displayName, timeframe, technical, trades]);
+
+  // Automatic 15-second live desk scanning when Auto-Scan is toggled ON
+  useEffect(() => {
+    if (!autoScan || activeView !== 'desk') return;
+    const id = window.setInterval(() => {
+      if (!isScanningLive) {
+        handleScanLiveChart();
+      }
+    }, 15000);
+    return () => window.clearInterval(id);
+  }, [autoScan, activeView, isScanningLive, handleScanLiveChart]);
+
+  const handleAnalyzeVisionImage = useCallback(
+    async (imageBase64: string, imageMimeType: string, assetLabel: string) => {
+      setIsScanningVision(true);
+      setVisionScanError(null);
+      try {
+        const resp = await fetch('/api/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            asset: assetLabel,
+            timeframe,
+            sourceMode: 'quotex-vision',
+            imageBase64,
+            imageMimeType,
+            recentTrades: trades.slice(0, 12).map((tr) => ({
+              asset: tr.asset,
+              direction: tr.direction,
+              outcome: tr.outcome,
+              patternName: tr.patternName,
+            })),
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data.error || 'Quotex Vision AI scan failed.');
+        }
+        setVisionSignal(data as AISignal);
+      } catch (err) {
+        setVisionScanError(
+          err instanceof Error ? err.message : 'Unable to analyze Quotex chart frame.'
+        );
+      } finally {
+        setIsScanningVision(false);
+      }
+    },
+    [timeframe, trades]
+  );
+
+  const handlePlaceTrade = useCallback(
+    (direction: TradeDirection, stake: number, expirySeconds: number) => {
+      if (technical.currentPrice <= 0) return;
+      const now = Date.now();
+      const pattern =
+        liveSignal?.patternDetected ?? technical.patterns[0]?.name ?? 'Price Action Setup';
+
+      const newTrade: TradeRecord = {
+        id: `tr-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        asset: asset.displayName,
+        symbol: asset.symbol,
+        timeframe,
+        direction,
+        stake,
+        payoutRate: asset.payout,
+        entryPrice: technical.currentPrice,
+        entryTime: now,
+        expirySeconds,
+        expiryTime: now + expirySeconds * 1000,
+        outcome: 'ACTIVE',
+        profitLoss: 0,
+        patternName: pattern,
+        confidence: liveSignal?.confidence ?? 80,
+        sourceMode: 'live-chart',
+      };
+      setTrades((prev) => [newTrade, ...prev]);
+    },
+    [technical, liveSignal, asset, timeframe]
+  );
+
+  const handleManualSettle = useCallback(
+    (tradeId: string, outcome: 'PROFIT' | 'LOSS') => {
+      setTrades((prev) =>
+        prev.map((tr) => {
+          if (tr.id !== tradeId) return tr;
+          const pnl =
+            outcome === 'PROFIT'
+              ? Number((tr.stake * tr.payoutRate).toFixed(2))
+              : Number((-tr.stake).toFixed(2));
+          return {
+            ...tr,
+            outcome,
+            profitLoss: pnl,
+            exitPrice: tr.exitPrice ?? technical.currentPrice,
+          };
+        })
+      );
+    },
+    [technical.currentPrice]
+  );
+
+  const handleLogExternalOutcome = useCallback(
+    (
+      direction: TradeDirection,
+      outcome: 'PROFIT' | 'LOSS',
+      stake: number,
+      assetLabel: string,
+      pattern: string,
+      confidence: number
+    ) => {
+      const now = Date.now();
+      const pnl =
+        outcome === 'PROFIT'
+          ? Number((stake * asset.payout).toFixed(2))
+          : Number((-stake).toFixed(2));
+      const record: TradeRecord = {
+        id: `ext-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        asset: assetLabel,
+        symbol: asset.symbol,
+        timeframe,
+        direction,
+        stake,
+        payoutRate: asset.payout,
+        entryPrice: technical.currentPrice || asset.basePrice,
+        exitPrice: technical.currentPrice || asset.basePrice,
+        entryTime: now,
+        expirySeconds: 60,
+        expiryTime: now,
+        outcome,
+        profitLoss: pnl,
+        patternName: pattern,
+        confidence,
+        sourceMode: 'quotex-vision',
+      };
+      setTrades((prev) => [record, ...prev]);
+    },
+    [asset, timeframe, technical.currentPrice]
+  );
+
+  const activeDisplaySignal =
+    activeView === 'quotex' && visionSignal ? visionSignal : liveSignal ?? visionSignal;
+  const activeDisplayError =
+    activeView === 'quotex' ? visionScanError ?? liveScanError : liveScanError;
+  const activeScanning = activeView === 'quotex' ? isScanningVision : isScanningLive;
+
+  // Compact Always-on-Top Horizontal PiP Bar that floats ABOVE real Quotex
+  const updatePipWindow = useCallback(
+    (win: Window | null, sig: AISignal | null, settled: TradeRecord | null) => {
+      if (!win || win.closed) return;
+      const doc = win.document;
+      const signalEl = doc.getElementById('pip-signal');
+      const verdictEl = doc.getElementById('pip-verdict');
+      const lastEl = doc.getElementById('pip-last');
+      if (signalEl) {
+        signalEl.textContent = !sig
+          ? 'READY TO SCAN'
+          : sig.signal === 'UP'
+            ? `TAKE TRADE: UP (${sig.confidence}%)`
+            : sig.signal === 'DOWN'
+              ? `TAKE TRADE: DOWN (${sig.confidence}%)`
+              : `SKIP — WAIT (${sig.confidence}%)`;
+        signalEl.style.color =
+          sig?.signal === 'UP'
+            ? '#34D399'
+            : sig?.signal === 'DOWN'
+              ? '#F87171'
+              : '#FBBF24';
+      }
+      if (verdictEl) {
+        verdictEl.textContent = sig
+          ? (lang === 'ur' ? sig.shortVerdictUr || sig.summaryUr : sig.shortVerdictEn || sig.summaryEn)
+          : `${asset.displayName} · AB Bot by Abubakar`;
+      }
+      if (lastEl) {
+        lastEl.textContent = settled
+          ? `Last: ${settled.outcome} ${formatSignedCurrency(settled.profitLoss)}`
+          : `Win Rate: ${stats.winRate}%`;
+        lastEl.style.color =
+          settled?.outcome === 'PROFIT'
+            ? '#34D399'
+            : settled?.outcome === 'LOSS'
+              ? '#F87171'
+              : '#94A3B8';
+      }
+    },
+    [asset.displayName, stats.winRate, lang]
+  );
+
+  useEffect(() => {
+    updatePipWindow(pipWindowRef.current, activeDisplaySignal, lastSettledTrade);
+  }, [activeDisplaySignal, lastSettledTrade, updatePipWindow]);
+
+  const handleLaunchFloatBar = async () => {
+    if (!window.documentPictureInPicture) {
+      setFloatingHudOpen((v) => !v);
+      return;
+    }
+    try {
+      const pipWin = await window.documentPictureInPicture.requestWindow({
+        width: 460,
+        height: 146,
+      });
+      pipWindowRef.current = pipWin;
+      const doc = pipWin.document;
+      doc.title = 'AB Bot by Abubakar';
+      doc.body.style.margin = '0';
+      doc.body.style.background = '#0B0F17';
+      doc.body.style.color = '#F1F5F9';
+      doc.body.style.fontFamily = 'system-ui, sans-serif';
+      doc.body.style.padding = '12px 14px';
+
+      const topRow = doc.createElement('div');
+      topRow.style.display = 'flex';
+      topRow.style.justifyContent = 'space-between';
+      topRow.style.alignItems = 'center';
+
+      const signalDiv = doc.createElement('div');
+      signalDiv.id = 'pip-signal';
+      signalDiv.style.fontSize = '18px';
+      signalDiv.style.fontWeight = '800';
+
+      const lastDiv = doc.createElement('div');
+      lastDiv.id = 'pip-last';
+      lastDiv.style.fontSize = '12px';
+      lastDiv.style.fontWeight = '700';
+
+      topRow.append(signalDiv, lastDiv);
+
+      const verdictDiv = doc.createElement('div');
+      verdictDiv.id = 'pip-verdict';
+      verdictDiv.dir = 'auto';
+      verdictDiv.style.fontSize = '12px';
+      verdictDiv.style.color = '#CBD5E1';
+      verdictDiv.style.marginTop = '6px';
+
+      const btnRow = doc.createElement('div');
+      btnRow.style.display = 'flex';
+      btnRow.style.gap = '8px';
+      btnRow.style.marginTop = '10px';
+
+      const scanBtn = doc.createElement('button');
+      scanBtn.textContent = 'Scan Now';
+      scanBtn.style.cssText =
+        'flex:1;padding:7px;background:#2563EB;color:#fff;border:none;border-radius:6px;font-weight:700;cursor:pointer;';
+      scanBtn.addEventListener('click', () => {
+        handleScanLiveChart();
+      });
+
+      const winBtn = doc.createElement('button');
+      winBtn.textContent = 'PROFIT';
+      winBtn.style.cssText =
+        'padding:7px 12px;background:#065F46;color:#A7F3D0;border:none;border-radius:6px;font-weight:700;cursor:pointer;';
+      winBtn.addEventListener('click', () => {
+        handleLogExternalOutcome(
+          activeDisplaySignal?.signal === 'DOWN' ? 'DOWN' : 'UP',
+          'PROFIT',
+          50,
+          asset.displayName,
+          activeDisplaySignal?.patternDetected ?? 'Quotex Trade',
+          activeDisplaySignal?.confidence ?? 80
+        );
+      });
+
+      const lossBtn = doc.createElement('button');
+      lossBtn.textContent = 'LOSS';
+      lossBtn.style.cssText =
+        'padding:7px 12px;background:#7F1D1D;color:#FECACA;border:none;border-radius:6px;font-weight:700;cursor:pointer;';
+      lossBtn.addEventListener('click', () => {
+        handleLogExternalOutcome(
+          activeDisplaySignal?.signal === 'DOWN' ? 'DOWN' : 'UP',
+          'LOSS',
+          50,
+          asset.displayName,
+          activeDisplaySignal?.patternDetected ?? 'Quotex Trade',
+          activeDisplaySignal?.confidence ?? 80
+        );
+      });
+
+      btnRow.append(scanBtn, winBtn, lossBtn);
+      doc.body.append(topRow, verdictDiv, btnRow);
+      updatePipWindow(pipWin, activeDisplaySignal, lastSettledTrade);
+    } catch {
+      setFloatingHudOpen((v) => !v);
+    }
+  };
+
+  const navItems: Array<{
+    id: ActiveView;
+    label: string;
+    mobileLabel: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      id: 'desk',
+      label: t(lang, 'navDesk'),
+      mobileLabel: t(lang, 'mobileNavDesk'),
+      icon: <Activity className="w-4 h-4" />,
+    },
+    {
+      id: 'quotex',
+      label: t(lang, 'navQuotex'),
+      mobileLabel: t(lang, 'mobileNavQuotex'),
+      icon: <MonitorUp className="w-4 h-4" />,
+    },
+    {
+      id: 'journal',
+      label: t(lang, 'navJournal'),
+      mobileLabel: t(lang, 'mobileNavJournal'),
+      icon: <ClipboardList className="w-4 h-4" />,
+    },
+  ];
+
+  const currentViewLabel =
+    navItems.find((n) => n.id === activeView)?.label ?? t(lang, 'navDesk');
+
+  return (
+    <div className="min-h-screen bg-[#0B0F17] text-slate-100 flex flex-col lg:flex-row">
+      {/* Desktop Sidebar Navigation (240px, strictly 3 focused items — no Book Library tab) */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-[240px] shrink-0 border-r border-slate-800/90 bg-[#0D121D]">
+        <div className="h-14 px-5 flex items-center border-b border-slate-800/90">
+          <button
+            type="button"
+            onClick={() => setActiveView('desk')}
+            className="text-left cursor-pointer focus:outline-none"
+          >
+            <div className="text-base font-extrabold font-display tracking-tight text-slate-100 whitespace-nowrap">
+              {t(lang, 'brandName')}
+            </div>
+            <div className="text-[11px] text-slate-400 leading-none mt-0.5">
+              {t(lang, 'brandByline')}
+            </div>
+          </button>
+        </div>
+
+        <nav aria-label="Primary workspace navigation" className="flex-1 px-3 py-4 space-y-1">
+          {navItems.map((item) => {
+            const active = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveView(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-slate-800/90 text-slate-100'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/40'
+                }`}
+              >
+                <span className={active ? 'text-blue-400' : 'text-slate-500'}>
+                  {item.icon}
+                </span>
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Bottom Performance Summary & Language Toggle */}
+        <div className="p-4 border-t border-slate-800/90 space-y-3 text-xs">
+          <div className="space-y-1.5 font-mono tabular-nums">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400 font-sans">{t(lang, 'winRate')}</span>
+              <span className="font-semibold text-slate-100">{stats.winRate.toFixed(1)}%</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400 font-sans">{t(lang, 'netPnL')}</span>
+              <span
+                className={`font-semibold ${
+                  stats.netPnL > 0
+                    ? 'text-emerald-400'
+                    : stats.netPnL < 0
+                      ? 'text-red-400'
+                      : 'text-slate-200'
+                }`}
+              >
+                {formatSignedCurrency(stats.netPnL)}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setLang((prev) => (prev === 'en' ? 'ur' : 'en'))}
+            className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium bg-[#101726] hover:bg-slate-800 border border-slate-800 rounded-lg text-slate-200 transition-colors cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Globe className="w-3.5 h-3.5 text-slate-400" />
+              <span>{lang === 'en' ? 'Language' : 'زبان'}</span>
+            </span>
+            <span className="font-semibold text-blue-400">
+              {lang === 'en' ? 'EN / اردو' : 'اردو / EN'}
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Clean Single-Row Top Header */}
+        <header className="h-14 sticky top-0 z-30 flex items-center justify-between gap-4 px-4 sm:px-6 border-b border-slate-800/90 bg-[#0B0F17]/95 backdrop-blur-sm">
+          <div className="flex items-center gap-2 text-sm min-w-0">
+            <span className="font-bold font-display text-slate-100 whitespace-nowrap shrink-0">
+              AB Bot by Abubakar
+            </span>
+            <span className="text-slate-600 hidden sm:inline" aria-hidden="true">
+              /
+            </span>
+            <span className="text-slate-400 truncate hidden sm:inline">
+              {currentViewLabel}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLang((prev) => (prev === 'en' ? 'ur' : 'en'))}
+              aria-label="Switch language between English and Urdu"
+              className="lg:hidden px-2.5 py-1.5 text-xs font-semibold text-slate-300 border border-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              {lang === 'en' ? 'اردو' : 'EN'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveView(activeView === 'quotex' ? 'desk' : 'quotex')}
+              className="px-3.5 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {activeView === 'quotex' ? t(lang, 'navDesk') : t(lang, 'navQuotex')}
+            </button>
+          </div>
+        </header>
+
+        {/* Main Workspace: Compact AB Bot Top Bar -> Trading Area Below */}
+        <main className="flex-1 px-4 sm:px-6 py-4 pb-20 lg:pb-8 max-w-[1440px] w-full mx-auto space-y-4">
+          {activeView !== 'journal' && (
+            <TopBotBar
+              assetName={asset.displayName}
+              signal={activeDisplaySignal}
+              isScanning={activeScanning}
+              scanError={activeDisplayError}
+              autoScan={autoScan}
+              onToggleAutoScan={() => setAutoScan((v) => !v)}
+              onScanNow={handleScanLiveChart}
+              activeTrade={activeTrade}
+              lastSettledTrade={lastSettledTrade}
+              currentPrice={technical.currentPrice}
+              nowMs={nowMs}
+              onManualSettle={handleManualSettle}
+              onLaunchFloatBar={handleLaunchFloatBar}
+              lang={lang}
+            />
+          )}
+
+          {activeView === 'desk' && (
+            <LiveScannerView
+              asset={asset}
+              onSelectAsset={setSelectedSymbol}
+              timeframe={timeframe}
+              onSelectTimeframe={setTimeframe}
+              candles={candles}
+              feedSource={feedSource}
+              isLoadingCandles={isLoadingCandles}
+              technical={technical}
+              trades={trades}
+              activeTrade={activeTrade}
+              lastSettledTrade={lastSettledTrade}
+              nowMs={nowMs}
+              onPlaceTrade={handlePlaceTrade}
+              onManualSettle={handleManualSettle}
+              lang={lang}
+            />
+          )}
+
+          {activeView === 'quotex' && (
+            <QuotexOverlayView
+              selectedAssetName={asset.displayName}
+              selectedSymbol={selectedSymbol}
+              onSelectAsset={setSelectedSymbol}
+              visionSignal={visionSignal}
+              isScanningVision={isScanningVision}
+              onAnalyzeImage={handleAnalyzeVisionImage}
+              onLaunchFloatBar={handleLaunchFloatBar}
+              onLogExternalOutcome={handleLogExternalOutcome}
+              lang={lang}
+            />
+          )}
+
+          {activeView === 'journal' && (
+            <TradeJournalView
+              trades={trades}
+              stats={stats}
+              onManualSettle={handleManualSettle}
+              onDeleteTrade={(id) =>
+                setTrades((prev) => prev.filter((item) => item.id !== id))
+              }
+              onClearAll={() => setTrades([])}
+              onGoToDesk={() => setActiveView('desk')}
+              lang={lang}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Slim 3-Tab Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[52px] grid grid-cols-3 border-t border-slate-800 bg-[#0D121D]/95 backdrop-blur-sm"
+      >
+        {navItems.map((item) => {
+          const active = activeView === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveView(item.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer ${
+                active ? 'text-blue-400' : 'text-slate-400'
+              }`}
+            >
+              {item.icon}
+              <span className="whitespace-nowrap">{item.mobileLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Compact Floating Top Bar Fallback */}
+      {floatingHudOpen && (
+        <FloatingOverlayHUD
+          signal={activeDisplaySignal}
+          activeTrade={activeTrade}
+          lastSettledTrade={lastSettledTrade}
+          currentPrice={technical.currentPrice}
+          nowMs={nowMs}
+          isScanning={activeScanning}
+          lang={lang}
+          onScan={handleScanLiveChart}
+          onQuickOutcome={(outcome) => {
+            if (activeTrade) {
+              handleManualSettle(activeTrade.id, outcome);
+            } else {
+              handleLogExternalOutcome(
+                activeDisplaySignal?.signal === 'DOWN' ? 'DOWN' : 'UP',
+                outcome,
+                50,
+                asset.displayName,
+                activeDisplaySignal?.patternDetected ?? 'Quotex Floating Trade',
+                activeDisplaySignal?.confidence ?? 80
+              );
+            }
+          }}
+          onClose={() => setFloatingHudOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

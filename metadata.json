@@ -1,0 +1,6 @@
+{
+  "name": "AB Bot by Abubakar",
+  "description": "AI-powered Quotex chart scanner, BUY/SELL signal desk, Profit/Loss tracker, and trading book knowledge engine.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
