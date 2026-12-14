@@ -244,34 +244,54 @@ export function detectCandlestickPatterns(candles: Candle[]): DetectedPattern[] 
     });
   }
 
-  // Doji Indecision
+  const range2 = Math.max(c2.high - c2.low, 1e-9);
+
+  // Doji Indecision (only when both live bar and prior closed bar lack directional body)
   if (body1 / range1 <= 0.1 && patterns.length === 0) {
-    patterns.push({
-      name: 'Doji Indecision',
-      nameUr: 'ڈوجی کینڈل (مارکیٹ میں ٹھہراؤ / انتظار)',
-      bias: 'NEUTRAL',
-      bookReference: 'Japanese Candlestick Charting Techniques — Steve Nison',
-      strength: 62,
-    });
+    if (body2 / range2 > 0.55 && isBull2) {
+      patterns.push({
+        name: 'Bullish Momentum Continuation',
+        nameUr: 'بلش مومینٹم تسلسل (مضبوط بائے)',
+        bias: 'BULLISH',
+        bookReference: 'Reading Price Charts Bar by Bar — Al Brooks',
+        strength: 76,
+      });
+    } else if (body2 / range2 > 0.55 && isBear2) {
+      patterns.push({
+        name: 'Bearish Momentum Continuation',
+        nameUr: 'بیرش مومینٹم تسلسل (مضبوط سیل)',
+        bias: 'BEARISH',
+        bookReference: 'Reading Price Charts Bar by Bar — Al Brooks',
+        strength: 76,
+      });
+    } else {
+      patterns.push({
+        name: 'Doji Indecision',
+        nameUr: 'ڈوجی کینڈل (مارکیٹ میں ٹھہراؤ / انتظار)',
+        bias: 'NEUTRAL',
+        bookReference: 'Japanese Candlestick Charting Techniques — Steve Nison',
+        strength: 62,
+      });
+    }
   }
 
   // Fallback momentum bar
   if (patterns.length === 0) {
-    if (isBull1 && body1 / range1 > 0.65) {
+    if (isBull1 && body1 / range1 > 0.5) {
       patterns.push({
         name: 'Bullish Trend Bar',
         nameUr: 'مضبوط بلش ٹرینڈ بار',
         bias: 'BULLISH',
         bookReference: 'Reading Price Charts Bar by Bar — Al Brooks',
-        strength: 70,
+        strength: 74,
       });
-    } else if (isBear1 && body1 / range1 > 0.65) {
+    } else if (isBear1 && body1 / range1 > 0.5) {
       patterns.push({
         name: 'Bearish Trend Bar',
         nameUr: 'مضبوط بیرش ٹرینڈ بار',
         bias: 'BEARISH',
         bookReference: 'Reading Price Charts Bar by Bar — Al Brooks',
-        strength: 70,
+        strength: 74,
       });
     } else {
       patterns.push({

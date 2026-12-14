@@ -88,7 +88,7 @@ export function evaluateLivePattern(
     else break;
   }
 
-  const requiredEdge = consecutiveLosses >= 2 ? 32 : 20;
+  const requiredEdge = consecutiveLosses >= 2 ? 28 : 16;
   const edge = Math.abs(bullScore - bearScore);
   const suggestedExpiry = timeframe === '1m' ? '1m' : timeframe === '5m' ? '5m' : timeframe;
 
@@ -99,8 +99,8 @@ export function evaluateLivePattern(
       patternName: primary.name,
       patternNameUr: primary.nameUr,
       suggestedExpiry,
-      headlineEn: `Pattern: ${primary.name} — Wait (No Clean Edge)`,
-      headlineUr: `پیٹرن: ${primary.nameUr} — ابھی انتظار کریں (SKIP)`,
+      headlineEn: `Wait: ${primary.name} — Waiting for Clean Entry`,
+      headlineUr: `انتظار: ${primary.nameUr} — صاف انٹری کا انتظار کریں`,
       reasonEn:
         consecutiveLosses >= 2
           ? `After ${consecutiveLosses} recent losses, AB Bot requires stronger A+ confluence on ${assetName}.`

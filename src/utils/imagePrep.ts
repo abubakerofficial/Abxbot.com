@@ -47,6 +47,13 @@ export function parseSafeJsonText<T>(
         error: 'Image size exceeded server limit. AB Bot auto-compresses images — please retry.',
       };
     }
+    if (httpStatus === 401 || httpStatus === 403) {
+      return {
+        ok: false,
+        error:
+          'Server authorization or Gemini API key required (HTTP 403). Reload inside AI Studio and attach your Gemini API key in Settings > Secrets.',
+      };
+    }
     if (httpStatus >= 500) {
       return {
         ok: false,

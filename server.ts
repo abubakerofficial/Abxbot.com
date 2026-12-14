@@ -16,14 +16,18 @@ const ALLOWED_INTERVALS = new Set(['1m', '5m', '15m', '1h']);
 const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_IMAGE_BASE64_BYTES = 6 * 1024 * 1024;
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
     },
-  },
-});
+  });
+}
 
 // Synthesized 100-Year Master Trader Brain built silently from all 16 classic trading books
 const MASTER_TRADER_BRAIN = [
@@ -260,7 +264,8 @@ async function startServer() {
   });
 
   app.post('/api/analyze', async (req, res) => {
-    if (!process.env.GEMINI_API_KEY) {
+    const ai = getGeminiClient();
+    if (!ai) {
       res.status(503).json({
         error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
       });

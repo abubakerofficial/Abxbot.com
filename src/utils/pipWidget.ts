@@ -108,13 +108,13 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     if (effectiveDirection === 'UP') {
       headline = lang === 'ur' ? '▲ اپ (UP / BUY) لگائیں' : '▲ TAKE TRADE: UP (BUY)';
       accentColor = '#34D399';
-      bgTint = 'rgba(16, 185, 129, 0.18)';
+      bgTint = 'rgba(16, 185, 129, 0.20)';
     } else if (effectiveDirection === 'DOWN') {
       headline = lang === 'ur' ? '▼ ڈاؤن (DOWN / SELL) لگائیں' : '▼ TAKE TRADE: DOWN (SELL)';
       accentColor = '#F87171';
-      bgTint = 'rgba(239, 68, 68, 0.18)';
+      bgTint = 'rgba(239, 68, 68, 0.20)';
     } else {
-      headline = lang === 'ur' ? '⏸ ابھی رک جائیں (SKIP)' : '⏸ SKIP — DO NOT TRADE';
+      headline = lang === 'ur' ? '● انتظار کریں (WAIT)' : '● WAIT — NO ENTRY YET';
       accentColor = '#FBBF24';
       bgTint = 'rgba(245, 158, 11, 0.16)';
     }

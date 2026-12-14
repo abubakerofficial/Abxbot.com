@@ -610,17 +610,87 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             </button>
           </div>
 
-          {/* Live On-Screen Floating Signal Monitor Video (drives real Android Chrome & iOS Safari PiP over quotex.com/en/trade) */}
-          <div className="rounded-xl overflow-hidden border border-slate-700/90 bg-[#0B0F17]">
+          {/* Clean Custom AB Bot Live Signal Monitor (NO browser video controls / NO iOS 'Live Broadcast' overlay) */}
+          <div
+            data-testid="mobile-bot-monitor"
+            className={`relative rounded-2xl border p-4 space-y-2.5 overflow-hidden ${
+              activeDirection === 'UP'
+                ? 'border-emerald-500/60 bg-emerald-950/20'
+                : activeDirection === 'DOWN'
+                  ? 'border-red-500/60 bg-red-950/20'
+                  : 'border-amber-500/45 bg-[#0B0F17]'
+            }`}
+          >
+            {/* Hidden clean PiP engine video (strictly NO controls attribute so iOS never overlays 'Live Broadcast' or pause icons) */}
             <video
               ref={pipPreviewVideoRef}
               muted
               playsInline
               autoPlay
-              controls
-              aria-label="AB Bot Live Floating Signal Bar Video"
-              className="w-full max-w-[440px] mx-auto aspect-[640/220] block bg-[#0B0F17]"
+              aria-hidden="true"
+              className="pointer-events-none absolute -left-[9999px] top-0 w-1 h-1 opacity-0"
             />
+
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-bold font-display text-slate-200 truncate">
+                AB Bot · {selectedAssetName} ({timeframe})
+              </span>
+              <span className="font-mono text-[11px] font-semibold text-slate-400 tabular-nums shrink-0">
+                {displaySignal ? '100Y AI BRAIN' : '100Y LIVE ENGINE'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                className={`flex items-center gap-2 text-xl sm:text-2xl font-extrabold font-display tracking-tight ${
+                  activeDirection === 'UP'
+                    ? 'text-emerald-400'
+                    : activeDirection === 'DOWN'
+                      ? 'text-red-400'
+                      : 'text-amber-300'
+                }`}
+              >
+                {activeDirection === 'UP' && <ArrowUpRight className="w-6 h-6 shrink-0" />}
+                {activeDirection === 'DOWN' && <ArrowDownRight className="w-6 h-6 shrink-0" />}
+                {activeDirection === 'SKIP' && <Ban className="w-5 h-5 shrink-0" />}
+                <span dir={lang === 'ur' ? 'rtl' : 'ltr'} className={lang === 'ur' ? 'urdu-text' : ''}>
+                  {activeDirection === 'UP'
+                    ? t(lang, 'takeUp')
+                    : activeDirection === 'DOWN'
+                      ? t(lang, 'takeDown')
+                      : lang === 'ur'
+                        ? 'ابھی انتظار کریں (WAIT)'
+                        : 'WAIT — NO ENTRY YET'}
+                </span>
+              </div>
+
+              {(displaySignal || livePattern) && (
+                <div className="font-mono text-sm font-bold text-slate-100 tabular-nums">
+                  {displaySignal
+                    ? `${displaySignal.confidence}% · ${displaySignal.suggestedExpiry}`
+                    : livePattern
+                      ? `${livePattern.confidence}% · ${livePattern.suggestedExpiry}`
+                      : ''}
+                </div>
+              )}
+            </div>
+
+            <p
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+              className={`text-xs text-slate-300 leading-relaxed ${lang === 'ur' ? 'urdu-text' : ''}`}
+            >
+              {displaySignal
+                ? lang === 'ur'
+                  ? displaySignal.shortVerdictUr || displaySignal.summaryUr
+                  : displaySignal.shortVerdictEn || displaySignal.summaryEn
+                : livePattern
+                  ? lang === 'ur'
+                    ? livePattern.reasonUr
+                    : livePattern.reasonEn
+                  : lang === 'ur'
+                    ? 'لائیو چارٹ پیٹرن اسکین ہو رہا ہے...'
+                    : 'Scanning live candle structure...'}
+            </p>
           </div>
 
           {/* Primary Mobile 2-Step Action Buttons (min-h-52px thumb targets) */}

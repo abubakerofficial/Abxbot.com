@@ -169,3 +169,35 @@ test('buildPipWidgetModel formats DOWN signal in Urdu and last LOSS footer', () 
   assert.equal(model.footerLeft, 'Last: LOSS -$25.00');
   assert.equal(model.footerLeftColor, '#F87171');
 });
+
+test('buildPipWidgetModel SKIP/WAIT headline never contains a video pause symbol', () => {
+  const model = buildPipWidgetModel({
+    assetName: 'EUR/USD',
+    timeframe: '1m',
+    currentPrice: 1.0748,
+    decimals: 5,
+    signal: null,
+    livePattern: {
+      direction: 'SKIP',
+      confidence: 62,
+      patternName: 'Doji Indecision',
+      patternNameUr: 'ڈوجی',
+      suggestedExpiry: '1m',
+      headlineEn: 'Wait: Doji Indecision',
+      headlineUr: 'انتظار کریں',
+      reasonEn: 'Waiting for clear edge.',
+      reasonUr: 'واضح سگنل کا انتظار۔',
+      consecutiveLosses: 0,
+    },
+    activeTrade: null,
+    lastSettledTrade: null,
+    nowMs: Date.now(),
+    isScanning: false,
+    autoScan: false,
+    winRate: 70,
+    lang: 'en',
+  });
+
+  assert.equal(model.headline.includes('⏸'), false);
+  assert.match(model.headline, /WAIT/);
+});

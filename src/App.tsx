@@ -213,7 +213,8 @@ export default function App() {
     if (showSpinner) setIsLoadingCandles(true);
     try {
       const resp = await fetch(
-        `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}&limit=80`
+        `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}&limit=80`,
+        { credentials: 'same-origin' }
       );
       if (!resp.ok) throw new Error('Failed to load candles');
       const parsed = parseSafeJsonText<{
@@ -276,6 +277,7 @@ export default function App() {
     try {
       const resp = await fetch('/api/analyze', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           asset: asset.displayName,
@@ -332,6 +334,7 @@ export default function App() {
       try {
         const resp = await fetch('/api/analyze', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             asset: assetLabel,
@@ -661,8 +664,8 @@ export default function App() {
         setFloatingHudOpen(true);
         setPipNotice(
           lang === 'ur'
-            ? 'اگر سسٹم PiP خود نہ کھلے تو اوپر موجود لائیو سگنل ویڈیو پر موجود PiP/Fullscreen آئیکون دبائیں یا ایپ کو براہِ راست Chrome میں کھول کر Android Split-Screen استعمال کریں۔'
-            : 'If system PiP is blocked in this frame, tap the PiP/fullscreen icon on the live signal video monitor above, or open this URL directly in Chrome and use Android Split-Screen.'
+            ? 'اگر اس فریم میں موبائل PiP بلاک ہے تو اوپر "مکمل ایپ براؤزر میں کھولیں" دبائیں یا Android Split-Screen میں اوپر AB Bot اور نیچے quotex.com/en چلائیں۔'
+            : 'If floating PiP is blocked in this preview frame, tap "Open Full App in Browser" or use Split-Screen with AB Bot on top and quotex.com/en below.'
         );
         return;
       }

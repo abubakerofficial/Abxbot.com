@@ -39,3 +39,11 @@ test('parseSafeJsonText parses valid JSON cleanly', () => {
     assert.equal(result.data.signal, 'UP');
   }
 });
+
+test('parseSafeJsonText explains HTTP 403 non-JSON responses clearly', () => {
+  const result = parseSafeJsonText<{ error?: string }>('<html>403 Forbidden</html>', 403);
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.match(result.error, /Gemini API key|Settings > Secrets/i);
+  }
+});
