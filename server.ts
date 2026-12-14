@@ -1,16 +1,17 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { ALLOWED_SYMBOLS, getAssetBySymbol } from './src/data/assets';
-import { TRADING_BOOKS } from './src/data/tradingBooks';
-import type { Candle } from './src/types/trading';
+import { ALLOWED_SYMBOLS, getAssetBySymbol } from './src/data/assets.ts';
+import { TRADING_BOOKS } from './src/data/tradingBooks.ts';
+import type { Candle } from './src/types/trading.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const ALLOWED_INTERVALS = new Set(['1m', '5m', '15m', '1h']);
 const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_IMAGE_BASE64_BYTES = 6 * 1024 * 1024;
@@ -435,7 +436,13 @@ async function startServer() {
     res.status(status).json({ error: message });
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  const distDir = path.resolve(__dirname, 'dist');
+  const distIndex = path.join(distDir, 'index.html');
+  const useStaticDist =
+    fs.existsSync(distIndex) &&
+    (process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start');
+
+  if (!useStaticDist) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -443,10 +450,9 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.sendFile(distIndex);
     });
   }
 
