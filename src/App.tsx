@@ -547,6 +547,36 @@ export default function App() {
     if (candles.length === 0) return;
     setIsScanningLive(true);
     setLiveScanError(null);
+    const buildClientBrainSignal = (): AISignal | null => {
+      if (!livePattern) return null;
+      const shouldTrade = livePattern.direction !== 'SKIP' && livePattern.confirmed;
+      const sig = shouldTrade ? livePattern.direction : 'SKIP';
+      return {
+        id: `local-brain-${Date.now()}`,
+        timestamp: Date.now(),
+        asset: asset.displayName,
+        timeframe,
+        sourceMode: 'live-chart',
+        signal: sig,
+        shouldTrade,
+        confidence: livePattern.confidence,
+        suggestedExpiry: livePattern.suggestedExpiry,
+        patternDetected: livePattern.patternName,
+        shortVerdictEn: livePattern.headlineEn,
+        shortVerdictUr: livePattern.headlineUr,
+        summaryEn:
+          livePattern.bookBrain && !livePattern.bookBrain.veto
+            ? `${livePattern.reasonEn} ${livePattern.bookBrain.summaryEn}.`
+            : livePattern.reasonEn,
+        summaryUr:
+          livePattern.bookBrain && !livePattern.bookBrain.veto
+            ? `${livePattern.reasonUr} ${livePattern.bookBrain.summaryUr}۔`
+            : livePattern.reasonUr,
+        experienceNote: livePattern.experienceNoteEn,
+        riskWarning: 'Book Brain scan active — verify on Quotex Demo before live entries.',
+      };
+    };
+
     try {
       const resp = await fetch('/api/analyze', {
         method: 'POST',
@@ -556,9 +586,10 @@ export default function App() {
           asset: asset.displayName,
           timeframe,
           selectedExpiry: formatExpiryLabel(expirySeconds),
+          htfTrend,
           sourceMode: 'live-chart',
           technicalSummary: technical,
-          recentCandles: candles.slice(-15),
+          recentCandles: candles.slice(-65),
           recentTrades: trades.slice(0, 12).map((tr) => ({
             asset: tr.asset,
             direction: tr.direction,
@@ -571,11 +602,24 @@ export default function App() {
         await resp.text(),
         resp.status
       );
-      if (!parsed.ok) {
-        throw new Error(parsed.error);
-      }
-      if (!resp.ok) {
-        throw new Error(parsed.data.error || 'AI scan failed.');
+      if (!parsed.ok || !resp.ok) {
+        const localSignal = buildClientBrainSignal();
+        if (localSignal) {
+          setLiveSignal(localSignal);
+          const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
+          setTradeCycle((prev) =>
+            lockGeminiSignalCycle(
+              prev,
+              localSignal,
+              technical.currentPrice,
+              expirySeconds,
+              latestCandleTime,
+              Date.now()
+            )
+          );
+          return;
+        }
+        throw new Error(parsed.ok ? parsed.data.error || 'AI scan failed.' : parsed.error);
       }
       const nextSignal = parsed.data as AISignal;
       setLiveSignal(nextSignal);
@@ -594,7 +638,12 @@ export default function App() {
         playSignalSoundAndVoice(nextSignal, lang, voiceAlerts);
       }
     } catch (err) {
-      setLiveScanError(err instanceof Error ? err.message : 'Unable to complete AI scan.');
+      const localSignal = buildClientBrainSignal();
+      if (localSignal) {
+        setLiveSignal(localSignal);
+      } else {
+        setLiveScanError(err instanceof Error ? err.message : 'Unable to complete AI scan.');
+      }
     } finally {
       setIsScanningLive(false);
     }
@@ -603,6 +652,8 @@ export default function App() {
     asset.displayName,
     timeframe,
     expirySeconds,
+    htfTrend,
+    livePattern,
     technical,
     trades,
     voiceAlerts,

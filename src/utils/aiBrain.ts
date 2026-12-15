@@ -1,8 +1,136 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { TRADING_BOOKS } from '../data/tradingBooks.ts';
+import type { Candle, TechnicalSummary, Timeframe, TradeRecord } from '../types/trading.ts';
+import { computeTechnicalSummary } from './indicators.ts';
+import { evaluateLivePattern } from './patternEngine.ts';
 
 const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_IMAGE_BASE64_BYTES = 6 * 1024 * 1024;
+
+function parseExpiryToSeconds(label: string): number {
+  const m = label.trim().toLowerCase().match(/^(\d+)\s*(s|m|h)?$/);
+  if (!m) return 60;
+  const n = Number(m[1]) || 60;
+  const unit = m[2] || 's';
+  if (unit === 'h') return n * 3600;
+  if (unit === 'm') return n * 60;
+  return n;
+}
+
+function buildBookBrainSignalPayload(params: {
+  asset: string;
+  timeframe: string;
+  selectedExpiry: string;
+  sourceMode: 'live-chart' | 'quotex-vision';
+  rawTechnical: unknown;
+  rawCandles: unknown[];
+  rawTrades: unknown[];
+  htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+}): Record<string, unknown> | null {
+  const candles: Candle[] = params.rawCandles
+    .filter(
+      (c): c is Record<string, unknown> =>
+        Boolean(c && typeof c === 'object' && Number.isFinite(Number((c as Record<string, unknown>).close)))
+    )
+    .map((c) => ({
+      time: Number(c.time) || 0,
+      open: Number(c.open) || Number(c.close),
+      high: Number(c.high) || Number(c.close),
+      low: Number(c.low) || Number(c.close),
+      close: Number(c.close),
+      volume: Number(c.volume) || 100,
+    }));
+
+  const technical: TechnicalSummary =
+    candles.length >= 10
+      ? computeTechnicalSummary(candles)
+      : params.rawTechnical && typeof params.rawTechnical === 'object'
+        ? (params.rawTechnical as TechnicalSummary)
+        : computeTechnicalSummary([]);
+
+  if (technical.currentPrice <= 0) return null;
+
+  const trades: TradeRecord[] = params.rawTrades
+    .filter((tr): tr is Record<string, unknown> => Boolean(tr && typeof tr === 'object'))
+    .map((tr, idx) => ({
+      id: `srv-${idx}`,
+      asset: String(tr.asset ?? params.asset),
+      symbol: '',
+      timeframe: (params.timeframe as Timeframe) || '1m',
+      direction: String(tr.direction).toUpperCase() === 'DOWN' ? 'DOWN' : 'UP',
+      stake: 50,
+      payoutRate: 0.89,
+      entryPrice: technical.currentPrice,
+      entryTime: Date.now() - idx * 60_000,
+      expirySeconds: parseExpiryToSeconds(params.selectedExpiry),
+      expiryTime: Date.now(),
+      outcome:
+        String(tr.outcome).toUpperCase() === 'PROFIT'
+          ? 'PROFIT'
+          : String(tr.outcome).toUpperCase() === 'LOSS'
+            ? 'LOSS'
+            : 'TIE',
+      profitLoss: String(tr.outcome).toUpperCase() === 'PROFIT' ? 44.5 : -50,
+      patternName: String(tr.patternName ?? ''),
+      confidence: 80,
+      sourceMode: params.sourceMode,
+    }));
+
+  const expirySec = parseExpiryToSeconds(params.selectedExpiry);
+  const tf: Timeframe =
+    params.timeframe === '5m' || params.timeframe === '15m' || params.timeframe === '1h'
+      ? params.timeframe
+      : '1m';
+
+  const readout = evaluateLivePattern(
+    technical,
+    params.asset,
+    tf,
+    trades,
+    expirySec,
+    [],
+    candles,
+    params.htfTrend
+  );
+  if (!readout) return null;
+
+  const shouldTrade = readout.direction !== 'SKIP' && readout.confirmed;
+  const signal = shouldTrade ? readout.direction : 'SKIP';
+  const brainLineEn =
+    readout.bookBrain && !readout.bookBrain.veto ? ` ${readout.bookBrain.summaryEn}.` : '';
+  const brainLineUr =
+    readout.bookBrain && !readout.bookBrain.veto ? ` ${readout.bookBrain.summaryUr}۔` : '';
+
+  return {
+    id: `brain-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: Date.now(),
+    asset: params.asset,
+    timeframe: tf,
+    sourceMode: params.sourceMode,
+    signal,
+    shouldTrade,
+    confidence: readout.confidence,
+    suggestedExpiry: readout.suggestedExpiry,
+    patternDetected: readout.patternName,
+    shortVerdictEn:
+      signal === 'UP'
+        ? `Take UP (${readout.suggestedExpiry}) — ${readout.patternName}`
+        : signal === 'DOWN'
+          ? `Take DOWN (${readout.suggestedExpiry}) — ${readout.patternName}`
+          : `WAIT (${readout.suggestedExpiry}) — No clean confirmation`,
+    shortVerdictUr:
+      signal === 'UP'
+        ? `ابھی اپ (UP) ٹریڈ لگائیں — ${readout.patternNameUr}`
+        : signal === 'DOWN'
+          ? `ابھی ڈاؤن (DOWN) ٹریڈ لگائیں — ${readout.patternNameUr}`
+          : `انتظار کریں (WAIT) — صاف کنفرمیشن تک ٹریڈ نہ لیں`,
+    summaryEn: `${readout.reasonEn}${brainLineEn}`.trim(),
+    summaryUr: `${readout.reasonUr}${brainLineUr}`.trim(),
+    experienceNote: readout.experienceNoteEn,
+    riskWarning:
+      'Disciplined 100-Year Book Brain scan active. Test on Quotex Demo first and respect Support/Resistance invalidation.',
+  };
+}
 
 export const MASTER_TRADER_BRAIN = [
   `You are "AB Bot by Abubakar" — an elite institutional trading brain embodying over 100 years of cumulative market mastery (from 1900s Charles Dow & Jesse Livermore tape-reading through Richard Wyckoff accumulation/distribution, Japanese Candlestick Mastery by Steve Nison, John J. Murphy Technical Analysis, Al Brooks Bar-by-Bar Price Action, Thomas Bulkowski Statistical Chart Patterns, Anna Coulling Volume Price Analysis, John Bollinger Volatility Bands, Dr. Alexander Elder Triple Screen, Larry Williams Short-Term Market Secrets, Mark Douglas Probabilistic Risk Discipline, Kathy Lien Currency Liquidity Zones, Jack Schwager Market Wizards, Martin Pring Momentum Cycles, and modern ICT Institutional Smart Money Concepts).`,
@@ -99,17 +227,6 @@ function getGeminiClient(): GoogleGenAI | null {
 export async function analyzeChartWithGemini(
   rawBody: Record<string, unknown> | null | undefined
 ): Promise<{ status: number; payload: Record<string, unknown> }> {
-  const ai = getGeminiClient();
-  if (!ai) {
-    return {
-      status: 503,
-      payload: {
-        error:
-          'Gemini API key is not configured on the server. Add GEMINI_API_KEY in AI Studio Secrets or Vercel Environment Variables.',
-      },
-    };
-  }
-
   const body = rawBody ?? {};
   const asset = typeof body.asset === 'string' ? body.asset.slice(0, 40) : 'EUR/USD';
   const timeframe = typeof body.timeframe === 'string' ? body.timeframe.slice(0, 12) : '1m';
@@ -118,6 +235,8 @@ export async function analyzeChartWithGemini(
       ? body.selectedExpiry.trim().slice(0, 12)
       : timeframe;
   const sourceMode = body.sourceMode === 'quotex-vision' ? 'quotex-vision' : 'live-chart';
+  const htfTrend =
+    body.htfTrend === 'UPTREND' || body.htfTrend === 'DOWNTREND' ? body.htfTrend : 'SIDEWAYS';
 
   const recentTrades = Array.isArray(body.recentTrades) ? body.recentTrades.slice(0, 12) : [];
   const historyContext =
@@ -136,11 +255,38 @@ export async function analyzeChartWithGemini(
       : null;
 
   const recentCandles = Array.isArray(body.recentCandles)
-    ? body.recentCandles.slice(-15)
+    ? body.recentCandles.slice(-65)
     : [];
 
   const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
   const imageMimeType = typeof body.imageMimeType === 'string' ? body.imageMimeType.trim() : '';
+
+  const fallbackPayload = !imageBase64
+    ? buildBookBrainSignalPayload({
+        asset,
+        timeframe,
+        selectedExpiry,
+        sourceMode,
+        rawTechnical: body.technicalSummary,
+        rawCandles: recentCandles,
+        rawTrades: recentTrades,
+        htfTrend,
+      })
+    : null;
+
+  const ai = getGeminiClient();
+  if (!ai) {
+    if (fallbackPayload) {
+      return { status: 200, payload: fallbackPayload };
+    }
+    return {
+      status: 503,
+      payload: {
+        error:
+          'Screenshot Vision needs a free AIza... GEMINI_API_KEY (from aistudio.google.com/apikey) in Vercel Environment Variables. Live Trading Desk & Book Brain work automatically without any key.',
+      },
+    };
+  }
 
   if (imageBase64) {
     if (!ALLOWED_MIME_TYPES.has(imageMimeType)) {
@@ -238,6 +384,11 @@ export async function analyzeChartWithGemini(
       },
     };
   } catch (err: unknown) {
+    // For live-chart scans, seamlessly fall back to the 100-Year Book Mastery Brain instead of blocking with HTTP 403/404
+    if (fallbackPayload) {
+      return { status: 200, payload: fallbackPayload };
+    }
+
     const rawMessage =
       err instanceof Error ? err.message : 'Failed to analyze chart with Gemini AI.';
     let friendly = rawMessage;
@@ -252,7 +403,7 @@ export async function analyzeChartWithGemini(
       if (code === 403 || code === 400 || status === 'PERMISSION_DENIED' || status === 'API_KEY_INVALID') {
         statusCode = 403;
         friendly =
-          'Gemini API key rejected (HTTP 403). Add a valid AIza... GEMINI_API_KEY in AI Studio Secrets or Vercel Environment Variables.';
+          'Screenshot Vision key rejected (HTTP 403). Add a free AIza... key from aistudio.google.com/apikey in Vercel Environment Variables (GEMINI_API_KEY). Live Trading Desk & Book Brain work automatically without a key.';
       } else if (code === 429 || status === 'RESOURCE_EXHAUSTED') {
         statusCode = 429;
         friendly =
@@ -264,7 +415,7 @@ export async function analyzeChartWithGemini(
       if (rawMessage.includes('PERMISSION_DENIED') || rawMessage.includes('API_KEY_INVALID')) {
         statusCode = 403;
         friendly =
-          'Gemini API key rejected (HTTP 403). Add a valid AIza... GEMINI_API_KEY in AI Studio Secrets or Vercel Environment Variables.';
+          'Screenshot Vision key rejected (HTTP 403). Add a free AIza... key from aistudio.google.com/apikey in Vercel Environment Variables (GEMINI_API_KEY). Live Trading Desk & Book Brain work automatically without a key.';
       }
     }
 

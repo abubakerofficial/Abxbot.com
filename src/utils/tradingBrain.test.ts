@@ -192,3 +192,32 @@ test('detectRSIDivergence identifies bullish divergence on lower price low with 
   const div = detectRSIDivergence(candles);
   assert.equal(div, 'BULLISH');
 });
+
+test('analyzeChartWithGemini falls back to Book Brain (HTTP 200) on live-chart scans when GEMINI_API_KEY is unset', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevApiKey = process.env.API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.API_KEY;
+  try {
+    const { analyzeChartWithGemini } = await import('./aiBrain');
+    const candles = makeTrendingCandles(40, 'UP');
+    const tech = computeTechnicalSummary(candles);
+    const res = await analyzeChartWithGemini({
+      asset: 'EUR/USD',
+      timeframe: '1m',
+      selectedExpiry: '1m',
+      htfTrend: 'UPTREND',
+      sourceMode: 'live-chart',
+      technicalSummary: tech,
+      recentCandles: candles,
+      recentTrades: [],
+    });
+    assert.equal(res.status, 200);
+    assert.ok(['UP', 'DOWN', 'SKIP'].includes(String(res.payload.signal)));
+    assert.ok(String(res.payload.summaryUr).length > 5);
+  } finally {
+    if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    if (prevApiKey !== undefined) process.env.API_KEY = prevApiKey;
+  }
+});
+
