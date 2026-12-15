@@ -18,10 +18,13 @@ export interface AssetPair {
   id: string;
   symbol: string;
   displayName: string;
-  category: 'Forex' | 'Crypto' | 'Commodities';
+  category: 'Forex' | 'Forex OTC' | 'Crypto' | 'Commodities' | 'Stocks & Indices';
   payout: number;
   decimals: number;
   basePrice: number;
+  fxBase?: string;
+  fxQuote?: string;
+  binanceSymbol?: string;
 }
 
 export interface DetectedPattern {

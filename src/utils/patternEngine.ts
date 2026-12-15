@@ -26,6 +26,7 @@ export interface LivePatternReadout {
   experienceNoteUr: string;
   factorsAligned: string[];
   consecutiveLosses: number;
+  htfTrend?: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
 }
 
 export function formatExpiryLabel(seconds: number): string {
@@ -47,7 +48,8 @@ export function evaluateLivePattern(
   recentTrades: TradeRecord[],
   expirySeconds = 60,
   recentTicks: PriceTick[] = [],
-  recentCandles: Candle[] = []
+  recentCandles: Candle[] = [],
+  htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' = 'SIDEWAYS'
 ): LivePatternReadout | null {
   if (technical.currentPrice <= 0) return null;
 
@@ -152,7 +154,7 @@ export function evaluateLivePattern(
     }
   }
 
-  // Check 3: Elder Triple Screen EMA 9 / 21 / 50 Trend Alignment
+  // Check 3: Elder Triple Screen EMA 9 / 21 / 50 Trend + 1H Higher-Timeframe Confluence
   if (technical.trend === 'UPTREND') {
     bullScore += isScalpHorizon ? 16 : 22;
     bullChecks++;
@@ -167,6 +169,16 @@ export function evaluateLivePattern(
     if (technical.ema21 < technical.ema50 && technical.ema50 > 0) {
       bearScore += 6;
     }
+  }
+
+  if (htfTrend === 'UPTREND') {
+    bullScore += 14;
+    bullChecks++;
+    bullReasons.push('1H HTF Uptrend Aligned');
+  } else if (htfTrend === 'DOWNTREND') {
+    bearScore += 14;
+    bearChecks++;
+    bearReasons.push('1H HTF Downtrend Aligned');
   }
 
   // Check 4: Momentum Confluence (RSI 14 + MACD Histogram + Stochastic %K/%D)
@@ -327,6 +339,7 @@ export function evaluateLivePattern(
       experienceNoteUr,
       factorsAligned: (bullScore >= bearScore ? bullReasons : bearReasons).slice(0, 3),
       consecutiveLosses,
+      htfTrend,
     };
   }
 
@@ -363,6 +376,7 @@ export function evaluateLivePattern(
       experienceNoteUr,
       factorsAligned: topFactors,
       consecutiveLosses,
+      htfTrend,
     };
   }
 
@@ -391,5 +405,6 @@ export function evaluateLivePattern(
     experienceNoteUr,
     factorsAligned: topFactors,
     consecutiveLosses,
+    htfTrend,
   };
 }

@@ -241,3 +241,50 @@ test('evaluateLivePattern boosts proven winning patterns from journal experience
   assert.match(learned.experienceNoteEn, /won 2\/2/i);
   assert.ok(learned.factorsAligned.length >= 2);
 });
+
+test('evaluateLivePattern integrates 1H higher-timeframe trend alignment into confluence checks', () => {
+  const tech = makeTechnical({
+    trend: 'UPTREND',
+    rsi14: 58,
+    macdHistogram: 0.0002,
+    patterns: [
+      {
+        name: 'Bullish Trend Bar',
+        nameUr: 'مضبوط بلش ٹرینڈ بار',
+        bias: 'BULLISH',
+        bookReference: 'Al Brooks',
+        strength: 76,
+      },
+    ],
+  });
+
+  const withoutHtf = evaluateLivePattern(tech, 'AUD/CHF (OTC)', '1m', [], 60, [], [], 'SIDEWAYS');
+  const withHtf = evaluateLivePattern(tech, 'AUD/CHF (OTC)', '1m', [], 60, [], [], 'UPTREND');
+  assert.ok(withoutHtf && withHtf);
+  assert.equal(withHtf.direction, 'UP');
+  assert.equal(withHtf.htfTrend, 'UPTREND');
+  assert.ok(withHtf.checksPassed > withoutHtf.checksPassed);
+  assert.ok(withHtf.factorsAligned.some((f) => /1H HTF Uptrend/i.test(f)));
+});
+
+test('QUOTEX_ASSETS catalog includes NZD/USD, AUD/CHF, USD/IDR, USD/PKR and computes exact FX cross rates', async () => {
+  const { QUOTEX_ASSETS } = await import('../data/assets');
+  const { computeLiveCrossRate } = await import('./marketFeed');
+
+  const symbols = new Set(QUOTEX_ASSETS.map((a) => a.symbol));
+  assert.ok(symbols.has('NZDUSD_OTC'));
+  assert.ok(symbols.has('AUDCHF_OTC'));
+  assert.ok(symbols.has('USDIDR_OTC'));
+  assert.ok(symbols.has('USDPKR_OTC'));
+  assert.ok(symbols.has('USDCUSDT'));
+  assert.ok(QUOTEX_ASSETS.length >= 55);
+
+  const mockUsdRates = { NZD: 1.68, AUD: 1.52, CHF: 0.88, IDR: 15850, PKR: 278.5 };
+  const audChf = computeLiveCrossRate(mockUsdRates, 'AUD', 'CHF');
+  const nzdUsd = computeLiveCrossRate(mockUsdRates, 'NZD', 'USD');
+  const usdIdr = computeLiveCrossRate(mockUsdRates, 'USD', 'IDR');
+  assert.ok(audChf && Math.abs(audChf - 0.88 / 1.52) < 1e-6);
+  assert.ok(nzdUsd && Math.abs(nzdUsd - 1 / 1.68) < 1e-6);
+  assert.equal(usdIdr, 15850);
+});
+

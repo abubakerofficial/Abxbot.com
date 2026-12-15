@@ -1,13 +1,14 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
   CheckCircle2,
+  Search,
   TrendingDown,
   TrendingUp,
   XCircle,
 } from 'lucide-react';
-import { QUOTEX_ASSETS } from '../data/assets';
+import { ASSET_CATEGORIES, QUOTEX_ASSETS } from '../data/assets';
 import type {
   AssetPair,
   Candle,
@@ -19,6 +20,7 @@ import type {
 } from '../types/trading';
 import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
+import type { PairRadarItem } from '../utils/pairRadar';
 import { CandlestickChart } from './CandlestickChart';
 
 interface LiveScannerViewProps {
@@ -29,6 +31,8 @@ interface LiveScannerViewProps {
   expirySeconds: number;
   onSelectExpiry: (seconds: number) => void;
   candles: Candle[];
+  htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  radarItems: PairRadarItem[];
   feedSource: 'live' | 'simulated';
   isLoadingCandles: boolean;
   technical: TechnicalSummary;
@@ -60,6 +64,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   expirySeconds,
   onSelectExpiry,
   candles,
+  htfTrend,
+  radarItems,
   feedSource,
   isLoadingCandles,
   technical,
@@ -74,6 +80,22 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   const [showEMA, setShowEMA] = useState(true);
   const [showBollinger, setShowBollinger] = useState(true);
   const [stake, setStake] = useState<number>(50);
+  const [pairSearch, setPairSearch] = useState('');
+
+  const filteredAssets = useMemo(() => {
+    const q = pairSearch.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!q) return QUOTEX_ASSETS;
+    const matches = QUOTEX_ASSETS.filter((item) => {
+      const hay = `${item.displayName} ${item.symbol} ${item.category}`
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+      return hay.includes(q);
+    });
+    if (!matches.some((m) => m.symbol === asset.symbol)) {
+      return [asset, ...matches];
+    }
+    return matches;
+  }, [pairSearch, asset]);
 
   const primaryPattern = technical.patterns[0];
   const remainingSec = activeTrade
@@ -92,9 +114,36 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Compact Asset & Timeframe Strip */}
+      {/* Compact Searchable Quotex Asset & Timeframe Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={pairSearch}
+              onChange={(e) => {
+                const val = e.target.value;
+                setPairSearch(val);
+                const clean = val.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+                if (clean.length >= 3) {
+                  const directHit = QUOTEX_ASSETS.find((item) =>
+                    `${item.displayName} ${item.symbol}`
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]/g, '')
+                      .includes(clean)
+                  );
+                  if (directHit && directHit.symbol !== asset.symbol) {
+                    onSelectAsset(directHit.symbol);
+                  }
+                }
+              }}
+              aria-label="Search Quotex pairs"
+              placeholder={lang === 'ur' ? 'پیئر تلاش کریں (NZD, IDR...)' : 'Search NZD, AUDCHF, IDR...'}
+              className="h-9 w-40 sm:w-44 pl-8 pr-2.5 bg-[#111827] border border-slate-700/80 rounded-lg text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
           <label className="sr-only" htmlFor="asset-select">
             Select Quotex Asset Pair
           </label>
@@ -102,13 +151,21 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             id="asset-select"
             value={asset.symbol}
             onChange={(e) => onSelectAsset(e.target.value)}
-            className="h-9 px-3 bg-[#111827] border border-slate-700/80 rounded-lg text-sm font-semibold text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+            className="h-9 px-3 bg-[#111827] border border-slate-700/80 rounded-lg text-sm font-semibold text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer max-w-[230px]"
           >
-            {QUOTEX_ASSETS.map((item) => (
-              <option key={item.symbol} value={item.symbol} className="bg-[#111827]">
-                {item.displayName} ({Math.round(item.payout * 100)}%)
-              </option>
-            ))}
+            {ASSET_CATEGORIES.map((category) => {
+              const items = filteredAssets.filter((a) => a.category === category);
+              if (items.length === 0) return null;
+              return (
+                <optgroup key={category} label={category} className="bg-[#0B0F17] text-slate-400">
+                  {items.map((item) => (
+                    <option key={item.symbol} value={item.symbol} className="bg-[#111827] text-slate-100">
+                      {item.displayName} ({Math.round(item.payout * 100)}%)
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
           </select>
 
           <div
@@ -160,8 +217,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           </div>
         </div>
 
-        {/* Clean Unboxed Price Telemetry */}
-        <div className="flex items-center gap-3.5 text-xs font-mono tabular-nums">
+        {/* Clean Unboxed Price + 1H HTF Trend Telemetry */}
+        <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
           <div className="flex items-baseline gap-2">
             <span className="text-base font-bold text-slate-100">
               {formatPrice(technical.currentPrice, asset.decimals)}
@@ -178,17 +235,68 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           <span className="text-slate-600" aria-hidden="true">
             ·
           </span>
-          <span className="text-slate-400 font-sans">
-            {feedSource === 'live' ? t(lang, 'liveFeed') : t(lang, 'demoFeed')}
+          <span
+            className={`font-semibold ${
+              htfTrend === 'UPTREND'
+                ? 'text-emerald-400'
+                : htfTrend === 'DOWNTREND'
+                  ? 'text-red-400'
+                  : 'text-slate-400'
+            }`}
+          >
+            1H {htfTrend === 'UPTREND' ? '▲ UP' : htfTrend === 'DOWNTREND' ? '▼ DOWN' : '— RANGE'}
           </span>
           <span className="hidden md:inline text-slate-600" aria-hidden="true">
             ·
           </span>
           <span className="hidden md:inline text-slate-400 font-sans">
-            Payout {Math.round(asset.payout * 100)}%
+            {feedSource === 'live' ? t(lang, 'liveFeed') : t(lang, 'demoFeed')} · {Math.round(asset.payout * 100)}%
           </span>
         </div>
       </div>
+
+      {/* Live Multi-Pair Quotex Signal Radar (Jump directly to confirmed live setups) */}
+      {radarItems.length > 0 && (
+        <div
+          aria-label="Live Quotex Signal Radar"
+          data-testid="quotex-signal-radar"
+          className="flex items-center gap-2 overflow-x-auto pb-1"
+        >
+          <span className="text-[11px] font-mono font-semibold text-slate-400 uppercase tracking-wider shrink-0">
+            {lang === 'ur' ? 'لائیو ریڈار:' : 'Live Radar:'}
+          </span>
+          {radarItems.map((item) => {
+            const selected = item.symbol === asset.symbol;
+            const isUp = item.direction === 'UP';
+            const isDown = item.direction === 'DOWN';
+            return (
+              <button
+                key={item.symbol}
+                type="button"
+                onClick={() => onSelectAsset(item.symbol)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  selected
+                    ? 'bg-blue-600/20 border-blue-500/70 text-slate-100'
+                    : item.confirmed
+                      ? isUp
+                        ? 'bg-emerald-950/35 border-emerald-500/50 text-emerald-200 hover:bg-emerald-950/55'
+                        : 'bg-red-950/35 border-red-500/50 text-red-200 hover:bg-red-950/55'
+                      : 'bg-[#101726] border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span className="font-semibold">{item.displayName}</span>
+                <span
+                  className={`font-bold ${
+                    isUp ? 'text-emerald-400' : isDown ? 'text-red-400' : 'text-amber-400'
+                  }`}
+                >
+                  {isUp ? `▲ UP ${item.confidence}%` : isDown ? `▼ DOWN ${item.confidence}%` : 'WAIT'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Quotex-Style Trading Viewport Below the Top Bot Bar */}
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-4 items-start">

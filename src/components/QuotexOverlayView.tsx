@@ -22,7 +22,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { QUOTEX_ASSETS } from '../data/assets';
+import { ASSET_CATEGORIES, QUOTEX_ASSETS } from '../data/assets';
 import type { AISignal, Language, Timeframe, TradeDirection } from '../types/trading';
 import { t } from '../utils/i18n';
 import { compressImageBlobToJpeg } from '../utils/imagePrep';
@@ -604,13 +604,21 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
               id="mobile-sync-asset"
               value={selectedSymbol}
               onChange={(e) => onSelectAsset(e.target.value)}
-              className="h-11 px-3 bg-[#0B0F17] border border-slate-700 rounded-xl text-sm font-mono font-semibold text-slate-100"
+              className="h-11 px-3 bg-[#0B0F17] border border-slate-700 rounded-xl text-sm font-mono font-semibold text-slate-100 max-w-full"
             >
-              {QUOTEX_ASSETS.map((a) => (
-                <option key={a.symbol} value={a.symbol}>
-                  {a.displayName} ({Math.round(a.payout * 100)}%)
-                </option>
-              ))}
+              {ASSET_CATEGORIES.map((category) => {
+                const items = QUOTEX_ASSETS.filter((a) => a.category === category);
+                if (items.length === 0) return null;
+                return (
+                  <optgroup key={category} label={category} className="bg-[#0B0F17] text-slate-400">
+                    {items.map((a) => (
+                      <option key={a.symbol} value={a.symbol} className="bg-[#0B0F17] text-slate-100">
+                        {a.displayName} ({Math.round(a.payout * 100)}%)
+                      </option>
+                    ))}
+                  </optgroup>
+                );
+              })}
             </select>
 
             <div className="inline-flex items-center p-1 bg-[#0B0F17] border border-slate-800 rounded-xl overflow-x-auto max-w-full">

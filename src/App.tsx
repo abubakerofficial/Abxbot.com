@@ -46,6 +46,7 @@ import {
 } from './utils/tradeCycle';
 import { parseSafeJsonText } from './utils/imagePrep';
 import { fetchMarketCandlesData } from './utils/marketFeed';
+import { scanQuotexWatchlist, type PairRadarItem } from './utils/pairRadar';
 
 const STORAGE_TRADES_KEY = 'ab_bot_trades_v2';
 const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
@@ -156,12 +157,14 @@ export default function App() {
   const [timeframe, setTimeframe] = useState<Timeframe>('1m');
   const [expirySeconds, setExpirySeconds] = useState<number>(60);
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
+  const [radarItems, setRadarItems] = useState<PairRadarItem[]>([]);
   const [priceTicks, setPriceTicks] = useState<PriceTick[]>([]);
   const [feedSource, setFeedSource] = useState<'live' | 'simulated'>('live');
   const [isLoadingCandles, setIsLoadingCandles] = useState(true);
 
   const [trades, setTrades] = useState<TradeRecord[]>(loadSavedTrades);
-  const [autoScan, setAutoScan] = useState(false);
+  const [autoScan, setAutoScan] = useState(true);
 
   const [liveSignal, setLiveSignal] = useState<AISignal | null>(null);
   const [isScanningLive, setIsScanningLive] = useState(false);
@@ -188,6 +191,11 @@ export default function App() {
 
   const asset = useMemo(() => getAssetBySymbol(selectedSymbol), [selectedSymbol]);
   const technical = useMemo(() => computeTechnicalSummary(candles), [candles]);
+  const htfTechnical = useMemo(
+    () => (htfCandles.length >= 10 ? computeTechnicalSummary(htfCandles) : null),
+    [htfCandles]
+  );
+  const htfTrend = htfTechnical?.trend ?? technical.trend;
   const stats = useMemo(() => computeJournalStats(trades), [trades]);
   const experienceTrades = useMemo(
     () => [...trades, ...cycleExperience].slice(0, 30),
@@ -202,9 +210,19 @@ export default function App() {
         experienceTrades,
         expirySeconds,
         priceTicks,
-        candles
+        candles,
+        htfTrend
       ),
-    [technical, asset.displayName, timeframe, experienceTrades, expirySeconds, priceTicks, candles]
+    [
+      technical,
+      asset.displayName,
+      timeframe,
+      experienceTrades,
+      expirySeconds,
+      priceTicks,
+      candles,
+      htfTrend,
+    ]
   );
 
   const activeTrade = useMemo(
@@ -296,10 +314,57 @@ export default function App() {
     fetchCandles(selectedSymbol, timeframe, true);
     const pollMs = expirySeconds <= 30 ? 1800 : 3500;
     const intervalId = window.setInterval(() => {
-      fetchCandles(selectedSymbol, timeframe, false);
+      if (autoScan) {
+        fetchCandles(selectedSymbol, timeframe, false);
+      }
     }, pollMs);
     return () => window.clearInterval(intervalId);
-  }, [selectedSymbol, timeframe, expirySeconds, fetchCandles]);
+  }, [selectedSymbol, timeframe, expirySeconds, autoScan, fetchCandles]);
+
+  // Automatic 1H Higher-Timeframe (Elder Triple Screen) background scan for the active pair
+  useEffect(() => {
+    let cancelled = false;
+    const loadHtf = async () => {
+      if (timeframe === '1h') {
+        setHtfCandles([]);
+        return;
+      }
+      try {
+        const res = await fetchMarketCandlesData(selectedSymbol, '1h', 48);
+        if (!cancelled && res.candles.length > 0) {
+          setHtfCandles(res.candles);
+        }
+      } catch {
+        // ignore transient HTF errors
+      }
+    };
+    loadHtf();
+    const id = window.setInterval(() => {
+      if (autoScan) loadHtf();
+    }, 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [selectedSymbol, timeframe, autoScan]);
+
+  // Automatic Multi-Pair Live Quotex Radar (scans NZD/USD OTC, AUD/CHF OTC, USD/IDR OTC, EUR/USD, BTC/USD, Gold...)
+  useEffect(() => {
+    if (!autoScan || activeView === 'journal') return;
+    let cancelled = false;
+    const runRadar = async () => {
+      const items = await scanQuotexWatchlist(timeframe, expirySeconds, experienceTrades);
+      if (!cancelled && items.length > 0) {
+        setRadarItems(items);
+      }
+    };
+    runRadar();
+    const id = window.setInterval(runRadar, 16000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [autoScan, activeView, timeframe, expirySeconds, experienceTrades]);
 
   // Auto-settle active trades on expiry
   useEffect(() => {
@@ -473,7 +538,6 @@ export default function App() {
       }
     } catch (err) {
       setLiveScanError(err instanceof Error ? err.message : 'Unable to complete AI scan.');
-      setAutoScan(false); // Stop auto-scan loop cleanly if API key/quota error occurs
     } finally {
       setIsScanningLive(false);
     }
@@ -488,17 +552,6 @@ export default function App() {
     pipActive,
     lang,
   ]);
-
-  // Automatic 15-second live scanning on both Trading Desk and Connect Quotex (keeps mobile PiP bar updated over Quotex)
-  useEffect(() => {
-    if (!autoScan || activeView === 'journal') return;
-    const id = window.setInterval(() => {
-      if (!isScanningLive) {
-        handleScanLiveChart();
-      }
-    }, 15000);
-    return () => window.clearInterval(id);
-  }, [autoScan, activeView, isScanningLive, handleScanLiveChart]);
 
   const handleAnalyzeVisionImage = useCallback(
     async (imageBase64: string, imageMimeType: string, assetLabel: string) => {
@@ -1122,6 +1175,8 @@ export default function App() {
               expirySeconds={expirySeconds}
               onSelectExpiry={setExpirySeconds}
               candles={candles}
+              htfTrend={htfTrend}
+              radarItems={radarItems}
               feedSource={feedSource}
               isLoadingCandles={isLoadingCandles}
               technical={technical}
