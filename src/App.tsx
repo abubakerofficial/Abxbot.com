@@ -37,6 +37,13 @@ import {
   formatExpiryLabel,
   type PriceTick,
 } from './utils/patternEngine';
+import {
+  advanceTradeCycle,
+  createInitialTradeCycle,
+  lockGeminiSignalCycle,
+  startNewTradeCycle,
+  type TradeCycleState,
+} from './utils/tradeCycle';
 import { parseSafeJsonText } from './utils/imagePrep';
 import { fetchMarketCandlesData } from './utils/marketFeed';
 
@@ -170,6 +177,10 @@ export default function App() {
   const [pipNotice, setPipNotice] = useState<string | null>(null);
   const [pipStream, setPipStream] = useState<MediaStream | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [cycleExperience, setCycleExperience] = useState<TradeRecord[]>([]);
+  const [tradeCycle, setTradeCycle] = useState<TradeCycleState>(() =>
+    createInitialTradeCycle('EUR/USD', 60)
+  );
   const pipWindowRef = useRef<Window | null>(null);
   const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pipVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -178,18 +189,22 @@ export default function App() {
   const asset = useMemo(() => getAssetBySymbol(selectedSymbol), [selectedSymbol]);
   const technical = useMemo(() => computeTechnicalSummary(candles), [candles]);
   const stats = useMemo(() => computeJournalStats(trades), [trades]);
+  const experienceTrades = useMemo(
+    () => [...trades, ...cycleExperience].slice(0, 30),
+    [trades, cycleExperience]
+  );
   const livePattern = useMemo(
     () =>
       evaluateLivePattern(
         technical,
         asset.displayName,
         timeframe,
-        trades,
+        experienceTrades,
         expirySeconds,
         priceTicks,
         candles
       ),
-    [technical, asset.displayName, timeframe, trades, expirySeconds, priceTicks, candles]
+    [technical, asset.displayName, timeframe, experienceTrades, expirySeconds, priceTicks, candles]
   );
 
   const activeTrade = useMemo(
@@ -314,6 +329,98 @@ export default function App() {
     });
   }, [nowMs, technical.currentPrice, selectedSymbol]);
 
+  // Advance the disciplined WAIT -> LOCKED COUNTDOWN -> LET'S START NEW TRADE cycle
+  useEffect(() => {
+    const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
+    let newlySettledRecord: TradeRecord | null = null;
+    let voiceSignal: AISignal | null = null;
+
+    setTradeCycle((prev) => {
+      const result = advanceTradeCycle({
+        state: prev,
+        asset: asset.displayName,
+        expirySeconds,
+        currentPrice: technical.currentPrice,
+        latestCandleTime,
+        livePattern,
+        nowMs,
+      });
+
+      if (result.newlyLocked && (voiceAlerts || pipActive)) {
+        voiceSignal = {
+          id: result.newlyLocked.id,
+          timestamp: result.newlyLocked.lockedAt,
+          asset: result.newlyLocked.asset,
+          timeframe,
+          sourceMode: 'live-chart',
+          signal: result.newlyLocked.direction,
+          shouldTrade: true,
+          confidence: result.newlyLocked.confidence,
+          suggestedExpiry: formatExpiryLabel(result.newlyLocked.expirySeconds),
+          patternDetected: result.newlyLocked.patternName,
+          shortVerdictEn: result.newlyLocked.reasonEn,
+          shortVerdictUr: result.newlyLocked.reasonUr,
+          summaryEn: result.newlyLocked.reasonEn,
+          summaryUr: result.newlyLocked.reasonUr,
+          experienceNote: result.newlyLocked.experienceNoteEn,
+          riskWarning: '',
+        };
+      }
+
+      if (result.newlySettled && result.newlySettled.outcome !== 'TIE') {
+        newlySettledRecord = {
+          id: `exp-${result.newlySettled.id}`,
+          asset: result.newlySettled.asset,
+          symbol: asset.symbol,
+          timeframe,
+          direction: result.newlySettled.direction,
+          stake: 10,
+          payoutRate: asset.payout,
+          entryPrice: result.newlySettled.entryPrice,
+          exitPrice: result.newlySettled.exitPrice,
+          entryTime: result.newlySettled.settledAt - result.newlySettled.expirySeconds * 1000,
+          expirySeconds: result.newlySettled.expirySeconds,
+          expiryTime: result.newlySettled.settledAt,
+          outcome: result.newlySettled.outcome,
+          profitLoss:
+            result.newlySettled.outcome === 'PROFIT'
+              ? Number((10 * asset.payout).toFixed(2))
+              : -10,
+          patternName: result.newlySettled.patternName,
+          confidence: result.newlySettled.confidence,
+          sourceMode: 'live-chart',
+        };
+      }
+
+      return result.nextState;
+    });
+
+    if (voiceSignal) {
+      playSignalSoundAndVoice(voiceSignal, lang, voiceAlerts);
+    }
+    if (newlySettledRecord) {
+      const rec = newlySettledRecord;
+      setCycleExperience((prev) => [rec, ...prev].slice(0, 20));
+    }
+  }, [
+    nowMs,
+    asset.displayName,
+    asset.symbol,
+    asset.payout,
+    expirySeconds,
+    technical.currentPrice,
+    candles,
+    livePattern,
+    timeframe,
+    voiceAlerts,
+    pipActive,
+    lang,
+  ]);
+
+  const handleStartNewTradeCycle = useCallback(() => {
+    setTradeCycle((prev) => startNewTradeCycle(prev, Date.now()));
+  }, []);
+
   const handleScanLiveChart = useCallback(async () => {
     if (candles.length === 0) return;
     setIsScanningLive(true);
@@ -350,6 +457,17 @@ export default function App() {
       }
       const nextSignal = parsed.data as AISignal;
       setLiveSignal(nextSignal);
+      const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
+      setTradeCycle((prev) =>
+        lockGeminiSignalCycle(
+          prev,
+          nextSignal,
+          technical.currentPrice,
+          expirySeconds,
+          latestCandleTime,
+          Date.now()
+        )
+      );
       if (voiceAlerts || pipActive) {
         playSignalSoundAndVoice(nextSignal, lang, voiceAlerts);
       }
@@ -359,7 +477,17 @@ export default function App() {
     } finally {
       setIsScanningLive(false);
     }
-  }, [candles, asset.displayName, timeframe, technical, trades, voiceAlerts, pipActive, lang]);
+  }, [
+    candles,
+    asset.displayName,
+    timeframe,
+    expirySeconds,
+    technical,
+    trades,
+    voiceAlerts,
+    pipActive,
+    lang,
+  ]);
 
   // Automatic 15-second live scanning on both Trading Desk and Connect Quotex (keeps mobile PiP bar updated over Quotex)
   useEffect(() => {
@@ -577,6 +705,7 @@ export default function App() {
       decimals: asset.decimals,
       signal: activeDisplaySignal,
       livePattern,
+      tradeCycle,
       activeTrade,
       lastSettledTrade,
       nowMs,
@@ -593,6 +722,7 @@ export default function App() {
     technical.currentPrice,
     activeDisplaySignal,
     livePattern,
+    tradeCycle,
     activeTrade,
     lastSettledTrade,
     nowMs,
@@ -961,10 +1091,13 @@ export default function App() {
           {activeView !== 'journal' && (
             <TopBotBar
               assetName={asset.displayName}
+              decimals={asset.decimals}
               expirySeconds={expirySeconds}
               onSelectExpiry={setExpirySeconds}
               signal={activeDisplaySignal}
               livePattern={livePattern}
+              tradeCycle={tradeCycle}
+              onStartNewTrade={handleStartNewTradeCycle}
               isScanning={activeScanning}
               scanError={activeDisplayError}
               autoScan={autoScan}
@@ -1011,9 +1144,14 @@ export default function App() {
               onSelectTimeframe={setTimeframe}
               expirySeconds={expirySeconds}
               onSelectExpiry={setExpirySeconds}
+              currentPrice={technical.currentPrice}
+              decimals={asset.decimals}
+              nowMs={nowMs}
               visionSignal={visionSignal}
               liveSignal={liveSignal}
               livePattern={livePattern}
+              tradeCycle={tradeCycle}
+              onStartNewTrade={handleStartNewTradeCycle}
               visionError={visionScanError ?? liveScanError}
               isScanningVision={isScanningVision}
               isScanningLive={isScanningLive}

@@ -1,6 +1,11 @@
 import type { AISignal, Language, Timeframe, TradeRecord } from '../types/trading';
 import { formatPrice, formatSignedCurrency } from './indicators';
 import type { LivePatternReadout } from './patternEngine';
+import {
+  formatCycleHeadline,
+  getCycleRemainingSeconds,
+  type TradeCycleState,
+} from './tradeCycle';
 
 export interface DeviceCapabilities {
   isCoarsePointer: boolean;
@@ -45,6 +50,7 @@ export interface PipWidgetInput {
   decimals: number;
   signal: AISignal | null;
   livePattern?: LivePatternReadout | null;
+  tradeCycle?: TradeCycleState | null;
   activeTrade: TradeRecord | null;
   lastSettledTrade: TradeRecord | null;
   nowMs: number;
@@ -75,6 +81,7 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     decimals,
     signal,
     livePattern,
+    tradeCycle,
     activeTrade,
     lastSettledTrade,
     nowMs,
@@ -99,6 +106,28 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     headline = lang === 'ur' ? 'چارٹ سکین ہو رہا ہے...' : 'SCANNING CHART...';
     accentColor = '#60A5FA';
     bgTint = 'rgba(37, 99, 235, 0.18)';
+  } else if (tradeCycle) {
+    headline = formatCycleHeadline(tradeCycle, lang, nowMs);
+    if (tradeCycle.phase === 'LOCKED' && tradeCycle.locked) {
+      const rem = getCycleRemainingSeconds(tradeCycle, nowMs);
+      confidenceText = `${tradeCycle.locked.confidence}% · ${rem}s`;
+      if (tradeCycle.locked.direction === 'UP') {
+        accentColor = '#34D399';
+        bgTint = 'rgba(16, 185, 129, 0.22)';
+      } else {
+        accentColor = '#F87171';
+        bgTint = 'rgba(239, 68, 68, 0.22)';
+      }
+    } else if (tradeCycle.phase === 'NEXT_READY') {
+      const won = tradeCycle.lastOutcome?.outcome === 'PROFIT';
+      accentColor = won ? '#34D399' : '#60A5FA';
+      bgTint = won ? 'rgba(16, 185, 129, 0.18)' : 'rgba(37, 99, 235, 0.18)';
+      confidenceText = lang === 'ur' ? 'نئی کینڈل' : 'NEW TRADE';
+    } else {
+      accentColor = '#FBBF24';
+      bgTint = 'rgba(245, 158, 11, 0.15)';
+      confidenceText = livePattern ? `${livePattern.checksPassed}/${livePattern.totalChecks}` : 'WAIT';
+    }
   } else if (effectiveDirection) {
     const expLabel = signal?.suggestedExpiry ?? livePattern?.suggestedExpiry ?? timeframe;
     const expUr = livePattern?.expiryLabelUr ?? expLabel;
@@ -148,6 +177,20 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
         (activeTrade.direction === 'DOWN' && currentPrice < activeTrade.entryPrice));
     const statusLabel = isTie ? 'AT ENTRY' : isProfit ? 'IN PROFIT' : 'IN LOSS';
     subline = `Active ${activeTrade.direction} · ${remainingSec}s left · ${statusLabel}`;
+  } else if (tradeCycle?.phase === 'LOCKED' && tradeCycle.locked) {
+    const entryStr = formatPrice(tradeCycle.locked.entryPrice, decimals);
+    const isTie = currentPrice === tradeCycle.locked.entryPrice;
+    const isProfit =
+      !isTie &&
+      ((tradeCycle.locked.direction === 'UP' && currentPrice > tradeCycle.locked.entryPrice) ||
+        (tradeCycle.locked.direction === 'DOWN' && currentPrice < tradeCycle.locked.entryPrice));
+    const liveStatus = isTie ? 'AT ENTRY' : isProfit ? 'IN PROFIT' : 'HOLDING';
+    subline = `Entry ${entryStr} · ${tradeCycle.locked.patternName} · ${liveStatus}`;
+  } else if (tradeCycle?.phase === 'NEXT_READY') {
+    subline =
+      lang === 'ur'
+        ? 'پچھلی ٹریڈ مکمل — نئی کینڈل پر اگلی کنفرم ٹریڈ شروع ہو رہی ہے'
+        : 'Previous trade finished — ready for next confirmed candle setup';
   } else if (signal) {
     const verdict =
       lang === 'ur'
@@ -155,7 +198,7 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
         : signal.shortVerdictEn || signal.patternDetected;
     subline = verdict.length > 56 ? `${verdict.slice(0, 53)}...` : verdict;
   } else if (livePattern) {
-    const verdict = lang === 'ur' ? livePattern.headlineUr : livePattern.headlineEn;
+    const verdict = lang === 'ur' ? livePattern.reasonUr : livePattern.reasonEn;
     subline = verdict.length > 56 ? `${verdict.slice(0, 53)}...` : verdict;
   }
 

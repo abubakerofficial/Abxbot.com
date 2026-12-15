@@ -3,20 +3,27 @@ import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
-  Ban,
+  Clock,
+  Lock,
   PictureInPicture2,
+  Play,
   Power,
   RefreshCw,
   ScanLine,
 } from 'lucide-react';
 import type { AISignal, Language, TradeRecord } from '../types/trading';
 import { t } from '../utils/i18n';
-import { formatSignedCurrency } from '../utils/indicators';
+import { formatPrice, formatSignedCurrency } from '../utils/indicators';
 import {
   formatExpiryLabel,
   formatExpiryLabelUr,
   type LivePatternReadout,
 } from '../utils/patternEngine';
+import {
+  formatCycleHeadline,
+  getCycleRemainingSeconds,
+  type TradeCycleState,
+} from '../utils/tradeCycle';
 
 const EXPIRY_HORIZONS = [
   { label: '5s', seconds: 5 },
@@ -29,10 +36,13 @@ const EXPIRY_HORIZONS = [
 
 interface TopBotBarProps {
   assetName: string;
+  decimals: number;
   expirySeconds: number;
   onSelectExpiry: (seconds: number) => void;
   signal: AISignal | null;
   livePattern: LivePatternReadout | null;
+  tradeCycle: TradeCycleState;
+  onStartNewTrade: () => void;
   isScanning: boolean;
   scanError: string | null;
   autoScan: boolean;
@@ -49,10 +59,13 @@ interface TopBotBarProps {
 
 export const TopBotBar: React.FC<TopBotBarProps> = ({
   assetName,
+  decimals,
   expirySeconds,
   onSelectExpiry,
   signal,
   livePattern,
+  tradeCycle,
+  onStartNewTrade,
   isScanning,
   scanError,
   autoScan,
@@ -81,48 +94,59 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         (activeTrade.direction === 'DOWN' && currentPrice < activeTrade.entryPrice))
   );
 
-  const effectiveDir = signal?.signal ?? livePattern?.direction ?? null;
   const expiryLabel = formatExpiryLabel(expirySeconds);
   const expiryLabelUr = formatExpiryLabelUr(expirySeconds);
-  const isConfirmed = Boolean(signal?.shouldTrade || livePattern?.confirmed);
+  const cyclePhase = tradeCycle.phase;
+  const lockedCall = tradeCycle.locked;
+  const cycleRemainingSec = getCycleRemainingSeconds(tradeCycle, nowMs);
 
-  const verdictLabel = !effectiveDir
-    ? lang === 'ur'
-      ? 'سکین کے لیے تیار'
-      : 'READY TO SCAN'
-    : effectiveDir === 'UP'
-      ? lang === 'ur'
-        ? `${isConfirmed ? 'کنفرم ' : ''}اگلے ${expiryLabelUr}: اپ (UP) جائے گی`
-        : `${isConfirmed ? 'CONFIRMED ' : ''}NEXT ${expiryLabel.toUpperCase()}: UP (BUY)`
-      : effectiveDir === 'DOWN'
-        ? lang === 'ur'
-          ? `${isConfirmed ? 'کنفرم ' : ''}اگلے ${expiryLabelUr}: ڈاؤن (DOWN) جائے گی`
-          : `${isConfirmed ? 'CONFIRMED ' : ''}NEXT ${expiryLabel.toUpperCase()}: DOWN (SELL)`
-        : lang === 'ur'
-          ? `انتظار (${expiryLabelUr}) — کنفرمیشن جاری`
-          : `WAIT (${expiryLabel.toUpperCase()}) — NO ENTRY YET`;
+  const lockedInProfit = Boolean(
+    lockedCall &&
+      currentPrice > 0 &&
+      ((lockedCall.direction === 'UP' && currentPrice > lockedCall.entryPrice) ||
+        (lockedCall.direction === 'DOWN' && currentPrice < lockedCall.entryPrice))
+  );
 
-  const verdictClass = !effectiveDir
-    ? 'text-slate-200'
-    : effectiveDir === 'UP'
-      ? 'text-emerald-400'
-      : effectiveDir === 'DOWN'
-        ? 'text-red-400'
+  const verdictLabel = formatCycleHeadline(tradeCycle, lang, nowMs);
+
+  const verdictClass =
+    cyclePhase === 'LOCKED' && lockedCall
+      ? lockedCall.direction === 'UP'
+        ? 'text-emerald-400'
+        : 'text-red-400'
+      : cyclePhase === 'NEXT_READY'
+        ? tradeCycle.lastOutcome?.outcome === 'PROFIT'
+          ? 'text-emerald-400'
+          : 'text-blue-400'
         : 'text-amber-400';
 
   return (
     <section
       aria-label="AB Bot Top Signal Bar"
       data-testid="top-bot-bar"
-      className="border border-slate-700/90 rounded-xl bg-[#0F172A] overflow-hidden"
+      data-cycle-phase={cyclePhase}
+      className={`border rounded-xl bg-[#0F172A] overflow-hidden transition-colors ${
+        cyclePhase === 'LOCKED' && lockedCall
+          ? lockedCall.direction === 'UP'
+            ? 'border-emerald-500/60'
+            : 'border-red-500/60'
+          : cyclePhase === 'NEXT_READY'
+            ? 'border-blue-500/60'
+            : 'border-slate-700/90'
+      }`}
     >
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 px-4 py-3">
-        {/* Left: Compact AB Bot Identity + Live Next-Horizon UP / DOWN / WAIT Decision */}
+        {/* Left: Compact AB Bot Identity + Disciplined WAIT -> LOCKED -> NEXT READY Verdict */}
         <div className="flex items-center gap-3.5 min-w-0 lg:flex-1">
           <div className="shrink-0 max-w-full">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
               <span>
-                AB Bot · {assetName} · {signal ? '100Y AI Agent' : `100Y ${expiryLabel.toUpperCase()} Engine`}
+                AB Bot · {assetName} ·{' '}
+                {cyclePhase === 'LOCKED'
+                  ? `LOCKED ${expiryLabel.toUpperCase()} CALL`
+                  : cyclePhase === 'NEXT_READY'
+                    ? 'NEXT CANDLE READY'
+                    : `100Y ${expiryLabel.toUpperCase()} ENGINE`}
               </span>
               <div
                 role="group"
@@ -149,55 +173,63 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               data-testid="ai-signal-result"
               className={`mt-1 flex flex-wrap items-center gap-1.5 text-base sm:text-lg font-extrabold font-display tracking-tight ${verdictClass}`}
             >
-              {effectiveDir === 'UP' && <ArrowUpRight className="w-5 h-5 shrink-0" />}
-              {effectiveDir === 'DOWN' && <ArrowDownRight className="w-5 h-5 shrink-0" />}
-              {effectiveDir === 'SKIP' && <Ban className="w-4 h-4 shrink-0" />}
+              {cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' && (
+                <ArrowUpRight className="w-5 h-5 shrink-0" />
+              )}
+              {cyclePhase === 'LOCKED' && lockedCall?.direction === 'DOWN' && (
+                <ArrowDownRight className="w-5 h-5 shrink-0" />
+              )}
+              {cyclePhase === 'WAITING' && <Clock className="w-4 h-4 shrink-0" />}
+              {cyclePhase === 'NEXT_READY' && <Play className="w-4 h-4 shrink-0" />}
               <span
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
                 className={lang === 'ur' ? 'urdu-text' : ''}
               >
                 {verdictLabel}
               </span>
-              {(signal || livePattern) && (
-                <span className="text-xs font-mono font-semibold text-slate-300 ml-1 tabular-nums">
-                  {signal
-                    ? `${signal.confidence}% · ${signal.suggestedExpiry}`
-                    : livePattern
-                      ? `${livePattern.confidence}% · ${livePattern.checksPassed}/${livePattern.totalChecks}`
-                      : ''}
+              {cyclePhase === 'LOCKED' && lockedCall ? (
+                <span className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-slate-200 ml-1 tabular-nums">
+                  <Lock className="w-3 h-3 text-slate-400" />
+                  {lockedCall.confidence}% · {lockedCall.checksPassed}/{lockedCall.totalChecks}
                 </span>
-              )}
+              ) : cyclePhase === 'WAITING' && livePattern ? (
+                <span className="text-xs font-mono font-semibold text-slate-400 ml-1 tabular-nums">
+                  {livePattern.checksPassed}/{livePattern.totalChecks}
+                </span>
+              ) : null}
             </div>
           </div>
 
           <div className="hidden md:block h-8 w-px bg-slate-800 shrink-0" aria-hidden="true" />
 
-          {/* Crisp 1-line Urdu / English Guidance */}
+          {/* Crisp 1-line Cycle Status & Experience Context */}
           <div className="hidden md:block min-w-0 flex-1">
-            {signal ? (
+            {cyclePhase === 'LOCKED' && lockedCall ? (
               <p
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
                 className={`text-xs text-slate-200 truncate ${lang === 'ur' ? 'urdu-text' : ''}`}
               >
                 {lang === 'ur'
-                  ? signal.shortVerdictUr || signal.summaryUr
-                  : signal.shortVerdictEn || signal.summaryEn}
+                  ? `اینٹری ${formatPrice(lockedCall.entryPrice, decimals)} · ${lockedCall.patternNameUr} · ${lockedInProfit ? 'پرافٹ میں' : 'انتظار جاری'}`
+                  : `Locked Entry ${formatPrice(lockedCall.entryPrice, decimals)} · ${lockedCall.patternName} · ${lockedInProfit ? 'IN PROFIT' : 'HOLDING'}`}
               </p>
-            ) : livePattern ? (
+            ) : cyclePhase === 'NEXT_READY' ? (
               <p
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
                 className={`text-xs text-slate-200 truncate ${lang === 'ur' ? 'urdu-text' : ''}`}
               >
                 {lang === 'ur'
-                  ? `پیٹرن: ${livePattern.patternNameUr} · ${livePattern.confirmed ? 'A+ کنفرم' : livePattern.direction === 'SKIP' ? 'انتظار' : 'مضبوط'}`
-                  : `Pattern: ${livePattern.patternName} · ${livePattern.grade}`}
+                  ? `پچھلی ٹریڈ مکمل (${cycleRemainingSec > 0 ? `${cycleRemainingSec}s میں خودکار نئی کینڈل` : 'نئی کینڈل تیار'})`
+                  : `Cycle complete — ${cycleRemainingSec > 0 ? `auto-starting next candle in ${cycleRemainingSec}s` : 'ready for next confirmed setup'}`}
               </p>
             ) : (
               <p
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                className={`text-xs text-slate-400 truncate ${lang === 'ur' ? 'urdu-text' : ''}`}
+                className={`text-xs text-slate-300 truncate ${lang === 'ur' ? 'urdu-text' : ''}`}
               >
-                {t(lang, 'readyPrompt')}
+                {lang === 'ur'
+                  ? `صبر کریں — بند کینڈل اور تجربے سے ${expiryLabelUr} کی کنفرم ٹریڈ آتے ہی لاک ہو گی`
+                  : `Patience mode — locking next ${expiryLabel} trade only on confirmed setup`}
               </p>
             )}
             {lastSettledTrade && !activeTrade && (
@@ -217,8 +249,20 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           </div>
         </div>
 
-        {/* Right: Active Trade Live Status or Scan / Auto-Scan / Float Controls */}
+        {/* Right: Next Trade Button / Active Trade Controls / Scan / Auto-Scan / Float */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {cyclePhase === 'NEXT_READY' && (
+            <button
+              type="button"
+              onClick={onStartNewTrade}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span className={lang === 'ur' ? 'urdu-text' : ''}>
+                {lang === 'ur' ? 'نئی ٹریڈ شروع کریں' : "Let's Start New Trade"}
+              </span>
+            </button>
+          )}
           {activeTrade && (
             <div className="flex items-center gap-2 pr-2 mr-1 border-r border-slate-800 text-xs font-mono tabular-nums">
               <span className="text-slate-200 font-semibold">
@@ -322,19 +366,35 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         </div>
       )}
 
-      {!signal && livePattern && !scanError && (
+      {!signal && !scanError && (tradeCycle.locked || livePattern || tradeCycle.phase === 'NEXT_READY') && (
         <div className="px-4 py-2 border-t border-slate-800/80 bg-[#0B0F17]/65 flex flex-wrap items-center justify-between gap-2 text-xs">
           <p
             dir={lang === 'ur' ? 'rtl' : 'ltr'}
             className={`text-slate-300 ${lang === 'ur' ? 'urdu-text' : ''}`}
           >
-            {lang === 'ur' ? livePattern.reasonUr : livePattern.reasonEn}
+            {tradeCycle.phase === 'LOCKED' && tradeCycle.locked
+              ? lang === 'ur'
+                ? tradeCycle.locked.reasonUr
+                : tradeCycle.locked.reasonEn
+              : tradeCycle.phase === 'NEXT_READY'
+                ? lang === 'ur'
+                  ? 'ٹریڈ مکمل ہو گئی ہے — اگلی کینڈل پر نئی کنفرم ٹریڈ شروع کرنے کے لیے تیار رہیں۔'
+                  : 'Trade cycle completed — get ready for the next confirmed candle trade.'
+                : lang === 'ur'
+                  ? livePattern?.reasonUr
+                  : livePattern?.reasonEn}
           </p>
           <span
             dir={lang === 'ur' ? 'rtl' : 'ltr'}
             className={`text-[11px] text-slate-400 ${lang === 'ur' ? 'urdu-text' : ''}`}
           >
-            {lang === 'ur' ? livePattern.experienceNoteUr : livePattern.experienceNoteEn}
+            {tradeCycle.phase === 'LOCKED' && tradeCycle.locked
+              ? lang === 'ur'
+                ? tradeCycle.locked.experienceNoteUr
+                : tradeCycle.locked.experienceNoteEn
+              : lang === 'ur'
+                ? livePattern?.experienceNoteUr
+                : livePattern?.experienceNoteEn}
           </span>
         </div>
       )}

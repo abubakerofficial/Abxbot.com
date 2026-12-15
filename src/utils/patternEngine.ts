@@ -71,15 +71,23 @@ export function evaluateLivePattern(
   const bullReasons: string[] = [];
   const bearReasons: string[] = [];
 
-  // Check 1: Candlestick, Wick Rejection & Order-Flow Close Location Value (Steve Nison / Al Brooks / ICT)
-  const latestCandle = recentCandles[recentCandles.length - 1];
-  const prevCandle = recentCandles[recentCandles.length - 2];
+  // Check 1: Closed-Candle Confirmation & Order-Flow Close Location Value (Steve Nison / Al Brooks / ICT)
+  // For 1m+ expiries, anchor on the LAST CLOSED candle so intra-candle green/red flicker never triggers false flips.
+  const closedCandle =
+    !isScalpHorizon && recentCandles.length >= 2
+      ? recentCandles[recentCandles.length - 2]
+      : recentCandles[recentCandles.length - 1];
+  const priorClosedCandle =
+    !isScalpHorizon && recentCandles.length >= 3
+      ? recentCandles[recentCandles.length - 3]
+      : recentCandles[recentCandles.length - 2];
+
   let clvBias: 'BULL' | 'BEAR' | 'NEUTRAL' = 'NEUTRAL';
-  if (latestCandle) {
-    const cRange = Math.max(latestCandle.high - latestCandle.low, 1e-9);
-    const clv = (latestCandle.close - latestCandle.low) / cRange; // 0 = closed at low, 1 = closed at high
-    if (clv >= 0.68) clvBias = 'BULL';
-    else if (clv <= 0.32) clvBias = 'BEAR';
+  if (closedCandle) {
+    const cRange = Math.max(closedCandle.high - closedCandle.low, 1e-9);
+    const clv = (closedCandle.close - closedCandle.low) / cRange; // 0 = closed at low, 1 = closed at high
+    if (clv >= 0.7) clvBias = 'BULL';
+    else if (clv <= 0.3) clvBias = 'BEAR';
   }
 
   if (primary.bias === 'BULLISH') {
@@ -93,17 +101,17 @@ export function evaluateLivePattern(
   } else if (clvBias === 'BULL') {
     bullScore += isScalpHorizon ? 18 : 10;
     bullChecks++;
-    bullReasons.push('Strong High-Close Orderflow');
+    bullReasons.push('Strong Closed-Bar Bull Orderflow');
   } else if (clvBias === 'BEAR') {
     bearScore += isScalpHorizon ? 18 : 10;
     bearChecks++;
-    bearReasons.push('Strong Low-Close Orderflow');
+    bearReasons.push('Strong Closed-Bar Bear Orderflow');
   }
 
-  // Check 2: Horizon-Specific Micro-Tick Velocity (5s/15s/30s) OR Dow Market Structure (1m/2m/5m)
+  // Check 2: Horizon-Specific Persistent Micro-Tick Velocity (5s/15s/30s) OR Dow Market Structure (1m/2m/5m)
   if (isScalpHorizon) {
     const windowTicks = recentTicks.slice(-6);
-    if (windowTicks.length >= 2) {
+    if (windowTicks.length >= 3) {
       const firstTick = windowTicks[0].price;
       const lastTick = windowTicks[windowTicks.length - 1].price;
       let upSteps = 0;
@@ -112,24 +120,24 @@ export function evaluateLivePattern(
         if (windowTicks[i].price > windowTicks[i - 1].price) upSteps++;
         else if (windowTicks[i].price < windowTicks[i - 1].price) downSteps++;
       }
-      if (lastTick > firstTick && upSteps >= downSteps) {
+      if (lastTick > firstTick && upSteps >= downSteps + 1) {
         bullScore += 22;
         bullChecks++;
-        bullReasons.push(`${expiryLabel} Tick Impulse UP`);
-      } else if (lastTick < firstTick && downSteps >= upSteps) {
+        bullReasons.push(`${expiryLabel} Confirmed Impulse UP`);
+      } else if (lastTick < firstTick && downSteps >= upSteps + 1) {
         bearScore += 22;
         bearChecks++;
-        bearReasons.push(`${expiryLabel} Tick Impulse DOWN`);
+        bearReasons.push(`${expiryLabel} Confirmed Impulse DOWN`);
       }
-    } else if (latestCandle && prevCandle) {
-      if (latestCandle.close > prevCandle.close) {
-        bullScore += 16;
+    } else if (closedCandle && priorClosedCandle) {
+      if (closedCandle.close > priorClosedCandle.close) {
+        bullScore += 14;
         bullChecks++;
-        bullReasons.push(`${expiryLabel} Bar Acceleration UP`);
-      } else if (latestCandle.close < prevCandle.close) {
-        bearScore += 16;
+        bullReasons.push(`${expiryLabel} Closed-Bar Momentum UP`);
+      } else if (closedCandle.close < priorClosedCandle.close) {
+        bearScore += 14;
         bearChecks++;
-        bearReasons.push(`${expiryLabel} Bar Acceleration DOWN`);
+        bearReasons.push(`${expiryLabel} Closed-Bar Momentum DOWN`);
       }
     }
   } else {

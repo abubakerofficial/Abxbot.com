@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  advanceTradeCycle,
+  createInitialTradeCycle,
+  formatCycleHeadline,
+  startNewTradeCycle,
+} from './tradeCycle';
+import type { LivePatternReadout } from './patternEngine';
+
+function makeConfirmedPattern(
+  direction: 'UP' | 'DOWN',
+  expirySeconds = 60
+): LivePatternReadout {
+  return {
+    direction,
+    confirmed: true,
+    grade: 'A+ CONFIRMED',
+    checksPassed: 4,
+    totalChecks: 6,
+    confidence: 86,
+    patternName: direction === 'UP' ? 'Bullish Engulfing' : 'Bearish Engulfing',
+    patternNameUr: direction === 'UP' ? 'بلش اینگلفنگ' : 'بیرش اینگلفنگ',
+    expirySeconds,
+    suggestedExpiry: expirySeconds < 60 ? `${expirySeconds}s` : `${expirySeconds / 60}m`,
+    expiryLabelUr: expirySeconds < 60 ? `${expirySeconds} سیکنڈ` : `${expirySeconds / 60} منٹ`,
+    horizonType: expirySeconds <= 30 ? 'scalp' : 'standard',
+    headlineEn: `CONFIRMED ${direction}`,
+    headlineUr: `کنفرم ${direction}`,
+    reasonEn: 'Closed candle confirmation aligned.',
+    reasonUr: 'بند کینڈل کی کنفرمیشن مکمل ہے۔',
+    experienceNoteEn: 'Experience aligned.',
+    experienceNoteUr: 'تجربہ مطابق ہے۔',
+    factorsAligned: ['Engulfing', 'EMA Trend', 'RSI', 'Support'],
+    consecutiveLosses: 0,
+  };
+}
+
+test('tradeCycle stays in WAITING on unconfirmed setups and never flickers', () => {
+  const t0 = 1_700_000_000_000;
+  const init = createInitialTradeCycle('EUR/USD', 60, t0);
+  const weakPattern: LivePatternReadout = {
+    ...makeConfirmedPattern('UP', 60),
+    confirmed: false,
+    grade: 'STRONG',
+    checksPassed: 2,
+    confidence: 72,
+  };
+
+  const step = advanceTradeCycle({
+    state: init,
+    asset: 'EUR/USD',
+    expirySeconds: 60,
+    currentPrice: 1.084,
+    latestCandleTime: 1000,
+    livePattern: weakPattern,
+    nowMs: t0 + 5000,
+  });
+
+  assert.equal(step.nextState.phase, 'WAITING');
+  assert.equal(step.newlyLocked, null);
+  assert.match(formatCycleHeadline(step.nextState, 'en', t0 + 5000), /WAIT/i);
+});
+
+test('tradeCycle locks confirmed UP trade, refuses to flip on opposite candle tick, then settles to Let us Start New Trade', () => {
+  const t0 = 1_700_000_000_000;
+  let state = createInitialTradeCycle('EUR/USD', 60, t0);
+
+  // 1. Confirmed UP arrives after calm wait -> LOCKS UP for 60 seconds
+  const lockedStep = advanceTradeCycle({
+    state,
+    asset: 'EUR/USD',
+    expirySeconds: 60,
+    currentPrice: 1.084,
+    latestCandleTime: 1000,
+    livePattern: makeConfirmedPattern('UP', 60),
+    nowMs: t0 + 3000,
+  });
+
+  assert.equal(lockedStep.nextState.phase, 'LOCKED');
+  assert.ok(lockedStep.newlyLocked);
+  assert.equal(lockedStep.newlyLocked.direction, 'UP');
+  state = lockedStep.nextState;
+
+  // 2. 20 seconds later, candle dips red & livePattern flips DOWN -> cycle MUST stay LOCKED on UP!
+  const midStep = advanceTradeCycle({
+    state,
+    asset: 'EUR/USD',
+    expirySeconds: 60,
+    currentPrice: 1.0837,
+    latestCandleTime: 1000,
+    livePattern: makeConfirmedPattern('DOWN', 60),
+    nowMs: t0 + 23_000,
+  });
+
+  assert.equal(midStep.nextState.phase, 'LOCKED');
+  assert.equal(midStep.nextState.locked?.direction, 'UP');
+  assert.equal(midStep.newlySettled, null);
+  state = midStep.nextState;
+
+  // 3. Full 60s expiry passes and price closes higher -> settles PROFIT & enters NEXT_READY ("Let's Start New Trade!")
+  const settledStep = advanceTradeCycle({
+    state,
+    asset: 'EUR/USD',
+    expirySeconds: 60,
+    currentPrice: 1.0846,
+    latestCandleTime: 1060,
+    livePattern: makeConfirmedPattern('UP', 60),
+    nowMs: t0 + 64_000,
+  });
+
+  assert.equal(settledStep.nextState.phase, 'NEXT_READY');
+  assert.equal(settledStep.enteredNextReady, true);
+  assert.ok(settledStep.newlySettled);
+  assert.equal(settledStep.newlySettled.outcome, 'PROFIT');
+  assert.match(formatCycleHeadline(settledStep.nextState, 'en', t0 + 64_000), /LET'S START NEW TRADE/i);
+  assert.match(formatCycleHeadline(settledStep.nextState, 'ur', t0 + 64_000), /نئی ٹریڈ شروع کریں/);
+
+  // 4. Manual click "Start New Trade" transitions cleanly back to WAITING
+  const restarted = startNewTradeCycle(settledStep.nextState, t0 + 65_000);
+  assert.equal(restarted.phase, 'WAITING');
+  assert.equal(restarted.locked, null);
+});
