@@ -108,7 +108,12 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     bgTint = 'rgba(37, 99, 235, 0.18)';
   } else if (tradeCycle) {
     headline = formatCycleHeadline(tradeCycle, lang, nowMs);
-    if (tradeCycle.phase === 'LOCKED' && tradeCycle.locked) {
+    if (tradeCycle.phase === 'GET_READY' && tradeCycle.pending) {
+      const rem = getCycleRemainingSeconds(tradeCycle, nowMs);
+      accentColor = '#38BDF8';
+      bgTint = 'rgba(56, 189, 248, 0.22)';
+      confidenceText = `READY · ${rem}s`;
+    } else if (tradeCycle.phase === 'LOCKED' && tradeCycle.locked) {
       const rem = getCycleRemainingSeconds(tradeCycle, nowMs);
       confidenceText = `${tradeCycle.locked.confidence}% · ${rem}s`;
       if (tradeCycle.locked.direction === 'UP') {
@@ -177,6 +182,11 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
         (activeTrade.direction === 'DOWN' && currentPrice < activeTrade.entryPrice));
     const statusLabel = isTie ? 'AT ENTRY' : isProfit ? 'IN PROFIT' : 'IN LOSS';
     subline = `Active ${activeTrade.direction} · ${remainingSec}s left · ${statusLabel}`;
+  } else if (tradeCycle?.phase === 'GET_READY' && tradeCycle.pending) {
+    subline =
+      lang === 'ur'
+        ? `تیار ہو جائیں! ${tradeCycle.pending.patternNameUr} کی ڈبل چیک کنفرمیشن جاری ہے`
+        : `Get ready! Double-checking ${tradeCycle.pending.patternName} before lock`;
   } else if (tradeCycle?.phase === 'LOCKED' && tradeCycle.locked) {
     const entryStr = formatPrice(tradeCycle.locked.entryPrice, decimals);
     const isTie = currentPrice === tradeCycle.locked.entryPrice;
@@ -290,63 +300,162 @@ export function renderPipWidgetCanvas(
   ctx.fillText(model.footerRight, width - 20, height - 24);
 }
 
+export function triggerMobileVibration(pattern: number | number[]): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(pattern);
+    }
+  } catch {
+    // Ignore unsupported vibration environments
+  }
+}
+
+let sharedAudioCtx: AudioContext | null = null;
+
+export function unlockAlertAudio(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+  } catch {
+    // Ignore autoplay restriction errors
+  }
+}
+
+function playToneSequence(
+  notes: Array<{ freq: number; start: number; duration: number; type?: OscillatorType; gain?: number }>
+): void {
+  try {
+    unlockAlertAudio();
+    if (!sharedAudioCtx) return;
+    const ctx = sharedAudioCtx;
+    const base = ctx.currentTime;
+    for (const note of notes) {
+      const osc = ctx.createOscillator();
+      const gainNode = ctx.createGain();
+      osc.type = note.type ?? 'triangle';
+      osc.frequency.setValueAtTime(note.freq, base + note.start);
+      gainNode.gain.setValueAtTime(note.gain ?? 0.12, base + note.start);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, base + note.start + note.duration);
+      osc.connect(gainNode);
+      gainNode.connect(ctx.destination);
+      osc.start(base + note.start);
+      osc.stop(base + note.start + note.duration + 0.02);
+    }
+  } catch {
+    // Ignore audio context errors
+  }
+}
+
+/**
+ * Distinct rising pre-alert horn + double mobile vibration telling Abubakar: "Get Ready!"
+ */
+export function playGetReadyHornAlert(
+  direction: 'UP' | 'DOWN',
+  assetName: string,
+  lang: Language,
+  soundEnabled: boolean,
+  speakVoice: boolean
+): void {
+  if (!soundEnabled) return;
+  triggerMobileVibration([110, 70, 110]);
+  playToneSequence([
+    { freq: 587.33, start: 0, duration: 0.14, type: 'sawtooth', gain: 0.08 },
+    { freq: 880.0, start: 0.16, duration: 0.22, type: 'sawtooth', gain: 0.09 },
+  ]);
+
+  if (!speakVoice || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const text =
+      lang === 'ur'
+        ? `Tayar ho jayein! ${assetName} par confirm ${direction} trade aa rahi hai.`
+        : `Get ready! Confirmed ${direction} trade forming on ${assetName}.`;
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 1.08;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // ignore speech errors
+  }
+}
+
+/**
+ * Strong entry confirmation chime + firm mobile vibration when UP / DOWN locks!
+ */
+export function playConfirmedEntryAlert(
+  direction: 'UP' | 'DOWN',
+  assetName: string,
+  confidence: number,
+  lang: Language,
+  soundEnabled: boolean,
+  speakVoice: boolean
+): void {
+  if (!soundEnabled) return;
+  triggerMobileVibration([220, 80, 260]);
+  if (direction === 'UP') {
+    playToneSequence([
+      { freq: 523.25, start: 0, duration: 0.12, type: 'triangle', gain: 0.13 },
+      { freq: 659.25, start: 0.11, duration: 0.12, type: 'triangle', gain: 0.13 },
+      { freq: 1046.5, start: 0.22, duration: 0.28, type: 'triangle', gain: 0.14 },
+    ]);
+  } else {
+    playToneSequence([
+      { freq: 783.99, start: 0, duration: 0.12, type: 'triangle', gain: 0.13 },
+      { freq: 587.33, start: 0.11, duration: 0.12, type: 'triangle', gain: 0.13 },
+      { freq: 392.0, start: 0.22, duration: 0.28, type: 'triangle', gain: 0.14 },
+    ]);
+  }
+
+  if (!speakVoice || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const text =
+      direction === 'UP'
+        ? lang === 'ur'
+          ? `Confirm! Abhi ${assetName} par UP trade lagayein, ${confidence} percent.`
+          : `Confirmed! Take UP trade on ${assetName} now, ${confidence} percent.`
+        : lang === 'ur'
+          ? `Confirm! Abhi ${assetName} par DOWN trade lagayein, ${confidence} percent.`
+          : `Confirmed! Take DOWN trade on ${assetName} now, ${confidence} percent.`;
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 1.06;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // ignore speech errors
+  }
+}
+
+export function playCycleSettledAlert(
+  outcome: 'PROFIT' | 'LOSS' | 'TIE',
+  soundEnabled: boolean
+): void {
+  if (!soundEnabled) return;
+  triggerMobileVibration(outcome === 'PROFIT' ? [90, 60, 90] : 140);
+  if (outcome === 'PROFIT') {
+    playToneSequence([
+      { freq: 659.25, start: 0, duration: 0.12, type: 'sine', gain: 0.1 },
+      { freq: 987.77, start: 0.12, duration: 0.22, type: 'sine', gain: 0.1 },
+    ]);
+  } else {
+    playToneSequence([{ freq: 330.0, start: 0, duration: 0.22, type: 'sine', gain: 0.08 }]);
+  }
+}
+
 export function playSignalSoundAndVoice(
   signal: AISignal,
   lang: Language,
   speakVoice: boolean
 ): void {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (AudioCtx) {
-      const ctx = new AudioCtx();
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      if (signal.signal === 'UP') {
-        osc.frequency.setValueAtTime(523.25, now);
-        osc.frequency.setValueAtTime(783.99, now + 0.12);
-      } else if (signal.signal === 'DOWN') {
-        osc.frequency.setValueAtTime(587.33, now);
-        osc.frequency.setValueAtTime(392.0, now + 0.12);
-      } else {
-        osc.frequency.setValueAtTime(440, now);
-      }
-
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-      osc.start(now);
-      osc.stop(now + 0.32);
-      window.setTimeout(() => {
-        ctx.close().catch(() => {});
-      }, 400);
-    }
-  } catch {
-    // Ignore autoplay/audio restriction errors
-  }
-
-  if (!speakVoice || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+  if (signal.signal === 'UP' || signal.signal === 'DOWN') {
+    playConfirmedEntryAlert(signal.signal, signal.asset, signal.confidence, lang, true, speakVoice);
     return;
   }
-
-  try {
-    window.speechSynthesis.cancel();
-    const spokenText =
-      signal.signal === 'UP'
-        ? lang === 'ur'
-          ? `AB Bot signal: ${signal.asset} UP trade lagayein, ${signal.confidence} percent confidence.`
-          : `AB Bot: Take UP trade on ${signal.asset}, ${signal.confidence} percent confidence.`
-        : signal.signal === 'DOWN'
-          ? lang === 'ur'
-            ? `AB Bot signal: ${signal.asset} DOWN trade lagayein, ${signal.confidence} percent confidence.`
-            : `AB Bot: Take DOWN trade on ${signal.asset}, ${signal.confidence} percent confidence.`
-          : `AB Bot: Skip trade on ${signal.asset}. Wait for a better setup.`;
-    const utter = new SpeechSynthesisUtterance(spokenText);
-    utter.rate = 1.05;
-    window.speechSynthesis.speak(utter);
-  } catch {
-    // Ignore speech synthesis errors
-  }
+  playToneSequence([{ freq: 440, start: 0, duration: 0.2, type: 'sine', gain: 0.07 }]);
 }

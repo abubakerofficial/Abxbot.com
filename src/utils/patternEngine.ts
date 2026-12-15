@@ -304,49 +304,90 @@ export function evaluateLivePattern(
     experienceNoteUr = `${assetName} پر حالیہ ${assetLosses} لاس کی وجہ سے ${expiryLabelUr} فلٹر سخت کر دیا گیا ہے۔`;
   }
 
-  const requiredEdge = consecutiveLosses >= 2 ? 34 : experienceBoost < 0 ? 22 : 16;
+  const requiredEdge = consecutiveLosses >= 2 ? 36 : experienceBoost < 0 ? 26 : 22;
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
-  const dominantChecks = Math.min(totalChecks, Math.max(bullChecks, bearChecks));
-  const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < 24;
-  const blockedByLossShield = consecutiveLosses >= 2 && dominantChecks < 2;
+  const isCandidateUp = bullScore > bearScore;
+  const candidateChecks = Math.min(totalChecks, isCandidateUp ? bullChecks : bearChecks);
+  const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < 28;
+  const blockedByLossShield = consecutiveLosses >= 2 && candidateChecks < 3;
 
-  if (adjustedEdge < requiredEdge || blockedByIndecision || blockedByLossShield) {
+  // 100-Year Anti-Trap Exhaustion Guards (Al Brooks / Wyckoff / RSI Mean-Reversion)
+  // Never sell into extreme oversold exhaustion right on Support; never buy into extreme overbought right at Resistance.
+  const sellingIntoOversoldTrap =
+    !isCandidateUp &&
+    (technical.rsi14 <= 28 ||
+      (posInRange <= 0.14 && technical.rsi14 <= 36) ||
+      (technical.bollingerLower > 0 &&
+        technical.currentPrice <= technical.bollingerLower * 1.0001 &&
+        technical.rsi14 <= 35));
+
+  const buyingIntoOverboughtTrap =
+    isCandidateUp &&
+    (technical.rsi14 >= 72 ||
+      (posInRange >= 0.86 && technical.rsi14 >= 64) ||
+      (technical.bollingerUpper > 0 &&
+        technical.currentPrice >= technical.bollingerUpper * 0.9999 &&
+        technical.rsi14 >= 65));
+
+  // Elder Triple Screen HTF Conflict Guard: avoid counter-1H-trend entries unless extreme S/R reversal with strong edge
+  const counterHtfConflict =
+    (isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < 38) ||
+    (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < 38);
+
+  const blockedByTrap = sellingIntoOversoldTrap || buyingIntoOverboughtTrap || counterHtfConflict;
+
+  if (adjustedEdge < requiredEdge || blockedByIndecision || blockedByLossShield || blockedByTrap) {
+    const trapReasonEn = sellingIntoOversoldTrap
+      ? `Anti-trap filter blocked SELL on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is oversold near Support — waiting for clean setup.`
+      : buyingIntoOverboughtTrap
+        ? `Anti-trap filter blocked BUY on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is overbought near Resistance — waiting for pullback.`
+        : counterHtfConflict
+          ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
+          : consecutiveLosses >= 2
+            ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
+            : `Full graph scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
+
+    const trapReasonUr = sellingIntoOversoldTrap
+      ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) سپورٹ کے قریب اوور سولڈ ہے، یہاں ڈاؤن لگانا خطرناک ہے — انتظار کریں۔`
+      : buyingIntoOverboughtTrap
+        ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) ریزسٹنس پر اوور باٹ ہے، یہاں اپ لگانا خطرناک ہے — انتظار کریں۔`
+        : counterHtfConflict
+          ? `${assetName} پر 1 گھنٹے کا ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
+          : consecutiveLosses >= 2
+            ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
+            : `${assetName} کا پورا گراف سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
+
     return {
       direction: 'SKIP',
       confirmed: false,
       grade: 'WAIT',
-      checksPassed: dominantChecks,
+      checksPassed: candidateChecks,
       totalChecks,
-      confidence: Math.min(70, Math.max(50, 54 + Math.round(rawEdge * 0.45))),
+      confidence: Math.min(68, Math.max(50, 52 + Math.round(rawEdge * 0.35))),
       patternName: primary.name,
       patternNameUr: primary.nameUr,
       expirySeconds,
       suggestedExpiry: expiryLabel,
       expiryLabelUr,
       horizonType: isScalpHorizon ? 'scalp' : 'standard',
-      headlineEn: `WAIT (${expiryLabel}): Forming Confirmation (${dominantChecks}/${totalChecks} checks)`,
-      headlineUr: `انتظار (${expiryLabelUr}): کنفرم ٹریڈ بن رہی ہے (${dominantChecks}/${totalChecks})`,
-      reasonEn:
-        consecutiveLosses >= 2
-          ? `After ${consecutiveLosses} recent losses, waiting for a confirmed A+ next-${expiryLabel} move on ${assetName}.`
-          : `No confirmed next-${expiryLabel} breakout yet on ${assetName} (${primary.name}) — wait for alignment.`,
-      reasonUr:
-        consecutiveLosses >= 2
-          ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر اگلے ${expiryLabelUr} کی A+ کنفرم ٹریڈ کا انتظار ہے۔`
-          : `${assetName} پر اگلے ${expiryLabelUr} کے لیے ابھی کنفرم بریک آؤٹ نہیں (${primary.nameUr}) — صاف کنفرمیشن کا انتظار کریں۔`,
+      headlineEn: `WAIT (${expiryLabel}): Scanning Full Graph (${candidateChecks}/${totalChecks})`,
+      headlineUr: `انتظار (${expiryLabelUr}): پورا گراف سکین ہو رہا ہے (${candidateChecks}/${totalChecks})`,
+      reasonEn: trapReasonEn,
+      reasonUr: trapReasonUr,
       experienceNoteEn,
       experienceNoteUr,
-      factorsAligned: (bullScore >= bearScore ? bullReasons : bearReasons).slice(0, 3),
+      factorsAligned: (isCandidateUp ? bullReasons : bearReasons).slice(0, 3),
       consecutiveLosses,
       htfTrend,
     };
   }
 
-  const isUp = bullScore > bearScore;
-  const checksPassed = Math.min(totalChecks, isUp ? bullChecks : bearChecks);
-  const confidence = Math.min(94, Math.max(70, 60 + Math.round(adjustedEdge * 0.68)));
-  const isConfirmed = checksPassed >= 3 && confidence >= 78;
+  const isUp = isCandidateUp;
+  const checksPassed = candidateChecks;
+  const confidence = Math.min(89, Math.max(70, 58 + Math.round(adjustedEdge * 0.56)));
+  const minConfirmedChecks = htfTrend === 'SIDEWAYS' ? 3 : 4;
+  const isConfirmed = checksPassed >= minConfirmedChecks && confidence >= 78;
   const grade: LivePatternReadout['grade'] = isConfirmed ? 'A+ CONFIRMED' : 'STRONG';
   const topFactors = (isUp ? bullReasons : bearReasons).slice(0, 4);
 

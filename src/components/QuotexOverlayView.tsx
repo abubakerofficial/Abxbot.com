@@ -653,18 +653,20 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             </button>
           </div>
 
-          {/* Clean Custom AB Bot Live Signal Monitor (Disciplined WAIT -> LOCKED COUNTDOWN -> LET'S START NEW TRADE) */}
+          {/* Clean Custom AB Bot Live Signal Monitor (Disciplined WAIT -> GET READY -> LOCKED -> LET'S START NEW TRADE) */}
           <div
             data-testid="mobile-bot-monitor"
             data-cycle-phase={tradeCycle.phase}
             className={`relative rounded-2xl border p-4 space-y-2.5 overflow-hidden ${
-              tradeCycle.phase === 'LOCKED' && tradeCycle.locked
-                ? tradeCycle.locked.direction === 'UP'
-                  ? 'border-emerald-500/60 bg-emerald-950/20'
-                  : 'border-red-500/60 bg-red-950/20'
-                : tradeCycle.phase === 'NEXT_READY'
-                  ? 'border-blue-500/60 bg-blue-950/20'
-                  : 'border-amber-500/45 bg-[#0B0F17]'
+              tradeCycle.phase === 'GET_READY'
+                ? 'border-sky-400/80 bg-sky-950/25'
+                : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
+                  ? tradeCycle.locked.direction === 'UP'
+                    ? 'border-emerald-500/60 bg-emerald-950/20'
+                    : 'border-red-500/60 bg-red-950/20'
+                  : tradeCycle.phase === 'NEXT_READY'
+                    ? 'border-blue-500/60 bg-blue-950/20'
+                    : 'border-amber-500/45 bg-[#0B0F17]'
             }`}
           >
             {/* Hidden clean PiP engine video (strictly NO controls attribute so iOS never overlays 'Live Broadcast' or pause icons) */}
@@ -682,26 +684,30 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
                 AB Bot · {selectedAssetName} ({formatExpiryLabel(expirySeconds)})
               </span>
               <span className="font-mono text-[11px] font-semibold text-slate-400 tabular-nums shrink-0">
-                {tradeCycle.phase === 'LOCKED' && tradeCycle.locked
-                  ? `LOCKED · ${getCycleRemainingSeconds(tradeCycle, nowMs)}s`
-                  : tradeCycle.phase === 'NEXT_READY'
-                    ? 'NEXT CANDLE'
-                    : `WAIT · ${livePattern ? `${livePattern.checksPassed}/${livePattern.totalChecks}` : '0/6'}`}
+                {tradeCycle.phase === 'GET_READY'
+                  ? `GET READY · ${getCycleRemainingSeconds(tradeCycle, nowMs)}s`
+                  : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
+                    ? `LOCKED · ${getCycleRemainingSeconds(tradeCycle, nowMs)}s`
+                    : tradeCycle.phase === 'NEXT_READY'
+                      ? 'NEXT CANDLE'
+                      : `WAIT · ${livePattern ? `${livePattern.checksPassed}/${livePattern.totalChecks}` : '0/6'}`}
               </span>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div
                 className={`flex items-center gap-2 text-xl sm:text-2xl font-extrabold font-display tracking-tight ${
-                  tradeCycle.phase === 'LOCKED' && tradeCycle.locked
-                    ? tradeCycle.locked.direction === 'UP'
-                      ? 'text-emerald-400'
-                      : 'text-red-400'
-                    : tradeCycle.phase === 'NEXT_READY'
-                      ? tradeCycle.lastOutcome?.outcome === 'PROFIT'
+                  tradeCycle.phase === 'GET_READY'
+                    ? 'text-sky-400'
+                    : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
+                      ? tradeCycle.locked.direction === 'UP'
                         ? 'text-emerald-400'
-                        : 'text-blue-400'
-                      : 'text-amber-300'
+                        : 'text-red-400'
+                      : tradeCycle.phase === 'NEXT_READY'
+                        ? tradeCycle.lastOutcome?.outcome === 'PROFIT'
+                          ? 'text-emerald-400'
+                          : 'text-blue-400'
+                        : 'text-amber-300'
                 }`}
               >
                 {tradeCycle.phase === 'LOCKED' && tradeCycle.locked?.direction === 'UP' && (
@@ -710,7 +716,9 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
                 {tradeCycle.phase === 'LOCKED' && tradeCycle.locked?.direction === 'DOWN' && (
                   <ArrowDownRight className="w-6 h-6 shrink-0" />
                 )}
-                {tradeCycle.phase === 'WAITING' && <Clock className="w-5 h-5 shrink-0" />}
+                {(tradeCycle.phase === 'WAITING' || tradeCycle.phase === 'GET_READY') && (
+                  <Clock className="w-5 h-5 shrink-0" />
+                )}
                 {tradeCycle.phase === 'NEXT_READY' && <Play className="w-5 h-5 shrink-0" />}
                 <span dir={lang === 'ur' ? 'rtl' : 'ltr'} className={lang === 'ur' ? 'urdu-text' : ''}>
                   {formatCycleHeadline(tradeCycle, lang, nowMs)}
@@ -729,17 +737,21 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
               dir={lang === 'ur' ? 'rtl' : 'ltr'}
               className={`text-xs text-slate-300 leading-relaxed ${lang === 'ur' ? 'urdu-text' : ''}`}
             >
-              {tradeCycle.phase === 'LOCKED' && tradeCycle.locked
+              {tradeCycle.phase === 'GET_READY' && tradeCycle.pending
                 ? lang === 'ur'
-                  ? `کنفرم اینٹری ${formatPrice(tradeCycle.locked.entryPrice, decimals)} · موجودہ قیمت ${formatPrice(currentPrice, decimals)} · ${tradeCycle.locked.reasonUr}`
-                  : `Locked Entry ${formatPrice(tradeCycle.locked.entryPrice, decimals)} · Live ${formatPrice(currentPrice, decimals)} · ${tradeCycle.locked.reasonEn}`
-                : tradeCycle.phase === 'NEXT_READY'
+                  ? `تیار ہو جائیں! ${tradeCycle.pending.patternNameUr} پر ڈبل چیک جاری ہے — کنفرم ہوتے ہی ابھی UP/DOWN لاک ہو گا۔`
+                  : `Get ready! Double-checking ${tradeCycle.pending.patternName} for 2s before locking entry.`
+                : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
                   ? lang === 'ur'
-                    ? 'پچھلی ٹریڈ مکمل ہو گئی ہے — نئی کینڈل کے لیے نیچے بٹن دبائیں یا اگلی کنفرم ٹریڈ کا انتظار کریں۔'
-                    : 'Previous locked call finished — tap below or wait for the next candle confirmation.'
-                  : lang === 'ur'
-                    ? `ابھی انتظار کریں (${formatExpiryLabelUr(expirySeconds)}) — جب بند کینڈل اور تجربے سے مضبوط اور صاف سیٹ اپ کنفرم ہوگا تبھی UP یا DOWN لاک ہوگا۔`
-                    : `Hold on WAIT — AB Bot locks UP or DOWN only when closed-candle structure and experience confirm cleanly.`}
+                    ? `کنفرم اینٹری ${formatPrice(tradeCycle.locked.entryPrice, decimals)} · موجودہ قیمت ${formatPrice(currentPrice, decimals)} · ${tradeCycle.locked.reasonUr}`
+                    : `Locked Entry ${formatPrice(tradeCycle.locked.entryPrice, decimals)} · Live ${formatPrice(currentPrice, decimals)} · ${tradeCycle.locked.reasonEn}`
+                  : tradeCycle.phase === 'NEXT_READY'
+                    ? lang === 'ur'
+                      ? 'پچھلی ٹریڈ مکمل ہو گئی ہے — نئی کینڈل کے لیے نیچے بٹن دبائیں یا اگلی کنفرم ٹریڈ کا انتظار کریں۔'
+                      : 'Previous locked call finished — tap below or wait for the next candle confirmation.'
+                    : lang === 'ur'
+                      ? `ابھی انتظار کریں (${formatExpiryLabelUr(expirySeconds)}) — جب بند کینڈل اور تجربے سے مضبوط اور صاف سیٹ اپ کنفرم ہوگا تبھی UP یا DOWN لاک ہوگا۔`
+                      : `Hold on WAIT — AB Bot locks UP or DOWN only when closed-candle structure and experience confirm cleanly.`}
             </p>
 
             {tradeCycle.phase === 'NEXT_READY' && (

@@ -29,8 +29,12 @@ import {
 } from './utils/indicators';
 import {
   buildPipWidgetModel,
+  playConfirmedEntryAlert,
+  playCycleSettledAlert,
+  playGetReadyHornAlert,
   playSignalSoundAndVoice,
   renderPipWidgetCanvas,
+  unlockAlertAudio,
 } from './utils/pipWidget';
 import {
   evaluateLivePattern,
@@ -42,6 +46,8 @@ import {
   createInitialTradeCycle,
   lockGeminiSignalCycle,
   startNewTradeCycle,
+  type LockedTradeCall,
+  type PendingTradeSetup,
   type TradeCycleState,
 } from './utils/tradeCycle';
 import { parseSafeJsonText } from './utils/imagePrep';
@@ -176,6 +182,14 @@ export default function App() {
 
   const [floatingHudOpen, setFloatingHudOpen] = useState(false);
   const [voiceAlerts, setVoiceAlerts] = useState(false);
+  const [soundAlerts, setSoundAlerts] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('ab_bot_sound_alerts_v1');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
   const [pipActive, setPipActive] = useState(false);
   const [pipNotice, setPipNotice] = useState<string | null>(null);
   const [pipStream, setPipStream] = useState<MediaStream | null>(null);
@@ -250,6 +264,40 @@ export default function App() {
       // ignore
     }
   }, [lang]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ab_bot_sound_alerts_v1', soundAlerts ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [soundAlerts]);
+
+  // Unlock Web Audio cleanly on the first tap/keypress so mobile horn alerts fire reliably
+  useEffect(() => {
+    const unlock = () => {
+      unlockAlertAudio();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  const handleToggleSoundAlerts = useCallback(() => {
+    setSoundAlerts((prev) => {
+      const next = !prev;
+      if (next) {
+        unlockAlertAudio();
+        playCycleSettledAlert('PROFIT', true);
+      }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -394,11 +442,13 @@ export default function App() {
     });
   }, [nowMs, technical.currentPrice, selectedSymbol]);
 
-  // Advance the disciplined WAIT -> LOCKED COUNTDOWN -> LET'S START NEW TRADE cycle
+  // Advance the disciplined WAIT -> GET_READY (2s horn + verify) -> LOCKED COUNTDOWN -> NEXT_READY cycle
   useEffect(() => {
     const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
     let newlySettledRecord: TradeRecord | null = null;
-    let voiceSignal: AISignal | null = null;
+    let settledOutcome: 'PROFIT' | 'LOSS' | 'TIE' | null = null;
+    let enteredReadySetup: PendingTradeSetup | null = null;
+    let lockedTradeCall: LockedTradeCall | null = null;
 
     setTradeCycle((prev) => {
       const result = advanceTradeCycle({
@@ -411,25 +461,16 @@ export default function App() {
         nowMs,
       });
 
-      if (result.newlyLocked && (voiceAlerts || pipActive)) {
-        voiceSignal = {
-          id: result.newlyLocked.id,
-          timestamp: result.newlyLocked.lockedAt,
-          asset: result.newlyLocked.asset,
-          timeframe,
-          sourceMode: 'live-chart',
-          signal: result.newlyLocked.direction,
-          shouldTrade: true,
-          confidence: result.newlyLocked.confidence,
-          suggestedExpiry: formatExpiryLabel(result.newlyLocked.expirySeconds),
-          patternDetected: result.newlyLocked.patternName,
-          shortVerdictEn: result.newlyLocked.reasonEn,
-          shortVerdictUr: result.newlyLocked.reasonUr,
-          summaryEn: result.newlyLocked.reasonEn,
-          summaryUr: result.newlyLocked.reasonUr,
-          experienceNote: result.newlyLocked.experienceNoteEn,
-          riskWarning: '',
-        };
+      if (result.enteredGetReady) {
+        enteredReadySetup = result.enteredGetReady;
+      }
+
+      if (result.newlyLocked) {
+        lockedTradeCall = result.newlyLocked;
+      }
+
+      if (result.newlySettled) {
+        settledOutcome = result.newlySettled.outcome;
       }
 
       if (result.newlySettled && result.newlySettled.outcome !== 'TIE') {
@@ -460,8 +501,23 @@ export default function App() {
       return result.nextState;
     });
 
-    if (voiceSignal) {
-      playSignalSoundAndVoice(voiceSignal, lang, voiceAlerts);
+    if (enteredReadySetup) {
+      const setup: PendingTradeSetup = enteredReadySetup;
+      playGetReadyHornAlert(setup.direction, asset.displayName, lang, soundAlerts, voiceAlerts);
+    }
+    if (lockedTradeCall) {
+      const call: LockedTradeCall = lockedTradeCall;
+      playConfirmedEntryAlert(
+        call.direction,
+        call.asset,
+        call.confidence,
+        lang,
+        soundAlerts || pipActive,
+        voiceAlerts
+      );
+    }
+    if (settledOutcome) {
+      playCycleSettledAlert(settledOutcome, soundAlerts);
     }
     if (newlySettledRecord) {
       const rec = newlySettledRecord;
@@ -477,6 +533,7 @@ export default function App() {
     candles,
     livePattern,
     timeframe,
+    soundAlerts,
     voiceAlerts,
     pipActive,
     lang,
@@ -1155,6 +1212,8 @@ export default function App() {
               scanError={activeDisplayError}
               autoScan={autoScan}
               onToggleAutoScan={() => setAutoScan((v) => !v)}
+              soundAlerts={soundAlerts}
+              onToggleSoundAlerts={handleToggleSoundAlerts}
               onScanNow={handleScanLiveChart}
               activeTrade={activeTrade}
               lastSettledTrade={lastSettledTrade}

@@ -288,3 +288,60 @@ test('QUOTEX_ASSETS catalog includes NZD/USD, AUD/CHF, USD/IDR, USD/PKR and comp
   assert.equal(usdIdr, 15850);
 });
 
+test('evaluateLivePattern blocks trap SELL into extreme oversold RSI at Support', () => {
+  const trapTech = makeTechnical({
+    currentPrice: 0.5596,
+    supportLevel: 0.5595,
+    resistanceLevel: 0.564,
+    bollingerLower: 0.5598,
+    bollingerUpper: 0.5638,
+    trend: 'DOWNTREND',
+    rsi14: 17.5,
+    macdHistogram: -0.0004,
+    patterns: [
+      {
+        name: 'Three Black Crows',
+        nameUr: 'تھری بلیک کروز',
+        bias: 'BEARISH',
+        bookReference: 'Steve Nison',
+        strength: 88,
+      },
+    ],
+  });
+
+  const result = evaluateLivePattern(trapTech, 'AUD/CHF (OTC)', '1m', [], 60, [], [], 'DOWNTREND');
+  assert.ok(result);
+  assert.equal(result.direction, 'SKIP');
+  assert.equal(result.confirmed, false);
+  assert.match(result.reasonEn, /oversold/i);
+});
+
+test('evaluateLivePattern blocks trap BUY into extreme overbought RSI at Resistance', () => {
+  const trapTech = makeTechnical({
+    currentPrice: 1.0859,
+    supportLevel: 1.081,
+    resistanceLevel: 1.086,
+    bollingerLower: 1.0812,
+    bollingerUpper: 1.0858,
+    trend: 'UPTREND',
+    rsi14: 78.5,
+    macdHistogram: 0.0005,
+    patterns: [
+      {
+        name: 'Three White Soldiers',
+        nameUr: 'تھری وائٹ سولجرز',
+        bias: 'BULLISH',
+        bookReference: 'Steve Nison',
+        strength: 88,
+      },
+    ],
+  });
+
+  const result = evaluateLivePattern(trapTech, 'EUR/USD', '1m', [], 60, [], [], 'UPTREND');
+  assert.ok(result);
+  assert.equal(result.direction, 'SKIP');
+  assert.equal(result.confirmed, false);
+  assert.match(result.reasonEn, /overbought/i);
+});
+
+

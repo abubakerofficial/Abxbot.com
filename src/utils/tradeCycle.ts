@@ -5,7 +5,19 @@ import {
   type LivePatternReadout,
 } from './patternEngine';
 
-export type TradeCyclePhase = 'WAITING' | 'LOCKED' | 'NEXT_READY';
+export type TradeCyclePhase = 'WAITING' | 'GET_READY' | 'LOCKED' | 'NEXT_READY';
+
+export interface PendingTradeSetup {
+  direction: TradeDirection;
+  startedAt: number;
+  verifyUntil: number;
+  initialPrice: number;
+  patternName: string;
+  patternNameUr: string;
+  confidence: number;
+  checksPassed: number;
+  totalChecks: number;
+}
 
 export interface LockedTradeCall {
   id: string;
@@ -48,11 +60,14 @@ export interface TradeCycleState {
   asset: string;
   expirySeconds: number;
   waitStartedAt: number;
+  pending: PendingTradeSetup | null;
   locked: LockedTradeCall | null;
   lastOutcome: CompletedCycleOutcome | null;
   /** Minimum cooldown after settlement before auto-starting next candle wait */
   nextReadyUntil: number;
 }
+
+export const GET_READY_VERIFY_MS = 2000;
 
 export function createInitialTradeCycle(
   asset: string,
@@ -64,6 +79,7 @@ export function createInitialTradeCycle(
     asset,
     expirySeconds,
     waitStartedAt: nowMs,
+    pending: null,
     locked: null,
     lastOutcome: null,
     nextReadyUntil: 0,
@@ -80,10 +96,6 @@ export function settleDirectionPrice(
   return exitPrice < entryPrice ? 'PROFIT' : 'LOSS';
 }
 
-/**
- * Explicitly starts hunting the next trade (user clicks "Let's Start New Trade"
- * or the next candle opens after cooldown).
- */
 export function startNewTradeCycle(
   state: TradeCycleState,
   nowMs = Date.now()
@@ -92,14 +104,12 @@ export function startNewTradeCycle(
     ...state,
     phase: 'WAITING',
     waitStartedAt: nowMs,
+    pending: null,
     locked: null,
     nextReadyUntil: 0,
   };
 }
 
-/**
- * Locks a Gemini AI deep-scan directional call immediately if not already in a locked trade.
- */
 export function lockGeminiSignalCycle(
   state: TradeCycleState,
   signal: AISignal,
@@ -118,6 +128,7 @@ export function lockGeminiSignalCycle(
     phase: 'LOCKED',
     asset: signal.asset,
     expirySeconds,
+    pending: null,
     locked: {
       id: `cyc-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
       asset: signal.asset,
@@ -154,15 +165,18 @@ export interface AdvanceCycleInput {
 
 export interface AdvanceCycleResult {
   nextState: TradeCycleState;
+  enteredGetReady: PendingTradeSetup | null;
   newlyLocked: LockedTradeCall | null;
   newlySettled: CompletedCycleOutcome | null;
   enteredNextReady: boolean;
 }
 
 /**
- * Pure, deterministic state machine for the disciplined 4-stage trading cycle:
- *   WAITING  --(confirmed A+ setup)-->  LOCKED (holds full expiry, NEVER flips!)
- *   LOCKED   --(countdown reaches 0)--> NEXT_READY ("Let's Start New Trade!")
+ * Pure, deterministic 4-stage disciplined state machine:
+ *   WAITING    --(confirmed A+ setup)--> GET_READY (Horn/Vibrate + 2s double-check verification!)
+ *   GET_READY  --(still confirmed after 2s)--> LOCKED (Entry chime + Vibrate + full expiry countdown, NEVER flips!)
+ *              --(invalidates during check)--> WAITING (Trap avoided!)
+ *   LOCKED     --(countdown reaches 0)--> NEXT_READY ("Let's Start New Trade!")
  *   NEXT_READY --(next candle or manual click)--> WAITING
  */
 export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult {
@@ -172,24 +186,25 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
   if (state.asset !== asset || state.expirySeconds !== expirySeconds) {
     return {
       nextState: createInitialTradeCycle(asset, expirySeconds, nowMs),
+      enteredGetReady: null,
       newlyLocked: null,
       newlySettled: null,
       enteredNextReady: false,
     };
   }
 
-  // Stage 2 & 3: LOCKED — NEVER flip UP/DOWN while countdown is active!
+  // Stage 3: LOCKED — NEVER flip UP/DOWN while countdown is active!
   if (state.phase === 'LOCKED' && state.locked) {
     if (nowMs < state.locked.expiresAt) {
       return {
         nextState: state,
+        enteredGetReady: null,
         newlyLocked: null,
         newlySettled: null,
         enteredNextReady: false,
       };
     }
 
-    // Expiry reached -> settle locked trade against real live price
     const exitPrice = currentPrice > 0 ? currentPrice : state.locked.entryPrice;
     const outcome = settleDirectionPrice(
       state.locked.direction,
@@ -212,16 +227,17 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       settledCandleTime: latestCandleTime,
     };
 
-    // Show "Let's Start New Trade!" banner cleanly for next candle / 8s cooldown
     const cooldownMs = expirySeconds <= 15 ? 5000 : 9000;
     return {
       nextState: {
         ...state,
         phase: 'NEXT_READY',
+        pending: null,
         locked: null,
         lastOutcome: completed,
         nextReadyUntil: nowMs + cooldownMs,
       },
+      enteredGetReady: null,
       newlyLocked: null,
       newlySettled: completed,
       enteredNextReady: true,
@@ -241,8 +257,10 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
           ...state,
           phase: 'WAITING',
           waitStartedAt: nowMs,
+          pending: null,
           nextReadyUntil: 0,
         },
+        enteredGetReady: null,
         newlyLocked: null,
         newlySettled: null,
         enteredNextReady: false,
@@ -251,13 +269,87 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
 
     return {
       nextState: state,
+      enteredGetReady: null,
       newlyLocked: null,
       newlySettled: null,
       enteredNextReady: false,
     };
   }
 
-  // Stage 1: WAITING — hold patiently on WAIT until a CONFIRMED directional setup arrives!
+  // Stage 2: GET_READY — 2-second horn/vibration pre-alert + double-check verification!
+  if (state.phase === 'GET_READY' && state.pending) {
+    const stillValid = Boolean(
+      currentPrice > 0 &&
+        livePattern &&
+        livePattern.direction === state.pending.direction &&
+        livePattern.confirmed &&
+        livePattern.confidence >= 78
+    );
+
+    // If candle whipsaws or setup disappears during double-check -> abort safely to WAITING!
+    if (!stillValid) {
+      return {
+        nextState: {
+          ...state,
+          phase: 'WAITING',
+          waitStartedAt: nowMs,
+          pending: null,
+        },
+        enteredGetReady: null,
+        newlyLocked: null,
+        newlySettled: null,
+        enteredNextReady: false,
+      };
+    }
+
+    if (nowMs < state.pending.verifyUntil) {
+      return {
+        nextState: state,
+        enteredGetReady: null,
+        newlyLocked: null,
+        newlySettled: null,
+        enteredNextReady: false,
+      };
+    }
+
+    // Passed double-check verification -> LOCK THE CONFIRMED TRADE!
+    const lp = livePattern!;
+    const lockedCall: LockedTradeCall = {
+      id: `cyc-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+      asset,
+      direction: state.pending.direction,
+      entryPrice: currentPrice,
+      lockedAt: nowMs,
+      expirySeconds,
+      expiresAt: nowMs + expirySeconds * 1000,
+      candleTime: latestCandleTime,
+      confidence: lp.confidence,
+      patternName: lp.patternName,
+      patternNameUr: lp.patternNameUr,
+      checksPassed: lp.checksPassed,
+      totalChecks: lp.totalChecks,
+      reasonEn: lp.reasonEn,
+      reasonUr: lp.reasonUr,
+      experienceNoteEn: lp.experienceNoteEn,
+      experienceNoteUr: lp.experienceNoteUr,
+      source: 'engine',
+    };
+
+    return {
+      nextState: {
+        ...state,
+        phase: 'LOCKED',
+        pending: null,
+        locked: lockedCall,
+      },
+      enteredGetReady: null,
+      newlyLocked: lockedCall,
+      newlySettled: null,
+      enteredNextReady: false,
+    };
+  }
+
+  // Stage 1: WAITING — hold calmly on WAIT until a strict confirmed setup triggers GET_READY
   if (
     currentPrice > 0 &&
     livePattern &&
@@ -266,37 +358,28 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     livePattern.checksPassed >= 3 &&
     livePattern.confidence >= 78
   ) {
-    // Require a brief calm wait (2.2s) after starting a new cycle so the user clearly sees WAIT before locking
-    const waitedEnough = nowMs - state.waitStartedAt >= 2200;
+    const waitedEnough = nowMs - state.waitStartedAt >= 2000;
     if (waitedEnough) {
-      const lockedCall: LockedTradeCall = {
-        id: `cyc-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
-        asset,
+      const pendingSetup: PendingTradeSetup = {
         direction: livePattern.direction,
-        entryPrice: currentPrice,
-        lockedAt: nowMs,
-        expirySeconds,
-        expiresAt: nowMs + expirySeconds * 1000,
-        candleTime: latestCandleTime,
-        confidence: livePattern.confidence,
+        startedAt: nowMs,
+        verifyUntil: nowMs + GET_READY_VERIFY_MS,
+        initialPrice: currentPrice,
         patternName: livePattern.patternName,
         patternNameUr: livePattern.patternNameUr,
+        confidence: livePattern.confidence,
         checksPassed: livePattern.checksPassed,
         totalChecks: livePattern.totalChecks,
-        reasonEn: livePattern.reasonEn,
-        reasonUr: livePattern.reasonUr,
-        experienceNoteEn: livePattern.experienceNoteEn,
-        experienceNoteUr: livePattern.experienceNoteUr,
-        source: 'engine',
       };
 
       return {
         nextState: {
           ...state,
-          phase: 'LOCKED',
-          locked: lockedCall,
+          phase: 'GET_READY',
+          pending: pendingSetup,
         },
-        newlyLocked: lockedCall,
+        enteredGetReady: pendingSetup,
+        newlyLocked: null,
         newlySettled: null,
         enteredNextReady: false,
       };
@@ -305,6 +388,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
 
   return {
     nextState: state,
+    enteredGetReady: null,
     newlyLocked: null,
     newlySettled: null,
     enteredNextReady: false,
@@ -312,6 +396,9 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
 }
 
 export function getCycleRemainingSeconds(state: TradeCycleState, nowMs: number): number {
+  if (state.phase === 'GET_READY' && state.pending) {
+    return Math.max(1, Math.ceil((state.pending.verifyUntil - nowMs) / 1000));
+  }
   if (state.phase === 'LOCKED' && state.locked) {
     return Math.max(0, Math.ceil((state.locked.expiresAt - nowMs) / 1000));
   }
@@ -328,6 +415,15 @@ export function formatCycleHeadline(
 ): string {
   const expEn = formatExpiryLabel(state.expirySeconds).toUpperCase();
   const expUr = formatExpiryLabelUr(state.expirySeconds);
+
+  if (state.phase === 'GET_READY' && state.pending) {
+    const sec = getCycleRemainingSeconds(state, nowMs);
+    const dirEn = state.pending.direction === 'UP' ? 'UP' : 'DOWN';
+    const dirUr = state.pending.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)';
+    return lang === 'ur'
+      ? `تیار ہو جائیں! ${dirUr} کنفرم ہو رہی ہے · ${sec}s`
+      : `GET READY! VERIFYING ${dirEn} (${expEn}) · ${sec}s`;
+  }
 
   if (state.phase === 'LOCKED' && state.locked) {
     const rem = getCycleRemainingSeconds(state, nowMs);
@@ -352,6 +448,6 @@ export function formatCycleHeadline(
   }
 
   return lang === 'ur'
-    ? `انتظار کریں (WAIT) — ${expUr} کی کنفرم ٹریڈ بن رہی ہے`
-    : `WAIT (${expEn}) — HUNTING CONFIRMED TRADE`;
+    ? `انتظار کریں (WAIT) — پورا گراف سکین ہو رہا ہے (${expUr})`
+    : `WAIT (${expEn}) — SCANNING FULL GRAPH`;
 }
