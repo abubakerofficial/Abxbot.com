@@ -1236,6 +1236,7 @@ export default function App() {
               candles={candles}
               htfTrend={htfTrend}
               radarItems={radarItems}
+              livePattern={livePattern}
               feedSource={feedSource}
               isLoadingCandles={isLoadingCandles}
               technical={technical}

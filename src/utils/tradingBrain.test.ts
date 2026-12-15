@@ -1,0 +1,194 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { Candle } from '../types/trading';
+import { computeTechnicalSummary } from './indicators';
+import { evaluateLivePattern } from './patternEngine';
+import {
+  calculateADX,
+  calculateVWAP,
+  detectClimaxExhaustion,
+  detectRSIDivergence,
+  evaluateTradingBookBrain,
+  runLiveChartBacktest,
+} from './tradingBrain';
+
+function makeTrendingCandles(count: number, direction: 'UP' | 'DOWN'): Candle[] {
+  const candles: Candle[] = [];
+  let price = direction === 'UP' ? 100 : 140;
+  for (let i = 0; i < count; i++) {
+    const step = direction === 'UP' ? 0.55 : -0.55;
+    const open = price;
+    const close = price + step;
+    const high = Math.max(open, close) + 0.15;
+    const low = Math.min(open, close) - 0.15;
+    candles.push({
+      time: 1_700_000_000 + i * 60,
+      open,
+      high,
+      low,
+      close,
+      volume: 120 + i * 5,
+    });
+    price = close;
+  }
+  return candles;
+}
+
+function makeChoppyCandles(count: number): Candle[] {
+  const candles: Candle[] = [];
+  for (let i = 0; i < count; i++) {
+    const up = i % 2 === 0;
+    const open = up ? 100.0 : 100.25;
+    const close = up ? 100.25 : 100.0;
+    candles.push({
+      time: 1_700_000_000 + i * 60,
+      open,
+      high: 100.38,
+      low: 99.88,
+      close,
+      volume: 100,
+    });
+  }
+  return candles;
+}
+
+test('calculateADX detects STRONG_TREND on sustained trend and CHOPPY on sideways ping-pong', () => {
+  const upCandles = makeTrendingCandles(45, 'UP');
+  const adxUp = calculateADX(upCandles, 14);
+  assert.ok(adxUp.adx >= 26, `expected strong ADX, got ${adxUp.adx}`);
+  assert.equal(adxUp.regime, 'STRONG_TREND');
+  assert.ok(adxUp.plusDI > adxUp.minusDI);
+
+  const chopCandles = makeChoppyCandles(45);
+  const adxChop = calculateADX(chopCandles, 14);
+  assert.ok(adxChop.adx < 17, `expected choppy ADX < 17, got ${adxChop.adx}`);
+  assert.equal(adxChop.regime, 'CHOPPY');
+});
+
+test('calculateVWAP weights high-volume institutional bars accurately', () => {
+  const candles: Candle[] = [
+    { time: 1, open: 100, high: 101, low: 99, close: 100, volume: 100 },
+    { time: 2, open: 110, high: 111, low: 109, close: 110, volume: 900 },
+  ];
+  const vwap = calculateVWAP(candles, 10);
+  // (100*100 + 110*900) / 1000 = 109
+  assert.ok(Math.abs(vwap - 109) < 0.01);
+});
+
+test('detectClimaxExhaustion flags giant >2.1x ATR spike bar and Book Brain vetoes chasing it', () => {
+  const candles = makeTrendingCandles(36, 'UP');
+  // Replace last closed bar with an extreme climax spike candle
+  const prev = candles[candles.length - 3];
+  candles[candles.length - 2] = {
+    time: prev.time + 60,
+    open: prev.close,
+    high: prev.close + 5.5,
+    low: prev.close - 0.1,
+    close: prev.close + 5.2,
+    volume: 950,
+  };
+  candles[candles.length - 1] = {
+    time: prev.time + 120,
+    open: prev.close + 5.2,
+    high: prev.close + 5.3,
+    low: prev.close + 5.0,
+    close: prev.close + 5.1,
+    volume: 140,
+  };
+
+  const tech = computeTechnicalSummary(candles);
+  const climax = detectClimaxExhaustion(candles, tech.atr14 ?? 0.5);
+  assert.equal(climax, 'BULL_CLIMAX');
+
+  const brain = evaluateTradingBookBrain(candles, tech, 'UPTREND');
+  assert.equal(brain.veto, true);
+  assert.equal(brain.vetoDirection, 'UP');
+  assert.match(brain.vetoReasonEn, /Climax/i);
+
+  const readout = evaluateLivePattern(tech, 'EUR/USD', '1m', [], 60, [], candles, 'UPTREND');
+  assert.ok(readout);
+  assert.equal(readout.direction, 'SKIP');
+  assert.equal(readout.confirmed, false);
+});
+
+test('Book Brain vetoes choppy sideways ADX < 17 markets to protect against whipsaw losses', () => {
+  const chopCandles = makeChoppyCandles(48);
+  const tech = computeTechnicalSummary(chopCandles);
+  const brain = evaluateTradingBookBrain(chopCandles, tech, 'SIDEWAYS');
+  assert.equal(brain.regime, 'CHOPPY');
+  assert.equal(brain.veto, true);
+  assert.match(brain.vetoReasonEn, /ADX Filter/i);
+});
+
+test('runLiveChartBacktest distinguishes winning trend continuation regimes from losing chop traps', () => {
+  // 1. Clean 3-bar trend impulses with 2-bar healthy pullbacks -> green trend bars win 2/3 (66.7%)
+  const trendPattern = [0.30, 0.28, 0.26, -0.35, -0.30];
+  const trending: Candle[] = [];
+  let p = 100;
+  for (let i = 0; i < 65; i++) {
+    const delta = trendPattern[i % trendPattern.length];
+    const open = p;
+    const close = p + delta;
+    trending.push({
+      time: 1_700_000_000 + i * 60,
+      open,
+      high: Math.max(open, close) + 0.08,
+      low: Math.min(open, close) - 0.08,
+      close,
+      volume: 150,
+    });
+    p = close;
+  }
+  const winningBt = runLiveChartBacktest(trending, 'TREND');
+  assert.ok(winningBt.total >= 5, `expected >= 5 backtest samples, got ${winningBt.total}`);
+  assert.ok(winningBt.winRate >= 60, `expected winning winRate >= 60%, got ${winningBt.winRate}`);
+
+  // 2. Alternating whip-saw trap -> buying green bars loses 2/3 (33.3%) so Backtest Shield blocks it!
+  const trapPattern = [0.35, 0.25, -0.32, 0.30, -0.22];
+  const trapping: Candle[] = [];
+  p = 100;
+  for (let i = 0; i < 65; i++) {
+    const delta = trapPattern[i % trapPattern.length];
+    const open = p;
+    const close = p + delta;
+    trapping.push({
+      time: 1_700_000_000 + i * 60,
+      open,
+      high: Math.max(open, close) + 0.08,
+      low: Math.min(open, close) - 0.08,
+      close,
+      volume: 150,
+    });
+    p = close;
+  }
+  const trapBt = runLiveChartBacktest(trapping, 'TREND');
+  assert.ok(trapBt.total >= 3);
+  assert.ok(trapBt.winRate < 45, `expected trap winRate < 45%, got ${trapBt.winRate}`);
+
+  const trapTech = computeTechnicalSummary(trapping);
+  const trapBrain = evaluateTradingBookBrain(trapping, trapTech, 'UPTREND');
+  assert.equal(trapBrain.veto, true);
+});
+
+test('detectRSIDivergence identifies bullish divergence on lower price low with higher RSI low', () => {
+  // Build 40 bars: sharp initial drop to 90, bounce to 98, slower shallow dip to 89.5 (lower low price, higher RSI)
+  const closes = [
+    105, 104, 103, 102, 101, 100, 99, 98, 97, 96,
+    95, 94, 93, 92, 91, 90, 89.2, 88.5, 90.5, 92.5,
+    94.5, 96, 97.5, 98.5, 99, 98, 97, 96, 95, 94,
+    93, 92, 91, 90, 89, 88.3, 89.5, 90.8, 91.5, 92,
+  ];
+  const candles: Candle[] = closes.map((c, idx) => {
+    const open = idx === 0 ? c + 0.3 : closes[idx - 1];
+    return {
+      time: 1_700_000_000 + idx * 60,
+      open,
+      high: Math.max(open, c) + 0.2,
+      low: Math.min(open, c) - 0.2,
+      close: c,
+      volume: 150,
+    };
+  });
+  const div = detectRSIDivergence(candles);
+  assert.equal(div, 'BULLISH');
+});

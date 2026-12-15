@@ -113,9 +113,12 @@ export function detectCandlestickPatterns(candles: Candle[]): DetectedPattern[] 
   const patterns: DetectedPattern[] = [];
   if (candles.length < 3) return patterns;
 
-  const c1 = candles[candles.length - 1];
-  const c2 = candles[candles.length - 2];
-  const c3 = candles[candles.length - 3];
+  // On live chart streams (10+ bars), anchor candlestick patterns on the LAST CLOSED bar
+  // so an unfinished mid-minute candle never triggers fake Engulfing / Pin Bar signals.
+  const source = candles.length >= 10 ? candles.slice(0, -1) : candles;
+  const c1 = source[source.length - 1];
+  const c2 = source[source.length - 2];
+  const c3 = source[source.length - 3];
 
   const body1 = Math.abs(c1.close - c1.open);
   const range1 = Math.max(c1.high - c1.low, 1e-9);

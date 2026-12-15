@@ -1,4 +1,5 @@
 import type { Candle, TechnicalSummary, Timeframe, TradeRecord } from '../types/trading';
+import { evaluateTradingBookBrain, type BookBrainVerdict } from './tradingBrain';
 
 export interface PriceTick {
   timeMs: number;
@@ -27,6 +28,7 @@ export interface LivePatternReadout {
   factorsAligned: string[];
   consecutiveLosses: number;
   htfTrend?: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  bookBrain?: BookBrainVerdict;
 }
 
 export function formatExpiryLabel(seconds: number): string {
@@ -69,7 +71,11 @@ export function evaluateLivePattern(
   let bearScore = 0;
   let bullChecks = 0;
   let bearChecks = 0;
-  const totalChecks = 6;
+  const bookBrain =
+    recentCandles.length >= 16
+      ? evaluateTradingBookBrain(recentCandles, technical, htfTrend)
+      : undefined;
+  const totalChecks = bookBrain ? 7 : 6;
   const bullReasons: string[] = [];
   const bearReasons: string[] = [];
 
@@ -247,6 +253,26 @@ export function evaluateLivePattern(
     bearChecks++;
   }
 
+  // Check 7: Institutional Trading Book Mastery Brain (Futures/Spot VWAP, ADX, S/R Flip, RSI Divergence, FVG/Fib, Self-Backtest)
+  if (bookBrain) {
+    const cappedDelta = Math.min(18, bookBrain.scoreDelta);
+    if (bookBrain.bias === 'BULLISH') {
+      bullScore += cappedDelta;
+      bullChecks++;
+      bullReasons.push(bookBrain.playbookNameEn);
+      for (const sig of bookBrain.signals.slice(0, 2)) {
+        bullReasons.push(sig);
+      }
+    } else if (bookBrain.bias === 'BEARISH') {
+      bearScore += cappedDelta;
+      bearChecks++;
+      bearReasons.push(bookBrain.playbookNameEn);
+      for (const sig of bookBrain.signals.slice(0, 2)) {
+        bearReasons.push(sig);
+      }
+    }
+  }
+
   // Personal Profit/Loss Experience Memory (Mark Douglas & Live Journal Adaptation)
   const settled = recentTrades
     .filter((tr) => tr.outcome === 'PROFIT' || tr.outcome === 'LOSS')
@@ -335,28 +361,56 @@ export function evaluateLivePattern(
     (isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < 38) ||
     (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < 38);
 
-  const blockedByTrap = sellingIntoOversoldTrap || buyingIntoOverboughtTrap || counterHtfConflict;
+  // Institutional Book Brain Veto (ADX Choppy Filter, Al Brooks Climax Exhaustion, Walk-Forward Chart Backtest Shield, or Strong Institutional Opposition)
+  const bookVetoTriggered = Boolean(
+    bookBrain &&
+      bookBrain.veto &&
+      (bookBrain.vetoDirection === 'BOTH' ||
+        (bookBrain.vetoDirection === 'UP' && isCandidateUp) ||
+        (bookBrain.vetoDirection === 'DOWN' && !isCandidateUp))
+  );
+  const bookStrongOpposition = Boolean(
+    bookBrain &&
+      bookBrain.scoreDelta >= 14 &&
+      ((isCandidateUp && bookBrain.bias === 'BEARISH') ||
+        (!isCandidateUp && bookBrain.bias === 'BULLISH'))
+  );
+
+  const blockedByTrap =
+    sellingIntoOversoldTrap ||
+    buyingIntoOverboughtTrap ||
+    counterHtfConflict ||
+    bookVetoTriggered ||
+    bookStrongOpposition;
 
   if (adjustedEdge < requiredEdge || blockedByIndecision || blockedByLossShield || blockedByTrap) {
-    const trapReasonEn = sellingIntoOversoldTrap
-      ? `Anti-trap filter blocked SELL on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is oversold near Support — waiting for clean setup.`
-      : buyingIntoOverboughtTrap
-        ? `Anti-trap filter blocked BUY on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is overbought near Resistance — waiting for pullback.`
-        : counterHtfConflict
-          ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
-          : consecutiveLosses >= 2
-            ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
-            : `Full graph scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
+    const trapReasonEn = bookVetoTriggered && bookBrain
+      ? bookBrain.vetoReasonEn
+      : bookStrongOpposition && bookBrain
+        ? `Book Brain opposes ${isCandidateUp ? 'UP' : 'DOWN'} (${bookBrain.playbookNameEn}: ${bookBrain.signals.slice(0, 2).join(', ')}) — waiting for alignment.`
+        : sellingIntoOversoldTrap
+          ? `Anti-trap filter blocked SELL on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is oversold near Support — waiting for clean setup.`
+          : buyingIntoOverboughtTrap
+            ? `Anti-trap filter blocked BUY on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is overbought near Resistance — waiting for pullback.`
+            : counterHtfConflict
+              ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
+              : consecutiveLosses >= 2
+                ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
+                : `Full graph & Book Brain scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
 
-    const trapReasonUr = sellingIntoOversoldTrap
-      ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) سپورٹ کے قریب اوور سولڈ ہے، یہاں ڈاؤن لگانا خطرناک ہے — انتظار کریں۔`
-      : buyingIntoOverboughtTrap
-        ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) ریزسٹنس پر اوور باٹ ہے، یہاں اپ لگانا خطرناک ہے — انتظار کریں۔`
-        : counterHtfConflict
-          ? `${assetName} پر 1 گھنٹے کا ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
-          : consecutiveLosses >= 2
-            ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
-            : `${assetName} کا پورا گراف سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
+    const trapReasonUr = bookVetoTriggered && bookBrain
+      ? bookBrain.vetoReasonUr
+      : bookStrongOpposition && bookBrain
+        ? `بک برین فلٹر: ${bookBrain.playbookNameUr} مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
+        : sellingIntoOversoldTrap
+          ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) سپورٹ کے قریب اوور سولڈ ہے، یہاں ڈاؤن لگانا خطرناک ہے — انتظار کریں۔`
+          : buyingIntoOverboughtTrap
+            ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) ریزسٹنس پر اوور باٹ ہے، یہاں اپ لگانا خطرناک ہے — انتظار کریں۔`
+            : counterHtfConflict
+              ? `${assetName} پر 1 گھنٹے کا ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
+              : consecutiveLosses >= 2
+                ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
+                : `${assetName} کا پورا گراف اور بک برین سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
 
     return {
       direction: 'SKIP',
@@ -371,8 +425,8 @@ export function evaluateLivePattern(
       suggestedExpiry: expiryLabel,
       expiryLabelUr,
       horizonType: isScalpHorizon ? 'scalp' : 'standard',
-      headlineEn: `WAIT (${expiryLabel}): Scanning Full Graph (${candidateChecks}/${totalChecks})`,
-      headlineUr: `انتظار (${expiryLabelUr}): پورا گراف سکین ہو رہا ہے (${candidateChecks}/${totalChecks})`,
+      headlineEn: `WAIT (${expiryLabel}): Book Brain Scanning (${candidateChecks}/${totalChecks})`,
+      headlineUr: `انتظار (${expiryLabelUr}): بک برین سکین کر رہا ہے (${candidateChecks}/${totalChecks})`,
       reasonEn: trapReasonEn,
       reasonUr: trapReasonUr,
       experienceNoteEn,
@@ -380,16 +434,19 @@ export function evaluateLivePattern(
       factorsAligned: (isCandidateUp ? bullReasons : bearReasons).slice(0, 3),
       consecutiveLosses,
       htfTrend,
+      bookBrain,
     };
   }
 
   const isUp = isCandidateUp;
   const checksPassed = candidateChecks;
   const confidence = Math.min(89, Math.max(70, 58 + Math.round(adjustedEdge * 0.56)));
-  const minConfirmedChecks = htfTrend === 'SIDEWAYS' ? 3 : 4;
+  const minConfirmedChecks = bookBrain ? 4 : htfTrend === 'SIDEWAYS' ? 3 : 4;
   const isConfirmed = checksPassed >= minConfirmedChecks && confidence >= 78;
   const grade: LivePatternReadout['grade'] = isConfirmed ? 'A+ CONFIRMED' : 'STRONG';
   const topFactors = (isUp ? bullReasons : bearReasons).slice(0, 4);
+  const bookTagEn = bookBrain ? ` [${bookBrain.playbookNameEn}]` : '';
+  const bookTagUr = bookBrain ? ` (${bookBrain.playbookNameUr})` : '';
 
   if (isUp) {
     return {
@@ -411,13 +468,14 @@ export function evaluateLivePattern(
       headlineUr: isConfirmed
         ? `کنفرم ٹریڈ — اگلے ${expiryLabelUr} میں اپ (UP) جائے گی (${checksPassed}/${totalChecks})`
         : `اگلے ${expiryLabelUr} میں اپ (UP) کا امکان (${checksPassed}/${totalChecks})`,
-      reasonEn: `Next-${expiryLabel} UP forecast on ${assetName}: ${topFactors.join(' · ')}.`,
-      reasonUr: `${assetName} اگلے ${expiryLabelUr} میں اوپر (UP) جانے کے مضبوط آثار: ${primary.nameUr} اور ${topFactors.length} ٹیکنیکل فلٹرز ایک ساتھ کنفرم ہیں۔`,
+      reasonEn: `Next-${expiryLabel} UP forecast on ${assetName}${bookTagEn}: ${topFactors.join(' · ')}.`,
+      reasonUr: `${assetName} اگلے ${expiryLabelUr} میں اوپر (UP) جانے کے مضبوط آثار${bookTagUr}: ${primary.nameUr} اور ${topFactors.length} بک فلٹرز ایک ساتھ کنفرم ہیں۔`,
       experienceNoteEn,
       experienceNoteUr,
       factorsAligned: topFactors,
       consecutiveLosses,
       htfTrend,
+      bookBrain,
     };
   }
 
@@ -440,12 +498,13 @@ export function evaluateLivePattern(
     headlineUr: isConfirmed
       ? `کنفرم ٹریڈ — اگلے ${expiryLabelUr} میں ڈاؤن (DOWN) جائے گی (${checksPassed}/${totalChecks})`
       : `اگلے ${expiryLabelUr} میں ڈاؤن (DOWN) کا امکان (${checksPassed}/${totalChecks})`,
-    reasonEn: `Next-${expiryLabel} DOWN forecast on ${assetName}: ${topFactors.join(' · ')}.`,
-    reasonUr: `${assetName} اگلے ${expiryLabelUr} میں نیچے (DOWN) جانے کے مضبوط آثار: ${primary.nameUr} اور ${topFactors.length} ٹیکنیکل فلٹرز ایک ساتھ کنفرم ہیں۔`,
+    reasonEn: `Next-${expiryLabel} DOWN forecast on ${assetName}${bookTagEn}: ${topFactors.join(' · ')}.`,
+    reasonUr: `${assetName} اگلے ${expiryLabelUr} میں نیچے (DOWN) جانے کے مضبوط آثار${bookTagUr}: ${primary.nameUr} اور ${topFactors.length} بک فلٹرز ایک ساتھ کنفرم ہیں۔`,
     experienceNoteEn,
     experienceNoteUr,
     factorsAligned: topFactors,
     consecutiveLosses,
     htfTrend,
+    bookBrain,
   };
 }

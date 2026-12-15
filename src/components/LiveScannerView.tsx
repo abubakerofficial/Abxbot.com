@@ -21,6 +21,7 @@ import type {
 import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
 import type { PairRadarItem } from '../utils/pairRadar';
+import type { LivePatternReadout } from '../utils/patternEngine';
 import { CandlestickChart } from './CandlestickChart';
 
 interface LiveScannerViewProps {
@@ -33,6 +34,7 @@ interface LiveScannerViewProps {
   candles: Candle[];
   htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
   radarItems: PairRadarItem[];
+  livePattern: LivePatternReadout | null;
   feedSource: 'live' | 'simulated';
   isLoadingCandles: boolean;
   technical: TechnicalSummary;
@@ -66,6 +68,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   candles,
   htfTrend,
   radarItems,
+  livePattern,
   feedSource,
   isLoadingCandles,
   technical,
@@ -298,6 +301,21 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         </div>
       )}
 
+      {/* Honest OTC vs Real-Exchange Notice (Only shown on broker-internal OTC pairs) */}
+      {!asset.binanceSymbol && (
+        <div
+          data-testid="otc-feed-notice"
+          dir={lang === 'ur' ? 'rtl' : 'ltr'}
+          className={`px-3.5 py-2 rounded-lg border border-amber-500/35 bg-amber-950/25 text-xs text-amber-200 ${
+            lang === 'ur' ? 'urdu-text' : ''
+          }`}
+        >
+          {lang === 'ur'
+            ? 'OTC انتباہ: کوٹیکس OTC بروکر کے اپنے پرائیویٹ کینڈلز پر چلتا ہے۔ بالکل درست لائیو کینڈلز کے لیے Real Market پیئرز (EUR/USD, GBP/USD, BTC/USD, Gold) منتخب کریں یا Connect Quotex سکرین سکینر استعمال کریں۔'
+            : 'OTC Feed Notice: Quotex OTC uses private broker candles. For exact live exchange candles, select Real Market pairs (EUR/USD, GBP/USD, BTC/USD, Gold) or use Connect Quotex Screen Scan.'}
+        </div>
+      )}
+
       {/* Quotex-Style Trading Viewport Below the Top Bot Bar */}
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-4 items-start">
         {/* Left: Live Candlestick Chart + Indicators */}
@@ -387,6 +405,61 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Institutional Trading Book Mastery Brain Readout */}
+          {livePattern?.bookBrain && (
+            <div
+              data-testid="book-brain-strip"
+              className="px-3.5 py-2 border-t border-slate-800/90 bg-[#0B111E] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono"
+            >
+              <div className="flex flex-wrap items-center gap-2 text-slate-300">
+                <span className="font-bold text-blue-400 uppercase tracking-wider">
+                  {lang === 'ur' ? 'بک برین:' : 'Book Brain:'}
+                </span>
+                <span
+                  dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                  className={`text-slate-100 font-semibold ${lang === 'ur' ? 'urdu-text font-sans' : ''}`}
+                >
+                  {lang === 'ur'
+                    ? livePattern.bookBrain.playbookNameUr
+                    : livePattern.bookBrain.playbookNameEn}
+                </span>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span
+                  className={
+                    livePattern.bookBrain.regime === 'CHOPPY'
+                      ? 'text-amber-400 font-semibold'
+                      : 'text-emerald-400'
+                  }
+                >
+                  ADX {livePattern.bookBrain.adx} ({livePattern.bookBrain.regime === 'CHOPPY' ? 'CHOP' : 'TREND'})
+                </span>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="text-slate-300">
+                  VWAP {livePattern.bookBrain.priceVsVwap}
+                </span>
+                {livePattern.bookBrain.divergence !== 'NONE' && (
+                  <>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                    <span className="text-sky-300 font-semibold">
+                      {livePattern.bookBrain.divergence} DIV
+                    </span>
+                  </>
+                )}
+                {livePattern.bookBrain.srFlip !== 'NONE' && (
+                  <>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                    <span className="text-emerald-300 font-semibold">S/R FLIP</span>
+                  </>
+                )}
+              </div>
+              <div className="text-slate-400 tabular-nums">
+                {livePattern.bookBrain.backtest.total >= 3
+                  ? `Chart Backtest: ${livePattern.bookBrain.backtest.wins}/${livePattern.bookBrain.backtest.total} (${livePattern.bookBrain.backtest.winRate}%)`
+                  : livePattern.bookBrain.bookCitation}
+              </div>
+            </div>
+          )}
 
           {/* Latest Settled PROFIT / LOSS Banner */}
           {lastSettledTrade && (

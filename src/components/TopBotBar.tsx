@@ -213,10 +213,10 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             </div>
           </div>
 
-          <div className="hidden md:block h-8 w-px bg-slate-800 shrink-0" aria-hidden="true" />
+          <div className="hidden 2xl:block h-8 w-px bg-slate-800 shrink-0" aria-hidden="true" />
 
-          {/* Crisp 1-line Cycle Status & Experience Context */}
-          <div className="hidden md:block min-w-0 flex-1">
+          {/* Crisp 1-line Cycle Status & Experience Context (wide screens only; full rationale always shows below) */}
+          <div className="hidden 2xl:block min-w-0 flex-1">
             {cyclePhase === 'GET_READY' && tradeCycle.pending ? (
               <p
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
@@ -442,9 +442,13 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               ? lang === 'ur'
                 ? tradeCycle.locked.experienceNoteUr
                 : tradeCycle.locked.experienceNoteEn
-              : lang === 'ur'
-                ? livePattern?.experienceNoteUr
-                : livePattern?.experienceNoteEn}
+              : livePattern?.bookBrain && !livePattern.bookBrain.veto
+                ? lang === 'ur'
+                  ? livePattern.bookBrain.summaryUr
+                  : livePattern.bookBrain.summaryEn
+                : lang === 'ur'
+                  ? livePattern?.experienceNoteUr
+                  : livePattern?.experienceNoteEn}
           </span>
         </div>
       )}

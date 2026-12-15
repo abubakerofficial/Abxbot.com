@@ -283,6 +283,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
         livePattern &&
         livePattern.direction === state.pending.direction &&
         livePattern.confirmed &&
+        !livePattern.bookBrain?.veto &&
         livePattern.confidence >= 78
     );
 
