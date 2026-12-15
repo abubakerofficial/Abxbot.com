@@ -1,11 +1,23 @@
-import type { TechnicalSummary, Timeframe, TradeRecord } from '../types/trading';
+import type { Candle, TechnicalSummary, Timeframe, TradeRecord } from '../types/trading';
+
+export interface PriceTick {
+  timeMs: number;
+  price: number;
+}
 
 export interface LivePatternReadout {
   direction: 'UP' | 'DOWN' | 'SKIP';
+  confirmed: boolean;
+  grade: 'A+ CONFIRMED' | 'STRONG' | 'WAIT';
+  checksPassed: number;
+  totalChecks: number;
   confidence: number;
   patternName: string;
   patternNameUr: string;
+  expirySeconds: number;
   suggestedExpiry: string;
+  expiryLabelUr: string;
+  horizonType: 'scalp' | 'standard';
   headlineEn: string;
   headlineUr: string;
   reasonEn: string;
@@ -16,13 +28,32 @@ export interface LivePatternReadout {
   consecutiveLosses: number;
 }
 
+export function formatExpiryLabel(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const mins = Math.round(seconds / 60);
+  return `${mins}m`;
+}
+
+export function formatExpiryLabelUr(seconds: number): string {
+  if (seconds < 60) return `${seconds} سیکنڈ`;
+  const mins = Math.round(seconds / 60);
+  return `${mins} منٹ`;
+}
+
 export function evaluateLivePattern(
   technical: TechnicalSummary,
   assetName: string,
   timeframe: Timeframe,
-  recentTrades: TradeRecord[]
+  recentTrades: TradeRecord[],
+  expirySeconds = 60,
+  recentTicks: PriceTick[] = [],
+  recentCandles: Candle[] = []
 ): LivePatternReadout | null {
   if (technical.currentPrice <= 0) return null;
+
+  const isScalpHorizon = expirySeconds <= 30;
+  const expiryLabel = formatExpiryLabel(expirySeconds);
+  const expiryLabelUr = formatExpiryLabelUr(expirySeconds);
 
   const primary = technical.patterns[0] ?? {
     name: 'Price Action Structure',
@@ -34,95 +65,169 @@ export function evaluateLivePattern(
 
   let bullScore = 0;
   let bearScore = 0;
+  let bullChecks = 0;
+  let bearChecks = 0;
+  const totalChecks = 6;
   const bullReasons: string[] = [];
   const bearReasons: string[] = [];
 
-  // Pillar 1: Candlestick & ICT/Wyckoff Liquidity Sweep (Steve Nison / Al Brooks / Wyckoff)
+  // Check 1: Candlestick, Wick Rejection & Order-Flow Close Location Value (Steve Nison / Al Brooks / ICT)
+  const latestCandle = recentCandles[recentCandles.length - 1];
+  const prevCandle = recentCandles[recentCandles.length - 2];
+  let clvBias: 'BULL' | 'BEAR' | 'NEUTRAL' = 'NEUTRAL';
+  if (latestCandle) {
+    const cRange = Math.max(latestCandle.high - latestCandle.low, 1e-9);
+    const clv = (latestCandle.close - latestCandle.low) / cRange; // 0 = closed at low, 1 = closed at high
+    if (clv >= 0.68) clvBias = 'BULL';
+    else if (clv <= 0.32) clvBias = 'BEAR';
+  }
+
   if (primary.bias === 'BULLISH') {
-    bullScore += Math.round((primary.strength - 38) * 0.85);
+    bullScore += Math.round((primary.strength - 38) * (isScalpHorizon ? 0.72 : 0.88));
+    bullChecks++;
     bullReasons.push(primary.name);
   } else if (primary.bias === 'BEARISH') {
-    bearScore += Math.round((primary.strength - 38) * 0.85);
+    bearScore += Math.round((primary.strength - 38) * (isScalpHorizon ? 0.72 : 0.88));
+    bearChecks++;
     bearReasons.push(primary.name);
+  } else if (clvBias === 'BULL') {
+    bullScore += isScalpHorizon ? 18 : 10;
+    bullChecks++;
+    bullReasons.push('Strong High-Close Orderflow');
+  } else if (clvBias === 'BEAR') {
+    bearScore += isScalpHorizon ? 18 : 10;
+    bearChecks++;
+    bearReasons.push('Strong Low-Close Orderflow');
   }
 
-  // Pillar 2: Dow Theory Market Structure (Higher Highs/Lows vs Lower Highs/Lows)
-  if (technical.structureBias === 'BULLISH') {
-    bullScore += 14;
-    bullReasons.push('Higher-High Structure');
-  } else if (technical.structureBias === 'BEARISH') {
-    bearScore += 14;
-    bearReasons.push('Lower-Low Structure');
+  // Check 2: Horizon-Specific Micro-Tick Velocity (5s/15s/30s) OR Dow Market Structure (1m/2m/5m)
+  if (isScalpHorizon) {
+    const windowTicks = recentTicks.slice(-6);
+    if (windowTicks.length >= 2) {
+      const firstTick = windowTicks[0].price;
+      const lastTick = windowTicks[windowTicks.length - 1].price;
+      let upSteps = 0;
+      let downSteps = 0;
+      for (let i = 1; i < windowTicks.length; i++) {
+        if (windowTicks[i].price > windowTicks[i - 1].price) upSteps++;
+        else if (windowTicks[i].price < windowTicks[i - 1].price) downSteps++;
+      }
+      if (lastTick > firstTick && upSteps >= downSteps) {
+        bullScore += 22;
+        bullChecks++;
+        bullReasons.push(`${expiryLabel} Tick Impulse UP`);
+      } else if (lastTick < firstTick && downSteps >= upSteps) {
+        bearScore += 22;
+        bearChecks++;
+        bearReasons.push(`${expiryLabel} Tick Impulse DOWN`);
+      }
+    } else if (latestCandle && prevCandle) {
+      if (latestCandle.close > prevCandle.close) {
+        bullScore += 16;
+        bullChecks++;
+        bullReasons.push(`${expiryLabel} Bar Acceleration UP`);
+      } else if (latestCandle.close < prevCandle.close) {
+        bearScore += 16;
+        bearChecks++;
+        bearReasons.push(`${expiryLabel} Bar Acceleration DOWN`);
+      }
+    }
+  } else {
+    if (technical.structureBias === 'BULLISH') {
+      bullScore += 16;
+      bullChecks++;
+      bullReasons.push('Higher-High Structure');
+    } else if (technical.structureBias === 'BEARISH') {
+      bearScore += 16;
+      bearChecks++;
+      bearReasons.push('Lower-Low Structure');
+    }
   }
 
-  // Pillar 3: Dr. Alexander Elder Triple Screen EMA 9/21/50 stack
+  // Check 3: Elder Triple Screen EMA 9 / 21 / 50 Trend Alignment
   if (technical.trend === 'UPTREND') {
-    bullScore += 20;
+    bullScore += isScalpHorizon ? 16 : 22;
+    bullChecks++;
     bullReasons.push('EMA 9/21 Uptrend');
     if (technical.ema21 > technical.ema50 && technical.ema50 > 0) {
       bullScore += 6;
     }
   } else if (technical.trend === 'DOWNTREND') {
-    bearScore += 20;
+    bearScore += isScalpHorizon ? 16 : 22;
+    bearChecks++;
     bearReasons.push('EMA 9/21 Downtrend');
     if (technical.ema21 < technical.ema50 && technical.ema50 > 0) {
       bearScore += 6;
     }
   }
 
-  // Pillar 4: Momentum Confluence (RSI 14 + MACD Histogram + Stochastic %K/%D)
+  // Check 4: Momentum Confluence (RSI 14 + MACD Histogram + Stochastic %K/%D)
   if (technical.rsi14 <= 34) {
     bullScore += 18;
+    bullChecks++;
     bullReasons.push(`RSI Oversold (${technical.rsi14.toFixed(0)})`);
   } else if (technical.rsi14 >= 66) {
     bearScore += 18;
+    bearChecks++;
     bearReasons.push(`RSI Overbought (${technical.rsi14.toFixed(0)})`);
-  } else if (technical.rsi14 > 53 && technical.macdHistogram > 0) {
-    bullScore += 11;
+  } else if (technical.rsi14 > 52 && technical.macdHistogram > 0) {
+    bullScore += 12;
+    bullChecks++;
     bullReasons.push('Bullish MACD Momentum');
-  } else if (technical.rsi14 < 47 && technical.macdHistogram < 0) {
-    bearScore += 11;
+  } else if (technical.rsi14 < 48 && technical.macdHistogram < 0) {
+    bearScore += 12;
+    bearChecks++;
     bearReasons.push('Bearish MACD Momentum');
   }
 
-  if (technical.stochasticK <= 25 && technical.stochasticK >= technical.stochasticD) {
-    bullScore += 9;
-    bullReasons.push('Stochastic Bull Cross');
-  } else if (technical.stochasticK >= 75 && technical.stochasticK <= technical.stochasticD) {
-    bearScore += 9;
-    bearReasons.push('Stochastic Bear Cross');
+  if (technical.stochasticK <= 28 && technical.stochasticK >= technical.stochasticD) {
+    bullScore += 10;
+    bullReasons.push('Stochastic Bull Snap');
+  } else if (technical.stochasticK >= 72 && technical.stochasticK <= technical.stochasticD) {
+    bearScore += 10;
+    bearReasons.push('Stochastic Bear Snap');
   }
 
-  // Pillar 5: Bollinger Bands & Key Support / Resistance Value Zone (John Bollinger)
+  // Check 5: Bollinger Bands & Key Support / Resistance Value Zone (John Bollinger / Wyckoff)
   const range = Math.max(technical.resistanceLevel - technical.supportLevel, 1e-9);
   const posInRange = (technical.currentPrice - technical.supportLevel) / range;
   if (
-    posInRange <= 0.24 ||
+    posInRange <= 0.25 ||
     (technical.bollingerLower > 0 && technical.currentPrice <= technical.bollingerLower * 1.0006)
   ) {
-    bullScore += 15;
-    bullReasons.push('Support / Lower Band Zone');
+    bullScore += 16;
+    bullChecks++;
+    bullReasons.push('Support / Lower Band Bounce');
   } else if (
-    posInRange >= 0.76 ||
+    posInRange >= 0.75 ||
     (technical.bollingerUpper > 0 && technical.currentPrice >= technical.bollingerUpper * 0.9994)
   ) {
-    bearScore += 15;
-    bearReasons.push('Resistance / Upper Band Zone');
+    bearScore += 16;
+    bearChecks++;
+    bearReasons.push('Resistance / Upper Band Rejection');
   }
 
-  // Pillar 6: Volume Price Analysis (Anna Coulling)
+  // Check 6: Volume Price Analysis Confirmation (Anna Coulling VPA)
   const volRatio = technical.volumeRatio ?? 1;
-  if (volRatio >= 1.2) {
+  if (volRatio >= 1.15) {
     if (bullScore > bearScore) {
-      bullScore += 8;
+      bullScore += 9;
+      bullChecks++;
       bullReasons.push(`Volume Surge (${volRatio.toFixed(1)}x)`);
     } else if (bearScore > bullScore) {
-      bearScore += 8;
+      bearScore += 9;
+      bearChecks++;
       bearReasons.push(`Volume Surge (${volRatio.toFixed(1)}x)`);
     }
+  } else if (clvBias === 'BULL' && bullScore > bearScore) {
+    bullScore += 6;
+    bullChecks++;
+  } else if (clvBias === 'BEAR' && bearScore > bullScore) {
+    bearScore += 6;
+    bearChecks++;
   }
 
-  // Pillar 7: Personal Profit/Loss Experience Memory (Mark Douglas & Live Journal Adaptation)
+  // Personal Profit/Loss Experience Memory (Mark Douglas & Live Journal Adaptation)
   const settled = recentTrades
     .filter((tr) => tr.outcome === 'PROFIT' || tr.outcome === 'LOSS')
     .sort((a, b) => b.entryTime - a.entryTime);
@@ -135,7 +240,6 @@ export function evaluateLivePattern(
     else break;
   }
 
-  // Learn from pattern-specific win/loss history
   const normalizedPattern = primary.name.toLowerCase();
   const samePatternTrades = settled.filter(
     (tr) => tr.patternName && tr.patternName.toLowerCase().includes(normalizedPattern.split(' ')[0])
@@ -144,7 +248,6 @@ export function evaluateLivePattern(
   const patternTotal = samePatternTrades.length;
   const patternWinRate = patternTotal > 0 ? patternWins / patternTotal : null;
 
-  // Learn from same-asset recent performance
   const assetTrades = settled.filter((tr) => tr.asset === assetName).slice(0, 6);
   const assetWins = assetTrades.filter((tr) => tr.outcome === 'PROFIT').length;
   const assetLosses = assetTrades.filter((tr) => tr.outcome === 'LOSS').length;
@@ -152,12 +255,12 @@ export function evaluateLivePattern(
   let experienceBoost = 0;
   let experienceNoteEn =
     settled.length === 0
-      ? 'Fresh session — standard 100-year institutional filters active.'
-      : `Session memory: ${settled.filter((t) => t.outcome === 'PROFIT').length}W / ${settled.filter((t) => t.outcome === 'LOSS').length}L guiding entry selectivity.`;
+      ? `Fresh session — 100-year ${expiryLabel} confirmation filters active.`
+      : `Experience memory: ${settled.filter((t) => t.outcome === 'PROFIT').length}W / ${settled.filter((t) => t.outcome === 'LOSS').length}L calibrating ${expiryLabel} entries.`;
   let experienceNoteUr =
     settled.length === 0
-      ? 'نیا سیشن — 100 سالہ معیاری ٹریڈنگ فلٹرز فعال ہیں۔'
-      : `سیشن تجربہ: ${settled.filter((t) => t.outcome === 'PROFIT').length} پرافٹ / ${settled.filter((t) => t.outcome === 'LOSS').length} لاس کی بنیاد پر سگنل فلٹر ہو رہا ہے۔`;
+      ? `نیا سیشن — ${expiryLabelUr} کے لیے 100 سالہ کنفرمیشن فلٹرز فعال ہیں۔`
+      : `تجربہ میموری: ${settled.filter((t) => t.outcome === 'PROFIT').length} پرافٹ / ${settled.filter((t) => t.outcome === 'LOSS').length} لاس سے ${expiryLabelUr} سگنل فلٹر ہو رہا ہے۔`;
 
   if (patternTotal >= 2 && patternWinRate !== null) {
     if (patternWinRate >= 0.65) {
@@ -166,47 +269,52 @@ export function evaluateLivePattern(
       experienceNoteUr = `آزمودہ پیٹرن: ${primary.nameUr} آپ کے ریکارڈ میں ${patternTotal} میں سے ${patternWins} بار پرافٹ دے چکا ہے۔`;
     } else if (patternWinRate <= 0.35) {
       experienceBoost -= 8;
-      experienceNoteEn = `Caution from history: ${primary.name} lost ${patternTotal - patternWins}/${patternTotal} times — requiring stronger confirmation.`;
-      experienceNoteUr = `تجربے سے احتیاط: ${primary.nameUr} حالیہ ٹریڈز میں کمزور رہا، اس لیے سخت فلٹر لاگو ہے۔`;
+      experienceNoteEn = `History caution: ${primary.name} lost ${patternTotal - patternWins}/${patternTotal} times — tighter filter applied.`;
+      experienceNoteUr = `تجربے سے احتیاط: ${primary.nameUr} حالیہ ٹریڈز میں کمزور رہا، سخت کنفرمیشن لاگو ہے۔`;
     }
   } else if (consecutiveLosses >= 2) {
-    experienceNoteEn = `Risk shield active after ${consecutiveLosses} straight losses — only taking high-confluence A+ setups.`;
-    experienceNoteUr = `مسلسل ${consecutiveLosses} لاس کے بعد حفاظتی فلٹر آن ہے — صرف مضبوط A+ سیٹ اپ پر ٹریڈ۔`;
+    experienceNoteEn = `Risk shield active after ${consecutiveLosses} losses — only confirming A+ ${expiryLabel} setups.`;
+    experienceNoteUr = `مسلسل ${consecutiveLosses} لاس کے بعد حفاظتی فلٹر آن ہے — صرف A+ کنفرم ${expiryLabelUr} ٹریڈ۔`;
   } else if (consecutiveWins >= 2) {
-    experienceNoteEn = `${consecutiveWins}-trade profit streak — maintaining disciplined institutional confluence.`;
-    experienceNoteUr = `مسلسل ${consecutiveWins} پرافٹ کا تسلسل — مضبوط کنفرمیشن کے ساتھ نظم و ضبط برقرار۔`;
+    experienceNoteEn = `${consecutiveWins}-trade profit streak — maintaining disciplined ${expiryLabel} confirmation.`;
+    experienceNoteUr = `مسلسل ${consecutiveWins} پرافٹ کا تسلسل — مضبوط ${expiryLabelUr} کنفرمیشن جاری ہے۔`;
   } else if (assetLosses >= 2 && assetWins === 0) {
     experienceBoost -= 5;
-    experienceNoteEn = `${assetName} had ${assetLosses} recent losses — tightening entry threshold.`;
-    experienceNoteUr = `${assetName} پر حالیہ ${assetLosses} لاس کی وجہ سے انٹری فلٹر سخت کر دیا گیا ہے۔`;
+    experienceNoteEn = `${assetName} had ${assetLosses} recent losses — tightening ${expiryLabel} threshold.`;
+    experienceNoteUr = `${assetName} پر حالیہ ${assetLosses} لاس کی وجہ سے ${expiryLabelUr} فلٹر سخت کر دیا گیا ہے۔`;
   }
 
-  const requiredEdge =
-    consecutiveLosses >= 2 ? 28 : experienceBoost < 0 ? 22 : 16;
+  const requiredEdge = consecutiveLosses >= 2 ? 34 : experienceBoost < 0 ? 22 : 16;
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
-  const suggestedExpiry = timeframe === '1m' ? '1m' : timeframe === '5m' ? '5m' : timeframe;
-
-  // Only force SKIP on Doji if there is ALSO no strong trend/structure edge (>= 24)
+  const dominantChecks = Math.min(totalChecks, Math.max(bullChecks, bearChecks));
   const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < 24;
+  const blockedByLossShield = consecutiveLosses >= 2 && dominantChecks < 2;
 
-  if (adjustedEdge < requiredEdge || blockedByIndecision) {
+  if (adjustedEdge < requiredEdge || blockedByIndecision || blockedByLossShield) {
     return {
       direction: 'SKIP',
-      confidence: Math.min(72, Math.max(52, 56 + Math.round(rawEdge * 0.45))),
+      confirmed: false,
+      grade: 'WAIT',
+      checksPassed: dominantChecks,
+      totalChecks,
+      confidence: Math.min(70, Math.max(50, 54 + Math.round(rawEdge * 0.45))),
       patternName: primary.name,
       patternNameUr: primary.nameUr,
-      suggestedExpiry,
-      headlineEn: `Wait: ${primary.name} — No Clean Edge Yet`,
-      headlineUr: `انتظار: ${primary.nameUr} — صاف انٹری کا انتظار کریں`,
+      expirySeconds,
+      suggestedExpiry: expiryLabel,
+      expiryLabelUr,
+      horizonType: isScalpHorizon ? 'scalp' : 'standard',
+      headlineEn: `WAIT (${expiryLabel}): Forming Confirmation (${dominantChecks}/${totalChecks} checks)`,
+      headlineUr: `انتظار (${expiryLabelUr}): کنفرم ٹریڈ بن رہی ہے (${dominantChecks}/${totalChecks})`,
       reasonEn:
         consecutiveLosses >= 2
-          ? `After ${consecutiveLosses} recent losses, AB Bot requires stronger A+ confluence on ${assetName}.`
-          : `Conflicting pressure on ${assetName} (${primary.name}); waiting for a clean breakout or reversal.`,
+          ? `After ${consecutiveLosses} recent losses, waiting for a confirmed A+ next-${expiryLabel} move on ${assetName}.`
+          : `No confirmed next-${expiryLabel} breakout yet on ${assetName} (${primary.name}) — wait for alignment.`,
       reasonUr:
         consecutiveLosses >= 2
-          ? `مسلسل ${consecutiveLosses} لاس کے بعد اے بی بوٹ ${assetName} پر صرف مضبوط A+ پیٹرن کا انتظار کر رہا ہے۔`
-          : `${assetName} پر ابھی واضح دباؤ نہیں (${primary.nameUr}) — صاف بریک آؤٹ یا ریورسل کا انتظار کریں۔`,
+          ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر اگلے ${expiryLabelUr} کی A+ کنفرم ٹریڈ کا انتظار ہے۔`
+          : `${assetName} پر اگلے ${expiryLabelUr} کے لیے ابھی کنفرم بریک آؤٹ نہیں (${primary.nameUr}) — صاف کنفرمیشن کا انتظار کریں۔`,
       experienceNoteEn,
       experienceNoteUr,
       factorsAligned: (bullScore >= bearScore ? bullReasons : bearReasons).slice(0, 3),
@@ -214,19 +322,35 @@ export function evaluateLivePattern(
     };
   }
 
-  if (bullScore > bearScore) {
-    const confidence = Math.min(94, Math.max(68, 58 + Math.round(adjustedEdge * 0.68)));
-    const topFactors = bullReasons.slice(0, 4);
+  const isUp = bullScore > bearScore;
+  const checksPassed = Math.min(totalChecks, isUp ? bullChecks : bearChecks);
+  const confidence = Math.min(94, Math.max(70, 60 + Math.round(adjustedEdge * 0.68)));
+  const isConfirmed = checksPassed >= 3 && confidence >= 78;
+  const grade: LivePatternReadout['grade'] = isConfirmed ? 'A+ CONFIRMED' : 'STRONG';
+  const topFactors = (isUp ? bullReasons : bearReasons).slice(0, 4);
+
+  if (isUp) {
     return {
       direction: 'UP',
+      confirmed: isConfirmed,
+      grade,
+      checksPassed,
+      totalChecks,
       confidence,
       patternName: primary.name,
       patternNameUr: primary.nameUr,
-      suggestedExpiry,
-      headlineEn: `TAKE UP (${suggestedExpiry}): ${topFactors.slice(0, 2).join(' + ')}`,
-      headlineUr: `اپ (UP) ٹریڈ (${suggestedExpiry}): ${primary.nameUr}`,
-      reasonEn: `${assetName} bullish confluence (${topFactors.join(' · ')}) favors an UP (${suggestedExpiry}) trade.`,
-      reasonUr: `${assetName} پر ${topFactors.length} مضبوط اشارے (${primary.nameUr}، ٹرینڈ اور مومینٹم) ${suggestedExpiry} کے لیے UP (اپ) ٹریڈ کے حق میں ہیں۔`,
+      expirySeconds,
+      suggestedExpiry: expiryLabel,
+      expiryLabelUr,
+      horizonType: isScalpHorizon ? 'scalp' : 'standard',
+      headlineEn: isConfirmed
+        ? `CONFIRMED NEXT ${expiryLabel.toUpperCase()}: UP (BUY) · ${checksPassed}/${totalChecks} Checks`
+        : `NEXT ${expiryLabel.toUpperCase()} FORECAST: UP (BUY) · ${checksPassed}/${totalChecks} Checks`,
+      headlineUr: isConfirmed
+        ? `کنفرم ٹریڈ — اگلے ${expiryLabelUr} میں اپ (UP) جائے گی (${checksPassed}/${totalChecks})`
+        : `اگلے ${expiryLabelUr} میں اپ (UP) کا امکان (${checksPassed}/${totalChecks})`,
+      reasonEn: `Next-${expiryLabel} UP forecast on ${assetName}: ${topFactors.join(' · ')}.`,
+      reasonUr: `${assetName} اگلے ${expiryLabelUr} میں اوپر (UP) جانے کے مضبوط آثار: ${primary.nameUr} اور ${topFactors.length} ٹیکنیکل فلٹرز ایک ساتھ کنفرم ہیں۔`,
       experienceNoteEn,
       experienceNoteUr,
       factorsAligned: topFactors,
@@ -234,18 +358,27 @@ export function evaluateLivePattern(
     };
   }
 
-  const confidence = Math.min(94, Math.max(68, 58 + Math.round(adjustedEdge * 0.68)));
-  const topFactors = bearReasons.slice(0, 4);
   return {
     direction: 'DOWN',
+    confirmed: isConfirmed,
+    grade,
+    checksPassed,
+    totalChecks,
     confidence,
     patternName: primary.name,
     patternNameUr: primary.nameUr,
-    suggestedExpiry,
-    headlineEn: `TAKE DOWN (${suggestedExpiry}): ${topFactors.slice(0, 2).join(' + ')}`,
-    headlineUr: `ڈاؤن (DOWN) ٹریڈ (${suggestedExpiry}): ${primary.nameUr}`,
-    reasonEn: `${assetName} bearish confluence (${topFactors.join(' · ')}) favors a DOWN (${suggestedExpiry}) trade.`,
-    reasonUr: `${assetName} پر ${topFactors.length} مضبوط اشارے (${primary.nameUr}، ٹرینڈ اور سیل پریشر) ${suggestedExpiry} کے لیے DOWN (ڈاؤن) ٹریڈ کے حق میں ہیں۔`,
+    expirySeconds,
+    suggestedExpiry: expiryLabel,
+    expiryLabelUr,
+    horizonType: isScalpHorizon ? 'scalp' : 'standard',
+    headlineEn: isConfirmed
+      ? `CONFIRMED NEXT ${expiryLabel.toUpperCase()}: DOWN (SELL) · ${checksPassed}/${totalChecks} Checks`
+      : `NEXT ${expiryLabel.toUpperCase()} FORECAST: DOWN (SELL) · ${checksPassed}/${totalChecks} Checks`,
+    headlineUr: isConfirmed
+      ? `کنفرم ٹریڈ — اگلے ${expiryLabelUr} میں ڈاؤن (DOWN) جائے گی (${checksPassed}/${totalChecks})`
+      : `اگلے ${expiryLabelUr} میں ڈاؤن (DOWN) کا امکان (${checksPassed}/${totalChecks})`,
+    reasonEn: `Next-${expiryLabel} DOWN forecast on ${assetName}: ${topFactors.join(' · ')}.`,
+    reasonUr: `${assetName} اگلے ${expiryLabelUr} میں نیچے (DOWN) جانے کے مضبوط آثار: ${primary.nameUr} اور ${topFactors.length} ٹیکنیکل فلٹرز ایک ساتھ کنفرم ہیں۔`,
     experienceNoteEn,
     experienceNoteUr,
     factorsAligned: topFactors,

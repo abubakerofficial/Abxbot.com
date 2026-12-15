@@ -100,21 +100,32 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     accentColor = '#60A5FA';
     bgTint = 'rgba(37, 99, 235, 0.18)';
   } else if (effectiveDirection) {
+    const expLabel = signal?.suggestedExpiry ?? livePattern?.suggestedExpiry ?? timeframe;
+    const expUr = livePattern?.expiryLabelUr ?? expLabel;
     confidenceText = signal
-      ? `${signal.confidence}% · ${signal.suggestedExpiry}`
+      ? `${signal.confidence}% · ${expLabel}`
       : livePattern
-        ? `${livePattern.confidence}% · ${livePattern.suggestedExpiry}`
+        ? `${livePattern.confidence}% · ${livePattern.checksPassed}/${livePattern.totalChecks}`
         : '';
     if (effectiveDirection === 'UP') {
-      headline = lang === 'ur' ? '▲ اپ (UP / BUY) لگائیں' : '▲ TAKE TRADE: UP (BUY)';
+      headline =
+        lang === 'ur'
+          ? `▲ اگلے ${expUr}: اپ (UP) لگائیں`
+          : `▲ NEXT ${expLabel.toUpperCase()}: TAKE UP`;
       accentColor = '#34D399';
       bgTint = 'rgba(16, 185, 129, 0.20)';
     } else if (effectiveDirection === 'DOWN') {
-      headline = lang === 'ur' ? '▼ ڈاؤن (DOWN / SELL) لگائیں' : '▼ TAKE TRADE: DOWN (SELL)';
+      headline =
+        lang === 'ur'
+          ? `▼ اگلے ${expUr}: ڈاؤن (DOWN) لگائیں`
+          : `▼ NEXT ${expLabel.toUpperCase()}: TAKE DOWN`;
       accentColor = '#F87171';
       bgTint = 'rgba(239, 68, 68, 0.20)';
     } else {
-      headline = lang === 'ur' ? '● انتظار کریں (WAIT)' : '● WAIT — NO ENTRY YET';
+      headline =
+        lang === 'ur'
+          ? `● انتظار (${expUr}) — کنفرمیشن جاری`
+          : `● WAIT (${expLabel.toUpperCase()}) — NO ENTRY`;
       accentColor = '#FBBF24';
       bgTint = 'rgba(245, 158, 11, 0.16)';
     }

@@ -32,7 +32,11 @@ import {
   playSignalSoundAndVoice,
   renderPipWidgetCanvas,
 } from './utils/pipWidget';
-import { evaluateLivePattern } from './utils/patternEngine';
+import {
+  evaluateLivePattern,
+  formatExpiryLabel,
+  type PriceTick,
+} from './utils/patternEngine';
 import { parseSafeJsonText } from './utils/imagePrep';
 import { fetchMarketCandlesData } from './utils/marketFeed';
 
@@ -143,7 +147,9 @@ export default function App() {
   const [lang, setLang] = useState<Language>(loadSavedLang);
   const [selectedSymbol, setSelectedSymbol] = useState<string>('EURUSDT');
   const [timeframe, setTimeframe] = useState<Timeframe>('1m');
+  const [expirySeconds, setExpirySeconds] = useState<number>(60);
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [priceTicks, setPriceTicks] = useState<PriceTick[]>([]);
   const [feedSource, setFeedSource] = useState<'live' | 'simulated'>('live');
   const [isLoadingCandles, setIsLoadingCandles] = useState(true);
 
@@ -173,8 +179,17 @@ export default function App() {
   const technical = useMemo(() => computeTechnicalSummary(candles), [candles]);
   const stats = useMemo(() => computeJournalStats(trades), [trades]);
   const livePattern = useMemo(
-    () => evaluateLivePattern(technical, asset.displayName, timeframe, trades),
-    [technical, asset.displayName, timeframe, trades]
+    () =>
+      evaluateLivePattern(
+        technical,
+        asset.displayName,
+        timeframe,
+        trades,
+        expirySeconds,
+        priceTicks,
+        candles
+      ),
+    [technical, asset.displayName, timeframe, trades, expirySeconds, priceTicks, candles]
   );
 
   const activeTrade = useMemo(
@@ -210,52 +225,66 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  const fetchCandles = useCallback(async (sym: string, tf: Timeframe, showSpinner: boolean) => {
-    if (showSpinner) setIsLoadingCandles(true);
-    try {
-      const resp = await fetch(
-        `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}&limit=80`,
-        { credentials: 'same-origin' }
-      );
-      if (resp.ok) {
-        const parsed = parseSafeJsonText<{
-          source: 'live' | 'simulated';
-          candles: Candle[];
-        }>(await resp.text(), resp.status);
-        if (parsed.ok && Array.isArray(parsed.data.candles) && parsed.data.candles.length > 0) {
-          setCandles(parsed.data.candles);
-          setFeedSource(parsed.data.source);
-          return;
-        }
-      }
-      // Direct browser fallback (ensures live Binance + OTC charts work on Vercel / static hosts even if /api is unreachable)
-      const direct = await fetchMarketCandlesData(sym, tf, 80);
-      if (direct.candles.length > 0) {
-        setCandles(direct.candles);
-        setFeedSource(direct.source);
-      }
-    } catch {
+  const recordPriceTick = useCallback((latestCandles: Candle[]) => {
+    const lastClose = latestCandles[latestCandles.length - 1]?.close;
+    if (typeof lastClose !== 'number' || lastClose <= 0) return;
+    setPriceTicks((prev) => [...prev.slice(-19), { timeMs: Date.now(), price: lastClose }]);
+  }, []);
+
+  const fetchCandles = useCallback(
+    async (sym: string, tf: Timeframe, showSpinner: boolean) => {
+      if (showSpinner) setIsLoadingCandles(true);
       try {
+        const resp = await fetch(
+          `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}&limit=80`,
+          { credentials: 'same-origin' }
+        );
+        if (resp.ok) {
+          const parsed = parseSafeJsonText<{
+            source: 'live' | 'simulated';
+            candles: Candle[];
+          }>(await resp.text(), resp.status);
+          if (parsed.ok && Array.isArray(parsed.data.candles) && parsed.data.candles.length > 0) {
+            setCandles(parsed.data.candles);
+            setFeedSource(parsed.data.source);
+            recordPriceTick(parsed.data.candles);
+            return;
+          }
+        }
+        // Direct browser fallback (ensures live Binance + OTC charts work on Vercel / static hosts even if /api is unreachable)
         const direct = await fetchMarketCandlesData(sym, tf, 80);
         if (direct.candles.length > 0) {
           setCandles(direct.candles);
           setFeedSource(direct.source);
+          recordPriceTick(direct.candles);
         }
       } catch {
-        // keep existing candles
+        try {
+          const direct = await fetchMarketCandlesData(sym, tf, 80);
+          if (direct.candles.length > 0) {
+            setCandles(direct.candles);
+            setFeedSource(direct.source);
+            recordPriceTick(direct.candles);
+          }
+        } catch {
+          // keep existing candles
+        }
+      } finally {
+        if (showSpinner) setIsLoadingCandles(false);
       }
-    } finally {
-      if (showSpinner) setIsLoadingCandles(false);
-    }
-  }, []);
+    },
+    [recordPriceTick]
+  );
 
   useEffect(() => {
+    setPriceTicks([]);
     fetchCandles(selectedSymbol, timeframe, true);
+    const pollMs = expirySeconds <= 30 ? 1800 : 3500;
     const intervalId = window.setInterval(() => {
       fetchCandles(selectedSymbol, timeframe, false);
-    }, 4000);
+    }, pollMs);
     return () => window.clearInterval(intervalId);
-  }, [selectedSymbol, timeframe, fetchCandles]);
+  }, [selectedSymbol, timeframe, expirySeconds, fetchCandles]);
 
   // Auto-settle active trades on expiry
   useEffect(() => {
@@ -297,6 +326,7 @@ export default function App() {
         body: JSON.stringify({
           asset: asset.displayName,
           timeframe,
+          selectedExpiry: formatExpiryLabel(expirySeconds),
           sourceMode: 'live-chart',
           technicalSummary: technical,
           recentCandles: candles.slice(-15),
@@ -354,6 +384,7 @@ export default function App() {
           body: JSON.stringify({
             asset: assetLabel,
             timeframe,
+            selectedExpiry: formatExpiryLabel(expirySeconds),
             sourceMode: 'quotex-vision',
             imageBase64,
             imageMimeType,
@@ -930,6 +961,8 @@ export default function App() {
           {activeView !== 'journal' && (
             <TopBotBar
               assetName={asset.displayName}
+              expirySeconds={expirySeconds}
+              onSelectExpiry={setExpirySeconds}
               signal={activeDisplaySignal}
               livePattern={livePattern}
               isScanning={activeScanning}
@@ -953,6 +986,8 @@ export default function App() {
               onSelectAsset={setSelectedSymbol}
               timeframe={timeframe}
               onSelectTimeframe={setTimeframe}
+              expirySeconds={expirySeconds}
+              onSelectExpiry={setExpirySeconds}
               candles={candles}
               feedSource={feedSource}
               isLoadingCandles={isLoadingCandles}
@@ -974,6 +1009,8 @@ export default function App() {
               onSelectAsset={setSelectedSymbol}
               timeframe={timeframe}
               onSelectTimeframe={setTimeframe}
+              expirySeconds={expirySeconds}
+              onSelectExpiry={setExpirySeconds}
               visionSignal={visionSignal}
               liveSignal={liveSignal}
               livePattern={livePattern}

@@ -23,7 +23,11 @@ import { QUOTEX_ASSETS } from '../data/assets';
 import type { AISignal, Language, Timeframe, TradeDirection } from '../types/trading';
 import { t } from '../utils/i18n';
 import { compressImageBlobToJpeg } from '../utils/imagePrep';
-import type { LivePatternReadout } from '../utils/patternEngine';
+import {
+  formatExpiryLabel,
+  formatExpiryLabelUr,
+  type LivePatternReadout,
+} from '../utils/patternEngine';
 import { detectQuotexConnectMode } from '../utils/pipWidget';
 
 interface QuotexOverlayViewProps {
@@ -32,6 +36,8 @@ interface QuotexOverlayViewProps {
   onSelectAsset: (symbol: string) => void;
   timeframe: Timeframe;
   onSelectTimeframe: (tf: Timeframe) => void;
+  expirySeconds: number;
+  onSelectExpiry: (seconds: number) => void;
   visionSignal: AISignal | null;
   liveSignal: AISignal | null;
   livePattern: LivePatternReadout | null;
@@ -61,6 +67,14 @@ interface QuotexOverlayViewProps {
 }
 
 const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1h'];
+const MOBILE_EXPIRIES = [
+  { label: '5s', seconds: 5 },
+  { label: '15s', seconds: 15 },
+  { label: '30s', seconds: 30 },
+  { label: '1m', seconds: 60 },
+  { label: '2m', seconds: 120 },
+  { label: '5m', seconds: 300 },
+];
 
 function generateSampleQuotexChartDataUrl(): string {
   const canvas = document.createElement('canvas');
@@ -166,6 +180,8 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   onSelectAsset,
   timeframe,
   onSelectTimeframe,
+  expirySeconds,
+  onSelectExpiry,
   visionSignal,
   liveSignal,
   livePattern,
@@ -578,19 +594,19 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
               ))}
             </select>
 
-            <div className="inline-flex items-center p-1 bg-[#0B0F17] border border-slate-800 rounded-xl">
-              {TIMEFRAMES.map((tf) => (
+            <div className="inline-flex items-center p-1 bg-[#0B0F17] border border-slate-800 rounded-xl overflow-x-auto max-w-full">
+              {MOBILE_EXPIRIES.map((opt) => (
                 <button
-                  key={tf}
+                  key={opt.seconds}
                   type="button"
-                  onClick={() => onSelectTimeframe(tf)}
-                  className={`px-3 min-h-[36px] text-xs font-mono font-semibold rounded-lg cursor-pointer transition-colors ${
-                    timeframe === tf
-                      ? 'bg-slate-800 text-slate-100'
+                  onClick={() => onSelectExpiry(opt.seconds)}
+                  className={`px-2.5 min-h-[36px] text-xs font-mono font-semibold rounded-lg cursor-pointer transition-colors whitespace-nowrap ${
+                    expirySeconds === opt.seconds
+                      ? 'bg-blue-600 text-white'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  {tf}
+                  {opt.label}
                 </button>
               ))}
             </div>
@@ -633,10 +649,14 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
 
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-bold font-display text-slate-200 truncate">
-                AB Bot · {selectedAssetName} ({timeframe})
+                AB Bot · {selectedAssetName} ({formatExpiryLabel(expirySeconds)})
               </span>
               <span className="font-mono text-[11px] font-semibold text-slate-400 tabular-nums shrink-0">
-                {displaySignal ? '100Y AI BRAIN' : '100Y LIVE ENGINE'}
+                {displaySignal
+                  ? '100Y AI AGENT'
+                  : livePattern?.confirmed
+                    ? `CONFIRMED ${livePattern.checksPassed}/${livePattern.totalChecks}`
+                    : `100Y ${formatExpiryLabel(expirySeconds).toUpperCase()} ENGINE`}
               </span>
             </div>
 
@@ -655,12 +675,16 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
                 {activeDirection === 'SKIP' && <Ban className="w-5 h-5 shrink-0" />}
                 <span dir={lang === 'ur' ? 'rtl' : 'ltr'} className={lang === 'ur' ? 'urdu-text' : ''}>
                   {activeDirection === 'UP'
-                    ? t(lang, 'takeUp')
+                    ? lang === 'ur'
+                      ? `اگلے ${formatExpiryLabelUr(expirySeconds)}: اپ (UP) جائے گی`
+                      : `NEXT ${formatExpiryLabel(expirySeconds).toUpperCase()}: UP (BUY)`
                     : activeDirection === 'DOWN'
-                      ? t(lang, 'takeDown')
+                      ? lang === 'ur'
+                        ? `اگلے ${formatExpiryLabelUr(expirySeconds)}: ڈاؤن (DOWN) جائے گی`
+                        : `NEXT ${formatExpiryLabel(expirySeconds).toUpperCase()}: DOWN (SELL)`
                       : lang === 'ur'
-                        ? 'ابھی انتظار کریں (WAIT)'
-                        : 'WAIT — NO ENTRY YET'}
+                        ? `انتظار (${formatExpiryLabelUr(expirySeconds)}) — کنفرمیشن جاری`
+                        : `WAIT (${formatExpiryLabel(expirySeconds).toUpperCase()}) — NO ENTRY YET`}
                 </span>
               </div>
 
@@ -669,7 +693,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
                   {displaySignal
                     ? `${displaySignal.confidence}% · ${displaySignal.suggestedExpiry}`
                     : livePattern
-                      ? `${livePattern.confidence}% · ${livePattern.suggestedExpiry}`
+                      ? `${livePattern.confidence}% · ${livePattern.checksPassed}/${livePattern.totalChecks}`
                       : ''}
                 </div>
               )}

@@ -68,10 +68,46 @@ test('evaluateLivePattern outputs DOWN when Shooting Star aligns with downtrend 
     ],
   });
 
-  const result = evaluateLivePattern(tech, 'EUR/USD', '5m', []);
+  const result = evaluateLivePattern(tech, 'EUR/USD', '5m', [], 300);
   assert.ok(result);
   assert.equal(result.direction, 'DOWN');
   assert.equal(result.suggestedExpiry, '5m');
+});
+
+test('evaluateLivePattern forecasts next 5s move using live micro-tick impulse and candle orderflow', () => {
+  const tech = makeTechnical({
+    currentPrice: 1.0848,
+    trend: 'UPTREND',
+    rsi14: 58,
+    macdHistogram: 0.0002,
+    patterns: [
+      {
+        name: 'Bullish Trend Bar',
+        nameUr: 'مضبوط بلش ٹرینڈ بار',
+        bias: 'BULLISH',
+        bookReference: 'Al Brooks',
+        strength: 78,
+      },
+    ],
+  });
+
+  const now = Date.now();
+  const risingTicks = [
+    { timeMs: now - 5000, price: 1.0841 },
+    { timeMs: now - 4000, price: 1.0843 },
+    { timeMs: now - 3000, price: 1.0845 },
+    { timeMs: now - 2000, price: 1.0847 },
+    { timeMs: now - 1000, price: 1.0848 },
+  ];
+
+  const result = evaluateLivePattern(tech, 'EUR/USD', '1m', [], 5, risingTicks);
+  assert.ok(result);
+  assert.equal(result.direction, 'UP');
+  assert.equal(result.suggestedExpiry, '5s');
+  assert.equal(result.horizonType, 'scalp');
+  assert.equal(result.confirmed, true);
+  assert.match(result.headlineEn, /NEXT 5S: UP/i);
+  assert.match(result.headlineUr, /5 سیکنڈ/);
 });
 
 test('evaluateLivePattern tightens to SKIP after consecutive losses on weak edge', () => {

@@ -26,6 +26,8 @@ interface LiveScannerViewProps {
   onSelectAsset: (symbol: string) => void;
   timeframe: Timeframe;
   onSelectTimeframe: (tf: Timeframe) => void;
+  expirySeconds: number;
+  onSelectExpiry: (seconds: number) => void;
   candles: Candle[];
   feedSource: 'live' | 'simulated';
   isLoadingCandles: boolean;
@@ -55,6 +57,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   onSelectAsset,
   timeframe,
   onSelectTimeframe,
+  expirySeconds,
+  onSelectExpiry,
   candles,
   feedSource,
   isLoadingCandles,
@@ -70,7 +74,6 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   const [showEMA, setShowEMA] = useState(true);
   const [showBollinger, setShowBollinger] = useState(true);
   const [stake, setStake] = useState<number>(50);
-  const [expirySeconds, setExpirySeconds] = useState<number>(60);
 
   const primaryPattern = technical.patterns[0];
   const remainingSec = activeTrade
@@ -372,7 +375,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 <button
                   key={opt.seconds}
                   type="button"
-                  onClick={() => setExpirySeconds(opt.seconds)}
+                  onClick={() => onSelectExpiry(opt.seconds)}
                   className={`py-2 text-xs font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
                     expirySeconds === opt.seconds
                       ? 'bg-slate-800 border-blue-500/70 text-slate-100'

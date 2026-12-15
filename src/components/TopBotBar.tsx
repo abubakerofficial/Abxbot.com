@@ -12,10 +12,25 @@ import {
 import type { AISignal, Language, TradeRecord } from '../types/trading';
 import { t } from '../utils/i18n';
 import { formatSignedCurrency } from '../utils/indicators';
-import type { LivePatternReadout } from '../utils/patternEngine';
+import {
+  formatExpiryLabel,
+  formatExpiryLabelUr,
+  type LivePatternReadout,
+} from '../utils/patternEngine';
+
+const EXPIRY_HORIZONS = [
+  { label: '5s', seconds: 5 },
+  { label: '15s', seconds: 15 },
+  { label: '30s', seconds: 30 },
+  { label: '1m', seconds: 60 },
+  { label: '2m', seconds: 120 },
+  { label: '5m', seconds: 300 },
+];
 
 interface TopBotBarProps {
   assetName: string;
+  expirySeconds: number;
+  onSelectExpiry: (seconds: number) => void;
   signal: AISignal | null;
   livePattern: LivePatternReadout | null;
   isScanning: boolean;
@@ -34,6 +49,8 @@ interface TopBotBarProps {
 
 export const TopBotBar: React.FC<TopBotBarProps> = ({
   assetName,
+  expirySeconds,
+  onSelectExpiry,
   signal,
   livePattern,
   isScanning,
@@ -65,16 +82,25 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   );
 
   const effectiveDir = signal?.signal ?? livePattern?.direction ?? null;
+  const expiryLabel = formatExpiryLabel(expirySeconds);
+  const expiryLabelUr = formatExpiryLabelUr(expirySeconds);
+  const isConfirmed = Boolean(signal?.shouldTrade || livePattern?.confirmed);
 
   const verdictLabel = !effectiveDir
     ? lang === 'ur'
       ? 'سکین کے لیے تیار'
       : 'READY TO SCAN'
     : effectiveDir === 'UP'
-      ? t(lang, 'takeUp')
+      ? lang === 'ur'
+        ? `${isConfirmed ? 'کنفرم ' : ''}اگلے ${expiryLabelUr}: اپ (UP) جائے گی`
+        : `${isConfirmed ? 'CONFIRMED ' : ''}NEXT ${expiryLabel.toUpperCase()}: UP (BUY)`
       : effectiveDir === 'DOWN'
-        ? t(lang, 'takeDown')
-        : t(lang, 'skipTrade');
+        ? lang === 'ur'
+          ? `${isConfirmed ? 'کنفرم ' : ''}اگلے ${expiryLabelUr}: ڈاؤن (DOWN) جائے گی`
+          : `${isConfirmed ? 'CONFIRMED ' : ''}NEXT ${expiryLabel.toUpperCase()}: DOWN (SELL)`
+        : lang === 'ur'
+          ? `انتظار (${expiryLabelUr}) — کنفرمیشن جاری`
+          : `WAIT (${expiryLabel.toUpperCase()}) — NO ENTRY YET`;
 
   const verdictClass = !effectiveDir
     ? 'text-slate-200'
@@ -91,27 +117,53 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       className="border border-slate-700/90 rounded-xl bg-[#0F172A] overflow-hidden"
     >
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 px-4 py-3">
-        {/* Left: Compact AB Bot Identity + Live UP / DOWN / SKIP Decision */}
+        {/* Left: Compact AB Bot Identity + Live Next-Horizon UP / DOWN / WAIT Decision */}
         <div className="flex items-center gap-3.5 min-w-0 lg:flex-1">
-          <div className="shrink-0">
-            <div className="text-[11px] font-mono text-slate-400">
-              AB Bot · {assetName} ·{' '}
-              {signal ? '100Y AI Brain' : livePattern ? 'Live Pattern' : 'Scanner'}
+          <div className="shrink-0 max-w-full">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
+              <span>
+                AB Bot · {assetName} · {signal ? '100Y AI Agent' : `100Y ${expiryLabel.toUpperCase()} Engine`}
+              </span>
+              <div
+                role="group"
+                aria-label="Forecast expiry horizon"
+                className="inline-flex items-center gap-0.5 p-0.5 bg-[#0B0F17] border border-slate-800 rounded-md"
+              >
+                {EXPIRY_HORIZONS.map((opt) => (
+                  <button
+                    key={opt.seconds}
+                    type="button"
+                    onClick={() => onSelectExpiry(opt.seconds)}
+                    className={`px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded transition-colors cursor-pointer ${
+                      expirySeconds === opt.seconds
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
             <div
               data-testid="ai-signal-result"
-              className={`flex flex-wrap items-center gap-1.5 text-base sm:text-lg font-extrabold font-display tracking-tight ${verdictClass}`}
+              className={`mt-1 flex flex-wrap items-center gap-1.5 text-base sm:text-lg font-extrabold font-display tracking-tight ${verdictClass}`}
             >
               {effectiveDir === 'UP' && <ArrowUpRight className="w-5 h-5 shrink-0" />}
               {effectiveDir === 'DOWN' && <ArrowDownRight className="w-5 h-5 shrink-0" />}
               {effectiveDir === 'SKIP' && <Ban className="w-4 h-4 shrink-0" />}
-              <span className="whitespace-nowrap">{verdictLabel}</span>
+              <span
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={lang === 'ur' ? 'urdu-text' : ''}
+              >
+                {verdictLabel}
+              </span>
               {(signal || livePattern) && (
                 <span className="text-xs font-mono font-semibold text-slate-300 ml-1 tabular-nums">
                   {signal
                     ? `${signal.confidence}% · ${signal.suggestedExpiry}`
                     : livePattern
-                      ? `${livePattern.confidence}% · ${livePattern.suggestedExpiry}`
+                      ? `${livePattern.confidence}% · ${livePattern.checksPassed}/${livePattern.totalChecks}`
                       : ''}
                 </span>
               )}
@@ -136,7 +188,9 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
                 className={`text-xs text-slate-200 truncate ${lang === 'ur' ? 'urdu-text' : ''}`}
               >
-                {lang === 'ur' ? livePattern.headlineUr : livePattern.headlineEn}
+                {lang === 'ur'
+                  ? `پیٹرن: ${livePattern.patternNameUr} · ${livePattern.confirmed ? 'A+ کنفرم' : livePattern.direction === 'SKIP' ? 'انتظار' : 'مضبوط'}`
+                  : `Pattern: ${livePattern.patternName} · ${livePattern.grade}`}
               </p>
             ) : (
               <p

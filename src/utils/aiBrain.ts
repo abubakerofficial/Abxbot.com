@@ -113,6 +113,10 @@ export async function analyzeChartWithGemini(
   const body = rawBody ?? {};
   const asset = typeof body.asset === 'string' ? body.asset.slice(0, 40) : 'EUR/USD';
   const timeframe = typeof body.timeframe === 'string' ? body.timeframe.slice(0, 12) : '1m';
+  const selectedExpiry =
+    typeof body.selectedExpiry === 'string' && body.selectedExpiry.trim()
+      ? body.selectedExpiry.trim().slice(0, 12)
+      : timeframe;
   const sourceMode = body.sourceMode === 'quotex-vision' ? 'quotex-vision' : 'live-chart';
 
   const recentTrades = Array.isArray(body.recentTrades) ? body.recentTrades.slice(0, 12) : [];
@@ -163,8 +167,8 @@ export async function analyzeChartWithGemini(
   }
 
   const promptText = [
-    `Scan this ${sourceMode === 'quotex-vision' ? 'live Quotex chart screen capture' : 'live candlestick chart'} for ${asset} (${timeframe}).`,
-    `Tell Abubakar immediately: should he take this trade or skip it? If yes, UP (BUY/CALL) or DOWN (SELL/PUT)?`,
+    `Scan this ${sourceMode === 'quotex-vision' ? 'live Quotex chart screen capture' : 'live candlestick chart'} for ${asset} (Chart: ${timeframe}, TARGET TRADE EXPIRY: ${selectedExpiry}).`,
+    `Predict specifically whether the market will close UP (BUY/CALL) or DOWN (SELL/PUT) over the NEXT ${selectedExpiry}, or SKIP if no clean A+ confirmation exists. Set suggestedExpiry to "${selectedExpiry}".`,
     ``,
     `SESSION WIN/LOSS EXPERIENCE MEMORY:`,
     historyContext,
