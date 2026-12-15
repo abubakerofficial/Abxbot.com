@@ -249,6 +249,14 @@ export default function App() {
     [trades]
   );
 
+  const recommendedRadarItem = useMemo(
+    () =>
+      radarItems.find(
+        (item) => item.confirmed && item.symbol !== selectedSymbol && item.direction !== 'SKIP'
+      ) ?? null,
+    [radarItems, selectedSymbol]
+  );
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_TRADES_KEY, JSON.stringify(trades));
@@ -551,6 +559,11 @@ export default function App() {
       if (!livePattern) return null;
       const shouldTrade = livePattern.direction !== 'SKIP' && livePattern.confirmed;
       const sig = shouldTrade ? livePattern.direction : 'SKIP';
+      const riskPct =
+        livePattern.wrongTradeRiskPct ??
+        (shouldTrade ? Math.max(11, 100 - livePattern.confidence) : 74);
+      const verdictStatus =
+        livePattern.tradeVerdictStatus ?? (shouldTrade ? 'TAKE_TRADE' : 'WRONG_TRADE');
       return {
         id: `local-brain-${Date.now()}`,
         timestamp: Date.now(),
@@ -562,8 +575,14 @@ export default function App() {
         confidence: livePattern.confidence,
         suggestedExpiry: livePattern.suggestedExpiry,
         patternDetected: livePattern.patternName,
-        shortVerdictEn: livePattern.headlineEn,
-        shortVerdictUr: livePattern.headlineUr,
+        shortVerdictEn:
+          sig === 'SKIP' && verdictStatus === 'WRONG_TRADE'
+            ? `WRONG TRADE (${riskPct}% Risk) — Do Not Enter`
+            : livePattern.headlineEn,
+        shortVerdictUr:
+          sig === 'SKIP' && verdictStatus === 'WRONG_TRADE'
+            ? `❌ یہ ٹریڈ غلط ہے (${riskPct}% لاس کا خطرہ) — نہ لگائیں!`
+            : livePattern.headlineUr,
         summaryEn:
           livePattern.bookBrain && !livePattern.bookBrain.veto
             ? `${livePattern.reasonEn} ${livePattern.bookBrain.summaryEn}.`
@@ -574,6 +593,10 @@ export default function App() {
             : livePattern.reasonUr,
         experienceNote: livePattern.experienceNoteEn,
         riskWarning: 'Book Brain scan active — verify on Quotex Demo before live entries.',
+        wrongTradeRiskPct: riskPct,
+        tradeVerdictStatus: verdictStatus,
+        nextCandleForecastEn: livePattern.nextCandleForecastEn,
+        nextCandleForecastUr: livePattern.nextCandleForecastUr,
       };
     };
 
@@ -1272,6 +1295,8 @@ export default function App() {
               nowMs={nowMs}
               onManualSettle={handleManualSettle}
               onLaunchFloatBar={() => handleLaunchFloatBar(false)}
+              recommendedPair={recommendedRadarItem}
+              onSelectRecommendedPair={setSelectedSymbol}
               lang={lang}
             />
           )}

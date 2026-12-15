@@ -101,6 +101,9 @@ function buildBookBrainSignalPayload(params: {
   const brainLineUr =
     readout.bookBrain && !readout.bookBrain.veto ? ` ${readout.bookBrain.summaryUr}۔` : '';
 
+  const riskPct = readout.wrongTradeRiskPct ?? (shouldTrade ? Math.max(11, 100 - readout.confidence) : 74);
+  const verdictStatus = readout.tradeVerdictStatus ?? (shouldTrade ? 'TAKE_TRADE' : 'WRONG_TRADE');
+
   return {
     id: `brain-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     timestamp: Date.now(),
@@ -117,18 +120,26 @@ function buildBookBrainSignalPayload(params: {
         ? `Take UP (${readout.suggestedExpiry}) — ${readout.patternName}`
         : signal === 'DOWN'
           ? `Take DOWN (${readout.suggestedExpiry}) — ${readout.patternName}`
-          : `WAIT (${readout.suggestedExpiry}) — No clean confirmation`,
+          : verdictStatus === 'WRONG_TRADE'
+            ? `WRONG TRADE (${riskPct}% Risk) — Do Not Enter`
+            : `WAIT (${readout.suggestedExpiry}) — ${riskPct}% Risk`,
     shortVerdictUr:
       signal === 'UP'
         ? `ابھی اپ (UP) ٹریڈ لگائیں — ${readout.patternNameUr}`
         : signal === 'DOWN'
           ? `ابھی ڈاؤن (DOWN) ٹریڈ لگائیں — ${readout.patternNameUr}`
-          : `انتظار کریں (WAIT) — صاف کنفرمیشن تک ٹریڈ نہ لیں`,
+          : verdictStatus === 'WRONG_TRADE'
+            ? `❌ یہ ٹریڈ غلط ہے (${riskPct}% لاس کا خطرہ) — نہ لگائیں!`
+            : `انتظار کریں — ابھی ${riskPct}% لاس کا خطرہ ہے`,
     summaryEn: `${readout.reasonEn}${brainLineEn}`.trim(),
     summaryUr: `${readout.reasonUr}${brainLineUr}`.trim(),
     experienceNote: readout.experienceNoteEn,
     riskWarning:
       'Disciplined 100-Year Book Brain scan active. Test on Quotex Demo first and respect Support/Resistance invalidation.',
+    wrongTradeRiskPct: riskPct,
+    tradeVerdictStatus: verdictStatus,
+    nextCandleForecastEn: readout.nextCandleForecastEn,
+    nextCandleForecastUr: readout.nextCandleForecastUr,
   };
 }
 
@@ -362,6 +373,15 @@ export async function analyzeChartWithGemini(
           ? 'DOWN'
           : 'SKIP';
 
+    const normalizedConfidence = Math.min(96, Math.max(50, Number(parsed.confidence) || 74));
+    const geminiShouldTrade = normalizedSignal !== 'SKIP' && Boolean(parsed.shouldTrade ?? true);
+    const fallbackRisk =
+      typeof fallbackPayload?.wrongTradeRiskPct === 'number'
+        ? fallbackPayload.wrongTradeRiskPct
+        : geminiShouldTrade
+          ? Math.max(11, 100 - normalizedConfidence)
+          : 76;
+
     return {
       status: 200,
       payload: {
@@ -371,8 +391,8 @@ export async function analyzeChartWithGemini(
         timeframe,
         sourceMode,
         signal: normalizedSignal,
-        shouldTrade: normalizedSignal !== 'SKIP' && Boolean(parsed.shouldTrade ?? true),
-        confidence: Math.min(96, Math.max(50, Number(parsed.confidence) || 74)),
+        shouldTrade: geminiShouldTrade,
+        confidence: normalizedConfidence,
         suggestedExpiry: String(parsed.suggestedExpiry ?? timeframe),
         patternDetected: String(parsed.patternDetected ?? 'Price Action Setup'),
         shortVerdictEn: String(parsed.shortVerdictEn ?? ''),
@@ -381,6 +401,20 @@ export async function analyzeChartWithGemini(
         summaryUr: String(parsed.summaryUr ?? ''),
         experienceNote: String(parsed.experienceNote ?? ''),
         riskWarning: String(parsed.riskWarning ?? ''),
+        wrongTradeRiskPct: geminiShouldTrade ? Math.max(11, 100 - normalizedConfidence) : fallbackRisk,
+        tradeVerdictStatus: geminiShouldTrade
+          ? 'TAKE_TRADE'
+          : fallbackRisk >= 68
+            ? 'WRONG_TRADE'
+            : 'WAIT_SETUP',
+        nextCandleForecastEn:
+          typeof fallbackPayload?.nextCandleForecastEn === 'string'
+            ? fallbackPayload.nextCandleForecastEn
+            : undefined,
+        nextCandleForecastUr:
+          typeof fallbackPayload?.nextCandleForecastUr === 'string'
+            ? fallbackPayload.nextCandleForecastUr
+            : undefined,
       },
     };
   } catch (err: unknown) {

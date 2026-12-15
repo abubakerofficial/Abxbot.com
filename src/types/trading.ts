@@ -33,6 +33,9 @@ export interface DetectedPattern {
   bias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   bookReference: string;
   strength: number;
+  bookAccuracyPct?: number;
+  nextCandleEn?: string;
+  nextCandleUr?: string;
 }
 
 export interface TechnicalSummary {
@@ -88,6 +91,10 @@ export interface AISignal {
   summaryUr: string;
   experienceNote: string;
   riskWarning: string;
+  wrongTradeRiskPct?: number;
+  tradeVerdictStatus?: 'TAKE_TRADE' | 'WRONG_TRADE' | 'WAIT_SETUP';
+  nextCandleForecastEn?: string;
+  nextCandleForecastUr?: string;
 }
 
 export interface TradeRecord {

@@ -342,6 +342,43 @@ test('evaluateLivePattern blocks trap BUY into extreme overbought RSI at Resista
   assert.equal(result.direction, 'SKIP');
   assert.equal(result.confirmed, false);
   assert.match(result.reasonEn, /overbought/i);
+  assert.equal(result.tradeVerdictStatus, 'WRONG_TRADE');
+  assert.ok((result.wrongTradeRiskPct ?? 0) >= 74);
+  assert.ok(result.nextCandleForecastEn && result.nextCandleForecastUr);
 });
+
+test('evaluateLivePattern propagates Bulkowski bookAccuracyPct, TAKE_TRADE status, low risk %, and next-candle forecasts on confirmed setup', () => {
+  const tech = makeTechnical({
+    currentPrice: 1.0825,
+    trend: 'UPTREND',
+    structureBias: 'BULLISH',
+    rsi14: 33,
+    macdHistogram: 0.0004,
+    volumeRatio: 1.35,
+    patterns: [
+      {
+        name: 'Bullish Three-Line Strike',
+        nameUr: 'بلش تھری لائن اسٹرائیک (84%)',
+        bias: 'BULLISH',
+        bookReference: 'Thomas Bulkowski (84% Reversal)',
+        strength: 92,
+        bookAccuracyPct: 84,
+        nextCandleEn: 'Bulkowski #1 pattern (84%): next candle strongly favors UP reversal.',
+        nextCandleUr: 'بلکوسکی #1 پیٹرن (84%): اگلی کینڈل اوپر (UP) جانے کے مضبوط آثار۔',
+      },
+    ],
+  });
+
+  const result = evaluateLivePattern(tech, 'EUR/USD', '1m', [], 60, [], [], 'UPTREND');
+  assert.ok(result);
+  assert.equal(result.direction, 'UP');
+  assert.equal(result.confirmed, true);
+  assert.equal(result.tradeVerdictStatus, 'TAKE_TRADE');
+  assert.equal(result.bookAccuracyPct, 84);
+  assert.ok((result.wrongTradeRiskPct ?? 100) <= 22);
+  assert.match(result.nextCandleForecastEn ?? '', /84%/);
+  assert.match(result.nextCandleForecastUr ?? '', /84%/);
+});
+
 
 

@@ -26,6 +26,7 @@ import {
   getCycleRemainingSeconds,
   type TradeCycleState,
 } from '../utils/tradeCycle';
+import type { PairRadarItem } from '../utils/pairRadar';
 
 const EXPIRY_HORIZONS = [
   { label: '5s', seconds: 5 },
@@ -58,6 +59,8 @@ interface TopBotBarProps {
   nowMs: number;
   onManualSettle: (tradeId: string, outcome: 'PROFIT' | 'LOSS') => void;
   onLaunchFloatBar: () => void;
+  recommendedPair?: PairRadarItem | null;
+  onSelectRecommendedPair?: (symbol: string) => void;
   lang: Language;
 }
 
@@ -83,6 +86,8 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   nowMs,
   onManualSettle,
   onLaunchFloatBar,
+  recommendedPair,
+  onSelectRecommendedPair,
   lang,
 }) => {
   const remainingSec = activeTrade
@@ -127,6 +132,29 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             ? 'text-emerald-400'
             : 'text-blue-400'
           : 'text-amber-400';
+
+  const activeWrongRiskPct =
+    signal && !scanError
+      ? signal.wrongTradeRiskPct ??
+        (signal.signal === 'SKIP' ? 74 : Math.max(11, 100 - signal.confidence))
+      : livePattern?.wrongTradeRiskPct;
+  const activeVerdictStatus =
+    signal && !scanError
+      ? signal.tradeVerdictStatus ??
+        (signal.signal === 'SKIP' ? 'WRONG_TRADE' : 'TAKE_TRADE')
+      : livePattern?.tradeVerdictStatus;
+  const showWrongTradeBanner =
+    cyclePhase !== 'LOCKED' &&
+    cyclePhase !== 'GET_READY' &&
+    typeof activeWrongRiskPct === 'number' &&
+    (activeVerdictStatus === 'WRONG_TRADE' ||
+      (signal && !scanError && signal.signal === 'SKIP' && activeWrongRiskPct >= 60));
+  const activeNextCandleUr =
+    (signal && !scanError ? signal.nextCandleForecastUr : undefined) ??
+    livePattern?.nextCandleForecastUr;
+  const activeNextCandleEn =
+    (signal && !scanError ? signal.nextCandleForecastEn : undefined) ??
+    livePattern?.nextCandleForecastEn;
 
   return (
     <section
@@ -394,62 +422,174 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       )}
 
       {signal && !scanError && (
-        <div className="px-4 py-2.5 border-t border-slate-800/90 bg-[#0B0F17]/75 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="space-y-0.5 max-w-3xl">
-            {signal.summaryUr && (
-              <p dir="rtl" className="urdu-text text-slate-100">
-                {signal.summaryUr}
-              </p>
+        <div className="px-4 py-2.5 border-t border-slate-800/90 bg-[#0B0F17]/75 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {showWrongTradeBanner && (
+              <div
+                data-testid="wrong-trade-risk-badge"
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-red-500/50 bg-red-950/50 text-red-200 font-semibold text-xs ${
+                  lang === 'ur' ? 'urdu-text' : ''
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                <span>
+                  {lang === 'ur'
+                    ? `یہ ٹریڈ غلط ہے (${activeWrongRiskPct}% لاس کا خطرہ) — ابھی ٹریڈ نہ لگائیں`
+                    : `WRONG / RISKY TRADE (${activeWrongRiskPct}% LOSS RISK) — DO NOT ENTER`}
+                </span>
+              </div>
             )}
-            <p className="text-slate-400">{signal.summaryEn}</p>
+            {recommendedPair && onSelectRecommendedPair && cyclePhase !== 'LOCKED' && (
+              <button
+                type="button"
+                data-testid="recommended-pair-btn"
+                onClick={() => onSelectRecommendedPair(recommendedPair.symbol)}
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-emerald-500/50 bg-emerald-950/55 hover:bg-emerald-900/60 text-emerald-200 font-semibold text-xs transition-colors cursor-pointer ${
+                  lang === 'ur' ? 'urdu-text' : ''
+                }`}
+              >
+                {recommendedPair.direction === 'UP' ? (
+                  <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                ) : (
+                  <ArrowDownRight className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                )}
+                <span>
+                  {lang === 'ur'
+                    ? `تیار کنفرم ٹریڈ: ${recommendedPair.displayName} (${recommendedPair.direction === 'UP' ? 'اپ UP' : 'ڈاؤن DOWN'} · ${recommendedPair.confidence}%) — ابھی کھولیں`
+                    : `Recommended Ready Trade: ${recommendedPair.displayName} (${recommendedPair.direction} · ${recommendedPair.confidence}%) — Open`}
+                </span>
+              </button>
+            )}
           </div>
-          {signal.experienceNote && (
-            <div className="text-[11px] text-slate-400 max-w-xs">
-              <span className="text-slate-200 font-semibold">Experience: </span>
-              {signal.experienceNote}
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1 max-w-3xl">
+              {signal.summaryUr && (
+                <p dir="rtl" className="urdu-text text-slate-100">
+                  {signal.summaryUr}
+                </p>
+              )}
+              <p className="text-slate-400">{signal.summaryEn}</p>
+              {(activeNextCandleUr || activeNextCandleEn) && (
+                <p
+                  data-testid="candlestick-book-forecast"
+                  dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                  className={`text-[11px] text-sky-300 ${lang === 'ur' ? 'urdu-text' : ''}`}
+                >
+                  {lang === 'ur'
+                    ? activeNextCandleUr ?? activeNextCandleEn
+                    : activeNextCandleEn ?? activeNextCandleUr}
+                </p>
+              )}
             </div>
-          )}
+            {signal.experienceNote && (
+              <div className="text-[11px] text-slate-400 max-w-xs">
+                <span className="text-slate-200 font-semibold">Experience: </span>
+                {signal.experienceNote}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
       {!signal && !scanError && (tradeCycle.locked || tradeCycle.pending || livePattern || tradeCycle.phase === 'NEXT_READY') && (
-        <div className="px-4 py-2 border-t border-slate-800/80 bg-[#0B0F17]/65 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <p
-            dir={lang === 'ur' ? 'rtl' : 'ltr'}
-            className={`text-slate-300 ${lang === 'ur' ? 'urdu-text' : ''}`}
-          >
-            {tradeCycle.phase === 'GET_READY' && tradeCycle.pending
-              ? lang === 'ur'
-                ? `تیار ہو جائیں! ${tradeCycle.pending.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کا سیٹ اپ بن رہا ہے — 2 سیکنڈ ڈبل چیک کے بعد کنفرم سگنل لاک ہو گا۔`
-                : `Get ready! ${tradeCycle.pending.direction} setup detected — double-checking for 2s before locking entry.`
-              : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
-                ? lang === 'ur'
-                  ? tradeCycle.locked.reasonUr
-                  : tradeCycle.locked.reasonEn
-                : tradeCycle.phase === 'NEXT_READY'
+        <div className="px-4 py-2 border-t border-slate-800/80 bg-[#0B0F17]/65 space-y-1.5 text-xs">
+          {(showWrongTradeBanner || (recommendedPair && onSelectRecommendedPair && cyclePhase !== 'LOCKED')) && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {showWrongTradeBanner && (
+                <div
+                  data-testid="wrong-trade-risk-badge"
+                  dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-red-500/45 bg-red-950/45 text-red-200 font-semibold text-xs ${
+                    lang === 'ur' ? 'urdu-text' : ''
+                  }`}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                  <span>
+                    {lang === 'ur'
+                      ? `یہ ٹریڈ غلط ہے (${activeWrongRiskPct}% لاس کا خطرہ) — کنفرم ٹریڈ کا انتظار کریں`
+                      : `WRONG / RISKY TRADE (${activeWrongRiskPct}% LOSS RISK) — WAIT FOR CONFIRMATION`}
+                  </span>
+                </div>
+              )}
+              {recommendedPair && onSelectRecommendedPair && (
+                <button
+                  type="button"
+                  data-testid="recommended-pair-btn"
+                  onClick={() => onSelectRecommendedPair(recommendedPair.symbol)}
+                  dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-emerald-500/50 bg-emerald-950/55 hover:bg-emerald-900/60 text-emerald-200 font-semibold text-xs transition-colors cursor-pointer ${
+                    lang === 'ur' ? 'urdu-text' : ''
+                  }`}
+                >
+                  {recommendedPair.direction === 'UP' ? (
+                    <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <ArrowDownRight className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                  )}
+                  <span>
+                    {lang === 'ur'
+                      ? `تیار کنفرم ٹریڈ: ${recommendedPair.displayName} (${recommendedPair.direction === 'UP' ? 'اپ UP' : 'ڈاؤن DOWN'} · ${recommendedPair.confidence}%) — ابھی کھولیں`
+                      : `Recommended Ready Trade: ${recommendedPair.displayName} (${recommendedPair.direction} · ${recommendedPair.confidence}%) — Open`}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5 min-w-0">
+              <p
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`text-slate-300 ${lang === 'ur' ? 'urdu-text' : ''}`}
+              >
+                {tradeCycle.phase === 'GET_READY' && tradeCycle.pending
                   ? lang === 'ur'
-                    ? 'ٹریڈ مکمل ہو گئی ہے — اگلی کینڈل پر نئی کنفرم ٹریڈ شروع کرنے کے لیے تیار رہیں۔'
-                    : 'Trade cycle completed — get ready for the next confirmed candle trade.'
-                  : lang === 'ur'
-                    ? livePattern?.reasonUr
-                    : livePattern?.reasonEn}
-          </p>
-          <span
-            dir={lang === 'ur' ? 'rtl' : 'ltr'}
-            className={`text-[11px] text-slate-400 ${lang === 'ur' ? 'urdu-text' : ''}`}
-          >
-            {tradeCycle.phase === 'LOCKED' && tradeCycle.locked
-              ? lang === 'ur'
-                ? tradeCycle.locked.experienceNoteUr
-                : tradeCycle.locked.experienceNoteEn
-              : livePattern?.bookBrain && !livePattern.bookBrain.veto
+                    ? `تیار ہو جائیں! ${tradeCycle.pending.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کا سیٹ اپ بن رہا ہے — 2 سیکنڈ ڈبل چیک کے بعد کنفرم سگنل لاک ہو گا۔`
+                    : `Get ready! ${tradeCycle.pending.direction} setup detected — double-checking for 2s before locking entry.`
+                  : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
+                    ? lang === 'ur'
+                      ? tradeCycle.locked.reasonUr
+                      : tradeCycle.locked.reasonEn
+                    : tradeCycle.phase === 'NEXT_READY'
+                      ? lang === 'ur'
+                        ? 'ٹریڈ مکمل ہو گئی ہے — اگلی کینڈل پر نئی کنفرم ٹریڈ شروع کرنے کے لیے تیار رہیں۔'
+                        : 'Trade cycle completed — get ready for the next confirmed candle trade.'
+                      : lang === 'ur'
+                        ? livePattern?.reasonUr
+                        : livePattern?.reasonEn}
+              </p>
+              {(activeNextCandleUr || activeNextCandleEn) && tradeCycle.phase !== 'NEXT_READY' && (
+                <p
+                  data-testid="candlestick-book-forecast"
+                  dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                  className={`text-[11px] text-sky-300 ${lang === 'ur' ? 'urdu-text' : ''}`}
+                >
+                  {lang === 'ur'
+                    ? activeNextCandleUr ?? activeNextCandleEn
+                    : activeNextCandleEn ?? activeNextCandleUr}
+                </p>
+              )}
+            </div>
+            <span
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+              className={`text-[11px] text-slate-400 ${lang === 'ur' ? 'urdu-text' : ''}`}
+            >
+              {tradeCycle.phase === 'LOCKED' && tradeCycle.locked
                 ? lang === 'ur'
-                  ? livePattern.bookBrain.summaryUr
-                  : livePattern.bookBrain.summaryEn
-                : lang === 'ur'
-                  ? livePattern?.experienceNoteUr
-                  : livePattern?.experienceNoteEn}
-          </span>
+                  ? tradeCycle.locked.experienceNoteUr
+                  : tradeCycle.locked.experienceNoteEn
+                : livePattern?.bookBrain && !livePattern.bookBrain.veto
+                  ? lang === 'ur'
+                    ? livePattern.bookBrain.summaryUr
+                    : livePattern.bookBrain.summaryEn
+                  : lang === 'ur'
+                    ? livePattern?.experienceNoteUr
+                    : livePattern?.experienceNoteEn}
+            </span>
+          </div>
         </div>
       )}
     </section>

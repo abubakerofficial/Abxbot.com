@@ -170,3 +170,65 @@ test('computeTechnicalSummary detects UPTREND on rising candles', () => {
   assert.ok(summary.ema9 > summary.ema21);
   assert.ok(summary.rsi14 > 70);
 });
+
+test('detectCandlestickPatterns recognizes Bulkowski Three-Line Strike (84%), Piercing Line, Dark Cloud Cover, Tweezer Bottom, and Three Inside Up', () => {
+  // Bullish Three-Line Strike: 3 falling red bars + 1 engulfing green bar
+  const threeLineStrike: Candle[] = [
+    { time: 1, open: 110, high: 110.2, low: 107.8, close: 108, volume: 100 },
+    { time: 2, open: 108, high: 108.2, low: 105.8, close: 106, volume: 110 },
+    { time: 3, open: 106, high: 106.2, low: 103.8, close: 104, volume: 120 },
+    { time: 4, open: 103.8, high: 110.8, low: 103.6, close: 110.5, volume: 260 },
+  ];
+  const tls = detectCandlestickPatterns(threeLineStrike);
+  const tlsMatch = tls.find((p) => p.name === 'Bullish Three-Line Strike');
+  assert.ok(tlsMatch, 'Expected Bullish Three-Line Strike');
+  assert.equal(tlsMatch.bookAccuracyPct, 84);
+  assert.ok(tlsMatch.nextCandleEn && tlsMatch.nextCandleUr);
+
+  // Piercing Line: strong red bar followed by green bar opening low and closing >50% into red body
+  const piercing: Candle[] = [
+    { time: 1, open: 108, high: 108.5, low: 105.5, close: 106, volume: 100 },
+    { time: 2, open: 106, high: 106.2, low: 100.8, close: 101, volume: 140 },
+    { time: 3, open: 100.5, high: 104.5, low: 100.2, close: 104.2, volume: 210 },
+  ];
+  const piercePatterns = detectCandlestickPatterns(piercing);
+  const pierceMatch = piercePatterns.find((p) => p.name === 'Piercing Line');
+  assert.ok(pierceMatch, 'Expected Piercing Line');
+  assert.equal(pierceMatch.bookAccuracyPct, 64);
+
+  // Dark Cloud Cover: strong green bar followed by red bar opening high and closing below midpoint
+  const darkCloud: Candle[] = [
+    { time: 1, open: 98, high: 100.5, low: 97.8, close: 100, volume: 100 },
+    { time: 2, open: 100, high: 105.2, low: 99.8, close: 105, volume: 130 },
+    { time: 3, open: 105.3, high: 105.6, low: 101.5, close: 101.8, volume: 220 },
+  ];
+  const dccPatterns = detectCandlestickPatterns(darkCloud);
+  const dccMatch = dccPatterns.find((p) => p.name === 'Dark Cloud Cover');
+  assert.ok(dccMatch, 'Expected Dark Cloud Cover');
+  assert.equal(dccMatch.bookAccuracyPct, 60);
+
+  // Tweezer Bottom / Matching Low
+  const tweezer: Candle[] = [
+    { time: 1, open: 105, high: 105.5, low: 102.5, close: 103, volume: 100 },
+    { time: 2, open: 103, high: 103.4, low: 100.0, close: 100.8, volume: 120 },
+    { time: 3, open: 100.7, high: 102.8, low: 100.05, close: 102.3, volume: 150 },
+  ];
+  const twPatterns = detectCandlestickPatterns(tweezer);
+  assert.ok(
+    twPatterns.some((p) => p.name === 'Tweezer Bottom / Matching Low' && p.bookAccuracyPct === 61),
+    'Expected Tweezer Bottom / Matching Low'
+  );
+
+  // Three Inside Up
+  const threeInsideUp: Candle[] = [
+    { time: 1, open: 110, high: 110.3, low: 103.8, close: 104, volume: 150 },
+    { time: 2, open: 105.5, high: 108.5, low: 105.2, close: 108.2, volume: 130 },
+    { time: 3, open: 108.3, high: 111.4, low: 108.0, close: 111.0, volume: 200 },
+  ];
+  const tiuPatterns = detectCandlestickPatterns(threeInsideUp);
+  assert.ok(
+    tiuPatterns.some((p) => p.name === 'Three Inside Up' && p.bookAccuracyPct === 65),
+    'Expected Three Inside Up'
+  );
+});
+

@@ -29,6 +29,11 @@ export interface LivePatternReadout {
   consecutiveLosses: number;
   htfTrend?: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
   bookBrain?: BookBrainVerdict;
+  wrongTradeRiskPct?: number;
+  tradeVerdictStatus?: 'TAKE_TRADE' | 'WRONG_TRADE' | 'WAIT_SETUP';
+  nextCandleForecastEn?: string;
+  nextCandleForecastUr?: string;
+  bookAccuracyPct?: number;
 }
 
 export function formatExpiryLabel(seconds: number): string {
@@ -101,11 +106,19 @@ export function evaluateLivePattern(
   if (primary.bias === 'BULLISH') {
     bullScore += Math.round((primary.strength - 38) * (isScalpHorizon ? 0.72 : 0.88));
     bullChecks++;
-    bullReasons.push(primary.name);
+    bullReasons.push(
+      primary.bookAccuracyPct
+        ? `${primary.name} (${primary.bookAccuracyPct}% book edge)`
+        : primary.name
+    );
   } else if (primary.bias === 'BEARISH') {
     bearScore += Math.round((primary.strength - 38) * (isScalpHorizon ? 0.72 : 0.88));
     bearChecks++;
-    bearReasons.push(primary.name);
+    bearReasons.push(
+      primary.bookAccuracyPct
+        ? `${primary.name} (${primary.bookAccuracyPct}% book edge)`
+        : primary.name
+    );
   } else if (clvBias === 'BULL') {
     bullScore += isScalpHorizon ? 18 : 10;
     bullChecks++;
@@ -384,6 +397,34 @@ export function evaluateLivePattern(
     bookStrongOpposition;
 
   if (adjustedEdge < requiredEdge || blockedByIndecision || blockedByLossShield || blockedByTrap) {
+    const isHardWrongTrade =
+      blockedByTrap || blockedByIndecision || blockedByLossShield || rawEdge < 12;
+    const wrongTradeRiskPct = isHardWrongTrade
+      ? Math.min(
+          89,
+          Math.max(
+            70,
+            72 +
+              (bookVetoTriggered ? 8 : 0) +
+              (sellingIntoOversoldTrap || buyingIntoOverboughtTrap ? 6 : 0) +
+              (counterHtfConflict ? 5 : 0) +
+              (blockedByIndecision ? 4 : 0) +
+              (bookStrongOpposition ? 5 : 0)
+          )
+        )
+      : Math.min(76, Math.max(58, 74 - Math.round(rawEdge * 0.65)));
+
+    const tradeVerdictStatus: LivePatternReadout['tradeVerdictStatus'] = isHardWrongTrade
+      ? 'WRONG_TRADE'
+      : 'WAIT_SETUP';
+
+    const nextCandleForecastEn =
+      primary.nextCandleEn ??
+      `Candlestick Book (${primary.name}): no high-probability next-${expiryLabel} edge yet (${wrongTradeRiskPct}% loss risk) — wait for clean confirmation.`;
+    const nextCandleForecastUr =
+      primary.nextCandleUr ??
+      `کینڈل بک نالج (${primary.nameUr}): ابھی اگلی ${expiryLabelUr} کینڈل کی صاف کنفرمیشن نہیں (${wrongTradeRiskPct}% لاس کا خطرہ) — انتظار کریں۔`;
+
     const trapReasonEn = bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonEn
       : bookStrongOpposition && bookBrain
@@ -435,6 +476,11 @@ export function evaluateLivePattern(
       consecutiveLosses,
       htfTrend,
       bookBrain,
+      wrongTradeRiskPct,
+      tradeVerdictStatus,
+      nextCandleForecastEn,
+      nextCandleForecastUr,
+      bookAccuracyPct: primary.bookAccuracyPct,
     };
   }
 
@@ -447,6 +493,20 @@ export function evaluateLivePattern(
   const topFactors = (isUp ? bullReasons : bearReasons).slice(0, 4);
   const bookTagEn = bookBrain ? ` [${bookBrain.playbookNameEn}]` : '';
   const bookTagUr = bookBrain ? ` (${bookBrain.playbookNameUr})` : '';
+  const wrongTradeRiskPct = Math.max(11, 100 - confidence);
+  const tradeVerdictStatus: LivePatternReadout['tradeVerdictStatus'] = isConfirmed
+    ? 'TAKE_TRADE'
+    : 'WAIT_SETUP';
+  const nextCandleForecastEn =
+    primary.nextCandleEn ??
+    (isUp
+      ? `${primary.name}: next ${expiryLabel} candle favors UP continuation with ${confidence}% book confluence.`
+      : `${primary.name}: next ${expiryLabel} candle favors DOWN continuation with ${confidence}% book confluence.`);
+  const nextCandleForecastUr =
+    primary.nextCandleUr ??
+    (isUp
+      ? `${primary.nameUr}: اگلی ${expiryLabelUr} کینڈل اوپر (UP) جانے کے مضبوط بک آثار (${confidence}%)۔`
+      : `${primary.nameUr}: اگلی ${expiryLabelUr} کینڈل نیچے (DOWN) جانے کے مضبوط بک آثار (${confidence}%)۔`);
 
   if (isUp) {
     return {
@@ -476,6 +536,11 @@ export function evaluateLivePattern(
       consecutiveLosses,
       htfTrend,
       bookBrain,
+      wrongTradeRiskPct,
+      tradeVerdictStatus,
+      nextCandleForecastEn,
+      nextCandleForecastUr,
+      bookAccuracyPct: primary.bookAccuracyPct,
     };
   }
 
@@ -506,5 +571,10 @@ export function evaluateLivePattern(
     consecutiveLosses,
     htfTrend,
     bookBrain,
+    wrongTradeRiskPct,
+    tradeVerdictStatus,
+    nextCandleForecastEn,
+    nextCandleForecastUr,
+    bookAccuracyPct: primary.bookAccuracyPct,
   };
 }
