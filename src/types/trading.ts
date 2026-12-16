@@ -95,6 +95,13 @@ export interface AISignal {
   tradeVerdictStatus?: 'TAKE_TRADE' | 'WRONG_TRADE' | 'WAIT_SETUP';
   nextCandleForecastEn?: string;
   nextCandleForecastUr?: string;
+  tradeSetup?: {
+    entryPrice: number;
+    stopLoss: number;
+    takeProfit1: number;
+    takeProfit2: number;
+    riskRewardRatio: string;
+  };
 }
 
 export interface TradeRecord {

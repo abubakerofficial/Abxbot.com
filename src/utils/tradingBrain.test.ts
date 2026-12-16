@@ -221,3 +221,60 @@ test('analyzeChartWithGemini falls back to Book Brain (HTTP 200) on live-chart s
   }
 });
 
+test('analyzeNextCandleSetup blocks alternating red-green chop and opposing upper-wick traps while confirming clean candle follow-through', async () => {
+  const { analyzeNextCandleSetup } = await import('./tradingBrain');
+
+  // 1. Alternating G-R-G-R chop (classic 1 win / 1 loss binary trap)
+  const alternating = makeChoppyCandles(24);
+  const chopScan = analyzeNextCandleSetup(alternating, 0.25);
+  assert.equal(chopScan.isAlternatingChop, true);
+  assert.equal(chopScan.candleVetoDirection, 'BOTH');
+
+  // 2. Uptrend bars ending in huge upper rejection wick -> blocks UP entry
+  const upBars = makeTrendingCandles(20, 'UP');
+  const prev = upBars[upBars.length - 3];
+  upBars[upBars.length - 2] = {
+    time: prev.time + 60,
+    open: prev.close,
+    high: prev.close + 1.8,
+    low: prev.close - 0.05,
+    close: prev.close + 0.15,
+    volume: 200,
+  };
+  const wickScan = analyzeNextCandleSetup(upBars, 0.5);
+  assert.equal(wickScan.opposingWickTrap, 'UP_TRAP');
+  assert.equal(wickScan.candleVetoDirection, 'UP');
+
+  // 3. Clean pullback followed by decisive bullish bar breaking prior high -> confirms BULLISH next candle
+  const cleanBars = makeTrendingCandles(16, 'UP');
+  const base = cleanBars[cleanBars.length - 3].close;
+  cleanBars[cleanBars.length - 3] = {
+    time: prev.time,
+    open: base,
+    high: base + 0.2,
+    low: base - 0.4,
+    close: base - 0.3,
+    volume: 130,
+  };
+  cleanBars[cleanBars.length - 2] = {
+    time: prev.time + 60,
+    open: base - 0.28,
+    high: base + 0.45,
+    low: base - 0.3,
+    close: base + 0.42,
+    volume: 220,
+  };
+  cleanBars[cleanBars.length - 1] = {
+    time: prev.time + 120,
+    open: base + 0.42,
+    high: base + 0.6,
+    low: base + 0.38,
+    close: base + 0.56,
+    volume: 180,
+  };
+  const cleanScan = analyzeNextCandleSetup(cleanBars, 0.7);
+  assert.equal(cleanScan.nextCandleBias, 'BULLISH');
+  assert.equal(cleanScan.candleVetoDirection, null);
+});
+
+

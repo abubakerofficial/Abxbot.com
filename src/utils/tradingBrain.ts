@@ -33,6 +33,20 @@ export interface BacktestSnapshot {
   winRate: number;
 }
 
+export interface CandleScanVerdict {
+  nextCandleBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  candleScore: number;
+  bodyRatio: number;
+  upperWickRatio: number;
+  lowerWickRatio: number;
+  isAlternatingChop: boolean;
+  opposingWickTrap: 'UP_TRAP' | 'DOWN_TRAP' | 'NONE';
+  streakExhaustion: 'BULL_EXTENDED' | 'BEAR_EXTENDED' | 'NONE';
+  candleVetoDirection: 'UP' | 'DOWN' | 'BOTH' | null;
+  reasonEn: string;
+  reasonUr: string;
+}
+
 export interface BookBrainVerdict {
   bias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   scoreDelta: number;
@@ -58,6 +72,7 @@ export interface BookBrainVerdict {
   majorSupport: number;
   majorResistance: number;
   backtest: BacktestSnapshot;
+  candleScan?: CandleScanVerdict;
   signals: string[];
   summaryEn: string;
   summaryUr: string;
@@ -405,6 +420,184 @@ export function detectClimaxExhaustion(
 }
 
 /**
+ * 100-Year Candle-by-Candle Anatomy & Next-Candle Sequence Scanner
+ * (Steve Nison + Al Brooks + Thomas Bulkowski):
+ * Checks closed candle body conviction, upper/lower rejection wick traps,
+ * alternating G-R-G-R whipsaw chop (which causes 1-win / 1-loss flipping),
+ * over-extended consecutive streaks, and 2-bar orderflow follow-through.
+ */
+export function analyzeNextCandleSetup(candles: Candle[], atr14: number): CandleScanVerdict {
+  const closed = candles.length >= 6 ? candles.slice(0, -1) : candles;
+  const c1 = closed[closed.length - 1];
+  const c2 = closed[closed.length - 2];
+  const c3 = closed[closed.length - 3];
+
+  if (!c1 || !c2) {
+    return {
+      nextCandleBias: 'NEUTRAL',
+      candleScore: 0,
+      bodyRatio: 0,
+      upperWickRatio: 0,
+      lowerWickRatio: 0,
+      isAlternatingChop: false,
+      opposingWickTrap: 'NONE',
+      streakExhaustion: 'NONE',
+      candleVetoDirection: null,
+      reasonEn: 'Waiting for closed candle sequence.',
+      reasonUr: 'کینڈلز مکمل ہونے کا انتظار ہے۔',
+    };
+  }
+
+  const range1 = Math.max(c1.high - c1.low, 1e-9);
+  const body1 = Math.abs(c1.close - c1.open);
+  const upperWick1 = c1.high - Math.max(c1.open, c1.close);
+  const lowerWick1 = Math.min(c1.open, c1.close) - c1.low;
+  const bodyRatio = Number((body1 / range1).toFixed(2));
+  const upperWickRatio = Number((upperWick1 / range1).toFixed(2));
+  const lowerWickRatio = Number((lowerWick1 / range1).toFixed(2));
+  const closeLoc = (c1.close - c1.low) / range1;
+
+  const isBull1 = c1.close > c1.open;
+  const isBear1 = c1.close < c1.open;
+  const isBull2 = c2.close > c2.open;
+  const isBear2 = c2.close < c2.open;
+
+  // 1. Alternating Color Chop Check over last 6 closed candles (prevents 1-win / 1-loss ping-pong!)
+  const recent6 = closed.slice(-6);
+  let flips = 0;
+  for (let i = 1; i < recent6.length; i++) {
+    const prevBull = recent6[i - 1].close >= recent6[i - 1].open;
+    const curBull = recent6[i].close >= recent6[i].open;
+    if (prevBull !== curBull) flips++;
+  }
+  const isAlternatingChop = recent6.length >= 6 && flips >= 4;
+
+  // 2. Opposing Rejection Wick Trap on closed signal candle
+  let opposingWickTrap: CandleScanVerdict['opposingWickTrap'] = 'NONE';
+  if (upperWickRatio >= 0.42 && upperWick1 > body1 * 1.1) {
+    opposingWickTrap = 'UP_TRAP';
+  } else if (lowerWickRatio >= 0.42 && lowerWick1 > body1 * 1.1) {
+    opposingWickTrap = 'DOWN_TRAP';
+  }
+
+  // 3. Over-extended same-color candle streak (5+ straight candles without pullback)
+  let bullStreak = 0;
+  let bearStreak = 0;
+  for (let i = closed.length - 1; i >= 0; i--) {
+    const bar = closed[i];
+    if (bar.close > bar.open && bearStreak === 0) bullStreak++;
+    else if (bar.close < bar.open && bullStreak === 0) bearStreak++;
+    else break;
+  }
+  const streakExhaustion: CandleScanVerdict['streakExhaustion'] =
+    bullStreak >= 5 ? 'BULL_EXTENDED' : bearStreak >= 5 ? 'BEAR_EXTENDED' : 'NONE';
+
+  // 4. Live forming candle sanity check (ensure forming bar hasn't already violently reversed > 1.4x ATR)
+  const forming = candles.length >= 6 ? candles[candles.length - 1] : null;
+  const formingBody = forming ? forming.close - forming.open : 0;
+  const sharpLiveDrop = Boolean(atr14 > 0 && formingBody < -atr14 * 1.4);
+  const sharpLiveSpike = Boolean(atr14 > 0 && formingBody > atr14 * 1.4);
+
+  // Determine candle-level veto
+  let candleVetoDirection: CandleScanVerdict['candleVetoDirection'] = null;
+  if (isAlternatingChop && bodyRatio < 0.62) {
+    candleVetoDirection = 'BOTH';
+  } else if (opposingWickTrap === 'UP_TRAP' || streakExhaustion === 'BULL_EXTENDED' || sharpLiveDrop) {
+    candleVetoDirection = 'UP';
+  } else if (opposingWickTrap === 'DOWN_TRAP' || streakExhaustion === 'BEAR_EXTENDED' || sharpLiveSpike) {
+    candleVetoDirection = 'DOWN';
+  }
+
+  // 5. Score Next-Candle Direction from Pure Candle Structure (no indicators)
+  let bullPts = 0;
+  let bearPts = 0;
+
+  // Strong bullish body finishing near high with clean follow-through
+  if (isBull1 && bodyRatio >= 0.42 && closeLoc >= 0.65 && upperWickRatio <= 0.3) {
+    bullPts += 12;
+  }
+  if (isBear1 && bodyRatio >= 0.42 && closeLoc <= 0.35 && lowerWickRatio <= 0.3) {
+    bearPts += 12;
+  }
+
+  // 2-bar breakout / engulfing / pullback resume
+  if (isBull1 && c1.close > c2.high && c1.low >= c2.low * 0.9995) {
+    bullPts += 8;
+  }
+  if (isBear1 && c1.close < c2.low && c1.high <= c2.high * 1.0005) {
+    bearPts += 8;
+  }
+
+  // Rejection hammer / shooting star reversal wick confirmation
+  if (lowerWickRatio >= 0.5 && closeLoc >= 0.65 && isBear2) {
+    bullPts += 10;
+  }
+  if (upperWickRatio >= 0.5 && closeLoc <= 0.35 && isBull2) {
+    bearPts += 10;
+  }
+
+  // 3-bar higher lows or lower highs
+  if (c3 && c1.low > c2.low && c2.low > c3.low && isBull1) {
+    bullPts += 4;
+  }
+  if (c3 && c1.high < c2.high && c2.high < c3.high && isBear1) {
+    bearPts += 4;
+  }
+
+  const net = bullPts - bearPts;
+  const nextCandleBias: CandleScanVerdict['nextCandleBias'] =
+    candleVetoDirection === 'BOTH'
+      ? 'NEUTRAL'
+      : net >= 10 && candleVetoDirection !== 'UP'
+        ? 'BULLISH'
+        : net <= -10 && candleVetoDirection !== 'DOWN'
+          ? 'BEARISH'
+          : 'NEUTRAL';
+
+  const candleScore = Math.max(0, Math.abs(net));
+
+  let reasonEn = `Candle Scan: ${isBull1 ? 'Bull' : isBear1 ? 'Bear' : 'Neutral'} body ${Math.round(bodyRatio * 100)}%, close loc ${Math.round(closeLoc * 100)}%.`;
+  let reasonUr = `کینڈل سکین: ${isBull1 ? 'سبز' : isBear1 ? 'سرخ' : 'نیوٹرل'} باڈی ${Math.round(bodyRatio * 100)}%۔`;
+
+  if (candleVetoDirection === 'BOTH') {
+    reasonEn = `Candle Chop Guard: ${flips}/5 alternating red-green bars detected — skipping coin-flip chop.`;
+    reasonUr = `کینڈل چوپ گارڈ: لگاتار سرخ-سبز کینڈلز الٹ پلٹ ہو رہی ہیں (${flips}/5) — غلط ٹریڈ روک دی گئی۔`;
+  } else if (opposingWickTrap === 'UP_TRAP') {
+    reasonEn = `Candle Wick Guard: ${Math.round(upperWickRatio * 100)}% upper selling rejection wick blocks buying UP.`;
+    reasonUr = `کینڈل وک گارڈ: اوپر سے ${Math.round(upperWickRatio * 100)}% ریجیکشن وک موجود ہے — اپ (UP) لگانا خطرناک ہے۔`;
+  } else if (opposingWickTrap === 'DOWN_TRAP') {
+    reasonEn = `Candle Wick Guard: ${Math.round(lowerWickRatio * 100)}% lower buying rejection wick blocks selling DOWN.`;
+    reasonUr = `کینڈل وک گارڈ: نیچے سے ${Math.round(lowerWickRatio * 100)}% بائے ریجیکشن وک موجود ہے — ڈاؤن (DOWN) لگانا خطرناک ہے۔`;
+  } else if (streakExhaustion === 'BULL_EXTENDED') {
+    reasonEn = `Candle Streak Guard: ${bullStreak} consecutive green bars risk immediate red pullback.`;
+    reasonUr = `کینڈل سٹریک گارڈ: لگاتار ${bullStreak} سبز کینڈلز بن چکی ہیں — اب سرخ واپسی کا خطرہ ہے۔`;
+  } else if (streakExhaustion === 'BEAR_EXTENDED') {
+    reasonEn = `Candle Streak Guard: ${bearStreak} consecutive red bars risk immediate green bounce.`;
+    reasonUr = `کینڈل سٹریک گارڈ: لگاتار ${bearStreak} سرخ کینڈلز بن چکی ہیں — اب سبز باؤنس کا خطرہ ہے۔`;
+  } else if (nextCandleBias === 'BULLISH') {
+    reasonEn = `Candle Brain CONFIRMS next candle UP: clean bullish close (${Math.round(closeLoc * 100)}% of bar range) with low upper resistance.`;
+    reasonUr = `کینڈل برین کنفرمیشن: مضبوط سبز کلوزنگ (${Math.round(closeLoc * 100)}%) — اگلی کینڈل UP جانے کی مضبوط تیاری ہے۔`;
+  } else if (nextCandleBias === 'BEARISH') {
+    reasonEn = `Candle Brain CONFIRMS next candle DOWN: clean bearish close with seller control and low lower rejection.`;
+    reasonUr = `کینڈل برین کنفرمیشن: مضبوط سرخ کلوزنگ — سیلرز کے دباؤ سے اگلی کینڈل DOWN جانے کی مضبوط تیاری ہے۔`;
+  }
+
+  return {
+    nextCandleBias,
+    candleScore,
+    bodyRatio,
+    upperWickRatio,
+    lowerWickRatio,
+    isAlternatingChop,
+    opposingWickTrap,
+    streakExhaustion,
+    candleVetoDirection,
+    reasonEn,
+    reasonUr,
+  };
+}
+
+/**
  * Fast Deterministic Walk-Forward Live Chart Self-Backtester:
  * Tests whether trend-pullback or S/R mean-reversion signals actually WON on the last 55 closed candles
  * of THIS exact asset chart before recommending a new entry.
@@ -490,6 +683,7 @@ export function evaluateTradingBookBrain(
   const divergence = detectRSIDivergence(candles);
   const { fvgBias, fibPullbackAligned } = detectFvgAndFibPullback(candles);
   const climaxExhaustion = detectClimaxExhaustion(candles, atr);
+  const candleScan = analyzeNextCandleSetup(candles, atr);
 
   const price = technical.currentPrice;
   const vwapTol = Math.max(atr * 0.12, price * 0.0001);
@@ -559,6 +753,15 @@ export function evaluateTradingBookBrain(
   } else if (fibPullbackAligned === 'BEARISH') {
     bearPoints += 8;
     signals.push('Fib 0.50–0.618 Bear Pullback');
+  }
+
+  // 6. Pure Candle-by-Candle Sequence Confirmation
+  if (candleScan.nextCandleBias === 'BULLISH') {
+    bullPoints += Math.min(10, Math.round(candleScan.candleScore * 0.5));
+    signals.push('Candle Anatomy UP');
+  } else if (candleScan.nextCandleBias === 'BEARISH') {
+    bearPoints += Math.min(10, Math.round(candleScan.candleScore * 0.5));
+    signals.push('Candle Anatomy DOWN');
   }
 
   const net = bullPoints - bearPoints;
@@ -638,11 +841,24 @@ export function evaluateTradingBookBrain(
     vetoDirection = 'BOTH';
     vetoReasonEn = `John Murphy ADX Filter (${adxData.adx}): market is choppy/sideways — waiting for clean trend or S/R bounce.`;
     vetoReasonUr = `جان مرفی ADX فلٹر (${adxData.adx}): مارکیٹ سائیڈ ویز / چوپی ہے — صاف ٹرینڈ یا سپورٹ/ریزسٹنس تک انتظار کریں۔`;
-  } else if (backtest.total >= 3 && backtest.winRate < 45) {
+  } else if (candleScan.candleVetoDirection === 'BOTH') {
     veto = true;
     vetoDirection = 'BOTH';
-    vetoReasonEn = `Chart Self-Backtest Shield: ${playbookNameEn} hit only ${backtest.wins}/${backtest.total} (${backtest.winRate}%) on recent bars — skipping noisy regime.`;
-    vetoReasonUr = `لائیو چارٹ بیک ٹیسٹ شیلڈ: حالیہ کینڈلز پر اس سیٹ اپ کا رزلٹ کمزور (${backtest.wins}/${backtest.total}) ہے — غلط ٹریڈ روک دی گئی۔`;
+    vetoReasonEn = candleScan.reasonEn;
+    vetoReasonUr = candleScan.reasonUr;
+  } else if (
+    (backtest.total >= 4 && backtest.winRate < 55) ||
+    (backtest.total === 3 && backtest.winRate < 50)
+  ) {
+    veto = true;
+    vetoDirection = 'BOTH';
+    vetoReasonEn = `Chart Self-Backtest Shield: ${playbookNameEn} hit only ${backtest.wins}/${backtest.total} (${backtest.winRate}%) on recent bars — skipping low-edge chart.`;
+    vetoReasonUr = `لائیو چارٹ بیک ٹیسٹ شیلڈ: حالیہ کینڈلز پر اس سیٹ اپ کا رزلٹ کمزور (${backtest.wins}/${backtest.total} · ${backtest.winRate}%) ہے — غلط ٹریڈ روک دی گئی۔`;
+  } else if (candleScan.candleVetoDirection) {
+    veto = true;
+    vetoDirection = candleScan.candleVetoDirection;
+    vetoReasonEn = candleScan.reasonEn;
+    vetoReasonUr = candleScan.reasonUr;
   }
 
   let scoreDelta = Math.min(22, Math.abs(net));
@@ -663,10 +879,10 @@ export function evaluateTradingBookBrain(
 
   const summaryEn = veto
     ? vetoReasonEn
-    : `${playbookNameEn} · ADX ${adxData.adx} (${adxData.regime.replace('_', ' ')}) · VWAP ${priceVsVwap}${btTextEn}`;
+    : `${playbookNameEn} · ${candleScan.reasonEn} · ADX ${adxData.adx} · VWAP ${priceVsVwap}${btTextEn}`;
   const summaryUr = veto
     ? vetoReasonUr
-    : `${playbookNameUr} · ADX ${adxData.adx} · VWAP ${priceVsVwap === 'ABOVE' ? 'اوپر' : priceVsVwap === 'BELOW' ? 'نیچے' : 'قریب'}${btTextUr}`;
+    : `${playbookNameUr} · ${candleScan.reasonUr} · ADX ${adxData.adx}${btTextUr}`;
 
   return {
     bias,
@@ -693,6 +909,7 @@ export function evaluateTradingBookBrain(
     majorSupport: zones.majorSupport,
     majorResistance: zones.majorResistance,
     backtest,
+    candleScan,
     signals: signals.slice(0, 4),
     summaryEn,
     summaryUr,

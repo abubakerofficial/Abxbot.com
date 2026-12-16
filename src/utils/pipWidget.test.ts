@@ -211,3 +211,41 @@ test('buildPipWidgetModel SKIP/WAIT headline never contains a video pause symbol
   assert.equal(model.headline.includes('⏸'), false);
   assert.match(model.headline, /WAIT/);
 });
+
+test('buildVoiceAnnouncement names exact pair, direction, WIN/LOSS outcome, and next trade prompt', async () => {
+  const { buildVoiceAnnouncement, formatSpokenAssetName } = await import('./pipWidget');
+  assert.equal(formatSpokenAssetName('USDC/USDT'), 'USDC USDT');
+  assert.equal(formatSpokenAssetName('NZD/USD (OTC)'), 'NZD USD OTC');
+
+  const entryMsg = buildVoiceAnnouncement({
+    event: 'ENTRY',
+    assetName: 'USDC/USDT',
+    direction: 'UP',
+    confidence: 86,
+    expiryLabel: '1m',
+    lang: 'en',
+  });
+  assert.match(entryMsg, /Let's take next trade/i);
+  assert.match(entryMsg, /USDC USDT/);
+  assert.match(entryMsg, /UP/);
+
+  const winMsg = buildVoiceAnnouncement({
+    event: 'SETTLED',
+    assetName: 'EUR/USD',
+    outcome: 'PROFIT',
+    lang: 'ur',
+  });
+  assert.match(winMsg, /Win!/i);
+  assert.match(winMsg, /EUR USD/);
+  assert.match(winMsg, /Let's start next trade/i);
+
+  const lossMsg = buildVoiceAnnouncement({
+    event: 'SETTLED',
+    assetName: 'BTC/USD',
+    outcome: 'LOSS',
+    lang: 'en',
+  });
+  assert.match(lossMsg, /Loss on Bitcoin USD/i);
+  assert.match(lossMsg, /Let's start next trade/i);
+});
+

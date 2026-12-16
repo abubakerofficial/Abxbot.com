@@ -181,7 +181,14 @@ export default function App() {
   const [visionScanError, setVisionScanError] = useState<string | null>(null);
 
   const [floatingHudOpen, setFloatingHudOpen] = useState(false);
-  const [voiceAlerts, setVoiceAlerts] = useState(false);
+  const [voiceAlerts, setVoiceAlerts] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('ab_bot_voice_alerts_v1');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
   const [soundAlerts, setSoundAlerts] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('ab_bot_sound_alerts_v1');
@@ -281,7 +288,15 @@ export default function App() {
     }
   }, [soundAlerts]);
 
-  // Unlock Web Audio cleanly on the first tap/keypress so mobile horn alerts fire reliably
+  useEffect(() => {
+    try {
+      localStorage.setItem('ab_bot_voice_alerts_v1', voiceAlerts ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [voiceAlerts]);
+
+  // Unlock Web Audio cleanly on the first tap/keypress so mobile horn & voice alerts fire reliably
   useEffect(() => {
     const unlock = () => {
       unlockAlertAudio();
@@ -306,6 +321,17 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const handleToggleVoiceAlerts = useCallback(() => {
+    setVoiceAlerts((prev) => {
+      const next = !prev;
+      if (next) {
+        unlockAlertAudio();
+        playCycleSettledAlert('PROFIT', soundAlerts, asset.displayName, lang, true);
+      }
+      return next;
+    });
+  }, [soundAlerts, asset.displayName, lang]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -422,9 +448,11 @@ export default function App() {
     };
   }, [autoScan, activeView, timeframe, expirySeconds, experienceTrades]);
 
-  // Auto-settle active trades on expiry
+  // Auto-settle active trades on expiry + announce WIN / LOSS with asset name
   useEffect(() => {
     if (technical.currentPrice <= 0) return;
+    let settledTradeOutcome: 'PROFIT' | 'LOSS' | 'TIE' | null = null;
+    let settledAssetName = asset.displayName;
     setTrades((prev) => {
       let changed = false;
       const updated = prev.map((tr) => {
@@ -437,6 +465,8 @@ export default function App() {
             tr.stake,
             tr.payoutRate
           );
+          settledTradeOutcome = settled.outcome;
+          settledAssetName = tr.asset;
           return {
             ...tr,
             exitPrice: technical.currentPrice,
@@ -448,7 +478,10 @@ export default function App() {
       });
       return changed ? updated : prev;
     });
-  }, [nowMs, technical.currentPrice, selectedSymbol]);
+    if (settledTradeOutcome) {
+      playCycleSettledAlert(settledTradeOutcome, soundAlerts, settledAssetName, lang, voiceAlerts);
+    }
+  }, [nowMs, technical.currentPrice, selectedSymbol, asset.displayName, soundAlerts, lang, voiceAlerts]);
 
   // Advance the disciplined WAIT -> GET_READY (2s horn + verify) -> LOCKED COUNTDOWN -> NEXT_READY cycle
   useEffect(() => {
@@ -521,11 +554,12 @@ export default function App() {
         call.confidence,
         lang,
         soundAlerts || pipActive,
-        voiceAlerts
+        voiceAlerts,
+        formatExpiryLabel(call.expirySeconds)
       );
     }
     if (settledOutcome) {
-      playCycleSettledAlert(settledOutcome, soundAlerts);
+      playCycleSettledAlert(settledOutcome, soundAlerts, asset.displayName, lang, voiceAlerts);
     }
     if (newlySettledRecord) {
       const rec = newlySettledRecord;
@@ -597,6 +631,7 @@ export default function App() {
         tradeVerdictStatus: verdictStatus,
         nextCandleForecastEn: livePattern.nextCandleForecastEn,
         nextCandleForecastUr: livePattern.nextCandleForecastUr,
+        tradeSetup: livePattern.tradeSetup,
       };
     };
 
@@ -766,9 +801,11 @@ export default function App() {
 
   const handleManualSettle = useCallback(
     (tradeId: string, outcome: 'PROFIT' | 'LOSS') => {
+      let targetAsset = asset.displayName;
       setTrades((prev) =>
         prev.map((tr) => {
           if (tr.id !== tradeId) return tr;
+          targetAsset = tr.asset;
           const pnl =
             outcome === 'PROFIT'
               ? Number((tr.stake * tr.payoutRate).toFixed(2))
@@ -781,8 +818,9 @@ export default function App() {
           };
         })
       );
+      playCycleSettledAlert(outcome, soundAlerts, targetAsset, lang, voiceAlerts);
     },
-    [technical.currentPrice]
+    [technical.currentPrice, asset.displayName, soundAlerts, lang, voiceAlerts]
   );
 
   const handleLogExternalOutcome = useCallback(
@@ -1288,6 +1326,8 @@ export default function App() {
               onToggleAutoScan={() => setAutoScan((v) => !v)}
               soundAlerts={soundAlerts}
               onToggleSoundAlerts={handleToggleSoundAlerts}
+              voiceAlerts={voiceAlerts}
+              onToggleVoiceAlerts={handleToggleVoiceAlerts}
               onScanNow={handleScanLiveChart}
               activeTrade={activeTrade}
               lastSettledTrade={lastSettledTrade}
@@ -1350,7 +1390,7 @@ export default function App() {
               onToggleAutoScan={() => setAutoScan((v) => !v)}
               onScanLiveNow={handleScanLiveChart}
               voiceAlerts={voiceAlerts}
-              onToggleVoiceAlerts={() => setVoiceAlerts((v) => !v)}
+              onToggleVoiceAlerts={handleToggleVoiceAlerts}
               pipActive={pipActive}
               pipNotice={pipNotice}
               pipStream={pipStream}

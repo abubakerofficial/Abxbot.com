@@ -354,6 +354,78 @@ function playToneSequence(
   }
 }
 
+export function formatSpokenAssetName(assetName: string): string {
+  return assetName
+    .replace('(OTC)', 'OTC')
+    .replace(/\//g, ' ')
+    .replace(/\bBTC\b/g, 'Bitcoin')
+    .replace(/\bETH\b/g, 'Ethereum')
+    .replace(/\bXAU\b/g, 'Gold')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function buildVoiceAnnouncement(params: {
+  event: 'GET_READY' | 'ENTRY' | 'SETTLED';
+  assetName: string;
+  direction?: 'UP' | 'DOWN';
+  outcome?: 'PROFIT' | 'LOSS' | 'TIE';
+  confidence?: number;
+  expiryLabel?: string;
+  lang: Language;
+}): string {
+  const spokenAsset = formatSpokenAssetName(params.assetName);
+
+  if (params.event === 'GET_READY') {
+    const dir = params.direction === 'DOWN' ? 'DOWN' : 'UP';
+    return params.lang === 'ur'
+      ? `Tayar ho jayein! ${spokenAsset} par confirm ${dir} trade aa rahi hai.`
+      : `Get ready! Next ${dir} trade forming on ${spokenAsset}.`;
+  }
+
+  if (params.event === 'ENTRY') {
+    const dir = params.direction === 'DOWN' ? 'DOWN' : 'UP';
+    const conf = typeof params.confidence === 'number' ? `, ${params.confidence} percent` : '';
+    const exp = params.expiryLabel ? `, ${params.expiryLabel}` : '';
+    return params.lang === 'ur'
+      ? `Let's take next trade! ${spokenAsset} par confirm ${dir}${exp}${conf}.`
+      : `Let's take next trade! Confirmed ${dir} on ${spokenAsset}${exp}${conf}.`;
+  }
+
+  // SETTLED
+  if (params.outcome === 'PROFIT') {
+    return params.lang === 'ur'
+      ? `Win! ${spokenAsset} par profit ho gaya! Let's start next trade!`
+      : `Win! Profit on ${spokenAsset}. Let's start next trade!`;
+  }
+  if (params.outcome === 'LOSS') {
+    return params.lang === 'ur'
+      ? `Loss on ${spokenAsset}. Filter sakht kar diya. Let's start next trade!`
+      : `Loss on ${spokenAsset}. Adjusting filter. Let's start next trade!`;
+  }
+  return params.lang === 'ur'
+    ? `Tie on ${spokenAsset}. Let's start next trade!`
+    : `Tie on ${spokenAsset}. Let's start next trade!`;
+}
+
+export function speakTradeVoice(text: string): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    if (typeof synth.resume === 'function') {
+      synth.resume();
+    }
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 1.03;
+    utter.pitch = 1.0;
+    utter.volume = 1.0;
+    synth.speak(utter);
+  } catch {
+    // Ignore browser speech synthesis restriction errors
+  }
+}
+
 /**
  * Distinct rising pre-alert horn + double mobile vibration telling Abubakar: "Get Ready!"
  */
@@ -364,30 +436,27 @@ export function playGetReadyHornAlert(
   soundEnabled: boolean,
   speakVoice: boolean
 ): void {
-  if (!soundEnabled) return;
-  triggerMobileVibration([110, 70, 110]);
-  playToneSequence([
-    { freq: 587.33, start: 0, duration: 0.14, type: 'sawtooth', gain: 0.08 },
-    { freq: 880.0, start: 0.16, duration: 0.22, type: 'sawtooth', gain: 0.09 },
-  ]);
-
-  if (!speakVoice || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  try {
-    window.speechSynthesis.cancel();
-    const text =
-      lang === 'ur'
-        ? `Tayar ho jayein! ${assetName} par confirm ${direction} trade aa rahi hai.`
-        : `Get ready! Confirmed ${direction} trade forming on ${assetName}.`;
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 1.08;
-    window.speechSynthesis.speak(utter);
-  } catch {
-    // ignore speech errors
+  if (soundEnabled) {
+    triggerMobileVibration([110, 70, 110]);
+    playToneSequence([
+      { freq: 587.33, start: 0, duration: 0.14, type: 'sawtooth', gain: 0.08 },
+      { freq: 880.0, start: 0.16, duration: 0.22, type: 'sawtooth', gain: 0.09 },
+    ]);
   }
+
+  if (!speakVoice) return;
+  speakTradeVoice(
+    buildVoiceAnnouncement({
+      event: 'GET_READY',
+      assetName,
+      direction,
+      lang,
+    })
+  );
 }
 
 /**
- * Strong entry confirmation chime + firm mobile vibration when UP / DOWN locks!
+ * Strong entry confirmation chime + firm mobile vibration + spoken pair & direction announcement!
  */
 export function playConfirmedEntryAlert(
   direction: 'UP' | 'DOWN',
@@ -395,57 +464,67 @@ export function playConfirmedEntryAlert(
   confidence: number,
   lang: Language,
   soundEnabled: boolean,
-  speakVoice: boolean
+  speakVoice: boolean,
+  expiryLabel?: string
 ): void {
-  if (!soundEnabled) return;
-  triggerMobileVibration([220, 80, 260]);
-  if (direction === 'UP') {
-    playToneSequence([
-      { freq: 523.25, start: 0, duration: 0.12, type: 'triangle', gain: 0.13 },
-      { freq: 659.25, start: 0.11, duration: 0.12, type: 'triangle', gain: 0.13 },
-      { freq: 1046.5, start: 0.22, duration: 0.28, type: 'triangle', gain: 0.14 },
-    ]);
-  } else {
-    playToneSequence([
-      { freq: 783.99, start: 0, duration: 0.12, type: 'triangle', gain: 0.13 },
-      { freq: 587.33, start: 0.11, duration: 0.12, type: 'triangle', gain: 0.13 },
-      { freq: 392.0, start: 0.22, duration: 0.28, type: 'triangle', gain: 0.14 },
-    ]);
+  if (soundEnabled) {
+    triggerMobileVibration([220, 80, 260]);
+    if (direction === 'UP') {
+      playToneSequence([
+        { freq: 523.25, start: 0, duration: 0.12, type: 'triangle', gain: 0.13 },
+        { freq: 659.25, start: 0.11, duration: 0.12, type: 'triangle', gain: 0.13 },
+        { freq: 1046.5, start: 0.22, duration: 0.28, type: 'triangle', gain: 0.14 },
+      ]);
+    } else {
+      playToneSequence([
+        { freq: 783.99, start: 0, duration: 0.12, type: 'triangle', gain: 0.13 },
+        { freq: 587.33, start: 0.11, duration: 0.12, type: 'triangle', gain: 0.13 },
+        { freq: 392.0, start: 0.22, duration: 0.28, type: 'triangle', gain: 0.14 },
+      ]);
+    }
   }
 
-  if (!speakVoice || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  try {
-    window.speechSynthesis.cancel();
-    const text =
-      direction === 'UP'
-        ? lang === 'ur'
-          ? `Confirm! Abhi ${assetName} par UP trade lagayein, ${confidence} percent.`
-          : `Confirmed! Take UP trade on ${assetName} now, ${confidence} percent.`
-        : lang === 'ur'
-          ? `Confirm! Abhi ${assetName} par DOWN trade lagayein, ${confidence} percent.`
-          : `Confirmed! Take DOWN trade on ${assetName} now, ${confidence} percent.`;
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 1.06;
-    window.speechSynthesis.speak(utter);
-  } catch {
-    // ignore speech errors
-  }
+  if (!speakVoice) return;
+  speakTradeVoice(
+    buildVoiceAnnouncement({
+      event: 'ENTRY',
+      assetName,
+      direction,
+      confidence,
+      expiryLabel,
+      lang,
+    })
+  );
 }
 
 export function playCycleSettledAlert(
   outcome: 'PROFIT' | 'LOSS' | 'TIE',
-  soundEnabled: boolean
+  soundEnabled: boolean,
+  assetName = '',
+  lang: Language = 'en',
+  speakVoice = false
 ): void {
-  if (!soundEnabled) return;
-  triggerMobileVibration(outcome === 'PROFIT' ? [90, 60, 90] : 140);
-  if (outcome === 'PROFIT') {
-    playToneSequence([
-      { freq: 659.25, start: 0, duration: 0.12, type: 'sine', gain: 0.1 },
-      { freq: 987.77, start: 0.12, duration: 0.22, type: 'sine', gain: 0.1 },
-    ]);
-  } else {
-    playToneSequence([{ freq: 330.0, start: 0, duration: 0.22, type: 'sine', gain: 0.08 }]);
+  if (soundEnabled) {
+    triggerMobileVibration(outcome === 'PROFIT' ? [90, 60, 90] : 140);
+    if (outcome === 'PROFIT') {
+      playToneSequence([
+        { freq: 659.25, start: 0, duration: 0.12, type: 'sine', gain: 0.1 },
+        { freq: 987.77, start: 0.12, duration: 0.22, type: 'sine', gain: 0.1 },
+      ]);
+    } else {
+      playToneSequence([{ freq: 330.0, start: 0, duration: 0.22, type: 'sine', gain: 0.08 }]);
+    }
   }
+
+  if (!speakVoice || !assetName) return;
+  speakTradeVoice(
+    buildVoiceAnnouncement({
+      event: 'SETTLED',
+      assetName,
+      outcome,
+      lang,
+    })
+  );
 }
 
 export function playSignalSoundAndVoice(
@@ -454,8 +533,25 @@ export function playSignalSoundAndVoice(
   speakVoice: boolean
 ): void {
   if (signal.signal === 'UP' || signal.signal === 'DOWN') {
-    playConfirmedEntryAlert(signal.signal, signal.asset, signal.confidence, lang, true, speakVoice);
+    playConfirmedEntryAlert(
+      signal.signal,
+      signal.asset,
+      signal.confidence,
+      lang,
+      true,
+      speakVoice,
+      signal.suggestedExpiry
+    );
     return;
   }
   playToneSequence([{ freq: 440, start: 0, duration: 0.2, type: 'sine', gain: 0.07 }]);
+  if (speakVoice) {
+    const spoken = formatSpokenAssetName(signal.asset);
+    speakTradeVoice(
+      lang === 'ur'
+        ? `${spoken} par abhi trade ghalat hai. Confirm setup ka intezar karein.`
+        : `Skip ${spoken} right now. Waiting for confirmed candle setup.`
+    );
+  }
 }
+

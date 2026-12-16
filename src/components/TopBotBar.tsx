@@ -12,6 +12,8 @@ import {
   Power,
   RefreshCw,
   ScanLine,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { AISignal, Language, TradeRecord } from '../types/trading';
 import { t } from '../utils/i18n';
@@ -52,6 +54,8 @@ interface TopBotBarProps {
   onToggleAutoScan: () => void;
   soundAlerts: boolean;
   onToggleSoundAlerts: () => void;
+  voiceAlerts: boolean;
+  onToggleVoiceAlerts: () => void;
   onScanNow: () => void;
   activeTrade: TradeRecord | null;
   lastSettledTrade: TradeRecord | null;
@@ -79,6 +83,8 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   onToggleAutoScan,
   soundAlerts,
   onToggleSoundAlerts,
+  voiceAlerts,
+  onToggleVoiceAlerts,
   onScanNow,
   activeTrade,
   lastSettledTrade,
@@ -155,6 +161,18 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   const activeNextCandleEn =
     (signal && !scanError ? signal.nextCandleForecastEn : undefined) ??
     livePattern?.nextCandleForecastEn;
+  const activeTradeSetup =
+    signal && !scanError
+      ? signal.signal !== 'SKIP' && signal.shouldTrade
+        ? signal.tradeSetup
+        : undefined
+      : !scanError &&
+          cyclePhase !== 'NEXT_READY' &&
+          livePattern &&
+          livePattern.direction !== 'SKIP' &&
+          livePattern.confirmed
+        ? livePattern.tradeSetup
+        : undefined;
 
   return (
     <section
@@ -372,6 +390,31 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
 
           <button
             type="button"
+            data-testid="top-voice-toggle"
+            onClick={onToggleVoiceAlerts}
+            aria-pressed={voiceAlerts}
+            aria-label={voiceAlerts ? 'Trade Voice Announcements ON' : 'Trade Voice Announcements OFF'}
+            title="Speak pair name, direction, WIN/LOSS result, and Let's Start Next Trade"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+              voiceAlerts
+                ? 'bg-violet-600/25 border-violet-500/50 text-violet-200'
+                : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
+            }`}
+          >
+            {voiceAlerts ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            <span className="hidden xl:inline">
+              {lang === 'ur'
+                ? voiceAlerts
+                  ? 'وائس آن'
+                  : 'وائس آف'
+                : voiceAlerts
+                  ? 'Voice ON'
+                  : 'Voice OFF'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={onToggleAutoScan}
             aria-pressed={autoScan}
             className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
@@ -483,6 +526,29 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                     : activeNextCandleEn ?? activeNextCandleUr}
                 </p>
               )}
+              {activeTradeSetup && (
+                <div
+                  data-testid="trade-setup-levels"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] font-mono tabular-nums text-slate-300"
+                >
+                  <span>
+                    <strong className="text-slate-100">Entry:</strong>{' '}
+                    {formatPrice(activeTradeSetup.entryPrice, decimals)}
+                  </span>
+                  <span className="text-red-300">
+                    <strong>SL:</strong> {formatPrice(activeTradeSetup.stopLoss, decimals)}
+                  </span>
+                  <span className="text-emerald-300">
+                    <strong>TP1:</strong> {formatPrice(activeTradeSetup.takeProfit1, decimals)}
+                  </span>
+                  <span className="text-emerald-400">
+                    <strong>TP2:</strong> {formatPrice(activeTradeSetup.takeProfit2, decimals)}
+                  </span>
+                  <span className="text-sky-300 font-semibold">
+                    R:R {activeTradeSetup.riskRewardRatio}
+                  </span>
+                </div>
+              )}
             </div>
             {signal.experienceNote && (
               <div className="text-[11px] text-slate-400 max-w-xs">
@@ -571,6 +637,29 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                     ? activeNextCandleUr ?? activeNextCandleEn
                     : activeNextCandleEn ?? activeNextCandleUr}
                 </p>
+              )}
+              {activeTradeSetup && (
+                <div
+                  data-testid="trade-setup-levels"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] font-mono tabular-nums text-slate-300"
+                >
+                  <span>
+                    <strong className="text-slate-100">Entry:</strong>{' '}
+                    {formatPrice(activeTradeSetup.entryPrice, decimals)}
+                  </span>
+                  <span className="text-red-300">
+                    <strong>SL:</strong> {formatPrice(activeTradeSetup.stopLoss, decimals)}
+                  </span>
+                  <span className="text-emerald-300">
+                    <strong>TP1:</strong> {formatPrice(activeTradeSetup.takeProfit1, decimals)}
+                  </span>
+                  <span className="text-emerald-400">
+                    <strong>TP2:</strong> {formatPrice(activeTradeSetup.takeProfit2, decimals)}
+                  </span>
+                  <span className="text-sky-300 font-semibold">
+                    R:R {activeTradeSetup.riskRewardRatio}
+                  </span>
+                </div>
               )}
             </div>
             <span
