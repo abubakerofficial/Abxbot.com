@@ -6,6 +6,7 @@ import {
   MonitorUp,
 } from 'lucide-react';
 import { FloatingOverlayHUD } from './components/FloatingOverlayHUD';
+import type { LiveQuoteSnapshot } from './components/CandlestickChart';
 import { LiveScannerView } from './components/LiveScannerView';
 import { QuotexOverlayView } from './components/QuotexOverlayView';
 import { TopBotBar } from './components/TopBotBar';
@@ -56,7 +57,12 @@ import {
   fetchMultiTimeframeBundle,
   type MultiTimeframeCandleBundle,
 } from './utils/marketFeed';
-import { scanQuotexWatchlist, type PairRadarItem } from './utils/pairRadar';
+import { applyLiveTickToCandles, generateSubSecondOtcTick } from './utils/liveTickEngine';
+import {
+  scanQuotexWatchlist,
+  sortRadarItemsOtcFirst,
+  type PairRadarItem,
+} from './utils/pairRadar';
 import { analyzeMultiTimeframeMatrix } from './utils/tradingBrain';
 
 const STORAGE_TRADES_KEY = 'ab_bot_trades_v2';
@@ -215,6 +221,9 @@ export default function App() {
   const pipVideoRef = useRef<HTMLVideoElement | null>(null);
   const pipStreamRef = useRef<MediaStream | null>(null);
   const tradesRef = useRef<TradeRecord[]>(trades);
+  const candlesRef = useRef<Candle[]>(candles);
+  const liveQuoteRef = useRef<LiveQuoteSnapshot | null>(null);
+  const loadedFeedRef = useRef<{ key: string; version: number }>({ key: '', version: 0 });
   const announcedSettledIdsRef = useRef<Set<string>>(new Set());
   const settlingOtherIdsRef = useRef<Set<string>>(new Set());
   const lastReadyAtRef = useRef<number>(0);
@@ -224,6 +233,10 @@ export default function App() {
   useEffect(() => {
     tradesRef.current = trades;
   }, [trades]);
+
+  useEffect(() => {
+    candlesRef.current = candles;
+  }, [candles]);
 
   const asset = useMemo(() => getAssetBySymbol(selectedSymbol), [selectedSymbol]);
   const technical = useMemo(() => computeTechnicalSummary(candles), [candles]);
@@ -314,7 +327,7 @@ export default function App() {
             item.symbol !== selectedSymbol &&
             ((item.confirmed && item.direction !== 'SKIP') || item.upcomingStatus === 'INCOMING')
         )
-        .slice(0, 4),
+        .slice(0, 5),
     [radarItems, selectedSymbol]
   );
 
@@ -386,7 +399,7 @@ export default function App() {
   useEffect(() => {
     const id = window.setInterval(() => {
       setNowMs(Date.now());
-    }, 1000);
+    }, 200);
     return () => window.clearInterval(id);
   }, []);
 
@@ -395,6 +408,24 @@ export default function App() {
     if (typeof lastClose !== 'number' || lastClose <= 0) return;
     setPriceTicks((prev) => [...prev.slice(-19), { timeMs: Date.now(), price: lastClose }]);
   }, []);
+
+  const commitSeedCandles = useCallback(
+    (sym: string, tf: Timeframe, seeded: Candle[], source: 'live' | 'simulated') => {
+      const latestClose = seeded[seeded.length - 1]?.close ?? 0;
+      if (latestClose > 0) {
+        liveQuoteRef.current = { symbol: sym, price: latestClose, timeMs: Date.now() };
+      }
+      candlesRef.current = seeded;
+      loadedFeedRef.current = {
+        key: `${sym}:${tf}`,
+        version: loadedFeedRef.current.version + 1,
+      };
+      setCandles(seeded);
+      setFeedSource(source);
+      recordPriceTick(seeded);
+    },
+    [recordPriceTick]
+  );
 
   const fetchCandles = useCallback(
     async (sym: string, tf: Timeframe, showSpinner: boolean) => {
@@ -410,26 +441,20 @@ export default function App() {
             candles: Candle[];
           }>(await resp.text(), resp.status);
           if (parsed.ok && Array.isArray(parsed.data.candles) && parsed.data.candles.length > 0) {
-            setCandles(parsed.data.candles);
-            setFeedSource(parsed.data.source);
-            recordPriceTick(parsed.data.candles);
+            commitSeedCandles(sym, tf, parsed.data.candles, parsed.data.source);
             return;
           }
         }
         // Direct browser fallback (ensures live Binance + OTC charts work on Vercel / static hosts even if /api is unreachable)
         const direct = await fetchMarketCandlesData(sym, tf, 80);
         if (direct.candles.length > 0) {
-          setCandles(direct.candles);
-          setFeedSource(direct.source);
-          recordPriceTick(direct.candles);
+          commitSeedCandles(sym, tf, direct.candles, direct.source);
         }
       } catch {
         try {
           const direct = await fetchMarketCandlesData(sym, tf, 80);
           if (direct.candles.length > 0) {
-            setCandles(direct.candles);
-            setFeedSource(direct.source);
-            recordPriceTick(direct.candles);
+            commitSeedCandles(sym, tf, direct.candles, direct.source);
           }
         } catch {
           // keep existing candles
@@ -438,7 +463,7 @@ export default function App() {
         if (showSpinner) setIsLoadingCandles(false);
       }
     },
-    [recordPriceTick]
+    [commitSeedCandles]
   );
 
   // Clear stale AI signals & MTF snapshot immediately when switching pair, timeframe, or expiry
@@ -451,57 +476,179 @@ export default function App() {
     setVisionSignal(null);
     setVisionScanError(null);
     setMtfBundle(null);
+    liveQuoteRef.current = null;
   }, [selectedSymbol]);
 
   const hasOpenPositionOnPair = Boolean(activeTrade || tradeCycle.phase === 'LOCKED');
 
+  // Initial seed + periodic anchor sync (never clobbers sub-second forming candle progression)
   useEffect(() => {
     setPriceTicks([]);
     fetchCandles(selectedSymbol, timeframe, true);
-    const pollMs = hasOpenPositionOnPair
-      ? asset.binanceSymbol
-        ? 2500
-        : 1200
-      : expirySeconds <= 30
-        ? 1800
-        : 3500;
+    const syncMs = asset.binanceSymbol ? 15000 : 25000;
     const intervalId = window.setInterval(() => {
       if (autoScan || hasOpenPositionOnPair) {
-        fetchCandles(selectedSymbol, timeframe, false);
+        if (asset.binanceSymbol) {
+          fetchCandles(selectedSymbol, timeframe, false);
+        }
       }
-    }, pollMs);
+    }, syncMs);
     return () => window.clearInterval(intervalId);
-  }, [selectedSymbol, timeframe, expirySeconds, autoScan, hasOpenPositionOnPair, asset.binanceSymbol, fetchCandles]);
+  }, [selectedSymbol, timeframe, autoScan, hasOpenPositionOnPair, asset.binanceSymbol, fetchCandles]);
 
-  // 1-second live spot price tick synchronization on Binance pairs during ACTIVE trades or LOCKED cycles
+  // Zero-Delay Live Tick Engine:
+  // 1) Real-time Binance WebSocket (@trade) for live Crypto/EUR/GBP/AUD/Gold pairs (with 450ms REST fallback)
+  // 2) Smooth 85ms sub-second Quotex micro-tick engine for all 24/7 OTC & FX pairs
   useEffect(() => {
-    if (!hasOpenPositionOnPair || !asset.binanceSymbol) return;
     let cancelled = false;
-    const binanceSym = asset.binanceSymbol;
-    const tickSpot = async () => {
-      const spot = await fetchLiveBinanceSpotPrice(binanceSym);
-      if (cancelled || !spot || spot <= 0) return;
-      setCandles((prev) => {
-        if (prev.length === 0) return prev;
-        const last = prev[prev.length - 1];
-        if (last.close === spot) return prev;
-        const updatedLast: Candle = {
-          ...last,
-          close: spot,
-          high: Math.max(last.high, spot),
-          low: Math.min(last.low, spot),
+    let ws: WebSocket | null = null;
+    let wsConnected = false;
+    let fallbackPollId: number | null = null;
+    let flushId: number | null = null;
+    let otcTickId: number | null = null;
+
+    if (asset.binanceSymbol) {
+      const binanceSym = asset.binanceSymbol;
+      const lowerSym = binanceSym.toLowerCase();
+      const decimals = asset.decimals;
+      let lastFlushedPrice = 0;
+
+      const wsEndpoints = [
+        `wss://data-stream.binance.vision/ws/${lowerSym}@trade`,
+      ];
+      let endpointIdx = 0;
+
+      const startRestFallback = () => {
+        if (fallbackPollId !== null || cancelled) return;
+        const pollSpot = async () => {
+          if (cancelled || wsConnected) return;
+          const spot = await fetchLiveBinanceSpotPrice(binanceSym);
+          if (!cancelled && spot && spot > 0) {
+            liveQuoteRef.current = { symbol: selectedSymbol, price: spot, timeMs: Date.now() };
+          }
         };
-        return [...prev.slice(0, -1), updatedLast];
-      });
-      setPriceTicks((prev) => [...prev.slice(-19), { timeMs: Date.now(), price: spot }]);
-    };
-    tickSpot();
-    const id = window.setInterval(tickSpot, 1000);
+        void pollSpot();
+        fallbackPollId = window.setInterval(() => {
+          void pollSpot();
+        }, hasOpenPositionOnPair ? 450 : 750);
+      };
+
+      const connectWs = () => {
+        if (cancelled || endpointIdx >= wsEndpoints.length || typeof WebSocket === 'undefined') {
+          startRestFallback();
+          return;
+        }
+        try {
+          ws = new WebSocket(wsEndpoints[endpointIdx]);
+          ws.onopen = () => {
+            if (cancelled) {
+              ws?.close();
+              return;
+            }
+            wsConnected = true;
+          };
+          ws.onmessage = (event) => {
+            if (cancelled) return;
+            try {
+              const payload = JSON.parse(String(event.data)) as { p?: string };
+              const price = Number(payload?.p);
+              if (Number.isFinite(price) && price > 0) {
+                liveQuoteRef.current = { symbol: selectedSymbol, price, timeMs: Date.now() };
+              }
+            } catch {
+              // ignore malformed frame
+            }
+          };
+          ws.onerror = () => {
+            wsConnected = false;
+          };
+          ws.onclose = () => {
+            wsConnected = false;
+            if (!cancelled) {
+              endpointIdx++;
+              if (endpointIdx < wsEndpoints.length) {
+                connectWs();
+              } else {
+                startRestFallback();
+              }
+            }
+          };
+        } catch {
+          endpointIdx++;
+          connectWs();
+        }
+      };
+
+      connectWs();
+
+      // Flush WebSocket / live quote ticks into React candles & orderflow detector every 150ms
+      flushId = window.setInterval(() => {
+        if (cancelled) return;
+        const quote = liveQuoteRef.current;
+        if (!quote || quote.symbol !== selectedSymbol || quote.price <= 0) return;
+        const now = Date.now();
+        if (quote.price !== lastFlushedPrice || Math.floor(now / 1000) % 2 === 0) {
+          lastFlushedPrice = quote.price;
+          setCandles((prev) =>
+            applyLiveTickToCandles(prev, quote.price, now, timeframe, decimals)
+          );
+          setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: quote.price }]);
+        }
+      }, 150);
+
+      return () => {
+        cancelled = true;
+        if (ws) {
+          const closingWs = ws;
+          closingWs.onclose = null;
+          closingWs.onerror = null;
+          closingWs.onmessage = null;
+          if (closingWs.readyState === WebSocket.CONNECTING) {
+            closingWs.onopen = () => closingWs.close();
+          } else if (closingWs.readyState === WebSocket.OPEN) {
+            closingWs.close();
+          }
+        }
+        if (fallbackPollId !== null) window.clearInterval(fallbackPollId);
+        if (flushId !== null) window.clearInterval(flushId);
+      };
+    }
+
+    // OTC / Non-Binance FX: 85ms ultra-smooth micro-tick engine feeding 60fps canvas + 170ms React state
+    const expectedKey = `${selectedSymbol}:${timeframe}`;
+    let lastTickEmit = 0;
+    let lastSeedVersion = -1;
+    let workingCandles: Candle[] = [];
+
+    otcTickId = window.setInterval(() => {
+      if (cancelled) return;
+      if (loadedFeedRef.current.key !== expectedKey) return;
+      if (lastSeedVersion !== loadedFeedRef.current.version || workingCandles.length === 0) {
+        workingCandles = candlesRef.current;
+        lastSeedVersion = loadedFeedRef.current.version;
+      }
+      if (workingCandles.length === 0) return;
+
+      const now = Date.now();
+      const tick = generateSubSecondOtcTick(workingCandles, selectedSymbol, now, timeframe);
+      if (tick.price > 0) {
+        workingCandles = tick.candles;
+        liveQuoteRef.current = { symbol: selectedSymbol, price: tick.price, timeMs: now };
+
+        if (now - lastTickEmit >= 170) {
+          lastTickEmit = now;
+          candlesRef.current = workingCandles;
+          setCandles(workingCandles);
+          setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: tick.price }]);
+        }
+      }
+    }, 85);
+
     return () => {
       cancelled = true;
-      window.clearInterval(id);
+      if (otcTickId !== null) window.clearInterval(otcTickId);
     };
-  }, [hasOpenPositionOnPair, asset.binanceSymbol]);
+  }, [selectedSymbol, timeframe, asset.binanceSymbol, asset.decimals, hasOpenPositionOnPair]);
 
   // Full 5-Timeframe Top-Down Matrix (1D -> 1H -> 5m -> 2m -> 1m) background scan for active pair
   useEffect(() => {
@@ -519,26 +666,46 @@ export default function App() {
     loadMtf();
     const id = window.setInterval(() => {
       if (autoScan) loadMtf();
-    }, 20000);
+    }, 15000);
     return () => {
       cancelled = true;
       window.clearInterval(id);
     };
   }, [selectedSymbol, autoScan]);
 
-  // Automatic Multi-Pair Live Quotex Radar (scans 18 Forex, OTC, Crypto & Gold pairs for alerts below — never switches chart automatically)
+  // Continuous Background OTC-First Radar (uses /api/market/otc-radar scanning all 47 OTC markets on backend, with client fallback)
   const isWaitingForSetup = tradeCycle.phase === 'WAITING' && !activeTrade;
   useEffect(() => {
     if (!autoScan || activeView === 'journal') return;
     let cancelled = false;
     const runRadar = async () => {
+      try {
+        const resp = await fetch(
+          `/api/market/otc-radar?timeframe=${encodeURIComponent(timeframe)}&expiry=${expirySeconds}&otcOnly=0`,
+          { credentials: 'same-origin' }
+        );
+        if (resp.ok) {
+          const parsed = parseSafeJsonText<{ items?: PairRadarItem[] }>(
+            await resp.text(),
+            resp.status
+          );
+          if (parsed.ok && Array.isArray(parsed.data.items) && parsed.data.items.length > 0) {
+            if (!cancelled) {
+              setRadarItems(sortRadarItemsOtcFirst(parsed.data.items));
+            }
+            return;
+          }
+        }
+      } catch {
+        // fallback below
+      }
       const items = await scanQuotexWatchlist(timeframe, expirySeconds, experienceTrades);
       if (!cancelled && items.length > 0) {
-        setRadarItems(items);
+        setRadarItems(sortRadarItemsOtcFirst(items));
       }
     };
     runRadar();
-    const pollMs = isWaitingForSetup ? 10000 : 18000;
+    const pollMs = isWaitingForSetup ? 3200 : 6000;
     const id = window.setInterval(runRadar, pollMs);
     return () => {
       cancelled = true;
@@ -1519,6 +1686,7 @@ export default function App() {
               activeTrade={activeTrade}
               lastSettledTrade={lastSettledTrade}
               nowMs={nowMs}
+              liveQuoteRef={liveQuoteRef}
               onPlaceTrade={handlePlaceTrade}
               onManualSettle={handleManualSettle}
               lang={lang}

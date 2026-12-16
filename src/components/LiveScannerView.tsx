@@ -22,7 +22,7 @@ import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
 import type { PairRadarItem } from '../utils/pairRadar';
 import type { LivePatternReadout } from '../utils/patternEngine';
-import { CandlestickChart } from './CandlestickChart';
+import { CandlestickChart, type LiveQuoteSnapshot } from './CandlestickChart';
 
 interface LiveScannerViewProps {
   asset: AssetPair;
@@ -42,6 +42,7 @@ interface LiveScannerViewProps {
   activeTrade: TradeRecord | null;
   lastSettledTrade: TradeRecord | null;
   nowMs: number;
+  liveQuoteRef?: React.RefObject<LiveQuoteSnapshot | null>;
   onPlaceTrade: (direction: TradeDirection, stake: number, expirySeconds: number) => void;
   onManualSettle: (tradeId: string, outcome: 'PROFIT' | 'LOSS') => void;
   lang: Language;
@@ -76,6 +77,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   activeTrade,
   lastSettledTrade,
   nowMs,
+  liveQuoteRef,
   onPlaceTrade,
   onManualSettle,
   lang,
@@ -84,6 +86,22 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   const [showBollinger, setShowBollinger] = useState(true);
   const [stake, setStake] = useState<number>(50);
   const [pairSearch, setPairSearch] = useState('');
+  const [radarOtcOnly, setRadarOtcOnly] = useState(false);
+
+  const visibleRadarItems = useMemo(() => {
+    const filtered = radarOtcOnly
+      ? radarItems.filter((item) => item.isOtc || item.symbol.includes('_OTC'))
+      : radarItems;
+    return filtered.slice(0, 24);
+  }, [radarItems, radarOtcOnly]);
+
+  const otcReadyCount = useMemo(
+    () =>
+      radarItems.filter(
+        (item) => (item.isOtc || item.symbol.includes('_OTC')) && item.confirmed && item.direction !== 'SKIP'
+      ).length,
+    [radarItems]
+  );
 
   const filteredAssets = useMemo(() => {
     const q = pairSearch.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -223,7 +241,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         {/* Clean Unboxed Price + 1H HTF Trend Telemetry */}
         <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
           <div className="flex items-baseline gap-2">
-            <span className="text-base font-bold text-slate-100">
+            <span data-testid="live-price-value" className="text-base font-bold text-slate-100">
               {formatPrice(technical.currentPrice, asset.decimals)}
             </span>
             <span
@@ -258,7 +276,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         </div>
       </div>
 
-      {/* Live Multi-Pair Quotex Signal Radar (Jump directly to confirmed live setups) */}
+      {/* Live Multi-Pair Quotex OTC-First Signal Radar (Jump directly to confirmed live setups) */}
       {radarItems.length > 0 && (
         <div
           aria-label="Live Quotex Signal Radar"
@@ -266,9 +284,24 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           className="flex items-center gap-2 overflow-x-auto pb-1"
         >
           <span className="text-[11px] font-mono font-semibold text-slate-400 uppercase tracking-wider shrink-0">
-            {lang === 'ur' ? 'لائیو ریڈار:' : 'Live Radar:'}
+            {lang === 'ur' ? 'OTC لائیو ریڈار:' : 'OTC Radar:'}
           </span>
-          {radarItems.map((item) => {
+          <button
+            type="button"
+            data-testid="otc-radar-toggle"
+            onClick={() => setRadarOtcOnly((v) => !v)}
+            aria-pressed={radarOtcOnly}
+            className={`px-2 py-1 rounded-md border text-[11px] font-mono font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              radarOtcOnly
+                ? 'bg-blue-600/25 border-blue-500/70 text-blue-200'
+                : 'bg-[#101726] border-slate-700 text-slate-300 hover:text-white'
+            }`}
+          >
+            {radarOtcOnly
+              ? `OTC Only${otcReadyCount > 0 ? ` · ${otcReadyCount} Ready` : ''}`
+              : `OTC First${otcReadyCount > 0 ? ` · ${otcReadyCount} Ready` : ''}`}
+          </button>
+          {visibleRadarItems.map((item) => {
             const selected = item.symbol === asset.symbol;
             const isUp = item.direction === 'UP';
             const isDown = item.direction === 'DOWN';
@@ -349,6 +382,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               showEMA={showEMA}
               showBollinger={showBollinger}
               nowMs={nowMs}
+              liveQuoteRef={liveQuoteRef}
             />
           )}
 

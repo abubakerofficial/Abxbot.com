@@ -129,7 +129,8 @@ export function generateFallbackCandles(
     anchorPrice && Number.isFinite(anchorPrice) && anchorPrice > 0 ? anchorPrice : asset.basePrice;
 
   const stepSeconds = getIntervalStepSeconds(interval);
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
   const currentBucket = Math.floor(nowSec / stepSeconds) * stepSeconds;
 
   let seed = 0;
@@ -181,8 +182,8 @@ export function generateFallbackCandles(
     const delta = rawDeltas[idx];
     const isLatestBar = idx === limit - 1;
 
-    // For the active forming bar, progress smoothly with elapsed fraction (no erratic high-frequency sign flips!)
-    const secFraction = Math.min(1, Math.max(0.05, (nowSec % stepSeconds) / stepSeconds));
+    // For the active forming bar, progress smoothly with millisecond elapsed fraction
+    const secFraction = Math.min(1, Math.max(0.05, (nowMs / 1000 - currentBucket) / stepSeconds));
     const effectiveDelta = isLatestBar ? delta * secFraction : delta;
     const close = Math.max(baseAnchor * 0.5, open + effectiveDelta);
     const wickUp = Math.abs(Math.sin(time * 0.13 + seed)) * volatility * (isLatestBar ? 0.25 : 0.55);

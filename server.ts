@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ALLOWED_SYMBOLS } from './src/data/assets.ts';
+import type { Timeframe } from './src/types/trading.ts';
 import { analyzeChartWithGemini } from './src/utils/aiBrain.ts';
 import { ALLOWED_INTERVALS, fetchMarketCandlesData } from './src/utils/marketFeed.ts';
+import { getBackendOtcRadarSnapshot, startBackgroundOtcRadarWorker } from './src/utils/pairRadar.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,6 +17,7 @@ const PORT = Number(process.env.PORT) || 3000;
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
+  startBackgroundOtcRadarWorker();
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', app: 'AB Bot by Abubakar' });
@@ -45,6 +48,17 @@ async function startServer() {
       source: data.source,
       candles: data.candles,
     });
+  });
+
+  app.get('/api/market/otc-radar', async (req, res) => {
+    const rawTf = String(req.query.timeframe ?? '1m').toLowerCase();
+    const tf: Timeframe = ALLOWED_INTERVALS.has(rawTf) ? (rawTf as Timeframe) : '1m';
+    const rawExpiry = Number(req.query.expiry ?? 60);
+    const expiry = Number.isFinite(rawExpiry) ? Math.min(300, Math.max(5, Math.floor(rawExpiry))) : 60;
+    const otcOnly = String(req.query.otcOnly ?? '0') === '1';
+
+    const snapshot = await getBackendOtcRadarSnapshot(tf, expiry, otcOnly);
+    res.json(snapshot);
   });
 
   app.post('/api/analyze', async (req, res) => {
