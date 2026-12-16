@@ -512,27 +512,35 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
   let bullPts = 0;
   let bearPts = 0;
 
-  // Strong bullish body finishing near high with clean follow-through
+  // Strong bullish/bearish body finishing near high/low with clean follow-through
   if (isBull1 && bodyRatio >= 0.42 && closeLoc >= 0.65 && upperWickRatio <= 0.3) {
     bullPts += 12;
+  } else if (isBull1 && bodyRatio >= 0.34 && closeLoc >= 0.6 && upperWickRatio <= 0.36) {
+    bullPts += 9;
   }
   if (isBear1 && bodyRatio >= 0.42 && closeLoc <= 0.35 && lowerWickRatio <= 0.3) {
     bearPts += 12;
+  } else if (isBear1 && bodyRatio >= 0.34 && closeLoc <= 0.4 && lowerWickRatio <= 0.36) {
+    bearPts += 9;
   }
 
   // 2-bar breakout / engulfing / pullback resume
   if (isBull1 && c1.close > c2.high && c1.low >= c2.low * 0.9995) {
     bullPts += 8;
+  } else if (isBull1 && c1.close > c2.close && c1.low >= c2.low * 0.999) {
+    bullPts += 5;
   }
   if (isBear1 && c1.close < c2.low && c1.high <= c2.high * 1.0005) {
     bearPts += 8;
+  } else if (isBear1 && c1.close < c2.close && c1.high <= c2.high * 1.001) {
+    bearPts += 5;
   }
 
   // Rejection hammer / shooting star reversal wick confirmation
-  if (lowerWickRatio >= 0.5 && closeLoc >= 0.65 && isBear2) {
+  if (lowerWickRatio >= 0.46 && closeLoc >= 0.62 && isBear2) {
     bullPts += 10;
   }
-  if (upperWickRatio >= 0.5 && closeLoc <= 0.35 && isBull2) {
+  if (upperWickRatio >= 0.46 && closeLoc <= 0.38 && isBull2) {
     bearPts += 10;
   }
 
@@ -544,13 +552,19 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
     bearPts += 4;
   }
 
+  // Live forming bar gentle orderflow confirmation (not violent spike)
+  if (forming && atr14 > 0) {
+    if (formingBody > atr14 * 0.14 && !sharpLiveSpike) bullPts += 3;
+    else if (formingBody < -atr14 * 0.14 && !sharpLiveDrop) bearPts += 3;
+  }
+
   const net = bullPts - bearPts;
   const nextCandleBias: CandleScanVerdict['nextCandleBias'] =
     candleVetoDirection === 'BOTH'
       ? 'NEUTRAL'
-      : net >= 10 && candleVetoDirection !== 'UP'
+      : net >= 8 && candleVetoDirection !== 'UP'
         ? 'BULLISH'
-        : net <= -10 && candleVetoDirection !== 'DOWN'
+        : net <= -8 && candleVetoDirection !== 'DOWN'
           ? 'BEARISH'
           : 'NEUTRAL';
 
@@ -819,8 +833,15 @@ export function evaluateTradingBookBrain(
   let vetoReasonEn = '';
   let vetoReasonUr = '';
 
+  const rangeSpan = Math.max(technical.resistanceLevel - technical.supportLevel, 1e-9);
+  const posInRange = (price - technical.supportLevel) / rangeSpan;
   const hasStrongReversalTrigger =
-    zones.srFlip !== 'NONE' || divergence !== 'NONE' || technical.rsi14 <= 32 || technical.rsi14 >= 68;
+    zones.srFlip !== 'NONE' ||
+    divergence !== 'NONE' ||
+    technical.rsi14 <= 34 ||
+    technical.rsi14 >= 66 ||
+    posInRange <= 0.22 ||
+    posInRange >= 0.78;
 
   if (climaxExhaustion === 'BULL_CLIMAX') {
     veto = true;
@@ -836,7 +857,10 @@ export function evaluateTradingBookBrain(
       'Al Brooks Climax Filter: giant bearish spike (>2.1x ATR) risks immediate bounce — blocking DOWN chase.';
     vetoReasonUr =
       'ال بروکس کلائمکس فلٹر: اچانک بہت بڑی سرخ کینڈل کے بعد باؤنس کا خطرہ ہے — ڈاؤن (DOWN) روک دیا گیا۔';
-  } else if (candles.length >= 25 && adxData.adx < 17 && !hasStrongReversalTrigger) {
+  } else if (
+    candles.length >= 25 &&
+    (adxData.adx < 14 || (adxData.adx < 17 && !hasStrongReversalTrigger))
+  ) {
     veto = true;
     vetoDirection = 'BOTH';
     vetoReasonEn = `John Murphy ADX Filter (${adxData.adx}): market is choppy/sideways — waiting for clean trend or S/R bounce.`;
@@ -846,10 +870,7 @@ export function evaluateTradingBookBrain(
     vetoDirection = 'BOTH';
     vetoReasonEn = candleScan.reasonEn;
     vetoReasonUr = candleScan.reasonUr;
-  } else if (
-    (backtest.total >= 4 && backtest.winRate < 55) ||
-    (backtest.total === 3 && backtest.winRate < 50)
-  ) {
+  } else if (backtest.total >= 5 && backtest.winRate < 45) {
     veto = true;
     vetoDirection = 'BOTH';
     vetoReasonEn = `Chart Self-Backtest Shield: ${playbookNameEn} hit only ${backtest.wins}/${backtest.total} (${backtest.winRate}%) on recent bars — skipping low-edge chart.`;

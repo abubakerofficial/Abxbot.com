@@ -12,6 +12,7 @@ import {
   Power,
   RefreshCw,
   ScanLine,
+  Target,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -52,6 +53,9 @@ interface TopBotBarProps {
   scanError: string | null;
   autoScan: boolean;
   onToggleAutoScan: () => void;
+  autoHunt: boolean;
+  onToggleAutoHunt: () => void;
+  autoHuntNotice?: string | null;
   soundAlerts: boolean;
   onToggleSoundAlerts: () => void;
   voiceAlerts: boolean;
@@ -81,6 +85,9 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   scanError,
   autoScan,
   onToggleAutoScan,
+  autoHunt,
+  onToggleAutoHunt,
+  autoHuntNotice,
   soundAlerts,
   onToggleSoundAlerts,
   voiceAlerts,
@@ -229,6 +236,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             </div>
             <div
               data-testid="ai-signal-result"
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
               className={`mt-1 flex flex-wrap items-center gap-1.5 text-base sm:text-lg font-extrabold font-display tracking-tight ${verdictClass}`}
             >
               {cyclePhase === 'GET_READY' && <Bell className="w-4 h-4 shrink-0 animate-pulse" />}
@@ -429,6 +437,30 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
 
           <button
             type="button"
+            data-testid="top-autohunt-toggle"
+            onClick={onToggleAutoHunt}
+            aria-pressed={autoHunt}
+            title="Automatically scan 18 live pairs and switch to confirmed Book-Brain trades within 1-5m"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+              autoHunt
+                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
+            }`}
+          >
+            <Target className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">
+              {lang === 'ur'
+                ? autoHunt
+                  ? 'آٹو تلاش آن'
+                  : 'آٹو تلاش آف'
+                : autoHunt
+                  ? 'Auto-Hunt ON'
+                  : 'Auto-Hunt OFF'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={onScanNow}
             disabled={isScanning}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
@@ -454,6 +486,19 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       </div>
 
       {/* Inline AI Explanation Strip (only when signal or error exists) */}
+      {autoHuntNotice && !scanError && (
+        <div
+          data-testid="autohunt-notice"
+          dir={lang === 'ur' ? 'rtl' : 'ltr'}
+          className={`px-4 py-1.5 border-t border-amber-500/30 bg-amber-950/35 text-[11px] font-medium text-amber-200 flex items-center gap-2 ${
+            lang === 'ur' ? 'urdu-text' : ''
+          }`}
+        >
+          <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span>{autoHuntNotice}</span>
+        </div>
+      )}
+
       {scanError && (
         <div
           role="alert"

@@ -284,7 +284,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
         livePattern.direction === state.pending.direction &&
         livePattern.confirmed &&
         !livePattern.bookBrain?.veto &&
-        livePattern.confidence >= 78
+        livePattern.confidence >= 74
     );
 
     // If candle whipsaws or setup disappears during double-check -> abort safely to WAITING!
@@ -357,7 +357,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     livePattern.direction !== 'SKIP' &&
     livePattern.confirmed &&
     livePattern.checksPassed >= 3 &&
-    livePattern.confidence >= 78
+    livePattern.confidence >= 74
   ) {
     const waitedEnough = nowMs - state.waitStartedAt >= 2000;
     if (waitedEnough) {

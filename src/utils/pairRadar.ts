@@ -20,13 +20,23 @@ export interface PairRadarItem {
 
 export const RADAR_WATCHLIST_SYMBOLS = [
   'EURUSDT',
+  'GBPUSDT',
+  'AUDUSDT',
+  'BTCUSDT',
+  'ETHUSDT',
+  'SOLUSDT',
+  'BNBUSDT',
+  'XRPUSDT',
+  'PAXGUSDT',
   'NZDUSD_OTC',
   'AUDCHF_OTC',
   'USDIDR_OTC',
   'USDPKR_OTC',
   'GBPJPY_OTC',
-  'BTCUSDT',
-  'PAXGUSDT',
+  'EURJPY_OTC',
+  'USDJPY_OTC',
+  'USDCAD_OTC',
+  'AUDCAD_OTC',
 ];
 
 export async function scanQuotexWatchlist(
@@ -35,24 +45,14 @@ export async function scanQuotexWatchlist(
   recentTrades: TradeRecord[],
   symbols: string[] = RADAR_WATCHLIST_SYMBOLS
 ): Promise<PairRadarItem[]> {
-  const results = await Promise.all(
-    symbols.map(async (symbol): Promise<PairRadarItem | null> => {
+  const preScreened = await Promise.all(
+    symbols.map(async (symbol) => {
       try {
         const asset = getAssetBySymbol(symbol);
-        const [primaryFeed, htfFeed] = await Promise.all([
-          fetchMarketCandlesData(symbol, timeframe, 60),
-          timeframe === '1h'
-            ? Promise.resolve(null)
-            : fetchMarketCandlesData(symbol, '1h', 40),
-        ]);
-
+        const primaryFeed = await fetchMarketCandlesData(symbol, timeframe, 60);
         if (primaryFeed.candles.length < 10) return null;
         const tech = computeTechnicalSummary(primaryFeed.candles);
-        const htfTrend = htfFeed && htfFeed.candles.length >= 10
-          ? computeTechnicalSummary(htfFeed.candles).trend
-          : tech.trend;
-
-        const readout = evaluateLivePattern(
+        const quickReadout = evaluateLivePattern(
           tech,
           asset.displayName,
           timeframe,
@@ -60,37 +60,93 @@ export async function scanQuotexWatchlist(
           expirySeconds,
           [],
           primaryFeed.candles,
-          htfTrend
+          tech.trend
         );
-
-        if (!readout) return null;
-
-        return {
-          symbol: asset.symbol,
-          displayName: asset.displayName,
-          payout: asset.payout,
-          direction: readout.direction,
-          confirmed: readout.confirmed,
-          confidence: readout.confidence,
-          checksPassed: readout.checksPassed,
-          totalChecks: readout.totalChecks,
-          htfTrend,
-          price: tech.currentPrice,
-          decimals: asset.decimals,
-        };
+        if (!quickReadout) return null;
+        return { asset, candles: primaryFeed.candles, tech, quickReadout };
       } catch {
         return null;
       }
     })
   );
 
-  return results
-    .filter((item): item is PairRadarItem => item !== null)
-    .sort((a, b) => {
-      if (a.confirmed !== b.confirmed) return a.confirmed ? -1 : 1;
-      if ((a.direction !== 'SKIP') !== (b.direction !== 'SKIP')) {
-        return a.direction !== 'SKIP' ? -1 : 1;
+  const valid = preScreened.filter(
+    (entry): entry is NonNullable<typeof entry> => entry !== null
+  );
+
+  const results = await Promise.all(
+    valid.map(async ({ asset, candles, tech, quickReadout }): Promise<PairRadarItem> => {
+      // Only fetch separate 1H candles when primary timeframe already shows a non-SKIP setup (cuts network load ~70%)
+      if (timeframe === '1h' || quickReadout.direction === 'SKIP') {
+        return {
+          symbol: asset.symbol,
+          displayName: asset.displayName,
+          payout: asset.payout,
+          direction: quickReadout.direction,
+          confirmed: quickReadout.confirmed,
+          confidence: quickReadout.confidence,
+          checksPassed: quickReadout.checksPassed,
+          totalChecks: quickReadout.totalChecks,
+          htfTrend: tech.trend,
+          price: tech.currentPrice,
+          decimals: asset.decimals,
+        };
       }
-      return b.confidence - a.confidence;
-    });
+
+      try {
+        const htfFeed = await fetchMarketCandlesData(asset.symbol, '1h', 40);
+        const htfTrend =
+          htfFeed.candles.length >= 10
+            ? computeTechnicalSummary(htfFeed.candles).trend
+            : tech.trend;
+        const verified =
+          evaluateLivePattern(
+            tech,
+            asset.displayName,
+            timeframe,
+            recentTrades,
+            expirySeconds,
+            [],
+            candles,
+            htfTrend
+          ) ?? quickReadout;
+
+        return {
+          symbol: asset.symbol,
+          displayName: asset.displayName,
+          payout: asset.payout,
+          direction: verified.direction,
+          confirmed: verified.confirmed,
+          confidence: verified.confidence,
+          checksPassed: verified.checksPassed,
+          totalChecks: verified.totalChecks,
+          htfTrend,
+          price: tech.currentPrice,
+          decimals: asset.decimals,
+        };
+      } catch {
+        return {
+          symbol: asset.symbol,
+          displayName: asset.displayName,
+          payout: asset.payout,
+          direction: quickReadout.direction,
+          confirmed: quickReadout.confirmed,
+          confidence: quickReadout.confidence,
+          checksPassed: quickReadout.checksPassed,
+          totalChecks: quickReadout.totalChecks,
+          htfTrend: tech.trend,
+          price: tech.currentPrice,
+          decimals: asset.decimals,
+        };
+      }
+    })
+  );
+
+  return results.sort((a, b) => {
+    if (a.confirmed !== b.confirmed) return a.confirmed ? -1 : 1;
+    if ((a.direction !== 'SKIP') !== (b.direction !== 'SKIP')) {
+      return a.direction !== 'SKIP' ? -1 : 1;
+    }
+    return b.confidence - a.confidence;
+  });
 }

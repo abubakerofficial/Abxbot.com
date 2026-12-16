@@ -171,6 +171,16 @@ export default function App() {
 
   const [trades, setTrades] = useState<TradeRecord[]>(loadSavedTrades);
   const [autoScan, setAutoScan] = useState(true);
+  const [autoHunt, setAutoHunt] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('ab_bot_auto_hunt_v1');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [autoHuntNotice, setAutoHuntNotice] = useState<string | null>(null);
+  const lastAutoHuntAtRef = useRef<number>(0);
 
   const [liveSignal, setLiveSignal] = useState<AISignal | null>(null);
   const [isScanningLive, setIsScanningLive] = useState(false);
@@ -295,6 +305,14 @@ export default function App() {
       // ignore
     }
   }, [voiceAlerts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ab_bot_auto_hunt_v1', autoHunt ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [autoHunt]);
 
   // Unlock Web Audio cleanly on the first tap/keypress so mobile horn & voice alerts fire reliably
   useEffect(() => {
@@ -430,7 +448,8 @@ export default function App() {
     };
   }, [selectedSymbol, timeframe, autoScan]);
 
-  // Automatic Multi-Pair Live Quotex Radar (scans NZD/USD OTC, AUD/CHF OTC, USD/IDR OTC, EUR/USD, BTC/USD, Gold...)
+  // Automatic Multi-Pair Live Quotex Radar (scans 18 Forex, OTC, Crypto & Gold pairs every 10s while WAITING)
+  const isWaitingForSetup = tradeCycle.phase === 'WAITING' && !activeTrade;
   useEffect(() => {
     if (!autoScan || activeView === 'journal') return;
     let cancelled = false;
@@ -441,12 +460,53 @@ export default function App() {
       }
     };
     runRadar();
-    const id = window.setInterval(runRadar, 16000);
+    const pollMs = isWaitingForSetup ? 10000 : 18000;
+    const id = window.setInterval(runRadar, pollMs);
     return () => {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [autoScan, activeView, timeframe, expirySeconds, experienceTrades]);
+  }, [autoScan, activeView, timeframe, expirySeconds, experienceTrades, isWaitingForSetup]);
+
+  // Auto-Hunt: when current chart is stuck on WAIT/choppy, auto-switch to a confirmed Book-Brain setup within seconds
+  useEffect(() => {
+    if (!autoScan || !autoHunt || activeView === 'journal') return;
+    if (activeTrade || tradeCycle.phase !== 'WAITING') return;
+    if (livePattern?.confirmed && livePattern.direction !== 'SKIP') return;
+    if (!recommendedRadarItem) return;
+
+    const waitedLongEnough = nowMs - tradeCycle.waitStartedAt >= 4500;
+    const cooldownPassed = nowMs - lastAutoHuntAtRef.current >= 12000;
+    if (!waitedLongEnough || !cooldownPassed) return;
+
+    lastAutoHuntAtRef.current = nowMs;
+    const target = recommendedRadarItem;
+    setAutoHuntNotice(
+      lang === 'ur'
+        ? `خودکار گراف ہنٹ: ${target.displayName} پر کنفرم ${target.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} (${target.confidence}%) ٹریڈ مل گئی — گراف کھل گیا`
+        : `Auto-Hunted ${target.displayName} (${target.direction} · ${target.confidence}%) — switched chart automatically`
+    );
+    setLiveSignal(null);
+    setLiveScanError(null);
+    setSelectedSymbol(target.symbol);
+  }, [
+    autoScan,
+    autoHunt,
+    activeView,
+    activeTrade,
+    tradeCycle.phase,
+    tradeCycle.waitStartedAt,
+    livePattern,
+    recommendedRadarItem,
+    nowMs,
+    lang,
+  ]);
+
+  useEffect(() => {
+    if (!autoHuntNotice) return;
+    const timer = window.setTimeout(() => setAutoHuntNotice(null), 9000);
+    return () => window.clearTimeout(timer);
+  }, [autoHuntNotice]);
 
   // Auto-settle active trades on expiry + announce WIN / LOSS with asset name
   useEffect(() => {
@@ -1324,6 +1384,9 @@ export default function App() {
               scanError={activeDisplayError}
               autoScan={autoScan}
               onToggleAutoScan={() => setAutoScan((v) => !v)}
+              autoHunt={autoHunt}
+              onToggleAutoHunt={() => setAutoHunt((v) => !v)}
+              autoHuntNotice={autoHuntNotice}
               soundAlerts={soundAlerts}
               onToggleSoundAlerts={handleToggleSoundAlerts}
               voiceAlerts={voiceAlerts}

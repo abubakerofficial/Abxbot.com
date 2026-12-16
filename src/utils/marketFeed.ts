@@ -9,11 +9,15 @@ interface FxRateCache {
 }
 
 let fxCache: FxRateCache | null = null;
+let fxInFlight: Promise<Record<string, number> | null> | null = null;
 const FX_CACHE_TTL_MS = 60_000;
 
 async function fetchLiveUsdFxRates(): Promise<Record<string, number> | null> {
   if (fxCache && Date.now() - fxCache.fetchedAt < FX_CACHE_TTL_MS) {
     return fxCache.rates;
+  }
+  if (fxInFlight) {
+    return fxInFlight;
   }
 
   const endpoints = [
@@ -21,26 +25,32 @@ async function fetchLiveUsdFxRates(): Promise<Record<string, number> | null> {
     'https://api.exchangerate-api.com/v4/latest/USD',
   ];
 
-  for (const url of endpoints) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
-    try {
-      const resp = await fetch(url, {
-        signal: controller.signal,
-        headers: { Accept: 'application/json' },
-      });
-      clearTimeout(timer);
-      if (!resp.ok) continue;
-      const json = (await resp.json()) as { rates?: Record<string, number> };
-      if (json && json.rates && typeof json.rates === 'object' && Object.keys(json.rates).length > 20) {
-        fxCache = { fetchedAt: Date.now(), rates: json.rates };
-        return json.rates;
+  fxInFlight = (async () => {
+    for (const url of endpoints) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      try {
+        const resp = await fetch(url, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        clearTimeout(timer);
+        if (!resp.ok) continue;
+        const json = (await resp.json()) as { rates?: Record<string, number> };
+        if (json && json.rates && typeof json.rates === 'object' && Object.keys(json.rates).length > 20) {
+          fxCache = { fetchedAt: Date.now(), rates: json.rates };
+          return json.rates;
+        }
+      } catch {
+        clearTimeout(timer);
       }
-    } catch {
-      clearTimeout(timer);
     }
-  }
-  return fxCache?.rates ?? null;
+    return fxCache?.rates ?? null;
+  })().finally(() => {
+    fxInFlight = null;
+  });
+
+  return fxInFlight;
 }
 
 export function computeLiveCrossRate(

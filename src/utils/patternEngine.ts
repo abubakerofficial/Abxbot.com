@@ -350,7 +350,7 @@ export function evaluateLivePattern(
     experienceNoteUr = `${assetName} پر حالیہ ${assetLosses} لاس کی وجہ سے ${expiryLabelUr} فلٹر سخت کر دیا گیا ہے۔`;
   }
 
-  const requiredEdge = consecutiveLosses >= 2 ? 36 : experienceBoost < 0 ? 28 : 24;
+  const requiredEdge = consecutiveLosses >= 2 ? 36 : experienceBoost < 0 ? 28 : 22;
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
@@ -376,12 +376,19 @@ export function evaluateLivePattern(
         technical.currentPrice >= technical.bollingerUpper * 0.9999 &&
         technical.rsi14 >= 65));
 
-  // Elder Triple Screen HTF Conflict Guard: avoid counter-1H-trend entries unless extreme S/R reversal with strong edge
+  // Elder Triple Screen HTF Conflict Guard: avoid counter-1H-trend entries unless strong S/R / divergence key-level setup
+  const atKeyReversalZone =
+    posInRange <= 0.2 ||
+    posInRange >= 0.8 ||
+    technical.rsi14 <= 34 ||
+    technical.rsi14 >= 66 ||
+    bookBrain?.srFlip !== 'NONE' ||
+    bookBrain?.divergence !== 'NONE';
   const counterHtfConflict =
-    (isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < 38) ||
-    (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < 38);
+    (isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < (atKeyReversalZone ? 28 : 34)) ||
+    (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < (atKeyReversalZone ? 28 : 34));
 
-  // Candle-by-Candle Confirmation Guard (prevents entering from indicators alone when candles disagree!)
+  // Candle-by-Candle Confirmation Guard (prevents entering when candle explicitly opposes or edge is weak!)
   const candleScan = bookBrain?.candleScan;
   const candleOpposes = Boolean(
     !isScalpHorizon &&
@@ -393,7 +400,8 @@ export function evaluateLivePattern(
     !isScalpHorizon &&
       candleScan &&
       candleScan.nextCandleBias === 'NEUTRAL' &&
-      primary.bias === 'NEUTRAL'
+      primary.bias === 'NEUTRAL' &&
+      rawEdge < 30
   );
 
   // Institutional Book Brain Veto (ADX Choppy Filter, Al Brooks Climax Exhaustion, Walk-Forward Chart Backtest Shield, Candle Guard, or Strong Institutional Opposition)
@@ -520,9 +528,9 @@ export function evaluateLivePattern(
 
   const isUp = isCandidateUp;
   const checksPassed = candidateChecks;
-  const confidence = Math.min(89, Math.max(70, 58 + Math.round(adjustedEdge * 0.56)));
-  const minConfirmedChecks = bookBrain ? 4 : htfTrend === 'SIDEWAYS' ? 3 : 4;
-  const isConfirmed = checksPassed >= minConfirmedChecks && confidence >= 78;
+  const confidence = Math.min(89, Math.max(70, 58 + Math.round(adjustedEdge * 0.62)));
+  const minConfirmedChecks = consecutiveLosses >= 2 ? 4 : 3;
+  const isConfirmed = checksPassed >= minConfirmedChecks && confidence >= 74;
   const grade: LivePatternReadout['grade'] = isConfirmed ? 'A+ CONFIRMED' : 'STRONG';
   const topFactors = (isUp ? bullReasons : bearReasons).slice(0, 4);
   const bookTagEn = bookBrain ? ` [${bookBrain.playbookNameEn}]` : '';
@@ -531,13 +539,28 @@ export function evaluateLivePattern(
   const tradeVerdictStatus: LivePatternReadout['tradeVerdictStatus'] = isConfirmed
     ? 'TAKE_TRADE'
     : 'WAIT_SETUP';
+  const directionalCandleForecastEn =
+    candleScan &&
+    ((isUp && candleScan.nextCandleBias === 'BULLISH') ||
+      (!isUp && candleScan.nextCandleBias === 'BEARISH'))
+      ? candleScan.reasonEn
+      : undefined;
+  const directionalCandleForecastUr =
+    candleScan &&
+    ((isUp && candleScan.nextCandleBias === 'BULLISH') ||
+      (!isUp && candleScan.nextCandleBias === 'BEARISH'))
+      ? candleScan.reasonUr
+      : undefined;
+
   const nextCandleForecastEn =
-    primary.nextCandleEn ??
+    (primary.bias !== 'NEUTRAL' ? primary.nextCandleEn : undefined) ??
+    directionalCandleForecastEn ??
     (isUp
       ? `${primary.name}: next ${expiryLabel} candle favors UP continuation with ${confidence}% book confluence.`
       : `${primary.name}: next ${expiryLabel} candle favors DOWN continuation with ${confidence}% book confluence.`);
   const nextCandleForecastUr =
-    primary.nextCandleUr ??
+    (primary.bias !== 'NEUTRAL' ? primary.nextCandleUr : undefined) ??
+    directionalCandleForecastUr ??
     (isUp
       ? `${primary.nameUr}: اگلی ${expiryLabelUr} کینڈل اوپر (UP) جانے کے مضبوط بک آثار (${confidence}%)۔`
       : `${primary.nameUr}: اگلی ${expiryLabelUr} کینڈل نیچے (DOWN) جانے کے مضبوط بک آثار (${confidence}%)۔`);
