@@ -47,7 +47,7 @@ interface LiveScannerViewProps {
   lang: Language;
 }
 
-const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1h'];
+const TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '1d'];
 const EXPIRY_OPTIONS = [
   { label: '5s', seconds: 5 },
   { label: '15s', seconds: 15 },
@@ -174,14 +174,14 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           <div
             role="group"
             aria-label="Chart timeframe"
-            className="flex items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-lg"
+            className="flex flex-wrap items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-lg max-w-full"
           >
             {TIMEFRAMES.map((tf) => (
               <button
                 key={tf}
                 type="button"
                 onClick={() => onSelectTimeframe(tf)}
-                className={`px-2.5 py-1.5 text-xs font-mono font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-2 py-1.5 text-xs font-mono font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                   timeframe === tf
                     ? 'bg-slate-800 text-slate-100'
                     : 'text-slate-400 hover:text-slate-200'
@@ -272,6 +272,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             const selected = item.symbol === asset.symbol;
             const isUp = item.direction === 'UP';
             const isDown = item.direction === 'DOWN';
+            const isIncoming = !item.confirmed && item.upcomingStatus === 'INCOMING';
             return (
               <button
                 key={item.symbol}
@@ -284,16 +285,32 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                       ? isUp
                         ? 'bg-emerald-950/35 border-emerald-500/50 text-emerald-200 hover:bg-emerald-950/55'
                         : 'bg-red-950/35 border-red-500/50 text-red-200 hover:bg-red-950/55'
-                      : 'bg-[#101726] border-slate-800 text-slate-400 hover:text-slate-200'
+                      : isIncoming
+                        ? 'bg-sky-950/30 border-sky-500/45 text-sky-200 hover:bg-sky-950/50'
+                        : 'bg-[#101726] border-slate-800 text-slate-400 hover:text-slate-200'
                 }`}
               >
                 <span className="font-semibold">{item.displayName}</span>
                 <span
                   className={`font-bold ${
-                    isUp ? 'text-emerald-400' : isDown ? 'text-red-400' : 'text-amber-400'
+                    isUp
+                      ? 'text-emerald-400'
+                      : isDown
+                        ? 'text-red-400'
+                        : isIncoming
+                          ? 'text-sky-300'
+                          : 'text-amber-400'
                   }`}
                 >
-                  {isUp ? `▲ UP ${item.confidence}%` : isDown ? `▼ DOWN ${item.confidence}%` : 'WAIT'}
+                  {isUp
+                    ? `▲ UP ${item.confidence}%`
+                    : isDown
+                      ? `▼ DOWN ${item.confidence}%`
+                      : isIncoming
+                        ? lang === 'ur'
+                          ? `تیار ہو رہی (${item.checksPassed}/${item.totalChecks})`
+                          : `SOON (${item.checksPassed}/${item.totalChecks})`
+                        : 'WAIT'}
                 </span>
               </button>
             );
@@ -405,6 +422,53 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Top-Down 5-Timeframe Confluence Matrix (1D -> 1H -> 5m -> 2m -> 1m) */}
+          {livePattern?.mtfMatrix && livePattern.mtfMatrix.snapshots.length > 0 && (
+            <div
+              data-testid="mtf-matrix-strip"
+              className="px-3.5 py-2 border-t border-slate-800/90 bg-[#0D1320] flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                  {lang === 'ur' ? 'ملٹی ٹائم فریم سکین:' : '1D–1M Matrix:'}
+                </span>
+                {livePattern.mtfMatrix.snapshots.map((snap) => (
+                  <span
+                    key={snap.timeframe}
+                    title={`RSI ${snap.rsi14.toFixed(0)} · ADX ${snap.adx}`}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-semibold ${
+                      snap.bias === 'UP'
+                        ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
+                        : snap.bias === 'DOWN'
+                          ? 'border-red-500/40 bg-red-950/30 text-red-300'
+                          : 'border-slate-700 bg-slate-900/70 text-slate-400'
+                    }`}
+                  >
+                    <span>{snap.label}</span>
+                    <span>{snap.bias === 'UP' ? '▲ UP' : snap.bias === 'DOWN' ? '▼ DN' : '—'}</span>
+                  </span>
+                ))}
+              </div>
+              <div
+                className={`text-[11px] font-bold ${
+                  livePattern.mtfMatrix.alignedDirection === 'UP'
+                    ? 'text-emerald-400'
+                    : livePattern.mtfMatrix.alignedDirection === 'DOWN'
+                      ? 'text-red-400'
+                      : 'text-amber-400'
+                }`}
+              >
+                {livePattern.mtfMatrix.alignedDirection === 'CONFLICT'
+                  ? lang === 'ur'
+                    ? `اختلاف (${livePattern.mtfMatrix.alignmentScore}%) · انتظار`
+                    : `CONFLICT (${livePattern.mtfMatrix.alignmentScore}%) · WAIT`
+                  : lang === 'ur'
+                    ? `متفق ${livePattern.mtfMatrix.alignedDirection} (${livePattern.mtfMatrix.alignmentScore}%)`
+                    : `ALIGNED ${livePattern.mtfMatrix.alignedDirection} (${livePattern.mtfMatrix.alignmentScore}%)`}
+              </div>
+            </div>
+          )}
 
           {/* Institutional Trading Book Mastery Brain Readout */}
           {livePattern?.bookBrain && (

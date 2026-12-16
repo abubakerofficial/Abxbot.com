@@ -194,7 +194,7 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
       !isTie &&
       ((tradeCycle.locked.direction === 'UP' && currentPrice > tradeCycle.locked.entryPrice) ||
         (tradeCycle.locked.direction === 'DOWN' && currentPrice < tradeCycle.locked.entryPrice));
-    const liveStatus = isTie ? 'AT ENTRY' : isProfit ? 'IN PROFIT' : 'HOLDING';
+    const liveStatus = isTie ? 'AT ENTRY' : isProfit ? 'IN PROFIT' : 'IN LOSS';
     subline = `Entry ${entryStr} · ${tradeCycle.locked.patternName} · ${liveStatus}`;
   } else if (tradeCycle?.phase === 'NEXT_READY') {
     subline =
@@ -525,6 +525,27 @@ export function playCycleSettledAlert(
       lang,
     })
   );
+}
+
+export function playAlertToggleConfirmation(
+  kind: 'sound' | 'voice',
+  soundEnabled: boolean,
+  voiceEnabled: boolean,
+  lang: Language
+): void {
+  if (soundEnabled) {
+    playToneSequence([
+      { freq: 587.33, start: 0, duration: 0.09, type: 'sine', gain: 0.08 },
+      { freq: 783.99, start: 0.09, duration: 0.14, type: 'sine', gain: 0.08 },
+    ]);
+  }
+  if (kind === 'voice' && voiceEnabled) {
+    speakTradeVoice(
+      lang === 'ur'
+        ? 'AB Bot voice alerts active.'
+        : 'AB Bot voice alerts enabled.'
+    );
+  }
 }
 
 export function playSignalSoundAndVoice(

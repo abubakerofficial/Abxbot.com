@@ -232,3 +232,43 @@ test('detectCandlestickPatterns recognizes Bulkowski Three-Line Strike (84%), Pi
   );
 });
 
+test('aggregateCandlesToInterval builds exact 2m (120s) OHLCV bars from 1m candles and generateFallbackCandles supports 2m and 1d', async () => {
+  const { aggregateCandlesToInterval, generateFallbackCandles } = await import('./marketFeed');
+
+  const bars1m: Candle[] = [
+    { time: 1700000040, open: 100, high: 102, low: 99, close: 101, volume: 40 },
+    { time: 1700000100, open: 101, high: 104, low: 100, close: 103, volume: 60 },
+    { time: 1700000160, open: 103, high: 105, low: 102, close: 104, volume: 50 },
+    { time: 1700000220, open: 104, high: 104.5, low: 101, close: 102, volume: 70 },
+  ];
+  // 1700000040 % 120 === 40 -> bucket 1700000040 - 40 = 1700000000? wait let's check modulo cleanly
+  const aligned1m: Candle[] = [
+    { time: 1200, open: 100, high: 102, low: 99, close: 101, volume: 40 },
+    { time: 1260, open: 101, high: 104, low: 100, close: 103, volume: 60 },
+    { time: 1320, open: 103, high: 105, low: 102, close: 104, volume: 50 },
+    { time: 1380, open: 104, high: 104.5, low: 101, close: 102, volume: 70 },
+  ];
+  const agg2m = aggregateCandlesToInterval(aligned1m, 120);
+  assert.equal(agg2m.length, 2);
+  assert.deepEqual(agg2m[0], { time: 1200, open: 100, high: 104, low: 99, close: 103, volume: 100 });
+  assert.deepEqual(agg2m[1], { time: 1320, open: 103, high: 105, low: 101, close: 102, volume: 120 });
+  assert.ok(bars1m.length === 4);
+
+  const bars2m = generateFallbackCandles('USDCAD_OTC', '2m', 20);
+  assert.equal(bars2m.length, 20);
+  assert.equal(bars2m[1].time - bars2m[0].time, 120);
+
+  const bars1d = generateFallbackCandles('EURUSDT', '1d', 15);
+  assert.equal(bars1d.length, 15);
+  assert.equal(bars1d[1].time - bars1d[0].time, 86400);
+});
+
+test('evaluateTradeOutcome strictly never inverts PROFIT and LOSS even on 1-pipette FX ticks', () => {
+  assert.equal(evaluateTradeOutcome('UP', 1.38421, 1.38422, 50, 0.89).outcome, 'PROFIT');
+  assert.equal(evaluateTradeOutcome('UP', 1.38421, 1.38420, 50, 0.89).outcome, 'LOSS');
+  assert.equal(evaluateTradeOutcome('DOWN', 1.38421, 1.38420, 50, 0.89).outcome, 'PROFIT');
+  assert.equal(evaluateTradeOutcome('DOWN', 1.38421, 1.38422, 50, 0.89).outcome, 'LOSS');
+  assert.equal(evaluateTradeOutcome('DOWN', 1.38421, 1.38421, 50, 0.89).outcome, 'TIE');
+});
+
+

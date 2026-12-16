@@ -16,6 +16,7 @@ export interface PairRadarItem {
   htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
   price: number;
   decimals: number;
+  upcomingStatus?: 'READY' | 'INCOMING' | 'WAIT';
 }
 
 export const RADAR_WATCHLIST_SYMBOLS = [
@@ -90,6 +91,13 @@ export async function scanQuotexWatchlist(
           htfTrend: tech.trend,
           price: tech.currentPrice,
           decimals: asset.decimals,
+          upcomingStatus:
+            quickReadout.confirmed && quickReadout.direction !== 'SKIP'
+              ? 'READY'
+              : quickReadout.direction !== 'SKIP' ||
+                  (quickReadout.checksPassed >= 4 && quickReadout.confidence >= 62)
+                ? 'INCOMING'
+                : 'WAIT',
         };
       }
 
@@ -123,6 +131,13 @@ export async function scanQuotexWatchlist(
           htfTrend,
           price: tech.currentPrice,
           decimals: asset.decimals,
+          upcomingStatus:
+            verified.confirmed && verified.direction !== 'SKIP'
+              ? 'READY'
+              : verified.direction !== 'SKIP' ||
+                  (verified.checksPassed >= 4 && verified.confidence >= 62)
+                ? 'INCOMING'
+                : 'WAIT',
         };
       } catch {
         return {
@@ -137,6 +152,7 @@ export async function scanQuotexWatchlist(
           htfTrend: tech.trend,
           price: tech.currentPrice,
           decimals: asset.decimals,
+          upcomingStatus: quickReadout.confirmed ? 'READY' : 'INCOMING',
         };
       }
     })
@@ -144,6 +160,9 @@ export async function scanQuotexWatchlist(
 
   return results.sort((a, b) => {
     if (a.confirmed !== b.confirmed) return a.confirmed ? -1 : 1;
+    const aInc = a.upcomingStatus === 'INCOMING';
+    const bInc = b.upcomingStatus === 'INCOMING';
+    if (aInc !== bInc) return aInc ? -1 : 1;
     if ((a.direction !== 'SKIP') !== (b.direction !== 'SKIP')) {
       return a.direction !== 'SKIP' ? -1 : 1;
     }

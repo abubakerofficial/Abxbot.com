@@ -1,5 +1,9 @@
 import type { Candle, TechnicalSummary, Timeframe, TradeRecord } from '../types/trading';
-import { evaluateTradingBookBrain, type BookBrainVerdict } from './tradingBrain';
+import {
+  evaluateTradingBookBrain,
+  type BookBrainVerdict,
+  type MultiTimeframeMatrix,
+} from './tradingBrain';
 
 export interface PriceTick {
   timeMs: number;
@@ -28,6 +32,7 @@ export interface LivePatternReadout {
   factorsAligned: string[];
   consecutiveLosses: number;
   htfTrend?: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  mtfMatrix?: MultiTimeframeMatrix;
   bookBrain?: BookBrainVerdict;
   wrongTradeRiskPct?: number;
   tradeVerdictStatus?: 'TAKE_TRADE' | 'WRONG_TRADE' | 'WAIT_SETUP';
@@ -63,7 +68,8 @@ export function evaluateLivePattern(
   expirySeconds = 60,
   recentTicks: PriceTick[] = [],
   recentCandles: Candle[] = [],
-  htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' = 'SIDEWAYS'
+  htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' = 'SIDEWAYS',
+  mtfMatrix: MultiTimeframeMatrix | null = null
 ): LivePatternReadout | null {
   if (technical.currentPrice <= 0) return null;
 
@@ -87,7 +93,8 @@ export function evaluateLivePattern(
     recentCandles.length >= 16
       ? evaluateTradingBookBrain(recentCandles, technical, htfTrend)
       : undefined;
-  const totalChecks = bookBrain ? 7 : 6;
+  const hasMtf = Boolean(mtfMatrix && mtfMatrix.snapshots.length >= 3);
+  const totalChecks = (bookBrain ? 7 : 6) + (hasMtf ? 1 : 0);
   const bullReasons: string[] = [];
   const bearReasons: string[] = [];
 
@@ -293,6 +300,20 @@ export function evaluateLivePattern(
     }
   }
 
+  // Check 8: Top-Down 5-Timeframe Matrix (1D -> 1H -> 5m -> 2m -> 1m)
+  if (hasMtf && mtfMatrix) {
+    const mtfBonus = Math.min(16, Math.max(8, Math.round(10 + Math.max(0, mtfMatrix.alignmentScore - 50) * 0.16)));
+    if (mtfMatrix.alignedDirection === 'UP') {
+      bullScore += mtfBonus;
+      bullChecks++;
+      bullReasons.unshift(`5-TF Matrix UP (${mtfMatrix.bullishCount}/${mtfMatrix.snapshots.length})`);
+    } else if (mtfMatrix.alignedDirection === 'DOWN') {
+      bearScore += mtfBonus;
+      bearChecks++;
+      bearReasons.unshift(`5-TF Matrix DOWN (${mtfMatrix.bearishCount}/${mtfMatrix.snapshots.length})`);
+    }
+  }
+
   // Personal Profit/Loss Experience Memory (Mark Douglas & Live Journal Adaptation)
   const settled = recentTrades
     .filter((tr) => tr.outcome === 'PROFIT' || tr.outcome === 'LOSS')
@@ -419,10 +440,26 @@ export function evaluateLivePattern(
         (!isCandidateUp && bookBrain.bias === 'BULLISH'))
   );
 
+  // Full 5-Timeframe Top-Down Matrix Guard (1D -> 1H -> 5m -> 2m -> 1m)
+  const blockedByMtfConflict = Boolean(
+    hasMtf &&
+      mtfMatrix &&
+      (mtfMatrix.alignedDirection === 'CONFLICT' ||
+        (isCandidateUp &&
+          (mtfMatrix.alignedDirection !== 'UP' ||
+            mtfMatrix.macroBias === 'DOWNTREND' ||
+            mtfMatrix.intradayBias === 'DOWN')) ||
+        (!isCandidateUp &&
+          (mtfMatrix.alignedDirection !== 'DOWN' ||
+            mtfMatrix.macroBias === 'UPTREND' ||
+            mtfMatrix.intradayBias === 'UP')))
+  );
+
   const blockedByTrap =
     sellingIntoOversoldTrap ||
     buyingIntoOverboughtTrap ||
     counterHtfConflict ||
+    blockedByMtfConflict ||
     candleOpposes ||
     candleNeutralUnconfirmed ||
     bookVetoTriggered ||
@@ -463,37 +500,52 @@ export function evaluateLivePattern(
           candleScan?.reasonUr ??
           `کینڈل بک نالج (${primary.nameUr}): ابھی اگلی ${expiryLabelUr} کینڈل کی صاف کنفرمیشن نہیں (${wrongTradeRiskPct}% لاس کا خطرہ) — انتظار کریں۔`;
 
+    const mtfConflictEn =
+      blockedByMtfConflict && mtfMatrix
+        ? mtfMatrix.conflictReasonEn ??
+          `5-TF Matrix (1D/1H/5m/2m/1m) opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full alignment.`
+        : null;
+    const mtfConflictUr =
+      blockedByMtfConflict && mtfMatrix
+        ? mtfMatrix.conflictReasonUr ??
+          `1D، 1H، 5m، 2m اور 1m کا مجموعی ٹرینڈ ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف ہے — مکمل کنفرمیشن تک انتظار کریں۔`
+        : null;
+
     const trapReasonEn = bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonEn
-      : (candleOpposes || candleNeutralUnconfirmed) && candleScan
-        ? `${candleScan.reasonEn} (${assetName} blocked — candle anatomy does not confirm ${isCandidateUp ? 'UP' : 'DOWN'}).`
-        : bookStrongOpposition && bookBrain
-          ? `Book Brain opposes ${isCandidateUp ? 'UP' : 'DOWN'} (${bookBrain.playbookNameEn}: ${bookBrain.signals.slice(0, 2).join(', ')}) — waiting for alignment.`
-          : sellingIntoOversoldTrap
-            ? `Anti-trap filter blocked SELL on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is oversold near Support — waiting for clean setup.`
-            : buyingIntoOverboughtTrap
-              ? `Anti-trap filter blocked BUY on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is overbought near Resistance — waiting for pullback.`
-              : counterHtfConflict
-                ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
-                : consecutiveLosses >= 2
-                  ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
-                  : `Full graph & candle scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
+      : mtfConflictEn
+        ? mtfConflictEn
+        : (candleOpposes || candleNeutralUnconfirmed) && candleScan
+          ? `${candleScan.reasonEn} (${assetName} blocked — candle anatomy does not confirm ${isCandidateUp ? 'UP' : 'DOWN'}).`
+          : bookStrongOpposition && bookBrain
+            ? `Book Brain opposes ${isCandidateUp ? 'UP' : 'DOWN'} (${bookBrain.playbookNameEn}: ${bookBrain.signals.slice(0, 2).join(', ')}) — waiting for alignment.`
+            : sellingIntoOversoldTrap
+              ? `Anti-trap filter blocked SELL on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is oversold near Support — waiting for clean setup.`
+              : buyingIntoOverboughtTrap
+                ? `Anti-trap filter blocked BUY on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is overbought near Resistance — waiting for pullback.`
+                : counterHtfConflict
+                  ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
+                  : consecutiveLosses >= 2
+                    ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
+                    : `Full graph & candle scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
 
     const trapReasonUr = bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonUr
-      : (candleOpposes || candleNeutralUnconfirmed) && candleScan
-        ? `${candleScan.reasonUr} (${assetName} پر کینڈلز ${isCandidateUp ? 'اپ UP' : 'ڈاؤن DOWN'} کی تائید نہیں کر رہیں)۔`
-        : bookStrongOpposition && bookBrain
-          ? `بک برین فلٹر: ${bookBrain.playbookNameUr} مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
-          : sellingIntoOversoldTrap
-            ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) سپورٹ کے قریب اوور سولڈ ہے، یہاں ڈاؤن لگانا خطرناک ہے — انتظار کریں۔`
-            : buyingIntoOverboughtTrap
-              ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) ریزسٹنس پر اوور باٹ ہے، یہاں اپ لگانا خطرناک ہے — انتظار کریں۔`
-              : counterHtfConflict
-                ? `${assetName} پر 1 گھنٹے کا ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
-                : consecutiveLosses >= 2
-                  ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
-                  : `${assetName} کا پورا گراف اور کینڈل سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
+      : mtfConflictUr
+        ? mtfConflictUr
+        : (candleOpposes || candleNeutralUnconfirmed) && candleScan
+          ? `${candleScan.reasonUr} (${assetName} پر کینڈلز ${isCandidateUp ? 'اپ UP' : 'ڈاؤن DOWN'} کی تائید نہیں کر رہیں)۔`
+          : bookStrongOpposition && bookBrain
+            ? `بک برین فلٹر: ${bookBrain.playbookNameUr} مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
+            : sellingIntoOversoldTrap
+              ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) سپورٹ کے قریب اوور سولڈ ہے، یہاں ڈاؤن لگانا خطرناک ہے — انتظار کریں۔`
+              : buyingIntoOverboughtTrap
+                ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) ریزسٹنس پر اوور باٹ ہے، یہاں اپ لگانا خطرناک ہے — انتظار کریں۔`
+                : counterHtfConflict
+                  ? `${assetName} پر 1 گھنٹے کا ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
+                  : consecutiveLosses >= 2
+                    ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
+                    : `${assetName} کا پورا گراف اور کینڈل سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
 
     return {
       direction: 'SKIP',
@@ -517,6 +569,7 @@ export function evaluateLivePattern(
       factorsAligned: (isCandidateUp ? bullReasons : bearReasons).slice(0, 3),
       consecutiveLosses,
       htfTrend,
+      mtfMatrix: mtfMatrix ?? undefined,
       bookBrain,
       wrongTradeRiskPct,
       tradeVerdictStatus,
@@ -529,8 +582,15 @@ export function evaluateLivePattern(
   const isUp = isCandidateUp;
   const checksPassed = candidateChecks;
   const confidence = Math.min(89, Math.max(70, 58 + Math.round(adjustedEdge * 0.62)));
-  const minConfirmedChecks = consecutiveLosses >= 2 ? 4 : 3;
-  const isConfirmed = checksPassed >= minConfirmedChecks && confidence >= 74;
+  const minConfirmedChecks = hasMtf
+    ? consecutiveLosses >= 2
+      ? 5
+      : 4
+    : consecutiveLosses >= 2
+      ? 4
+      : 3;
+  const minConfirmedConfidence = hasMtf ? 77 : 74;
+  const isConfirmed = checksPassed >= minConfirmedChecks && confidence >= minConfirmedConfidence;
   const grade: LivePatternReadout['grade'] = isConfirmed ? 'A+ CONFIRMED' : 'STRONG';
   const topFactors = (isUp ? bullReasons : bearReasons).slice(0, 4);
   const bookTagEn = bookBrain ? ` [${bookBrain.playbookNameEn}]` : '';
@@ -615,6 +675,7 @@ export function evaluateLivePattern(
       factorsAligned: topFactors,
       consecutiveLosses,
       htfTrend,
+      mtfMatrix: mtfMatrix ?? undefined,
       bookBrain,
       wrongTradeRiskPct,
       tradeVerdictStatus,

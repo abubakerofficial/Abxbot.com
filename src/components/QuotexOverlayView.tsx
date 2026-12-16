@@ -80,7 +80,7 @@ interface QuotexOverlayViewProps {
   lang: Language;
 }
 
-const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1h'];
+const TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '1d'];
 const MOBILE_EXPIRIES = [
   { label: '5s', seconds: 5 },
   { label: '15s', seconds: 15 },
@@ -765,6 +765,26 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
                   {lang === 'ur' ? 'چلیں نئی ٹریڈ شروع کریں' : "Let's Start New Trade"}
                 </span>
               </button>
+            )}
+
+            {livePattern?.mtfMatrix && livePattern.mtfMatrix.snapshots.length > 0 && (
+              <div className="pt-1.5 border-t border-slate-800/70 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-mono tabular-nums">
+                <span className="text-slate-400 font-semibold">5-TF:</span>
+                {livePattern.mtfMatrix.snapshots.map((snap) => (
+                  <span
+                    key={snap.timeframe}
+                    className={
+                      snap.bias === 'UP'
+                        ? 'text-emerald-400 font-semibold'
+                        : snap.bias === 'DOWN'
+                          ? 'text-red-400 font-semibold'
+                          : 'text-slate-400'
+                    }
+                  >
+                    {snap.label} {snap.bias === 'UP' ? '▲' : snap.bias === 'DOWN' ? '▼' : '—'}
+                  </span>
+                ))}
+              </div>
             )}
 
             {(tradeCycle.locked?.experienceNoteEn || livePattern?.experienceNoteEn) && (

@@ -283,6 +283,74 @@ export const TRADING_BOOKS: TradingBook[] = [
     ],
     signalBiasNote: 'Respect Forex round-number psychology and Bollinger Band buy/sell zones.',
   },
+  {
+    id: 'volman-price-action',
+    title: 'Understanding Price Action',
+    author: 'Bob Volman',
+    year: 2014,
+    category: 'Price Action',
+    corePhilosophyEn:
+      'Short-term 1m–5m breakouts only survive when preceded by tight price buildup against EMA 20 and clean barrier clearance. Wide overlapping bars with long opposing tails destroy breakout traders.',
+    corePhilosophyUr:
+      '1 سے 5 منٹ کی ٹریڈنگ میں صرف تب بریک آؤٹ کامیاب ہوتا ہے جب کینڈلز EMA 20 کے قریب صاف بلڈ اپ کے بعد بریک کریں — اوورلیپنگ کینڈلز فیک آؤٹ ہوتی ہیں۔',
+    keyRules: [
+      'Require tight buildup/compression before breaking support or resistance on 1m–5m charts.',
+      'Skip overlapping double-wick bars where buyer/seller control shifts bar-by-bar.',
+      'First pullback touching EMA 21 after a clean breakout offers high-probability continuation.',
+    ],
+    signalBiasNote: 'Filter overlapping bar chop and enforce headroom/buildup quality on 1m–5m.',
+  },
+  {
+    id: 'raschke-connors',
+    title: 'Street Smarts: High Probability Short-Term Trading Strategies',
+    author: 'Linda Raschke & Laurence Connors',
+    year: 1995,
+    category: 'Technical Analysis',
+    corePhilosophyEn:
+      'High ADX (>25–30) trends snap cleanly off EMA 20 pullbacks ("Holy Grail"), while failed breakouts beyond 20-bar extremes ("Turtle Soup") immediately reverse traps back inside range.',
+    corePhilosophyUr:
+      'مضبوط ADX ٹرینڈ میں EMA 21 پر پل بیک بہترین انٹری دیتا ہے، اور 20 کینڈلز کی حد توڑ کر فوری واپسی (Turtle Soup) تیز ریورسل دکھاتی ہے۔',
+    keyRules: [
+      'Holy Grail: When ADX > 25, enter in the dominant trend direction as price reclaims EMA 21.',
+      'Turtle Soup: A false sweep beyond a 20-bar high/low that closes back inside triggers an immediate reversal.',
+      'Never fight a rising ADX > 30 trend with counter-trend scalps.',
+    ],
+    signalBiasNote: 'Detect Holy Grail EMA pullbacks and 20-bar Turtle Soup false-breakout traps.',
+  },
+  {
+    id: 'grimes-technical',
+    title: 'The Art and Science of Technical Analysis',
+    author: 'Adam Grimes',
+    year: 2012,
+    category: 'Technical Analysis',
+    corePhilosophyEn:
+      'Real trading edge only exists at statistical imbalances: trend pullbacks into mean value, verified breakouts with follow-through, and exhaustion failures at higher-timeframe structure.',
+    corePhilosophyUr:
+      'اصل منافع صرف وہاں ہوتا ہے جہاں بڑے ٹائم فریم (1D/1H) کا ڈھانچہ اور چھوٹے ٹائم فریم (5m/2m/1m) کا پل بیک ایک ساتھ متفق ہوں۔',
+    keyRules: [
+      'Random mid-range noise has zero statistical edge — stand aside in compressed mid-band chop.',
+      'Align lower-timeframe execution bars with higher-timeframe structural direction (1D & 1H).',
+      'Require clean candle range > 35% of ATR before risking capital.',
+    ],
+    signalBiasNote: 'Enforce top-down 1D/1H/5m/2m/1m coherence and block dead-range noise.',
+  },
+  {
+    id: 'minervini-wizard',
+    title: 'Trade Like a Stock Market Wizard',
+    author: 'Mark Minervini',
+    year: 2013,
+    category: 'Price Action',
+    corePhilosophyEn:
+      'Never catch a falling knife against the Stage-4/Stage-2 primary trend. Wait for Volatility Contraction (VCP) followed by decisive volume-backed expansion in the dominant trend.',
+    corePhilosophyUr:
+      'کبھی بڑے ٹرینڈ کے خلاف گرتی ہوئی مارکیٹ کو نہ پکڑیں — ہمیشہ والیوم کے ساتھ بریک آؤٹ اور 1D/1H ٹرینڈ کے ساتھ انٹری لیں۔',
+    keyRules: [
+      'Respect Stage-2 (UP) and Stage-4 (DOWN) primary trend alignment from 1D and 1H charts.',
+      'Confirm tightening pivot contraction followed by surging volume expansion candle.',
+      'Avoid chasing extended moves far away from EMA 21 support/resistance.',
+    ],
+    signalBiasNote: 'Require 1D/1H Stage alignment and avoid chasing over-extended pivots.',
+  },
 ];
 
 export const DEFAULT_ACTIVE_BOOK_IDS = TRADING_BOOKS.map((b) => b.id);

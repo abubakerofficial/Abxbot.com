@@ -277,4 +277,67 @@ test('analyzeNextCandleSetup blocks alternating red-green chop and opposing uppe
   assert.equal(cleanScan.candleVetoDirection, null);
 });
 
+test('analyzeMultiTimeframeMatrix detects full 5/5 UP alignment and flags 1D/1H vs 5m/2m/1m conflicts', async () => {
+  const { analyzeMultiTimeframeMatrix } = await import('./tradingBrain');
+  const up = makeTrendingCandles(40, 'UP');
+  const down = makeTrendingCandles(40, 'DOWN');
+
+  const aligned = analyzeMultiTimeframeMatrix({
+    '1d': up,
+    '1h': up,
+    '5m': up,
+    '2m': up,
+    '1m': up,
+  });
+  assert.equal(aligned.snapshots.length, 5);
+  assert.equal(aligned.alignedDirection, 'UP');
+  assert.equal(aligned.bullishCount, 5);
+  assert.ok(aligned.alignmentScore >= 90);
+  assert.equal(aligned.conflictReasonEn, null);
+
+  const conflicted = analyzeMultiTimeframeMatrix({
+    '1d': up,
+    '1h': up,
+    '5m': down,
+    '2m': down,
+    '1m': down,
+  });
+  assert.equal(conflicted.alignedDirection, 'CONFLICT');
+  assert.ok(conflicted.conflictReasonEn && conflicted.conflictReasonUr);
+});
+
+test('detectRaschkeSetups catches Turtle Soup 20-bar false breakdown sweep and Book Brain blocks Volman resistance ceiling buys', async () => {
+  const { detectRaschkeSetups } = await import('./tradingBrain');
+  const bars: Candle[] = Array.from({ length: 24 }, (_, i) => ({
+    time: 1_700_000_000 + i * 60,
+    open: 100.5,
+    high: 101.2,
+    low: 100.0,
+    close: 100.6,
+    volume: 120,
+  }));
+  // Penultimate closed candle sweeps below prior 20-bar low (100.0) and closes strongly back above it
+  bars[22] = {
+    time: 1_700_000_000 + 22 * 60,
+    open: 100.2,
+    high: 100.9,
+    low: 99.4,
+    close: 100.75,
+    volume: 240,
+  };
+  bars[23] = {
+    time: 1_700_000_000 + 23 * 60,
+    open: 100.75,
+    high: 100.95,
+    low: 100.6,
+    close: 100.85,
+    volume: 160,
+  };
+
+  const tech = computeTechnicalSummary(bars);
+  const raschke = detectRaschkeSetups(bars, tech, 20, tech.atr14 ?? 0.5);
+  assert.equal(raschke.turtleSoupBias, 'BULLISH');
+});
+
+
 

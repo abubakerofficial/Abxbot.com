@@ -3,6 +3,7 @@ import { TRADING_BOOKS } from '../data/tradingBooks.ts';
 import type { Candle, TechnicalSummary, Timeframe, TradeRecord } from '../types/trading.ts';
 import { computeTechnicalSummary } from './indicators.ts';
 import { evaluateLivePattern } from './patternEngine.ts';
+import type { MultiTimeframeMatrix } from './tradingBrain.ts';
 
 const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_IMAGE_BASE64_BYTES = 6 * 1024 * 1024;
@@ -26,6 +27,7 @@ function buildBookBrainSignalPayload(params: {
   rawCandles: unknown[];
   rawTrades: unknown[];
   htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  mtfMatrix?: MultiTimeframeMatrix | null;
 }): Record<string, unknown> | null {
   const candles: Candle[] = params.rawCandles
     .filter(
@@ -78,7 +80,11 @@ function buildBookBrainSignalPayload(params: {
 
   const expirySec = parseExpiryToSeconds(params.selectedExpiry);
   const tf: Timeframe =
-    params.timeframe === '5m' || params.timeframe === '15m' || params.timeframe === '1h'
+    params.timeframe === '2m' ||
+    params.timeframe === '5m' ||
+    params.timeframe === '15m' ||
+    params.timeframe === '1h' ||
+    params.timeframe === '1d'
       ? params.timeframe
       : '1m';
 
@@ -90,7 +96,8 @@ function buildBookBrainSignalPayload(params: {
     expirySec,
     [],
     candles,
-    params.htfTrend
+    params.htfTrend,
+    params.mtfMatrix ?? null
   );
   if (!readout) return null;
 
@@ -273,6 +280,12 @@ export async function analyzeChartWithGemini(
   const recentCandles = Array.isArray(body.recentCandles)
     ? body.recentCandles.slice(-65)
     : [];
+  const mtfMatrix =
+    body.mtfMatrix &&
+    typeof body.mtfMatrix === 'object' &&
+    Array.isArray((body.mtfMatrix as { snapshots?: unknown[] }).snapshots)
+      ? (body.mtfMatrix as MultiTimeframeMatrix)
+      : null;
 
   const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
   const imageMimeType = typeof body.imageMimeType === 'string' ? body.imageMimeType.trim() : '';
@@ -287,6 +300,7 @@ export async function analyzeChartWithGemini(
         rawCandles: recentCandles,
         rawTrades: recentTrades,
         htfTrend,
+        mtfMatrix,
       })
     : null;
 
@@ -336,6 +350,15 @@ export async function analyzeChartWithGemini(
     historyContext,
     ``,
     technicalSummary ? `LIVE TECHNICAL TELEMETRY: ${technicalSummary}` : '',
+    mtfMatrix
+      ? `MULTI-TIMEFRAME 1D/1H/5M/2M/1M MATRIX: ${JSON.stringify({
+          alignedDirection: mtfMatrix.alignedDirection,
+          alignmentScore: mtfMatrix.alignmentScore,
+          macroBias: mtfMatrix.macroBias,
+          intradayBias: mtfMatrix.intradayBias,
+          snapshots: mtfMatrix.snapshots.map((s) => `${s.label}:${s.bias}(RSI ${s.rsi14},ADX ${s.adx})`),
+        })}`
+      : '',
     recentCandles.length > 0 ? `LAST 15 OHLCV CANDLES: ${JSON.stringify(recentCandles)}` : '',
   ]
     .filter(Boolean)

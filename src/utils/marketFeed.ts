@@ -1,7 +1,7 @@
 import { getAssetBySymbol } from '../data/assets.ts';
 import type { Candle } from '../types/trading.ts';
 
-export const ALLOWED_INTERVALS = new Set(['1m', '5m', '15m', '1h']);
+export const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '1h', '1d']);
 
 interface FxRateCache {
   fetchedAt: number;
@@ -68,6 +68,56 @@ export function computeLiveCrossRate(
   return quotePerUsd / basePerUsd;
 }
 
+/**
+ * Deterministically aggregates lower-timeframe candles (e.g. 1m) into a target bucket step (e.g. 120s for 2m).
+ */
+export function aggregateCandlesToInterval(candles: Candle[], stepSeconds: number): Candle[] {
+  if (candles.length === 0 || stepSeconds <= 0) return [];
+  const buckets = new Map<number, Candle>();
+
+  const ordered = [...candles].sort((a, b) => a.time - b.time);
+  for (const c of ordered) {
+    const bucketTime = Math.floor(c.time / stepSeconds) * stepSeconds;
+    const existing = buckets.get(bucketTime);
+    if (!existing) {
+      buckets.set(bucketTime, {
+        time: bucketTime,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+        volume: c.volume,
+      });
+    } else {
+      existing.high = Math.max(existing.high, c.high);
+      existing.low = Math.min(existing.low, c.low);
+      existing.close = c.close;
+      existing.volume = Number((existing.volume + c.volume).toFixed(4));
+    }
+  }
+
+  return Array.from(buckets.values()).sort((a, b) => a.time - b.time);
+}
+
+export function getIntervalStepSeconds(interval: string): number {
+  switch (interval) {
+    case '1m':
+      return 60;
+    case '2m':
+      return 120;
+    case '5m':
+      return 300;
+    case '15m':
+      return 900;
+    case '1h':
+      return 3600;
+    case '1d':
+      return 86400;
+    default:
+      return 60;
+  }
+}
+
 export function generateFallbackCandles(
   symbol: string,
   interval: string,
@@ -78,8 +128,7 @@ export function generateFallbackCandles(
   const baseAnchor =
     anchorPrice && Number.isFinite(anchorPrice) && anchorPrice > 0 ? anchorPrice : asset.basePrice;
 
-  const stepSeconds =
-    interval === '1m' ? 60 : interval === '5m' ? 300 : interval === '15m' ? 900 : 3600;
+  const stepSeconds = getIntervalStepSeconds(interval);
   const nowSec = Math.floor(Date.now() / 1000);
   const currentBucket = Math.floor(nowSec / stepSeconds) * stepSeconds;
 
@@ -90,20 +139,35 @@ export function generateFallbackCandles(
 
   const isFx = asset.category === 'Forex' || asset.category === 'Forex OTC';
   const tfMultiplier =
-    interval === '1h' ? 3.2 : interval === '15m' ? 1.9 : interval === '5m' ? 1.35 : 1;
+    interval === '1d'
+      ? 9.5
+      : interval === '1h'
+        ? 3.2
+        : interval === '15m'
+          ? 1.9
+          : interval === '5m'
+            ? 1.35
+            : interval === '2m'
+              ? 1.15
+              : 1;
   const volatility = baseAnchor * (isFx ? 0.00048 : 0.0024) * tfMultiplier;
 
-  // Build candles backwards from anchorPrice so the latest candle closes right at live spot rate!
+  const bucketDelta = (bucketTime: number) => {
+    const macroTrend =
+      Math.sin((bucketTime / (stepSeconds * 18) + seed * 0.13) * 0.85) * volatility * 0.95;
+    const wave =
+      Math.sin((bucketTime / stepSeconds + seed) * 0.24) * volatility * 0.9 +
+      Math.cos((bucketTime / stepSeconds + seed * 0.7) * 0.58) * volatility * 0.55;
+    const pseudoRand = Math.sin(bucketTime * 12.9898 + seed) * 43758.5453;
+    const noise = (pseudoRand - Math.floor(pseudoRand) - 0.5) * volatility * 1.15;
+    return macroTrend * 0.35 + wave * 0.3 + noise * 0.85;
+  };
+
+  // Build candles backwards from anchorPrice so completed bars are deterministic per bucket timestamp
   const rawDeltas: number[] = [];
   for (let i = limit - 1; i >= 0; i--) {
     const time = currentBucket - i * stepSeconds;
-    const macroTrend = Math.sin((time / (stepSeconds * 18) + seed * 0.13) * 0.85) * volatility * 0.95;
-    const wave =
-      Math.sin((time / stepSeconds + seed) * 0.24) * volatility * 0.9 +
-      Math.cos((time / stepSeconds + seed * 0.7) * 0.58) * volatility * 0.55;
-    const pseudoRand = Math.sin(time * 12.9898 + seed) * 43758.5453;
-    const noise = (pseudoRand - Math.floor(pseudoRand) - 0.5) * volatility * 1.15;
-    rawDeltas.push(macroTrend * 0.35 + wave * 0.3 + noise * 0.85);
+    rawDeltas.push(bucketDelta(time));
   }
 
   const totalDrift = rawDeltas.reduce((acc, d) => acc + d, 0);
@@ -115,9 +179,14 @@ export function generateFallbackCandles(
     const time = currentBucket - i * stepSeconds;
     const open = prevClose;
     const delta = rawDeltas[idx];
-    const close = Math.max(baseAnchor * 0.5, open + delta);
-    const wickUp = Math.abs(Math.sin(time * 0.13 + seed)) * volatility * 0.65;
-    const wickDown = Math.abs(Math.cos(time * 0.17 + seed)) * volatility * 0.65;
+    const isLatestBar = idx === limit - 1;
+
+    // For the active forming bar, progress smoothly with elapsed fraction (no erratic high-frequency sign flips!)
+    const secFraction = Math.min(1, Math.max(0.05, (nowSec % stepSeconds) / stepSeconds));
+    const effectiveDelta = isLatestBar ? delta * secFraction : delta;
+    const close = Math.max(baseAnchor * 0.5, open + effectiveDelta);
+    const wickUp = Math.abs(Math.sin(time * 0.13 + seed)) * volatility * (isLatestBar ? 0.25 : 0.55);
+    const wickDown = Math.abs(Math.cos(time * 0.17 + seed)) * volatility * (isLatestBar ? 0.25 : 0.55);
     const high = Math.max(open, close) + wickUp;
     const low = Math.min(open, close) - wickDown;
     const volume = Number(
@@ -135,17 +204,82 @@ export function generateFallbackCandles(
     prevClose = close;
   }
 
-  if (candles.length > 0) {
-    const last = candles[candles.length - 1];
-    const secFraction = (nowSec % stepSeconds) / stepSeconds;
-    const microMove = Math.sin(nowSec * 0.9 + seed) * volatility * 0.2 * (0.3 + secFraction);
-    const liveClose = Number((last.close + microMove).toFixed(asset.decimals));
-    last.close = liveClose;
-    last.high = Number(Math.max(last.high, liveClose).toFixed(asset.decimals));
-    last.low = Number(Math.min(last.low, liveClose).toFixed(asset.decimals));
+  return candles;
+}
+
+async function fetchBinanceKlines(
+  binanceSymbol: string,
+  binanceInterval: string,
+  limit: number
+): Promise<Candle[]> {
+  const endpoints = [
+    `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(binanceSymbol)}&interval=${encodeURIComponent(binanceInterval)}&limit=${limit}`,
+    `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(binanceSymbol)}&interval=${encodeURIComponent(binanceInterval)}&limit=${limit}`,
+  ];
+
+  for (const url of endpoints) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      clearTimeout(timer);
+      if (!resp.ok) continue;
+      const raw = (await resp.json()) as unknown[];
+      if (!Array.isArray(raw) || raw.length === 0) continue;
+
+      const candles: Candle[] = raw
+        .filter((row): row is unknown[] => Array.isArray(row) && row.length >= 6)
+        .map((row) => ({
+          time: Math.floor(Number(row[0]) / 1000),
+          open: Number(row[1]),
+          high: Number(row[2]),
+          low: Number(row[3]),
+          close: Number(row[4]),
+          volume: Number(row[5]),
+        }))
+        .filter((c) => Number.isFinite(c.close) && c.close > 0);
+
+      if (candles.length >= 10) {
+        return candles;
+      }
+    } catch {
+      clearTimeout(timer);
+    }
   }
 
-  return candles;
+  return [];
+}
+
+/**
+ * Fetches exact real-time spot price from Binance ticker for accurate active/expiry settlement.
+ */
+export async function fetchLiveBinanceSpotPrice(binanceSymbol: string): Promise<number | null> {
+  const endpoints = [
+    `https://data-api.binance.vision/api/v3/ticker/price?symbol=${encodeURIComponent(binanceSymbol)}`,
+    `https://api.binance.com/api/v3/ticker/price?symbol=${encodeURIComponent(binanceSymbol)}`,
+  ];
+
+  for (const url of endpoints) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2200);
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      clearTimeout(timer);
+      if (!resp.ok) continue;
+      const data = (await resp.json()) as { price?: string };
+      const p = Number(data?.price);
+      if (Number.isFinite(p) && p > 0) return p;
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+  return null;
 }
 
 export async function fetchMarketCandlesData(
@@ -155,43 +289,24 @@ export async function fetchMarketCandlesData(
 ): Promise<{ source: 'live' | 'simulated'; candles: Candle[] }> {
   const asset = getAssetBySymbol(symbol);
 
-  // 1. Live Binance OHLCV klines for pairs backed by Binance (Crypto + EUR/USD + GBP/USD + AUD/USD + XAU/USD)
+  // 1. Live Binance OHLCV klines (supports 1m, 5m, 15m, 1h, 1d natively, and 2m via 1m aggregation)
   if (asset.binanceSymbol) {
-    const endpoints = [
-      `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(asset.binanceSymbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`,
-      `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(asset.binanceSymbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`,
-    ];
-
-    for (const url of endpoints) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4500);
-      try {
-        const resp = await fetch(url, {
-          signal: controller.signal,
-          headers: { Accept: 'application/json' },
-        });
-        clearTimeout(timer);
-        if (!resp.ok) continue;
-        const raw = (await resp.json()) as unknown[];
-        if (!Array.isArray(raw) || raw.length === 0) continue;
-
-        const candles: Candle[] = raw
-          .filter((row): row is unknown[] => Array.isArray(row) && row.length >= 6)
-          .map((row) => ({
-            time: Math.floor(Number(row[0]) / 1000),
-            open: Number(row[1]),
-            high: Number(row[2]),
-            low: Number(row[3]),
-            close: Number(row[4]),
-            volume: Number(row[5]),
-          }))
-          .filter((c) => Number.isFinite(c.close) && c.close > 0);
-
-        if (candles.length >= 10) {
-          return { source: 'live', candles };
+    if (interval === '2m') {
+      const raw1m = await fetchBinanceKlines(
+        asset.binanceSymbol,
+        '1m',
+        Math.min(500, Math.max(40, limit * 2 + 4))
+      );
+      if (raw1m.length >= 20) {
+        const agg2m = aggregateCandlesToInterval(raw1m, 120).slice(-limit);
+        if (agg2m.length >= 10) {
+          return { source: 'live', candles: agg2m };
         }
-      } catch {
-        clearTimeout(timer);
+      }
+    } else {
+      const direct = await fetchBinanceKlines(asset.binanceSymbol, interval, limit);
+      if (direct.length >= 10) {
+        return { source: 'live', candles: direct };
       }
     }
   }
@@ -215,3 +330,34 @@ export async function fetchMarketCandlesData(
     candles: generateFallbackCandles(symbol, interval, limit),
   };
 }
+
+export type MultiTimeframeCandleBundle = Record<'1d' | '1h' | '5m' | '2m' | '1m', Candle[]>;
+
+/**
+ * Fetches all 5 institutional timeframes (1D -> 1H -> 5m -> 2m -> 1m) in parallel for top-down scanning.
+ */
+export async function fetchMultiTimeframeBundle(
+  symbol: string
+): Promise<MultiTimeframeCandleBundle> {
+  const [d1, h1, m5, m1] = await Promise.all([
+    fetchMarketCandlesData(symbol, '1d', 60),
+    fetchMarketCandlesData(symbol, '1h', 60),
+    fetchMarketCandlesData(symbol, '5m', 60),
+    fetchMarketCandlesData(symbol, '1m', 140),
+  ]);
+
+  const candles1m = m1.candles.slice(-80);
+  const candles2m =
+    m1.candles.length >= 24
+      ? aggregateCandlesToInterval(m1.candles, 120).slice(-65)
+      : (await fetchMarketCandlesData(symbol, '2m', 60)).candles;
+
+  return {
+    '1d': d1.candles,
+    '1h': h1.candles,
+    '5m': m5.candles,
+    '2m': candles2m,
+    '1m': candles1m,
+  };
+}
+

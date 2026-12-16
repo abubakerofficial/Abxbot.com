@@ -12,7 +12,6 @@ import {
   Power,
   RefreshCw,
   ScanLine,
-  Target,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -53,9 +52,6 @@ interface TopBotBarProps {
   scanError: string | null;
   autoScan: boolean;
   onToggleAutoScan: () => void;
-  autoHunt: boolean;
-  onToggleAutoHunt: () => void;
-  autoHuntNotice?: string | null;
   soundAlerts: boolean;
   onToggleSoundAlerts: () => void;
   voiceAlerts: boolean;
@@ -68,6 +64,7 @@ interface TopBotBarProps {
   onManualSettle: (tradeId: string, outcome: 'PROFIT' | 'LOSS') => void;
   onLaunchFloatBar: () => void;
   recommendedPair?: PairRadarItem | null;
+  otherPairAlerts?: PairRadarItem[];
   onSelectRecommendedPair?: (symbol: string) => void;
   lang: Language;
 }
@@ -85,9 +82,6 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   scanError,
   autoScan,
   onToggleAutoScan,
-  autoHunt,
-  onToggleAutoHunt,
-  autoHuntNotice,
   soundAlerts,
   onToggleSoundAlerts,
   voiceAlerts,
@@ -100,6 +94,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   onManualSettle,
   onLaunchFloatBar,
   recommendedPair,
+  otherPairAlerts,
   onSelectRecommendedPair,
   lang,
 }) => {
@@ -124,12 +119,17 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   const lockedCall = tradeCycle.locked;
   const cycleRemainingSec = getCycleRemainingSeconds(tradeCycle, nowMs);
 
+  const lockedIsTie = Boolean(
+    lockedCall && currentPrice > 0 && currentPrice === lockedCall.entryPrice
+  );
   const lockedInProfit = Boolean(
     lockedCall &&
+      !lockedIsTie &&
       currentPrice > 0 &&
       ((lockedCall.direction === 'UP' && currentPrice > lockedCall.entryPrice) ||
         (lockedCall.direction === 'DOWN' && currentPrice < lockedCall.entryPrice))
   );
+  const mtfMatrix = livePattern?.mtfMatrix;
 
   const verdictLabel = formatCycleHeadline(tradeCycle, lang, nowMs);
 
@@ -286,8 +286,8 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 className={`text-xs text-slate-200 truncate ${lang === 'ur' ? 'urdu-text' : ''}`}
               >
                 {lang === 'ur'
-                  ? `اینٹری ${formatPrice(lockedCall.entryPrice, decimals)} · ${lockedCall.patternNameUr} · ${lockedInProfit ? 'پرافٹ میں' : 'انتظار جاری'}`
-                  : `Locked Entry ${formatPrice(lockedCall.entryPrice, decimals)} · ${lockedCall.patternName} · ${lockedInProfit ? 'IN PROFIT' : 'HOLDING'}`}
+                  ? `اینٹری ${formatPrice(lockedCall.entryPrice, decimals)} · ${lockedCall.patternNameUr} · ${lockedIsTie ? 'اینٹری پر' : lockedInProfit ? 'پرافٹ میں' : 'لاس میں'}`
+                  : `Locked Entry ${formatPrice(lockedCall.entryPrice, decimals)} · ${lockedCall.patternName} · ${lockedIsTie ? 'AT ENTRY' : lockedInProfit ? 'IN PROFIT' : 'IN LOSS'}`}
               </p>
             ) : cyclePhase === 'NEXT_READY' ? (
               <p
@@ -437,30 +437,6 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
 
           <button
             type="button"
-            data-testid="top-autohunt-toggle"
-            onClick={onToggleAutoHunt}
-            aria-pressed={autoHunt}
-            title="Automatically scan 18 live pairs and switch to confirmed Book-Brain trades within 1-5m"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-              autoHunt
-                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            <Target className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">
-              {lang === 'ur'
-                ? autoHunt
-                  ? 'آٹو تلاش آن'
-                  : 'آٹو تلاش آف'
-                : autoHunt
-                  ? 'Auto-Hunt ON'
-                  : 'Auto-Hunt OFF'}
-            </span>
-          </button>
-
-          <button
-            type="button"
             onClick={onScanNow}
             disabled={isScanning}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
@@ -486,19 +462,6 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       </div>
 
       {/* Inline AI Explanation Strip (only when signal or error exists) */}
-      {autoHuntNotice && !scanError && (
-        <div
-          data-testid="autohunt-notice"
-          dir={lang === 'ur' ? 'rtl' : 'ltr'}
-          className={`px-4 py-1.5 border-t border-amber-500/30 bg-amber-950/35 text-[11px] font-medium text-amber-200 flex items-center gap-2 ${
-            lang === 'ur' ? 'urdu-text' : ''
-          }`}
-        >
-          <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span>{autoHuntNotice}</span>
-        </div>
-      )}
-
       {scanError && (
         <div
           role="alert"
@@ -724,6 +687,89 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                     : livePattern?.experienceNoteEn}
             </span>
           </div>
+
+          {mtfMatrix && mtfMatrix.snapshots.length > 0 && (
+            <div
+              data-testid="top-mtf-strip"
+              className="pt-1.5 border-t border-slate-800/70 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums"
+            >
+              <span className="text-slate-400 font-semibold">
+                {lang === 'ur' ? '5-TF سکین:' : '5-TF Scan:'}
+              </span>
+              {mtfMatrix.snapshots.map((snap) => (
+                <span
+                  key={snap.timeframe}
+                  className={
+                    snap.bias === 'UP'
+                      ? 'text-emerald-400 font-semibold'
+                      : snap.bias === 'DOWN'
+                        ? 'text-red-400 font-semibold'
+                        : 'text-slate-400'
+                  }
+                >
+                  {snap.label} {snap.bias === 'UP' ? '▲' : snap.bias === 'DOWN' ? '▼' : '—'}
+                </span>
+              ))}
+              <span
+                className={
+                  mtfMatrix.alignedDirection === 'UP'
+                    ? 'text-emerald-300 font-bold'
+                    : mtfMatrix.alignedDirection === 'DOWN'
+                      ? 'text-red-300 font-bold'
+                      : 'text-amber-300 font-semibold'
+                }
+              >
+                {mtfMatrix.alignedDirection === 'CONFLICT'
+                  ? `CONFLICT (${mtfMatrix.alignmentScore}%)`
+                  : `${mtfMatrix.alignedDirection} ${mtfMatrix.alignmentScore}%`}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Below-Signal Strip: Ready / Upcoming Trades on Other OTC & Live Pairs (Click only — never auto-switches!) */}
+      {otherPairAlerts && otherPairAlerts.length > 0 && onSelectRecommendedPair && !scanError && (
+        <div
+          data-testid="other-pairs-alert-strip"
+          dir={lang === 'ur' ? 'rtl' : 'ltr'}
+          className={`px-4 py-2 border-t border-slate-800/80 bg-[#080C14]/85 flex flex-wrap items-center gap-2 text-xs ${
+            lang === 'ur' ? 'urdu-text' : ''
+          }`}
+        >
+          <span className="text-[11px] font-semibold text-slate-400 shrink-0">
+            {lang === 'ur'
+              ? 'نیچے دیگر OTC / پیئرز پر آنے والی یا تیار ٹریڈ (لگانا چاہیں تو کلک کریں):'
+              : 'Other Pairs Ready / Incoming (click to open):'}
+          </span>
+          {otherPairAlerts.map((item) => {
+            const isReady = item.confirmed && item.direction !== 'SKIP';
+            const isUp = item.direction === 'UP';
+            const isDown = item.direction === 'DOWN';
+            return (
+              <button
+                key={item.symbol}
+                type="button"
+                onClick={() => onSelectRecommendedPair(item.symbol)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+                  isReady
+                    ? isUp
+                      ? 'border-emerald-500/50 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-200'
+                      : 'border-red-500/50 bg-red-950/50 hover:bg-red-900/60 text-red-200'
+                    : 'border-sky-500/45 bg-sky-950/40 hover:bg-sky-900/50 text-sky-200'
+                }`}
+              >
+                <span>{item.displayName}</span>
+                <span className="font-mono">
+                  {isReady
+                    ? `${isUp ? '▲ UP' : '▼ DOWN'} ${item.confidence}%`
+                    : lang === 'ur'
+                      ? `آنے والی ${item.checksPassed}/${item.totalChecks}`
+                      : `SOON ${item.checksPassed}/${item.totalChecks}`}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
     </section>

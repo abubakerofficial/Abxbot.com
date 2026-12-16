@@ -312,18 +312,34 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.fillText(label, tagX + 8, tagY + 14);
     }
 
-    // Settled trade PROFIT / LOSS markers stamped directly onto the chart
+    // Settled trade PROFIT / LOSS markers stamped directly onto their matching visible candle
     const settledTrades = assetTrades
       .filter((t) => t.outcome === 'PROFIT' || t.outcome === 'LOSS')
       .slice(0, 6);
 
-    settledTrades.forEach((trade, idx) => {
+    const stepSec =
+      visibleCandles.length >= 2
+        ? Math.max(60, visibleCandles[1].time - visibleCandles[0].time)
+        : 60;
+    const firstWindowSec = visibleCandles[0]?.time ?? 0;
+    const lastWindowSec = (visibleCandles[visibleCandles.length - 1]?.time ?? 0) + stepSec;
+
+    settledTrades.forEach((trade) => {
       const targetSec = Math.floor(trade.entryTime / 1000);
-      let matchIdx = visibleCandles.findIndex((c) => c.time >= targetSec);
-      if (matchIdx === -1) {
-        matchIdx = Math.max(2, visibleCandles.length - 3 - idx * 6);
+      if (targetSec < firstWindowSec || targetSec > lastWindowSec) {
+        return;
       }
-      const candle = visibleCandles[matchIdx];
+      let matchIdx = -1;
+      for (let i = visibleCandles.length - 1; i >= 0; i--) {
+        if (visibleCandles[i].time <= targetSec) {
+          matchIdx = i;
+          break;
+        }
+      }
+      if (matchIdx === -1) {
+        matchIdx = visibleCandles.findIndex((c) => c.time >= targetSec);
+      }
+      const candle = matchIdx >= 0 ? visibleCandles[matchIdx] : undefined;
       if (!candle) return;
 
       const x = indexToX(matchIdx);

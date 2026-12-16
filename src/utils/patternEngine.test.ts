@@ -380,5 +380,72 @@ test('evaluateLivePattern propagates Bulkowski bookAccuracyPct, TAKE_TRADE statu
   assert.match(result.nextCandleForecastUr ?? '', /84%/);
 });
 
+test('evaluateLivePattern enforces 5-timeframe (1D/1H/5m/2m/1m) matrix alignment and blocks counter-matrix entries', async () => {
+  const { analyzeMultiTimeframeMatrix } = await import('./tradingBrain');
+  const buildSeries = (dir: 'UP' | 'DOWN') => {
+    let p = dir === 'UP' ? 100 : 140;
+    return Array.from({ length: 38 }, (_, i) => {
+      const open = p;
+      const close = p + (dir === 'UP' ? 0.45 : -0.45);
+      p = close;
+      return {
+        time: 1_700_000_000 + i * 60,
+        open,
+        high: Math.max(open, close) + 0.12,
+        low: Math.min(open, close) - 0.12,
+        close,
+        volume: 150,
+      };
+    });
+  };
+  const up = buildSeries('UP');
+  const down = buildSeries('DOWN');
+
+  const tech = makeTechnical({
+    currentPrice: 1.0825,
+    trend: 'UPTREND',
+    structureBias: 'BULLISH',
+    rsi14: 33,
+    macdHistogram: 0.0004,
+    volumeRatio: 1.35,
+    patterns: [
+      {
+        name: 'Bullish Engulfing',
+        nameUr: 'بلش اینگلفنگ',
+        bias: 'BULLISH',
+        bookReference: 'Steve Nison',
+        strength: 86,
+      },
+    ],
+  });
+
+  const conflictMatrix = analyzeMultiTimeframeMatrix({
+    '1d': down,
+    '1h': down,
+    '5m': up,
+    '2m': up,
+    '1m': up,
+  });
+  const blocked = evaluateLivePattern(tech, 'USD/CAD (OTC)', '1m', [], 60, [], [], 'UPTREND', conflictMatrix);
+  assert.ok(blocked);
+  assert.equal(blocked.direction, 'SKIP');
+  assert.equal(blocked.confirmed, false);
+  assert.ok(blocked.mtfMatrix);
+
+  const alignedMatrix = analyzeMultiTimeframeMatrix({
+    '1d': up,
+    '1h': up,
+    '5m': up,
+    '2m': up,
+    '1m': up,
+  });
+  const allowed = evaluateLivePattern(tech, 'USD/CAD (OTC)', '1m', [], 60, [], [], 'UPTREND', alignedMatrix);
+  assert.ok(allowed);
+  assert.equal(allowed.direction, 'UP');
+  assert.equal(allowed.confirmed, true);
+  assert.ok(allowed.factorsAligned.some((f) => /5-TF Matrix UP/i.test(f)));
+});
+
+
 
 

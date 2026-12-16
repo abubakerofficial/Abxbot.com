@@ -1,13 +1,21 @@
 import type { Candle, TechnicalSummary } from '../types/trading';
-import { calculateATR, calculateEMA, calculateRSI } from './indicators';
+import {
+  calculateATR,
+  calculateEMA,
+  calculateRSI,
+  computeTechnicalSummary,
+} from './indicators';
 
 export type MarketRegime = 'STRONG_TREND' | 'TRENDING' | 'CHOPPY';
 export type DivergenceKind = 'BULLISH' | 'BEARISH' | 'NONE';
+export type ScanTimeframeKey = '1d' | '1h' | '5m' | '2m' | '1m';
 export type BookPlaybookId =
   | 'SR_FLIP_RETEST'
-  | 'VWAP_TREND_PULLBACK'
+  | 'TURTLE_SOUP_SWEEP'
+  | 'HOLY_GRAIL_PULLBACK'
   | 'DIVERGENCE_SR_REVERSAL'
   | 'FVG_INSTITUTIONAL_FLOW'
+  | 'VWAP_TREND_PULLBACK'
   | 'TREND_MOMENTUM'
   | 'NONE';
 
@@ -40,11 +48,37 @@ export interface CandleScanVerdict {
   upperWickRatio: number;
   lowerWickRatio: number;
   isAlternatingChop: boolean;
+  isBarbwireOverlap: boolean;
   opposingWickTrap: 'UP_TRAP' | 'DOWN_TRAP' | 'NONE';
   streakExhaustion: 'BULL_EXTENDED' | 'BEAR_EXTENDED' | 'NONE';
   candleVetoDirection: 'UP' | 'DOWN' | 'BOTH' | null;
   reasonEn: string;
   reasonUr: string;
+}
+
+export interface TimeframeBiasSnapshot {
+  timeframe: ScanTimeframeKey;
+  label: string;
+  trend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  structureBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  candleBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  rsi14: number;
+  adx: number;
+  bias: 'UP' | 'DOWN' | 'NEUTRAL';
+  keyLevelProximity: 'AT_SUPPORT' | 'AT_RESISTANCE' | 'MID_RANGE';
+}
+
+export interface MultiTimeframeMatrix {
+  snapshots: TimeframeBiasSnapshot[];
+  macroBias: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  intradayBias: 'UP' | 'DOWN' | 'NEUTRAL';
+  bullishCount: number;
+  bearishCount: number;
+  neutralCount: number;
+  alignedDirection: 'UP' | 'DOWN' | 'CONFLICT';
+  alignmentScore: number;
+  conflictReasonEn: string | null;
+  conflictReasonUr: string | null;
 }
 
 export interface BookBrainVerdict {
@@ -67,6 +101,8 @@ export interface BookBrainVerdict {
   divergence: DivergenceKind;
   fvgBias: 'BULLISH' | 'BEARISH' | 'NONE';
   fibPullbackAligned: 'BULLISH' | 'BEARISH' | 'NONE';
+  turtleSoupBias: 'BULLISH' | 'BEARISH' | 'NONE';
+  holyGrailBias: 'BULLISH' | 'BEARISH' | 'NONE';
   climaxExhaustion: 'BULL_CLIMAX' | 'BEAR_CLIMAX' | 'NONE';
   srFlip: 'BULLISH_FLIP' | 'BEARISH_FLIP' | 'NONE';
   majorSupport: number;
@@ -80,7 +116,6 @@ export interface BookBrainVerdict {
 
 /**
  * Wilder's ADX (14) + DI+/DI- (John J. Murphy — Technical Analysis of the Financial Markets)
- * Separates genuine directional trends from choppy sideways traps.
  */
 export function calculateADX(candles: Candle[], period = 14): ADXResult {
   if (candles.length < period + 2) {
@@ -176,7 +211,6 @@ export function calculateVWAP(candles: Candle[], lookback = 48): number {
 
 /**
  * Multi-Touch Institutional Support & Resistance Zones + S/R Polarity Flip
- * (John Murphy — Technical Analysis of the Financial Markets / Edwards & Magee)
  */
 export function detectSwingZones(candles: Candle[], atr: number): SwingZonesResult {
   if (candles.length < 12) {
@@ -236,9 +270,6 @@ export function detectSwingZones(candles: Candle[], atr: number): SwingZonesResu
   const sup = pickStrongestCluster(swingLows, fallbackSupport);
   const res = pickStrongestCluster(swingHighs, fallbackResist);
 
-  // Detect S/R Role Reversal (Polarity Flip):
-  // Old Resistance broken upward and now retested from above -> BULLISH_FLIP
-  // Old Support broken downward and now retested from below -> BEARISH_FLIP
   let srFlip: SwingZonesResult['srFlip'] = 'NONE';
   const latest = slice[slice.length - 1];
   const prevClosed = slice[slice.length - 2];
@@ -280,8 +311,57 @@ export function detectSwingZones(candles: Candle[], atr: number): SwingZonesResu
 }
 
 /**
+ * Raschke & Connors "Turtle Soup" 20-Bar Failed Breakout Reversal
+ * + "Holy Grail" High-ADX EMA21 Pullback Reclaim
+ */
+export function detectRaschkeSetups(
+  candles: Candle[],
+  technical: TechnicalSummary,
+  adx: number,
+  atr: number
+): { turtleSoupBias: 'BULLISH' | 'BEARISH' | 'NONE'; holyGrailBias: 'BULLISH' | 'BEARISH' | 'NONE' } {
+  const closed = candles.length >= 22 ? candles.slice(0, -1) : candles;
+  if (closed.length < 20) {
+    return { turtleSoupBias: 'NONE', holyGrailBias: 'NONE' };
+  }
+
+  const c1 = closed[closed.length - 1];
+  const priorWindow = closed.slice(-21, -1);
+  const priorHigh20 = Math.max(...priorWindow.map((c) => c.high));
+  const priorLow20 = Math.min(...priorWindow.map((c) => c.low));
+
+  let turtleSoupBias: 'BULLISH' | 'BEARISH' | 'NONE' = 'NONE';
+  if (c1.low < priorLow20 && c1.close > priorLow20 && c1.close > c1.open) {
+    turtleSoupBias = 'BULLISH';
+  } else if (c1.high > priorHigh20 && c1.close < priorHigh20 && c1.close < c1.open) {
+    turtleSoupBias = 'BEARISH';
+  }
+
+  let holyGrailBias: 'BULLISH' | 'BEARISH' | 'NONE' = 'NONE';
+  const emaTol = Math.max(atr * 0.65, c1.close * 0.00025);
+  if (adx >= 24 && technical.ema21 > 0) {
+    if (
+      technical.trend === 'UPTREND' &&
+      c1.low <= technical.ema21 + emaTol &&
+      c1.close > technical.ema21 &&
+      c1.close > c1.open
+    ) {
+      holyGrailBias = 'BULLISH';
+    } else if (
+      technical.trend === 'DOWNTREND' &&
+      c1.high >= technical.ema21 - emaTol &&
+      c1.close < technical.ema21 &&
+      c1.close < c1.open
+    ) {
+      holyGrailBias = 'BEARISH';
+    }
+  }
+
+  return { turtleSoupBias, holyGrailBias };
+}
+
+/**
  * Regular RSI Divergence Detector (J. Welles Wilder / Andrew Cardwell)
- * Detects institutional accumulation (Lower Low price + Higher Low RSI) and distribution (Higher High price + Lower High RSI).
  */
 export function detectRSIDivergence(candles: Candle[]): DivergenceKind {
   if (candles.length < 28) return 'NONE';
@@ -339,7 +419,7 @@ export function detectRSIDivergence(candles: Candle[]): DivergenceKind {
 }
 
 /**
- * 3-Candle Institutional Fair Value Gap (ICT / Smart Money Concepts) + Fibonacci 0.5–0.618 Golden Pullback
+ * 3-Candle Institutional Fair Value Gap (ICT) + Fibonacci 0.5–0.618 Golden Pullback
  */
 export function detectFvgAndFibPullback(
   candles: Candle[]
@@ -352,7 +432,6 @@ export function detectFvgAndFibPullback(
   let fvgBias: 'BULLISH' | 'BEARISH' | 'NONE' = 'NONE';
   const latestClose = closed[closed.length - 1].close;
 
-  // Inspect the last 5 closed bars for an active institutional Fair Value Gap
   for (let i = closed.length - 1; i >= Math.max(2, closed.length - 5); i--) {
     const cLeft = closed[i - 2];
     const cRight = closed[i];
@@ -366,7 +445,6 @@ export function detectFvgAndFibPullback(
     }
   }
 
-  // Fibonacci 0.382–0.65 Golden Pullback inside the last 16 closed bars
   const impulseSlice = closed.slice(-16);
   let hi = -Infinity;
   let lo = Infinity;
@@ -387,13 +465,11 @@ export function detectFvgAndFibPullback(
   const span = hi - lo;
   if (span > 0) {
     if (hiIdx > loIdx) {
-      // Bullish impulse leg -> pullback retracement from high
       const retrace = (hi - latestClose) / span;
       if (retrace >= 0.38 && retrace <= 0.65) {
         fibPullbackAligned = 'BULLISH';
       }
     } else if (loIdx > hiIdx) {
-      // Bearish impulse leg -> bounce retracement from low
       const retrace = (latestClose - lo) / span;
       if (retrace >= 0.38 && retrace <= 0.65) {
         fibPullbackAligned = 'BEARISH';
@@ -421,10 +497,7 @@ export function detectClimaxExhaustion(
 
 /**
  * 100-Year Candle-by-Candle Anatomy & Next-Candle Sequence Scanner
- * (Steve Nison + Al Brooks + Thomas Bulkowski):
- * Checks closed candle body conviction, upper/lower rejection wick traps,
- * alternating G-R-G-R whipsaw chop (which causes 1-win / 1-loss flipping),
- * over-extended consecutive streaks, and 2-bar orderflow follow-through.
+ * (Steve Nison + Al Brooks + Bob Volman + Thomas Bulkowski):
  */
 export function analyzeNextCandleSetup(candles: Candle[], atr14: number): CandleScanVerdict {
   const closed = candles.length >= 6 ? candles.slice(0, -1) : candles;
@@ -440,6 +513,7 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
       upperWickRatio: 0,
       lowerWickRatio: 0,
       isAlternatingChop: false,
+      isBarbwireOverlap: false,
       opposingWickTrap: 'NONE',
       streakExhaustion: 'NONE',
       candleVetoDirection: null,
@@ -472,6 +546,16 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
   }
   const isAlternatingChop = recent6.length >= 6 && flips >= 4;
 
+  // 1b. Bob Volman / Al Brooks Barbwire Overlapping Doji/Spinning-Top Noise Check
+  const recent4 = closed.slice(-4);
+  let smallWickyBars = 0;
+  for (const bar of recent4) {
+    const r = Math.max(bar.high - bar.low, 1e-9);
+    const b = Math.abs(bar.close - bar.open);
+    if (b / r <= 0.34) smallWickyBars++;
+  }
+  const isBarbwireOverlap = recent4.length >= 4 && smallWickyBars >= 3 && bodyRatio < 0.48;
+
   // 2. Opposing Rejection Wick Trap on closed signal candle
   let opposingWickTrap: CandleScanVerdict['opposingWickTrap'] = 'NONE';
   if (upperWickRatio >= 0.42 && upperWick1 > body1 * 1.1) {
@@ -492,15 +576,14 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
   const streakExhaustion: CandleScanVerdict['streakExhaustion'] =
     bullStreak >= 5 ? 'BULL_EXTENDED' : bearStreak >= 5 ? 'BEAR_EXTENDED' : 'NONE';
 
-  // 4. Live forming candle sanity check (ensure forming bar hasn't already violently reversed > 1.4x ATR)
+  // 4. Live forming candle sanity check
   const forming = candles.length >= 6 ? candles[candles.length - 1] : null;
   const formingBody = forming ? forming.close - forming.open : 0;
-  const sharpLiveDrop = Boolean(atr14 > 0 && formingBody < -atr14 * 1.4);
-  const sharpLiveSpike = Boolean(atr14 > 0 && formingBody > atr14 * 1.4);
+  const sharpLiveDrop = Boolean(atr14 > 0 && formingBody < -atr14 * 1.35);
+  const sharpLiveSpike = Boolean(atr14 > 0 && formingBody > atr14 * 1.35);
 
-  // Determine candle-level veto
   let candleVetoDirection: CandleScanVerdict['candleVetoDirection'] = null;
-  if (isAlternatingChop && bodyRatio < 0.62) {
+  if ((isAlternatingChop && bodyRatio < 0.62) || isBarbwireOverlap) {
     candleVetoDirection = 'BOTH';
   } else if (opposingWickTrap === 'UP_TRAP' || streakExhaustion === 'BULL_EXTENDED' || sharpLiveDrop) {
     candleVetoDirection = 'UP';
@@ -508,11 +591,10 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
     candleVetoDirection = 'DOWN';
   }
 
-  // 5. Score Next-Candle Direction from Pure Candle Structure (no indicators)
+  // 5. Score Next-Candle Direction from Pure Candle Structure
   let bullPts = 0;
   let bearPts = 0;
 
-  // Strong bullish/bearish body finishing near high/low with clean follow-through
   if (isBull1 && bodyRatio >= 0.42 && closeLoc >= 0.65 && upperWickRatio <= 0.3) {
     bullPts += 12;
   } else if (isBull1 && bodyRatio >= 0.34 && closeLoc >= 0.6 && upperWickRatio <= 0.36) {
@@ -524,7 +606,6 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
     bearPts += 9;
   }
 
-  // 2-bar breakout / engulfing / pullback resume
   if (isBull1 && c1.close > c2.high && c1.low >= c2.low * 0.9995) {
     bullPts += 8;
   } else if (isBull1 && c1.close > c2.close && c1.low >= c2.low * 0.999) {
@@ -536,7 +617,6 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
     bearPts += 5;
   }
 
-  // Rejection hammer / shooting star reversal wick confirmation
   if (lowerWickRatio >= 0.46 && closeLoc >= 0.62 && isBear2) {
     bullPts += 10;
   }
@@ -544,7 +624,6 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
     bearPts += 10;
   }
 
-  // 3-bar higher lows or lower highs
   if (c3 && c1.low > c2.low && c2.low > c3.low && isBull1) {
     bullPts += 4;
   }
@@ -552,7 +631,6 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
     bearPts += 4;
   }
 
-  // Live forming bar gentle orderflow confirmation (not violent spike)
   if (forming && atr14 > 0) {
     if (formingBody > atr14 * 0.14 && !sharpLiveSpike) bullPts += 3;
     else if (formingBody < -atr14 * 0.14 && !sharpLiveDrop) bearPts += 3;
@@ -573,7 +651,10 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
   let reasonEn = `Candle Scan: ${isBull1 ? 'Bull' : isBear1 ? 'Bear' : 'Neutral'} body ${Math.round(bodyRatio * 100)}%, close loc ${Math.round(closeLoc * 100)}%.`;
   let reasonUr = `کینڈل سکین: ${isBull1 ? 'سبز' : isBear1 ? 'سرخ' : 'نیوٹرل'} باڈی ${Math.round(bodyRatio * 100)}%۔`;
 
-  if (candleVetoDirection === 'BOTH') {
+  if (isBarbwireOverlap) {
+    reasonEn = `Volman Barbwire Guard: overlapping wicky spinning tops detected (${smallWickyBars}/4) — skipping trap range.`;
+    reasonUr = `وولمین بارب وائر گارڈ: لگاتار اوورلیپنگ ڈوجی/وک کینڈلز بن رہی ہیں — غلط ٹریڈ روک دی گئی۔`;
+  } else if (candleVetoDirection === 'BOTH') {
     reasonEn = `Candle Chop Guard: ${flips}/5 alternating red-green bars detected — skipping coin-flip chop.`;
     reasonUr = `کینڈل چوپ گارڈ: لگاتار سرخ-سبز کینڈلز الٹ پلٹ ہو رہی ہیں (${flips}/5) — غلط ٹریڈ روک دی گئی۔`;
   } else if (opposingWickTrap === 'UP_TRAP') {
@@ -603,6 +684,7 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
     upperWickRatio,
     lowerWickRatio,
     isAlternatingChop,
+    isBarbwireOverlap,
     opposingWickTrap,
     streakExhaustion,
     candleVetoDirection,
@@ -612,9 +694,165 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
 }
 
 /**
+ * Top-Down 5-Timeframe Confluence Analyzer (1D -> 1H -> 5m -> 2m -> 1m)
+ * (Dow Theory + John Murphy + Adam Grimes + Mark Minervini)
+ */
+const MTF_ORDER: Array<{ key: ScanTimeframeKey; label: string; weight: number }> = [
+  { key: '1d', label: '1D', weight: 3.0 },
+  { key: '1h', label: '1H', weight: 2.5 },
+  { key: '5m', label: '5M', weight: 2.0 },
+  { key: '2m', label: '2M', weight: 1.5 },
+  { key: '1m', label: '1M', weight: 1.5 },
+];
+
+export function analyzeMultiTimeframeMatrix(
+  bundle: Partial<Record<ScanTimeframeKey, Candle[]>>
+): MultiTimeframeMatrix {
+  const snapshots: TimeframeBiasSnapshot[] = [];
+  let bullWeight = 0;
+  let bearWeight = 0;
+  let totalWeight = 0;
+  let bullishCount = 0;
+  let bearishCount = 0;
+  let neutralCount = 0;
+
+  for (const cfg of MTF_ORDER) {
+    const tfCandles = bundle[cfg.key];
+    if (!tfCandles || tfCandles.length < 12) continue;
+
+    const tech = computeTechnicalSummary(tfCandles);
+    const adxData = calculateADX(tfCandles, 14);
+    const atr = tech.atr14 && tech.atr14 > 0 ? tech.atr14 : calculateATR(tfCandles, 14);
+    const candleScan = analyzeNextCandleSetup(tfCandles, atr);
+
+    const span = Math.max(tech.resistanceLevel - tech.supportLevel, 1e-9);
+    const pos = (tech.currentPrice - tech.supportLevel) / span;
+    const keyLevelProximity: TimeframeBiasSnapshot['keyLevelProximity'] =
+      pos <= 0.24 ? 'AT_SUPPORT' : pos >= 0.76 ? 'AT_RESISTANCE' : 'MID_RANGE';
+
+    let pts = 0;
+    if (tech.trend === 'UPTREND') pts += 2;
+    else if (tech.trend === 'DOWNTREND') pts -= 2;
+
+    if (tech.structureBias === 'BULLISH') pts += 1;
+    else if (tech.structureBias === 'BEARISH') pts -= 1;
+
+    if (tech.ema9 > tech.ema21 && tech.currentPrice > tech.ema21) pts += 1;
+    else if (tech.ema9 < tech.ema21 && tech.currentPrice < tech.ema21) pts -= 1;
+
+    if (tech.macdHistogram > 0 && tech.rsi14 >= 51) pts += 1;
+    else if (tech.macdHistogram < 0 && tech.rsi14 <= 49) pts -= 1;
+
+    if (candleScan.nextCandleBias === 'BULLISH') pts += 1;
+    else if (candleScan.nextCandleBias === 'BEARISH') pts -= 1;
+
+    const bias: TimeframeBiasSnapshot['bias'] =
+      pts >= 2 ? 'UP' : pts <= -2 ? 'DOWN' : 'NEUTRAL';
+
+    totalWeight += cfg.weight;
+    if (bias === 'UP') {
+      bullWeight += cfg.weight;
+      bullishCount++;
+    } else if (bias === 'DOWN') {
+      bearWeight += cfg.weight;
+      bearishCount++;
+    } else {
+      neutralCount++;
+    }
+
+    snapshots.push({
+      timeframe: cfg.key,
+      label: cfg.label,
+      trend: tech.trend,
+      structureBias: tech.structureBias ?? 'NEUTRAL',
+      candleBias: candleScan.nextCandleBias,
+      rsi14: tech.rsi14,
+      adx: adxData.adx,
+      bias,
+      keyLevelProximity,
+    });
+  }
+
+  const snap1d = snapshots.find((s) => s.timeframe === '1d');
+  const snap1h = snapshots.find((s) => s.timeframe === '1h');
+  const snap5m = snapshots.find((s) => s.timeframe === '5m');
+  const snap2m = snapshots.find((s) => s.timeframe === '2m');
+  const snap1m = snapshots.find((s) => s.timeframe === '1m');
+
+  let macroBias: MultiTimeframeMatrix['macroBias'] = 'SIDEWAYS';
+  if (
+    (snap1d?.bias === 'UP' && snap1h?.bias !== 'DOWN') ||
+    (snap1h?.bias === 'UP' && snap1d?.bias !== 'DOWN')
+  ) {
+    macroBias = 'UPTREND';
+  } else if (
+    (snap1d?.bias === 'DOWN' && snap1h?.bias !== 'UP') ||
+    (snap1h?.bias === 'DOWN' && snap1d?.bias !== 'UP')
+  ) {
+    macroBias = 'DOWNTREND';
+  }
+
+  const intradayVotes = [snap5m?.bias, snap2m?.bias, snap1m?.bias].filter(Boolean);
+  const intraUp = intradayVotes.filter((v) => v === 'UP').length;
+  const intraDown = intradayVotes.filter((v) => v === 'DOWN').length;
+  const intradayBias: MultiTimeframeMatrix['intradayBias'] =
+    intraUp >= 2 && intraDown === 0
+      ? 'UP'
+      : intraDown >= 2 && intraUp === 0
+        ? 'DOWN'
+        : 'NEUTRAL';
+
+  let alignedDirection: MultiTimeframeMatrix['alignedDirection'] = 'CONFLICT';
+  if (
+    bullWeight > bearWeight &&
+    bullishCount >= 3 &&
+    macroBias !== 'DOWNTREND' &&
+    intradayBias !== 'DOWN'
+  ) {
+    alignedDirection = 'UP';
+  } else if (
+    bearWeight > bullWeight &&
+    bearishCount >= 3 &&
+    macroBias !== 'UPTREND' &&
+    intradayBias !== 'UP'
+  ) {
+    alignedDirection = 'DOWN';
+  }
+
+  const dominantWeight = Math.max(bullWeight, bearWeight);
+  const alignmentScore =
+    totalWeight > 0 ? Math.round((dominantWeight / totalWeight) * 100) : 0;
+
+  let conflictReasonEn: string | null = null;
+  let conflictReasonUr: string | null = null;
+  if (alignedDirection === 'CONFLICT' && snapshots.length >= 3) {
+    const upLabels = snapshots.filter((s) => s.bias === 'UP').map((s) => s.label).join('/');
+    const downLabels = snapshots.filter((s) => s.bias === 'DOWN').map((s) => s.label).join('/');
+    if (upLabels && downLabels) {
+      conflictReasonEn = `5-TF Conflict (${upLabels} UP vs ${downLabels} DOWN) — waiting for 1D–1M alignment.`;
+      conflictReasonUr = `ملٹی ٹائم فریم اختلاف (${upLabels} اوپر جبکہ ${downLabels} نیچے) — 1D سے 1m کی مکمل مطابقت تک انتظار کریں۔`;
+    } else {
+      conflictReasonEn = `5-TF Matrix lacks 3/5 consensus across 1D/1H/5m/2m/1m — holding safely on WAIT.`;
+      conflictReasonUr = `1D، 1H، 5m، 2m اور 1m میں کم از کم 3/5 ٹائم فریم متفق نہیں — غلط ٹریڈ روک دی گئی۔`;
+    }
+  }
+
+  return {
+    snapshots,
+    macroBias,
+    intradayBias,
+    bullishCount,
+    bearishCount,
+    neutralCount,
+    alignedDirection,
+    alignmentScore,
+    conflictReasonEn,
+    conflictReasonUr,
+  };
+}
+
+/**
  * Fast Deterministic Walk-Forward Live Chart Self-Backtester:
- * Tests whether trend-pullback or S/R mean-reversion signals actually WON on the last 55 closed candles
- * of THIS exact asset chart before recommending a new entry.
  */
 export function runLiveChartBacktest(
   candles: Candle[],
@@ -633,7 +871,7 @@ export function runLiveChartBacktest(
   let losses = 0;
 
   const startIdx = Math.max(22, closed.length - 48);
-  const endIdx = closed.length - 2; // need i+1 to verify next-candle outcome
+  const endIdx = closed.length - 2;
 
   for (let i = startIdx; i <= endIdx; i++) {
     const cur = closed[i];
@@ -681,9 +919,9 @@ export function runLiveChartBacktest(
 }
 
 /**
- * Unified Institutional Trading Book Mastery Brain:
- * Synthesizes Futures, Spot, Price Action, S/R Polarity, ADX, VWAP, RSI Divergence, FVG/Fib,
- * Al Brooks Anti-Climax, and Walk-Forward Live Chart Self-Backtesting.
+ * Unified 20-Book Institutional Trading Brain:
+ * Steve Nison, John Murphy, Al Brooks, Thomas Bulkowski, Richard Wyckoff, ICT,
+ * Brian Shannon VWAP, Linda Raschke & Connors, Bob Volman, Adam Grimes, Mark Minervini, Mark Douglas.
  */
 export function evaluateTradingBookBrain(
   candles: Candle[],
@@ -696,6 +934,12 @@ export function evaluateTradingBookBrain(
   const zones = detectSwingZones(candles, atr);
   const divergence = detectRSIDivergence(candles);
   const { fvgBias, fibPullbackAligned } = detectFvgAndFibPullback(candles);
+  const { turtleSoupBias, holyGrailBias } = detectRaschkeSetups(
+    candles,
+    technical,
+    adxData.adx,
+    atr
+  );
   const climaxExhaustion = detectClimaxExhaustion(candles, atr);
   const candleScan = analyzeNextCandleSetup(candles, atr);
 
@@ -714,7 +958,6 @@ export function evaluateTradingBookBrain(
   let bearPoints = 0;
   const signals: string[] = [];
 
-  // 1. John Murphy ADX + DI Directional Strength
   if (adxData.regime !== 'CHOPPY') {
     if (adxData.plusDI > adxData.minusDI + 3) {
       bullPoints += adxData.regime === 'STRONG_TREND' ? 12 : 7;
@@ -725,7 +968,6 @@ export function evaluateTradingBookBrain(
     }
   }
 
-  // 2. Institutional Futures/Spot VWAP Control
   if (priceVsVwap === 'ABOVE') {
     bullPoints += 8;
     signals.push('Above Session VWAP');
@@ -734,7 +976,6 @@ export function evaluateTradingBookBrain(
     signals.push('Below Session VWAP');
   }
 
-  // 3. Support / Resistance Role Reversal (Polarity Flip)
   if (zones.srFlip === 'BULLISH_FLIP') {
     bullPoints += 14;
     signals.push('S/R Polarity Flip Support');
@@ -743,7 +984,22 @@ export function evaluateTradingBookBrain(
     signals.push('S/R Polarity Flip Resistance');
   }
 
-  // 4. RSI Divergence (Wilder / Cardwell)
+  if (turtleSoupBias === 'BULLISH') {
+    bullPoints += 13;
+    signals.push('Turtle Soup Bull Sweep');
+  } else if (turtleSoupBias === 'BEARISH') {
+    bearPoints += 13;
+    signals.push('Turtle Soup Bear Sweep');
+  }
+
+  if (holyGrailBias === 'BULLISH') {
+    bullPoints += 11;
+    signals.push('Holy Grail EMA21 Pullback UP');
+  } else if (holyGrailBias === 'BEARISH') {
+    bearPoints += 11;
+    signals.push('Holy Grail EMA21 Pullback DOWN');
+  }
+
   if (divergence === 'BULLISH') {
     bullPoints += 14;
     signals.push('Bullish RSI Divergence');
@@ -752,7 +1008,6 @@ export function evaluateTradingBookBrain(
     signals.push('Bearish RSI Divergence');
   }
 
-  // 5. Institutional Fair Value Gap & Fibonacci Golden Pullback
   if (fvgBias === 'BULLISH') {
     bullPoints += 9;
     signals.push('Bullish Fair Value Gap');
@@ -769,7 +1024,6 @@ export function evaluateTradingBookBrain(
     signals.push('Fib 0.50–0.618 Bear Pullback');
   }
 
-  // 6. Pure Candle-by-Candle Sequence Confirmation
   if (candleScan.nextCandleBias === 'BULLISH') {
     bullPoints += Math.min(10, Math.round(candleScan.candleScore * 0.5));
     signals.push('Candle Anatomy UP');
@@ -782,11 +1036,10 @@ export function evaluateTradingBookBrain(
   const bias: BookBrainVerdict['bias'] =
     net >= 6 ? 'BULLISH' : net <= -6 ? 'BEARISH' : 'NEUTRAL';
 
-  // Choose primary Book Playbook
   let playbookId: BookPlaybookId = 'NONE';
-  let playbookNameEn = 'Multi-Book Structure Scan';
-  let playbookNameUr = 'مکمل بک سٹرکچر سکین';
-  let bookCitation = 'John Murphy · Al Brooks · Steve Nison';
+  let playbookNameEn = '20-Book Institutional Scan';
+  let playbookNameUr = '20 بکس انسٹی ٹیوشنل سکین';
+  let bookCitation = 'Murphy · Nison · Brooks · Raschke · Volman';
   let backtestMode: 'TREND' | 'REVERSAL' = 'TREND';
 
   if (zones.srFlip !== 'NONE') {
@@ -795,6 +1048,18 @@ export function evaluateTradingBookBrain(
     playbookNameUr = 'سپورٹ/ریزسٹنس فلپ ری ٹیسٹ';
     bookCitation = 'Technical Analysis of Financial Markets — John J. Murphy';
     backtestMode = 'REVERSAL';
+  } else if (turtleSoupBias !== 'NONE') {
+    playbookId = 'TURTLE_SOUP_SWEEP';
+    playbookNameEn = 'Turtle Soup 20-Bar Sweep';
+    playbookNameUr = 'ٹرٹل سوپ فالس بریک آؤٹ ریورسل';
+    bookCitation = 'Street Smarts — Raschke & Connors';
+    backtestMode = 'REVERSAL';
+  } else if (holyGrailBias !== 'NONE') {
+    playbookId = 'HOLY_GRAIL_PULLBACK';
+    playbookNameEn = 'Holy Grail ADX + EMA21 Pullback';
+    playbookNameUr = 'ہولی گریل ADX + EMA پل بیک';
+    bookCitation = 'Street Smarts — Raschke & Connors';
+    backtestMode = 'TREND';
   } else if (divergence !== 'NONE') {
     playbookId = 'DIVERGENCE_SR_REVERSAL';
     playbookNameEn = 'Institutional RSI Divergence Reversal';
@@ -827,7 +1092,6 @@ export function evaluateTradingBookBrain(
       ? primaryBt
       : runLiveChartBacktest(candles, backtestMode === 'TREND' ? 'REVERSAL' : 'TREND');
 
-  // Hard Institutional Veto Guards (preventing high-loss market conditions!)
   let veto = false;
   let vetoDirection: BookBrainVerdict['vetoDirection'] = null;
   let vetoReasonEn = '';
@@ -837,11 +1101,47 @@ export function evaluateTradingBookBrain(
   const posInRange = (price - technical.supportLevel) / rangeSpan;
   const hasStrongReversalTrigger =
     zones.srFlip !== 'NONE' ||
+    turtleSoupBias !== 'NONE' ||
     divergence !== 'NONE' ||
     technical.rsi14 <= 34 ||
     technical.rsi14 >= 66 ||
     posInRange <= 0.22 ||
     posInRange >= 0.78;
+
+  // Bollinger Mid-Band Compression Squeeze Guard (John Bollinger / Adam Grimes)
+  const bbSpan = Math.max(0, technical.bollingerUpper - technical.bollingerLower);
+  const isBollingerSqueezeMidChop =
+    candles.length >= 25 &&
+    atr > 0 &&
+    bbSpan > 0 &&
+    bbSpan < atr * 2.25 &&
+    posInRange > 0.34 &&
+    posInRange < 0.66 &&
+    adxData.adx < 21 &&
+    !hasStrongReversalTrigger;
+
+  // Volman S/R Headroom Wall Check: never buy right into Resistance ceiling or sell right onto Support floor
+  const volRatio = technical.volumeRatio ?? 1;
+  const distToRes = zones.majorResistance - price;
+  const distToSup = price - zones.majorSupport;
+  const blockedByResistanceCeiling =
+    candles.length >= 25 &&
+    atr > 0 &&
+    distToRes > 0 &&
+    distToRes < atr * 0.4 &&
+    posInRange >= 0.75 &&
+    volRatio < 1.25 &&
+    bias === 'BULLISH' &&
+    zones.srFlip !== 'BULLISH_FLIP';
+  const blockedBySupportFloor =
+    candles.length >= 25 &&
+    atr > 0 &&
+    distToSup > 0 &&
+    distToSup < atr * 0.4 &&
+    posInRange <= 0.25 &&
+    volRatio < 1.25 &&
+    bias === 'BEARISH' &&
+    zones.srFlip !== 'BEARISH_FLIP';
 
   if (climaxExhaustion === 'BULL_CLIMAX') {
     veto = true;
@@ -859,18 +1159,39 @@ export function evaluateTradingBookBrain(
       'ال بروکس کلائمکس فلٹر: اچانک بہت بڑی سرخ کینڈل کے بعد باؤنس کا خطرہ ہے — ڈاؤن (DOWN) روک دیا گیا۔';
   } else if (
     candles.length >= 25 &&
-    (adxData.adx < 14 || (adxData.adx < 17 && !hasStrongReversalTrigger))
+    (adxData.adx < 14 || (adxData.adx < 18 && !hasStrongReversalTrigger))
   ) {
     veto = true;
     vetoDirection = 'BOTH';
     vetoReasonEn = `John Murphy ADX Filter (${adxData.adx}): market is choppy/sideways — waiting for clean trend or S/R bounce.`;
     vetoReasonUr = `جان مرفی ADX فلٹر (${adxData.adx}): مارکیٹ سائیڈ ویز / چوپی ہے — صاف ٹرینڈ یا سپورٹ/ریزسٹنس تک انتظار کریں۔`;
+  } else if (isBollingerSqueezeMidChop) {
+    veto = true;
+    vetoDirection = 'BOTH';
+    vetoReasonEn =
+      'Bollinger Squeeze + Grimes Filter: price is compressed in mid-range chop — waiting for decisive breakout.';
+    vetoReasonUr =
+      'بولنجر سکویز فلٹر: قیمت درمیان میں پھنسی ہوئی ہے — بریک آؤٹ تک ٹریڈ نہ لگائیں۔';
   } else if (candleScan.candleVetoDirection === 'BOTH') {
     veto = true;
     vetoDirection = 'BOTH';
     vetoReasonEn = candleScan.reasonEn;
     vetoReasonUr = candleScan.reasonUr;
-  } else if (backtest.total >= 5 && backtest.winRate < 45) {
+  } else if (blockedByResistanceCeiling) {
+    veto = true;
+    vetoDirection = 'UP';
+    vetoReasonEn =
+      'Volman Headroom Filter: price is directly beneath Major Resistance ceiling without breakout volume — blocking UP trap.';
+    vetoReasonUr =
+      'وولمین ہیڈ روم فلٹر: قیمت عین ریزسٹنس کی دیوار کے نیچے ہے — یہاں UP لگانا لاس کا ٹریپ ہے۔';
+  } else if (blockedBySupportFloor) {
+    veto = true;
+    vetoDirection = 'DOWN';
+    vetoReasonEn =
+      'Volman Headroom Filter: price is directly above Major Support floor without breakdown volume — blocking DOWN trap.';
+    vetoReasonUr =
+      'وولمین ہیڈ روم فلٹر: قیمت عین سپورٹ کے اوپر ہے — یہاں DOWN لگانا لاس کا ٹریپ ہے۔';
+  } else if (backtest.total >= 5 && backtest.winRate < 48) {
     veto = true;
     vetoDirection = 'BOTH';
     vetoReasonEn = `Chart Self-Backtest Shield: ${playbookNameEn} hit only ${backtest.wins}/${backtest.total} (${backtest.winRate}%) on recent bars — skipping low-edge chart.`;
@@ -925,6 +1246,8 @@ export function evaluateTradingBookBrain(
     divergence,
     fvgBias,
     fibPullbackAligned,
+    turtleSoupBias,
+    holyGrailBias,
     climaxExhaustion,
     srFlip: zones.srFlip,
     majorSupport: zones.majorSupport,
@@ -936,3 +1259,4 @@ export function evaluateTradingBookBrain(
     summaryUr,
   };
 }
+

@@ -1,7 +1,7 @@
 export type SignalDirection = 'UP' | 'DOWN' | 'SKIP';
 export type TradeDirection = 'UP' | 'DOWN';
 export type TradeOutcome = 'ACTIVE' | 'PROFIT' | 'LOSS' | 'TIE';
-export type Timeframe = '1m' | '5m' | '15m' | '1h';
+export type Timeframe = '1m' | '2m' | '5m' | '15m' | '1h' | '1d';
 export type Language = 'en' | 'ur';
 export type ActiveView = 'desk' | 'quotex' | 'journal';
 

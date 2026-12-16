@@ -177,3 +177,47 @@ test('tradeCycle aborts GET_READY back to WAITING if candle whipsaws during 2-se
   assert.equal(abortedStep.newlyLocked, null);
 });
 
+test('tradeCycle settles UP and DOWN WIN/LOSS outcomes accurately without inversion', async () => {
+  const { settleDirectionPrice } = await import('./tradeCycle');
+  assert.equal(settleDirectionPrice('UP', 1.2500, 1.2505), 'PROFIT');
+  assert.equal(settleDirectionPrice('UP', 1.2500, 1.2495), 'LOSS');
+  assert.equal(settleDirectionPrice('DOWN', 1.2500, 1.2495), 'PROFIT');
+  assert.equal(settleDirectionPrice('DOWN', 1.2500, 1.2505), 'LOSS');
+  assert.equal(settleDirectionPrice('DOWN', 1.2500, 1.2500), 'TIE');
+
+  const t0 = 1_700_000_000_000;
+  let state = createInitialTradeCycle('USD/CAD (OTC)', 60, t0);
+  state = advanceTradeCycle({
+    state,
+    asset: 'USD/CAD (OTC)',
+    expirySeconds: 60,
+    currentPrice: 1.3800,
+    latestCandleTime: 1000,
+    livePattern: makeConfirmedPattern('DOWN', 60),
+    nowMs: t0 + 3000,
+  }).nextState;
+  state = advanceTradeCycle({
+    state,
+    asset: 'USD/CAD (OTC)',
+    expirySeconds: 60,
+    currentPrice: 1.3800,
+    latestCandleTime: 1000,
+    livePattern: makeConfirmedPattern('DOWN', 60),
+    nowMs: t0 + 5200,
+  }).nextState;
+  assert.equal(state.phase, 'LOCKED');
+
+  // Price goes UP above entry (1.3810 > 1.3800) on a DOWN trade -> MUST settle as LOSS
+  const lossStep = advanceTradeCycle({
+    state,
+    asset: 'USD/CAD (OTC)',
+    expirySeconds: 60,
+    currentPrice: 1.3810,
+    latestCandleTime: 1060,
+    livePattern: makeConfirmedPattern('DOWN', 60),
+    nowMs: t0 + 66_000,
+  });
+  assert.equal(lossStep.newlySettled?.outcome, 'LOSS');
+});
+
+

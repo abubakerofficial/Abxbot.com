@@ -29,6 +29,7 @@ import {
 } from './utils/indicators';
 import {
   buildPipWidgetModel,
+  playAlertToggleConfirmation,
   playConfirmedEntryAlert,
   playCycleSettledAlert,
   playGetReadyHornAlert,
@@ -46,13 +47,17 @@ import {
   createInitialTradeCycle,
   lockGeminiSignalCycle,
   startNewTradeCycle,
-  type LockedTradeCall,
-  type PendingTradeSetup,
   type TradeCycleState,
 } from './utils/tradeCycle';
 import { parseSafeJsonText } from './utils/imagePrep';
-import { fetchMarketCandlesData } from './utils/marketFeed';
+import {
+  fetchLiveBinanceSpotPrice,
+  fetchMarketCandlesData,
+  fetchMultiTimeframeBundle,
+  type MultiTimeframeCandleBundle,
+} from './utils/marketFeed';
 import { scanQuotexWatchlist, type PairRadarItem } from './utils/pairRadar';
+import { analyzeMultiTimeframeMatrix } from './utils/tradingBrain';
 
 const STORAGE_TRADES_KEY = 'ab_bot_trades_v2';
 const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
@@ -163,7 +168,7 @@ export default function App() {
   const [timeframe, setTimeframe] = useState<Timeframe>('1m');
   const [expirySeconds, setExpirySeconds] = useState<number>(60);
   const [candles, setCandles] = useState<Candle[]>([]);
-  const [htfCandles, setHtfCandles] = useState<Candle[]>([]);
+  const [mtfBundle, setMtfBundle] = useState<MultiTimeframeCandleBundle | null>(null);
   const [radarItems, setRadarItems] = useState<PairRadarItem[]>([]);
   const [priceTicks, setPriceTicks] = useState<PriceTick[]>([]);
   const [feedSource, setFeedSource] = useState<'live' | 'simulated'>('live');
@@ -171,16 +176,6 @@ export default function App() {
 
   const [trades, setTrades] = useState<TradeRecord[]>(loadSavedTrades);
   const [autoScan, setAutoScan] = useState(true);
-  const [autoHunt, setAutoHunt] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('ab_bot_auto_hunt_v1');
-      return saved === null ? true : saved === '1';
-    } catch {
-      return true;
-    }
-  });
-  const [autoHuntNotice, setAutoHuntNotice] = useState<string | null>(null);
-  const lastAutoHuntAtRef = useRef<number>(0);
 
   const [liveSignal, setLiveSignal] = useState<AISignal | null>(null);
   const [isScanningLive, setIsScanningLive] = useState(false);
@@ -219,14 +214,46 @@ export default function App() {
   const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pipVideoRef = useRef<HTMLVideoElement | null>(null);
   const pipStreamRef = useRef<MediaStream | null>(null);
+  const tradesRef = useRef<TradeRecord[]>(trades);
+  const announcedSettledIdsRef = useRef<Set<string>>(new Set());
+  const settlingOtherIdsRef = useRef<Set<string>>(new Set());
+  const lastReadyAtRef = useRef<number>(0);
+  const lastLockedCycleIdRef = useRef<string>('');
+  const lastSettledCycleIdRef = useRef<string>('');
+
+  useEffect(() => {
+    tradesRef.current = trades;
+  }, [trades]);
 
   const asset = useMemo(() => getAssetBySymbol(selectedSymbol), [selectedSymbol]);
   const technical = useMemo(() => computeTechnicalSummary(candles), [candles]);
+  const effectiveMtfBundle = useMemo(() => {
+    if (!mtfBundle) return null;
+    if (
+      candles.length >= 12 &&
+      (timeframe === '1d' ||
+        timeframe === '1h' ||
+        timeframe === '5m' ||
+        timeframe === '2m' ||
+        timeframe === '1m')
+    ) {
+      return {
+        ...mtfBundle,
+        [timeframe]: candles,
+      };
+    }
+    return mtfBundle;
+  }, [mtfBundle, candles, timeframe]);
+  const mtfMatrix = useMemo(
+    () => (effectiveMtfBundle ? analyzeMultiTimeframeMatrix(effectiveMtfBundle) : null),
+    [effectiveMtfBundle]
+  );
+  const htfCandles = effectiveMtfBundle?.['1h'] ?? [];
   const htfTechnical = useMemo(
     () => (htfCandles.length >= 10 ? computeTechnicalSummary(htfCandles) : null),
     [htfCandles]
   );
-  const htfTrend = htfTechnical?.trend ?? technical.trend;
+  const htfTrend = mtfMatrix?.macroBias ?? htfTechnical?.trend ?? technical.trend;
   const stats = useMemo(() => computeJournalStats(trades), [trades]);
   const experienceTrades = useMemo(
     () => [...trades, ...cycleExperience].slice(0, 30),
@@ -242,7 +269,8 @@ export default function App() {
         expirySeconds,
         priceTicks,
         candles,
-        htfTrend
+        htfTrend,
+        mtfMatrix
       ),
     [
       technical,
@@ -253,6 +281,7 @@ export default function App() {
       priceTicks,
       candles,
       htfTrend,
+      mtfMatrix,
     ]
   );
 
@@ -261,16 +290,31 @@ export default function App() {
     [trades, selectedSymbol]
   );
 
-  const lastSettledTrade = useMemo(
-    () => trades.find((tr) => tr.outcome === 'PROFIT' || tr.outcome === 'LOSS') ?? null,
-    [trades]
-  );
+  const lastSettledTrade = useMemo(() => {
+    const onSymbol = trades.find(
+      (tr) => tr.symbol === selectedSymbol && (tr.outcome === 'PROFIT' || tr.outcome === 'LOSS')
+    );
+    if (onSymbol) return onSymbol;
+    return trades.find((tr) => tr.outcome === 'PROFIT' || tr.outcome === 'LOSS') ?? null;
+  }, [trades, selectedSymbol]);
 
   const recommendedRadarItem = useMemo(
     () =>
       radarItems.find(
         (item) => item.confirmed && item.symbol !== selectedSymbol && item.direction !== 'SKIP'
       ) ?? null,
+    [radarItems, selectedSymbol]
+  );
+
+  const otherPairAlerts = useMemo(
+    () =>
+      radarItems
+        .filter(
+          (item) =>
+            item.symbol !== selectedSymbol &&
+            ((item.confirmed && item.direction !== 'SKIP') || item.upcomingStatus === 'INCOMING')
+        )
+        .slice(0, 4),
     [radarItems, selectedSymbol]
   );
 
@@ -306,14 +350,6 @@ export default function App() {
     }
   }, [voiceAlerts]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('ab_bot_auto_hunt_v1', autoHunt ? '1' : '0');
-    } catch {
-      // ignore
-    }
-  }, [autoHunt]);
-
   // Unlock Web Audio cleanly on the first tap/keypress so mobile horn & voice alerts fire reliably
   useEffect(() => {
     const unlock = () => {
@@ -330,26 +366,22 @@ export default function App() {
   }, []);
 
   const handleToggleSoundAlerts = useCallback(() => {
-    setSoundAlerts((prev) => {
-      const next = !prev;
-      if (next) {
-        unlockAlertAudio();
-        playCycleSettledAlert('PROFIT', true);
-      }
-      return next;
-    });
-  }, []);
+    const next = !soundAlerts;
+    setSoundAlerts(next);
+    if (next) {
+      unlockAlertAudio();
+      playAlertToggleConfirmation('sound', true, voiceAlerts, lang);
+    }
+  }, [soundAlerts, voiceAlerts, lang]);
 
   const handleToggleVoiceAlerts = useCallback(() => {
-    setVoiceAlerts((prev) => {
-      const next = !prev;
-      if (next) {
-        unlockAlertAudio();
-        playCycleSettledAlert('PROFIT', soundAlerts, asset.displayName, lang, true);
-      }
-      return next;
-    });
-  }, [soundAlerts, asset.displayName, lang]);
+    const next = !voiceAlerts;
+    setVoiceAlerts(next);
+    if (next) {
+      unlockAlertAudio();
+      playAlertToggleConfirmation('voice', soundAlerts, true, lang);
+    }
+  }, [voiceAlerts, soundAlerts, lang]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -409,46 +441,92 @@ export default function App() {
     [recordPriceTick]
   );
 
+  // Clear stale AI signals & MTF snapshot immediately when switching pair, timeframe, or expiry
+  useEffect(() => {
+    setLiveSignal(null);
+    setLiveScanError(null);
+  }, [selectedSymbol, timeframe, expirySeconds]);
+
+  useEffect(() => {
+    setVisionSignal(null);
+    setVisionScanError(null);
+    setMtfBundle(null);
+  }, [selectedSymbol]);
+
+  const hasOpenPositionOnPair = Boolean(activeTrade || tradeCycle.phase === 'LOCKED');
+
   useEffect(() => {
     setPriceTicks([]);
     fetchCandles(selectedSymbol, timeframe, true);
-    const pollMs = expirySeconds <= 30 ? 1800 : 3500;
+    const pollMs = hasOpenPositionOnPair
+      ? asset.binanceSymbol
+        ? 2500
+        : 1200
+      : expirySeconds <= 30
+        ? 1800
+        : 3500;
     const intervalId = window.setInterval(() => {
-      if (autoScan) {
+      if (autoScan || hasOpenPositionOnPair) {
         fetchCandles(selectedSymbol, timeframe, false);
       }
     }, pollMs);
     return () => window.clearInterval(intervalId);
-  }, [selectedSymbol, timeframe, expirySeconds, autoScan, fetchCandles]);
+  }, [selectedSymbol, timeframe, expirySeconds, autoScan, hasOpenPositionOnPair, asset.binanceSymbol, fetchCandles]);
 
-  // Automatic 1H Higher-Timeframe (Elder Triple Screen) background scan for the active pair
+  // 1-second live spot price tick synchronization on Binance pairs during ACTIVE trades or LOCKED cycles
   useEffect(() => {
+    if (!hasOpenPositionOnPair || !asset.binanceSymbol) return;
     let cancelled = false;
-    const loadHtf = async () => {
-      if (timeframe === '1h') {
-        setHtfCandles([]);
-        return;
-      }
-      try {
-        const res = await fetchMarketCandlesData(selectedSymbol, '1h', 48);
-        if (!cancelled && res.candles.length > 0) {
-          setHtfCandles(res.candles);
-        }
-      } catch {
-        // ignore transient HTF errors
-      }
+    const binanceSym = asset.binanceSymbol;
+    const tickSpot = async () => {
+      const spot = await fetchLiveBinanceSpotPrice(binanceSym);
+      if (cancelled || !spot || spot <= 0) return;
+      setCandles((prev) => {
+        if (prev.length === 0) return prev;
+        const last = prev[prev.length - 1];
+        if (last.close === spot) return prev;
+        const updatedLast: Candle = {
+          ...last,
+          close: spot,
+          high: Math.max(last.high, spot),
+          low: Math.min(last.low, spot),
+        };
+        return [...prev.slice(0, -1), updatedLast];
+      });
+      setPriceTicks((prev) => [...prev.slice(-19), { timeMs: Date.now(), price: spot }]);
     };
-    loadHtf();
-    const id = window.setInterval(() => {
-      if (autoScan) loadHtf();
-    }, 30000);
+    tickSpot();
+    const id = window.setInterval(tickSpot, 1000);
     return () => {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [selectedSymbol, timeframe, autoScan]);
+  }, [hasOpenPositionOnPair, asset.binanceSymbol]);
 
-  // Automatic Multi-Pair Live Quotex Radar (scans 18 Forex, OTC, Crypto & Gold pairs every 10s while WAITING)
+  // Full 5-Timeframe Top-Down Matrix (1D -> 1H -> 5m -> 2m -> 1m) background scan for active pair
+  useEffect(() => {
+    let cancelled = false;
+    const loadMtf = async () => {
+      try {
+        const bundle = await fetchMultiTimeframeBundle(selectedSymbol);
+        if (!cancelled) {
+          setMtfBundle(bundle);
+        }
+      } catch {
+        // ignore transient MTF errors
+      }
+    };
+    loadMtf();
+    const id = window.setInterval(() => {
+      if (autoScan) loadMtf();
+    }, 20000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [selectedSymbol, autoScan]);
+
+  // Automatic Multi-Pair Live Quotex Radar (scans 18 Forex, OTC, Crypto & Gold pairs for alerts below — never switches chart automatically)
   const isWaitingForSetup = tradeCycle.phase === 'WAITING' && !activeTrade;
   useEffect(() => {
     if (!autoScan || activeView === 'journal') return;
@@ -468,114 +546,145 @@ export default function App() {
     };
   }, [autoScan, activeView, timeframe, expirySeconds, experienceTrades, isWaitingForSetup]);
 
-  // Auto-Hunt: when current chart is stuck on WAIT/choppy, auto-switch to a confirmed Book-Brain setup within seconds
+  // Auto-settle expired active trades accurately (current pair + any open trades on other symbols) without mutating inside setState
   useEffect(() => {
-    if (!autoScan || !autoHunt || activeView === 'journal') return;
-    if (activeTrade || tradeCycle.phase !== 'WAITING') return;
-    if (livePattern?.confirmed && livePattern.direction !== 'SKIP') return;
-    if (!recommendedRadarItem) return;
+    const dueOnSelected =
+      technical.currentPrice > 0
+        ? tradesRef.current.filter(
+            (tr) => tr.outcome === 'ACTIVE' && tr.symbol === selectedSymbol && nowMs >= tr.expiryTime
+          )
+        : [];
 
-    const waitedLongEnough = nowMs - tradeCycle.waitStartedAt >= 4500;
-    const cooldownPassed = nowMs - lastAutoHuntAtRef.current >= 12000;
-    if (!waitedLongEnough || !cooldownPassed) return;
+    if (dueOnSelected.length > 0) {
+      const exitPrice = technical.currentPrice;
+      const settledMap = new Map<
+        string,
+        { outcome: 'PROFIT' | 'LOSS' | 'TIE'; profitLoss: number; asset: string }
+      >();
 
-    lastAutoHuntAtRef.current = nowMs;
-    const target = recommendedRadarItem;
-    setAutoHuntNotice(
-      lang === 'ur'
-        ? `خودکار گراف ہنٹ: ${target.displayName} پر کنفرم ${target.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} (${target.confidence}%) ٹریڈ مل گئی — گراف کھل گیا`
-        : `Auto-Hunted ${target.displayName} (${target.direction} · ${target.confidence}%) — switched chart automatically`
-    );
-    setLiveSignal(null);
-    setLiveScanError(null);
-    setSelectedSymbol(target.symbol);
-  }, [
-    autoScan,
-    autoHunt,
-    activeView,
-    activeTrade,
-    tradeCycle.phase,
-    tradeCycle.waitStartedAt,
-    livePattern,
-    recommendedRadarItem,
-    nowMs,
-    lang,
-  ]);
+      for (const tr of dueOnSelected) {
+        const settled = evaluateTradeOutcome(
+          tr.direction,
+          tr.entryPrice,
+          exitPrice,
+          tr.stake,
+          tr.payoutRate
+        );
+        settledMap.set(tr.id, { ...settled, asset: tr.asset });
+      }
 
-  useEffect(() => {
-    if (!autoHuntNotice) return;
-    const timer = window.setTimeout(() => setAutoHuntNotice(null), 9000);
-    return () => window.clearTimeout(timer);
-  }, [autoHuntNotice]);
-
-  // Auto-settle active trades on expiry + announce WIN / LOSS with asset name
-  useEffect(() => {
-    if (technical.currentPrice <= 0) return;
-    let settledTradeOutcome: 'PROFIT' | 'LOSS' | 'TIE' | null = null;
-    let settledAssetName = asset.displayName;
-    setTrades((prev) => {
-      let changed = false;
-      const updated = prev.map((tr) => {
-        if (tr.outcome === 'ACTIVE' && tr.symbol === selectedSymbol && nowMs >= tr.expiryTime) {
-          changed = true;
-          const settled = evaluateTradeOutcome(
-            tr.direction,
-            tr.entryPrice,
-            technical.currentPrice,
-            tr.stake,
-            tr.payoutRate
-          );
-          settledTradeOutcome = settled.outcome;
-          settledAssetName = tr.asset;
+      setTrades((prev) =>
+        prev.map((tr) => {
+          const hit = settledMap.get(tr.id);
+          if (!hit || tr.outcome !== 'ACTIVE') return tr;
           return {
             ...tr,
-            exitPrice: technical.currentPrice,
-            outcome: settled.outcome,
-            profitLoss: settled.profitLoss,
+            exitPrice,
+            outcome: hit.outcome,
+            profitLoss: hit.profitLoss,
           };
-        }
-        return tr;
-      });
-      return changed ? updated : prev;
-    });
-    if (settledTradeOutcome) {
-      playCycleSettledAlert(settledTradeOutcome, soundAlerts, settledAssetName, lang, voiceAlerts);
-    }
-  }, [nowMs, technical.currentPrice, selectedSymbol, asset.displayName, soundAlerts, lang, voiceAlerts]);
+        })
+      );
 
-  // Advance the disciplined WAIT -> GET_READY (2s horn + verify) -> LOCKED COUNTDOWN -> NEXT_READY cycle
+      for (const [id, info] of settledMap.entries()) {
+        if (!announcedSettledIdsRef.current.has(id)) {
+          announcedSettledIdsRef.current.add(id);
+          playCycleSettledAlert(info.outcome, soundAlerts, info.asset, lang, voiceAlerts);
+        }
+      }
+    }
+
+    const dueOther = tradesRef.current.filter(
+      (tr) =>
+        tr.outcome === 'ACTIVE' &&
+        tr.symbol !== selectedSymbol &&
+        nowMs >= tr.expiryTime &&
+        !settlingOtherIdsRef.current.has(tr.id)
+    );
+
+    if (dueOther.length > 0) {
+      dueOther.forEach((tr) => {
+        settlingOtherIdsRef.current.add(tr.id);
+        fetchMarketCandlesData(tr.symbol, tr.timeframe, 5)
+          .then((res) => {
+            const fetchedExit = res.candles[res.candles.length - 1]?.close ?? tr.entryPrice;
+            const settled = evaluateTradeOutcome(
+              tr.direction,
+              tr.entryPrice,
+              fetchedExit,
+              tr.stake,
+              tr.payoutRate
+            );
+            setTrades((prev) =>
+              prev.map((item) =>
+                item.id === tr.id && item.outcome === 'ACTIVE'
+                  ? {
+                      ...item,
+                      exitPrice: fetchedExit,
+                      outcome: settled.outcome,
+                      profitLoss: settled.profitLoss,
+                    }
+                  : item
+              )
+            );
+            if (!announcedSettledIdsRef.current.has(tr.id)) {
+              announcedSettledIdsRef.current.add(tr.id);
+              playCycleSettledAlert(settled.outcome, soundAlerts, tr.asset, lang, voiceAlerts);
+            }
+          })
+          .finally(() => {
+            settlingOtherIdsRef.current.delete(tr.id);
+          });
+      });
+    }
+  }, [nowMs, technical.currentPrice, selectedSymbol, soundAlerts, lang, voiceAlerts]);
+
+  // Advance WAIT -> GET_READY (2s horn + verify) -> LOCKED COUNTDOWN -> NEXT_READY cycle cleanly outside setState updaters
   useEffect(() => {
     const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
-    let newlySettledRecord: TradeRecord | null = null;
-    let settledOutcome: 'PROFIT' | 'LOSS' | 'TIE' | null = null;
-    let enteredReadySetup: PendingTradeSetup | null = null;
-    let lockedTradeCall: LockedTradeCall | null = null;
+    const result = advanceTradeCycle({
+      state: tradeCycle,
+      asset: asset.displayName,
+      expirySeconds,
+      currentPrice: technical.currentPrice,
+      latestCandleTime,
+      livePattern,
+      nowMs,
+    });
 
-    setTradeCycle((prev) => {
-      const result = advanceTradeCycle({
-        state: prev,
-        asset: asset.displayName,
-        expirySeconds,
-        currentPrice: technical.currentPrice,
-        latestCandleTime,
-        livePattern,
-        nowMs,
-      });
+    if (result.nextState !== tradeCycle) {
+      setTradeCycle(result.nextState);
+    }
 
-      if (result.enteredGetReady) {
-        enteredReadySetup = result.enteredGetReady;
-      }
+    if (result.enteredGetReady && lastReadyAtRef.current !== result.enteredGetReady.startedAt) {
+      lastReadyAtRef.current = result.enteredGetReady.startedAt;
+      playGetReadyHornAlert(
+        result.enteredGetReady.direction,
+        asset.displayName,
+        lang,
+        soundAlerts,
+        voiceAlerts
+      );
+    }
 
-      if (result.newlyLocked) {
-        lockedTradeCall = result.newlyLocked;
-      }
+    if (result.newlyLocked && lastLockedCycleIdRef.current !== result.newlyLocked.id) {
+      lastLockedCycleIdRef.current = result.newlyLocked.id;
+      playConfirmedEntryAlert(
+        result.newlyLocked.direction,
+        result.newlyLocked.asset,
+        result.newlyLocked.confidence,
+        lang,
+        soundAlerts || pipActive,
+        voiceAlerts,
+        formatExpiryLabel(result.newlyLocked.expirySeconds)
+      );
+    }
 
-      if (result.newlySettled) {
-        settledOutcome = result.newlySettled.outcome;
-      }
-
-      if (result.newlySettled && result.newlySettled.outcome !== 'TIE') {
-        newlySettledRecord = {
+    if (result.newlySettled && lastSettledCycleIdRef.current !== result.newlySettled.id) {
+      lastSettledCycleIdRef.current = result.newlySettled.id;
+      setLiveSignal(null);
+      if (result.newlySettled.outcome !== 'TIE') {
+        const rec: TradeRecord = {
           id: `exp-${result.newlySettled.id}`,
           asset: result.newlySettled.asset,
           symbol: asset.symbol,
@@ -597,35 +706,18 @@ export default function App() {
           confidence: result.newlySettled.confidence,
           sourceMode: 'live-chart',
         };
+        setCycleExperience((prev) => [rec, ...prev].slice(0, 20));
       }
-
-      return result.nextState;
-    });
-
-    if (enteredReadySetup) {
-      const setup: PendingTradeSetup = enteredReadySetup;
-      playGetReadyHornAlert(setup.direction, asset.displayName, lang, soundAlerts, voiceAlerts);
-    }
-    if (lockedTradeCall) {
-      const call: LockedTradeCall = lockedTradeCall;
-      playConfirmedEntryAlert(
-        call.direction,
-        call.asset,
-        call.confidence,
+      playCycleSettledAlert(
+        result.newlySettled.outcome,
+        soundAlerts,
+        asset.displayName,
         lang,
-        soundAlerts || pipActive,
-        voiceAlerts,
-        formatExpiryLabel(call.expirySeconds)
+        voiceAlerts
       );
     }
-    if (settledOutcome) {
-      playCycleSettledAlert(settledOutcome, soundAlerts, asset.displayName, lang, voiceAlerts);
-    }
-    if (newlySettledRecord) {
-      const rec = newlySettledRecord;
-      setCycleExperience((prev) => [rec, ...prev].slice(0, 20));
-    }
   }, [
+    tradeCycle,
     nowMs,
     asset.displayName,
     asset.symbol,
@@ -705,6 +797,7 @@ export default function App() {
           timeframe,
           selectedExpiry: formatExpiryLabel(expirySeconds),
           htfTrend,
+          mtfMatrix,
           sourceMode: 'live-chart',
           technicalSummary: technical,
           recentCandles: candles.slice(-65),
@@ -771,6 +864,7 @@ export default function App() {
     timeframe,
     expirySeconds,
     htfTrend,
+    mtfMatrix,
     livePattern,
     technical,
     trades,
@@ -830,11 +924,14 @@ export default function App() {
   );
 
   const handlePlaceTrade = useCallback(
-    (direction: TradeDirection, stake: number, expirySeconds: number) => {
+    (direction: TradeDirection, stake: number, expirySec: number) => {
       if (technical.currentPrice <= 0) return;
       const now = Date.now();
       const pattern =
-        liveSignal?.patternDetected ?? technical.patterns[0]?.name ?? 'Price Action Setup';
+        liveSignal?.patternDetected ??
+        livePattern?.patternName ??
+        technical.patterns[0]?.name ??
+        'Price Action Setup';
 
       const newTrade: TradeRecord = {
         id: `tr-${now}-${Math.random().toString(36).slice(2, 6)}`,
@@ -846,26 +943,27 @@ export default function App() {
         payoutRate: asset.payout,
         entryPrice: technical.currentPrice,
         entryTime: now,
-        expirySeconds,
-        expiryTime: now + expirySeconds * 1000,
+        expirySeconds: expirySec,
+        expiryTime: now + expirySec * 1000,
         outcome: 'ACTIVE',
         profitLoss: 0,
         patternName: pattern,
-        confidence: liveSignal?.confidence ?? 80,
+        confidence: liveSignal?.confidence ?? livePattern?.confidence ?? 80,
         sourceMode: 'live-chart',
       };
       setTrades((prev) => [newTrade, ...prev]);
     },
-    [technical, liveSignal, asset, timeframe]
+    [technical, liveSignal, livePattern, asset, timeframe]
   );
 
   const handleManualSettle = useCallback(
     (tradeId: string, outcome: 'PROFIT' | 'LOSS') => {
-      let targetAsset = asset.displayName;
+      const target = tradesRef.current.find((tr) => tr.id === tradeId);
+      const targetAsset = target?.asset ?? asset.displayName;
+      announcedSettledIdsRef.current.add(tradeId);
       setTrades((prev) =>
         prev.map((tr) => {
           if (tr.id !== tradeId) return tr;
-          targetAsset = tr.asset;
           const pnl =
             outcome === 'PROFIT'
               ? Number((tr.stake * tr.payoutRate).toFixed(2))
@@ -1384,9 +1482,6 @@ export default function App() {
               scanError={activeDisplayError}
               autoScan={autoScan}
               onToggleAutoScan={() => setAutoScan((v) => !v)}
-              autoHunt={autoHunt}
-              onToggleAutoHunt={() => setAutoHunt((v) => !v)}
-              autoHuntNotice={autoHuntNotice}
               soundAlerts={soundAlerts}
               onToggleSoundAlerts={handleToggleSoundAlerts}
               voiceAlerts={voiceAlerts}
@@ -1399,6 +1494,7 @@ export default function App() {
               onManualSettle={handleManualSettle}
               onLaunchFloatBar={() => handleLaunchFloatBar(false)}
               recommendedPair={recommendedRadarItem}
+              otherPairAlerts={otherPairAlerts}
               onSelectRecommendedPair={setSelectedSymbol}
               lang={lang}
             />
