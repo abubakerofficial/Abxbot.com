@@ -42,6 +42,7 @@ interface LiveScannerViewProps {
   activeTrade: TradeRecord | null;
   lastSettledTrade: TradeRecord | null;
   nowMs: number;
+  currentPrice?: number;
   liveQuoteRef?: React.RefObject<LiveQuoteSnapshot | null>;
   onPlaceTrade: (direction: TradeDirection, stake: number, expirySeconds: number) => void;
   onManualSettle: (tradeId: string, outcome: 'PROFIT' | 'LOSS') => void;
@@ -77,6 +78,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   activeTrade,
   lastSettledTrade,
   nowMs,
+  currentPrice,
   liveQuoteRef,
   onPlaceTrade,
   onManualSettle,
@@ -86,14 +88,17 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   const [showBollinger, setShowBollinger] = useState(true);
   const [stake, setStake] = useState<number>(50);
   const [pairSearch, setPairSearch] = useState('');
-  const [radarOtcOnly, setRadarOtcOnly] = useState(false);
+  const [radarFilter, setRadarFilter] = useState<'all' | 'otc' | 'crypto-otc'>('otc');
 
   const visibleRadarItems = useMemo(() => {
-    const filtered = radarOtcOnly
-      ? radarItems.filter((item) => item.isOtc || item.symbol.includes('_OTC'))
-      : radarItems;
-    return filtered.slice(0, 24);
-  }, [radarItems, radarOtcOnly]);
+    const filtered =
+      radarFilter === 'crypto-otc'
+        ? radarItems.filter((item) => item.isCryptoOtc || (item.symbol.includes('USD_OTC') && /(BTC|ETH|SOL|TON|XRP|DOGE|LTC|BNB|ADA|PEPE)/.test(item.symbol)))
+        : radarFilter === 'otc'
+          ? radarItems.filter((item) => item.isOtc || item.symbol.includes('_OTC'))
+          : radarItems;
+    return (filtered.length > 0 ? filtered : radarItems).slice(0, 26);
+  }, [radarItems, radarFilter]);
 
   const otcReadyCount = useMemo(
     () =>
@@ -119,18 +124,22 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   }, [pairSearch, asset]);
 
   const primaryPattern = technical.patterns[0];
+  const livePrice =
+    typeof currentPrice === 'number' && currentPrice > 0
+      ? currentPrice
+      : technical.currentPrice;
   const remainingSec = activeTrade
     ? Math.min(
         activeTrade.expirySeconds,
         Math.max(0, Math.ceil((activeTrade.expiryTime - nowMs) / 1000))
       )
     : 0;
-  const activeIsTie = Boolean(activeTrade && technical.currentPrice === activeTrade.entryPrice);
+  const activeIsTie = Boolean(activeTrade && livePrice === activeTrade.entryPrice);
   const activeIsProfit = Boolean(
     activeTrade &&
       !activeIsTie &&
-      ((activeTrade.direction === 'UP' && technical.currentPrice > activeTrade.entryPrice) ||
-        (activeTrade.direction === 'DOWN' && technical.currentPrice < activeTrade.entryPrice))
+      ((activeTrade.direction === 'UP' && livePrice > activeTrade.entryPrice) ||
+        (activeTrade.direction === 'DOWN' && livePrice < activeTrade.entryPrice))
   );
 
   return (
@@ -242,7 +251,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
           <div className="flex items-baseline gap-2">
             <span data-testid="live-price-value" className="text-base font-bold text-slate-100">
-              {formatPrice(technical.currentPrice, asset.decimals)}
+              {formatPrice(livePrice, asset.decimals)}
             </span>
             <span
               className={
@@ -286,21 +295,34 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           <span className="text-[11px] font-mono font-semibold text-slate-400 uppercase tracking-wider shrink-0">
             {lang === 'ur' ? 'OTC لائیو ریڈار:' : 'OTC Radar:'}
           </span>
-          <button
-            type="button"
-            data-testid="otc-radar-toggle"
-            onClick={() => setRadarOtcOnly((v) => !v)}
-            aria-pressed={radarOtcOnly}
-            className={`px-2 py-1 rounded-md border text-[11px] font-mono font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              radarOtcOnly
-                ? 'bg-blue-600/25 border-blue-500/70 text-blue-200'
-                : 'bg-[#101726] border-slate-700 text-slate-300 hover:text-white'
-            }`}
+          <div
+            role="group"
+            aria-label="OTC Radar Filter"
+            className="inline-flex items-center p-0.5 rounded-md border border-slate-700 bg-[#101726] shrink-0"
           >
-            {radarOtcOnly
-              ? `OTC Only${otcReadyCount > 0 ? ` · ${otcReadyCount} Ready` : ''}`
-              : `OTC First${otcReadyCount > 0 ? ` · ${otcReadyCount} Ready` : ''}`}
-          </button>
+            {(
+              [
+                { id: 'otc', label: `OTC (${otcReadyCount})` },
+                { id: 'crypto-otc', label: 'Crypto OTC' },
+                { id: 'all', label: 'All' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={tab.id === 'otc' ? 'otc-radar-toggle' : `radar-filter-${tab.id}`}
+                onClick={() => setRadarFilter(tab.id)}
+                aria-pressed={radarFilter === tab.id}
+                className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  radarFilter === tab.id
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
           {visibleRadarItems.map((item) => {
             const selected = item.symbol === asset.symbol;
             const isUp = item.direction === 'UP';

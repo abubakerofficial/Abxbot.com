@@ -9,6 +9,7 @@ export interface PairRadarItem {
   displayName: string;
   payout: number;
   isOtc: boolean;
+  isCryptoOtc?: boolean;
   direction: 'UP' | 'DOWN' | 'SKIP';
   confirmed: boolean;
   confidence: number;
@@ -23,7 +24,12 @@ export interface PairRadarItem {
 export function isOtcSymbol(symbol: string): boolean {
   if (symbol.toUpperCase().includes('_OTC')) return true;
   const asset = getAssetBySymbol(symbol);
-  return asset.symbol === symbol && asset.category === 'Forex OTC';
+  return asset.symbol === symbol && (asset.category === 'Forex OTC' || asset.category === 'Crypto OTC');
+}
+
+export function isCryptoOtcSymbol(symbol: string): boolean {
+  const asset = getAssetBySymbol(symbol);
+  return asset.symbol === symbol && asset.category === 'Crypto OTC';
 }
 
 export const ALL_OTC_SYMBOLS: string[] = QUOTEX_ASSETS.filter((a) =>
@@ -48,7 +54,7 @@ export const RADAR_WATCHLIST_SYMBOLS: string[] = [
 ];
 
 /**
- * Ranks scanned pairs with OTC markets prioritized first at every confirmation tier:
+ * Ranks scanned pairs with OTC markets (Crypto OTC + Forex OTC) prioritized first at every confirmation tier:
  * 1) Confirmed OTC -> 2) Confirmed Real -> 3) Incoming OTC -> 4) Incoming Real -> 5) Wait OTC -> 6) Wait Real
  */
 export function sortRadarItemsOtcFirst(items: PairRadarItem[]): PairRadarItem[] {
@@ -142,6 +148,7 @@ export async function scanQuotexWatchlist(
   const results = await Promise.all(
     preScreened.map(async ({ asset, candles, tech, quickReadout }): Promise<PairRadarItem> => {
       const otc = isOtcSymbol(asset.symbol);
+      const cryptoOtc = isCryptoOtcSymbol(asset.symbol);
       // Only check 1H higher-timeframe confirmation when primary timeframe already shows an active directional/near-ready edge
       if (timeframe === '1h' || quickReadout.direction === 'SKIP') {
         return {
@@ -149,6 +156,7 @@ export async function scanQuotexWatchlist(
           displayName: asset.displayName,
           payout: asset.payout,
           isOtc: otc,
+          isCryptoOtc: cryptoOtc,
           direction: quickReadout.direction,
           confirmed: quickReadout.confirmed,
           confidence: quickReadout.confidence,
@@ -185,6 +193,7 @@ export async function scanQuotexWatchlist(
         displayName: asset.displayName,
         payout: asset.payout,
         isOtc: otc,
+        isCryptoOtc: cryptoOtc,
         direction: verified.direction,
         confirmed: verified.confirmed,
         confidence: verified.confidence,

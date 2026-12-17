@@ -134,17 +134,32 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   const verdictLabel = formatCycleHeadline(tradeCycle, lang, nowMs);
 
   const verdictClass =
-    cyclePhase === 'GET_READY'
-      ? 'text-sky-400'
-      : cyclePhase === 'LOCKED' && lockedCall
-        ? lockedCall.direction === 'UP'
-          ? 'text-emerald-400'
-          : 'text-red-400'
-        : cyclePhase === 'NEXT_READY'
-          ? tradeCycle.lastOutcome?.outcome === 'PROFIT'
+    cyclePhase === 'PRE_ALERT'
+      ? 'text-sky-300'
+      : cyclePhase === 'GET_READY'
+        ? 'text-sky-400'
+        : cyclePhase === 'LOCKED' && lockedCall
+          ? lockedCall.direction === 'UP'
             ? 'text-emerald-400'
-            : 'text-blue-400'
-          : 'text-amber-400';
+            : 'text-red-400'
+          : cyclePhase === 'NEXT_READY'
+            ? tradeCycle.lastOutcome?.outcome === 'PROFIT'
+              ? 'text-emerald-400'
+              : 'text-blue-400'
+            : 'text-amber-400';
+
+  const spotlightPair: PairRadarItem | null =
+    recommendedPair ??
+    otherPairAlerts?.find((p) => p.confirmed && p.direction !== 'SKIP') ??
+    otherPairAlerts?.[0] ??
+    null;
+
+  const showSpotlight = Boolean(
+    cyclePhase === 'PRE_ALERT' ||
+      cyclePhase === 'GET_READY' ||
+      cyclePhase === 'LOCKED' ||
+      spotlightPair
+  );
 
   const activeWrongRiskPct =
     signal && !scanError
@@ -187,7 +202,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       data-testid="top-bot-bar"
       data-cycle-phase={cyclePhase}
       className={`border rounded-xl bg-[#0F172A] overflow-hidden transition-colors ${
-        cyclePhase === 'GET_READY'
+        cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY'
           ? 'border-sky-400/80 bg-sky-950/20'
           : cyclePhase === 'LOCKED' && lockedCall
             ? lockedCall.direction === 'UP'
@@ -198,20 +213,104 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               : 'border-slate-700/90'
       }`}
     >
+      {/* Prominent Big Top Incoming / Active Trade Banner (gives 10-20s head start before entry!) */}
+      {showSpotlight && (
+        <div
+          data-testid="prominent-upcoming-signal"
+          dir={lang === 'ur' ? 'rtl' : 'ltr'}
+          className={`px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2.5 ${
+            cyclePhase === 'LOCKED' && lockedCall
+              ? lockedCall.direction === 'UP'
+                ? 'border-emerald-500/50 bg-emerald-950/45 text-emerald-100'
+                : 'border-red-500/50 bg-red-950/45 text-red-100'
+              : cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY'
+                ? 'border-sky-500/55 bg-sky-950/55 text-sky-100'
+                : spotlightPair?.confirmed
+                  ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-100'
+                  : 'border-sky-700/45 bg-[#0C192C] text-sky-100'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-white/10 shrink-0 mt-0.5">
+              {cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' ? (
+                <ArrowUpRight className="w-4 h-4 text-emerald-300" />
+              ) : cyclePhase === 'LOCKED' && lockedCall?.direction === 'DOWN' ? (
+                <ArrowDownRight className="w-4 h-4 text-red-300" />
+              ) : (
+                <Bell className="w-4 h-4 text-sky-300 animate-pulse" />
+              )}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`text-sm sm:text-base font-extrabold font-display tracking-tight leading-snug break-words ${
+                  lang === 'ur' ? 'urdu-text' : ''
+                }`}
+              >
+                {cyclePhase === 'PRE_ALERT' && tradeCycle.preAlert
+                  ? lang === 'ur'
+                    ? `نیکسٹ ٹریڈ آنے والی ہے (~${cycleRemainingSec}s): ${assetName} · ${tradeCycle.preAlert.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے لیے تیار ہو جائیں!`
+                    : `NEXT TRADE INCOMING IN ~${cycleRemainingSec}s: ${assetName} · PREPARE ${tradeCycle.preAlert.direction}`
+                  : cyclePhase === 'GET_READY' && tradeCycle.pending
+                    ? lang === 'ur'
+                      ? `تیار ہو جائیں (${cycleRemainingSec}s): ${assetName} پر ${tradeCycle.pending.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ لاک ہونے والی ہے!`
+                      : `GET READY (${cycleRemainingSec}s): ${assetName} · ${tradeCycle.pending.direction} LOCKING NOW`
+                    : cyclePhase === 'LOCKED' && lockedCall
+                      ? lang === 'ur'
+                        ? `لائیو ٹریڈ: ${assetName} · ${lockedCall.direction === 'UP' ? 'ابھی UP لگائیں' : 'ابھی DOWN لگائیں'} (${cycleRemainingSec}s)`
+                        : `ACTIVE TRADE: ${assetName} · TAKE ${lockedCall.direction} (${cycleRemainingSec}s)`
+                      : spotlightPair
+                        ? lang === 'ur'
+                          ? `نیکسٹ ٹریڈ الرٹ: ${spotlightPair.displayName} · ${spotlightPair.direction === 'UP' ? 'اپ (UP)' : spotlightPair.direction === 'DOWN' ? 'ڈاؤن (DOWN)' : 'تیاری'} (${spotlightPair.confidence}%)`
+                          : `NEXT OTC TRADE ALERT: ${spotlightPair.displayName} · ${spotlightPair.direction === 'SKIP' ? 'FORMING' : spotlightPair.direction} (${spotlightPair.confidence}%)`
+                        : ''}
+              </div>
+              <p
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`text-[11px] opacity-85 leading-snug break-words mt-0.5 ${lang === 'ur' ? 'urdu-text' : ''}`}
+              >
+                {cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY'
+                  ? lang === 'ur'
+                    ? `کوٹیکس پر جلدی سے ${assetName} سیکشن اوپن کر لیں تاکہ عین کینڈل پر ٹریڈ مس نہ ہو`
+                    : `Open ${assetName} on Quotex now so you never miss the exact candle open`
+                  : spotlightPair
+                    ? lang === 'ur'
+                      ? 'دوسری OTC مارکیٹ پر کنفرم / آنے والی ٹریڈ تیار ہے — کھولنے کے لیے کلک کریں'
+                      : 'Confirmed / forming Quotex OTC opportunity — tap to switch desk & copy pair'
+                    : ''}
+              </p>
+            </div>
+          </div>
+
+          {spotlightPair && onSelectRecommendedPair && cyclePhase !== 'LOCKED' && (
+            <button
+              type="button"
+              data-testid="spotlight-open-pair-btn"
+              onClick={() => onSelectRecommendedPair(spotlightPair.symbol)}
+              className="px-3 py-1.5 text-xs font-bold rounded-lg bg-blue-600 hover:bg-blue-500 text-white cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {lang === 'ur' ? `${spotlightPair.displayName} کھولیں` : `Open ${spotlightPair.displayName}`}
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 px-4 py-3">
-        {/* Left: Compact AB Bot Identity + Disciplined WAIT -> GET READY -> LOCKED -> NEXT READY Verdict */}
+        {/* Left: Compact AB Bot Identity + Disciplined WAIT -> PRE_ALERT -> GET READY -> LOCKED -> NEXT READY Verdict */}
         <div className="flex items-center gap-3.5 min-w-0 lg:flex-1">
           <div className="shrink-0 max-w-full">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
               <span>
                 AB Bot · {assetName} ·{' '}
-                {cyclePhase === 'GET_READY'
-                  ? 'GET READY · DOUBLE-CHECKING'
-                  : cyclePhase === 'LOCKED'
-                    ? `LOCKED ${expiryLabel.toUpperCase()} CALL`
-                    : cyclePhase === 'NEXT_READY'
-                      ? 'NEXT CANDLE READY'
-                      : `100Y ${expiryLabel.toUpperCase()} ENGINE`}
+                {cyclePhase === 'PRE_ALERT'
+                  ? 'EARLY HEADS-UP · PREPARE PAIR'
+                  : cyclePhase === 'GET_READY'
+                    ? 'GET READY · DOUBLE-CHECKING'
+                    : cyclePhase === 'LOCKED'
+                      ? `LOCKED ${expiryLabel.toUpperCase()} CALL`
+                      : cyclePhase === 'NEXT_READY'
+                        ? 'NEXT CANDLE READY'
+                        : `100Y ${expiryLabel.toUpperCase()} ENGINE`}
               </span>
               <div
                 role="group"
@@ -239,7 +338,9 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               dir={lang === 'ur' ? 'rtl' : 'ltr'}
               className={`mt-1 flex flex-wrap items-center gap-1.5 text-base sm:text-lg font-extrabold font-display tracking-tight ${verdictClass}`}
             >
-              {cyclePhase === 'GET_READY' && <Bell className="w-4 h-4 shrink-0 animate-pulse" />}
+              {(cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY') && (
+                <Bell className="w-4 h-4 shrink-0 animate-pulse" />
+              )}
               {cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' && (
                 <ArrowUpRight className="w-5 h-5 shrink-0" />
               )}
@@ -619,21 +720,25 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
                 className={`text-slate-300 ${lang === 'ur' ? 'urdu-text' : ''}`}
               >
-                {tradeCycle.phase === 'GET_READY' && tradeCycle.pending
+                {tradeCycle.phase === 'PRE_ALERT' && tradeCycle.preAlert
                   ? lang === 'ur'
-                    ? `تیار ہو جائیں! ${tradeCycle.pending.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کا سیٹ اپ بن رہا ہے — 2 سیکنڈ ڈبل چیک کے بعد کنفرم سگنل لاک ہو گا۔`
-                    : `Get ready! ${tradeCycle.pending.direction} setup detected — double-checking for 2s before locking entry.`
-                  : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
+                    ? `نیکسٹ ٹریڈ الرٹ: ~${cycleRemainingSec} سیکنڈ میں ${tradeCycle.preAlert.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ آنے والی ہے — کوٹیکس پر پیئر کھول لیں۔`
+                    : `Early Alert: ${tradeCycle.preAlert.direction} trade forming in ~${cycleRemainingSec}s — prepare this pair on Quotex.`
+                  : tradeCycle.phase === 'GET_READY' && tradeCycle.pending
                     ? lang === 'ur'
-                      ? tradeCycle.locked.reasonUr
-                      : tradeCycle.locked.reasonEn
-                    : tradeCycle.phase === 'NEXT_READY'
+                      ? `تیار ہو جائیں! ${tradeCycle.pending.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کا سیٹ اپ بن رہا ہے — 2 سیکنڈ ڈبل چیک کے بعد کنفرم سگنل لاک ہو گا۔`
+                      : `Get ready! ${tradeCycle.pending.direction} setup detected — double-checking for 2s before locking entry.`
+                    : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
                       ? lang === 'ur'
-                        ? 'ٹریڈ مکمل ہو گئی ہے — اگلی کینڈل پر نئی کنفرم ٹریڈ شروع کرنے کے لیے تیار رہیں۔'
-                        : 'Trade cycle completed — get ready for the next confirmed candle trade.'
-                      : lang === 'ur'
-                        ? livePattern?.reasonUr
-                        : livePattern?.reasonEn}
+                        ? tradeCycle.locked.reasonUr
+                        : tradeCycle.locked.reasonEn
+                      : tradeCycle.phase === 'NEXT_READY'
+                        ? lang === 'ur'
+                          ? 'ٹریڈ مکمل ہو گئی ہے — اگلی کینڈل پر نئی کنفرم ٹریڈ شروع کرنے کے لیے تیار رہیں۔'
+                          : 'Trade cycle completed — get ready for the next confirmed candle trade.'
+                        : lang === 'ur'
+                          ? livePattern?.reasonUr
+                          : livePattern?.reasonEn}
               </p>
               {(activeNextCandleUr || activeNextCandleEn) && tradeCycle.phase !== 'NEXT_READY' && (
                 <p

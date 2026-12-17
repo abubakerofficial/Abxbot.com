@@ -33,11 +33,9 @@ import {
   type LivePatternReadout,
 } from '../utils/patternEngine';
 import { detectQuotexConnectMode } from '../utils/pipWidget';
-import {
-  formatCycleHeadline,
-  getCycleRemainingSeconds,
-  type TradeCycleState,
-} from '../utils/tradeCycle';
+import { requestScreenWakeLock } from '../utils/backgroundWorker';
+import type { PairRadarItem } from '../utils/pairRadar';
+import { formatCycleHeadline, getCycleRemainingSeconds, type TradeCycleState } from '../utils/tradeCycle';
 
 interface QuotexOverlayViewProps {
   selectedAssetName: string;
@@ -54,6 +52,7 @@ interface QuotexOverlayViewProps {
   liveSignal: AISignal | null;
   livePattern: LivePatternReadout | null;
   tradeCycle: TradeCycleState;
+  radarAlerts?: PairRadarItem[];
   onStartNewTrade: () => void;
   visionError: string | null;
   isScanningVision: boolean;
@@ -203,6 +202,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   liveSignal,
   livePattern,
   tradeCycle,
+  radarAlerts,
   onStartNewTrade,
   visionError,
   isScanningVision,
@@ -221,6 +221,19 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   onLogExternalOutcome,
   lang,
 }) => {
+  const [copiedPairToast, setCopiedPairToast] = useState<string | null>(null);
+
+  const copyPairAndSync = useCallback((pairLabel: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(pairLabel);
+      }
+      setCopiedPairToast(pairLabel);
+      window.setTimeout(() => setCopiedPairToast(null), 2600);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  }, []);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pipPreviewVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -653,12 +666,57 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             </button>
           </div>
 
-          {/* Clean Custom AB Bot Live Signal Monitor (Disciplined WAIT -> GET READY -> LOCKED -> LET'S START NEW TRADE) */}
+          {/* Upcoming / Ready OTC & Crypto-OTC Quick-Jump Strip inside Connect Quotex */}
+          {radarAlerts && radarAlerts.length > 0 && (
+            <div className="rounded-xl border border-slate-800 bg-[#0B0F17] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-300">
+                <span dir={lang === 'ur' ? 'rtl' : 'ltr'} className={lang === 'ur' ? 'urdu-text' : ''}>
+                  {lang === 'ur'
+                    ? 'آنے والی اور تیار OTC / Crypto OTC ٹریڈز (کلک کر کے پیئر کاپی و سلیکٹ کریں):'
+                    : 'Ready / Incoming OTC & Crypto OTC Alerts (tap to sync & copy pair):'}
+                </span>
+                {copiedPairToast && (
+                  <span className="text-emerald-400 font-mono text-[10px]">
+                    Copied: {copiedPairToast}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {radarAlerts.slice(0, 6).map((item) => {
+                  const isUp = item.direction === 'UP';
+                  const isDown = item.direction === 'DOWN';
+                  return (
+                    <button
+                      key={item.symbol}
+                      type="button"
+                      onClick={() => {
+                        onSelectAsset(item.symbol);
+                        copyPairAndSync(item.displayName);
+                      }}
+                      className={`px-2.5 py-1 rounded-md border text-[11px] font-mono font-semibold cursor-pointer transition-colors ${
+                        item.symbol === selectedSymbol
+                          ? 'border-blue-500 bg-blue-950/60 text-white'
+                          : isUp
+                            ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-200'
+                            : isDown
+                              ? 'border-red-500/45 bg-red-950/35 text-red-200'
+                              : 'border-sky-500/40 bg-sky-950/30 text-sky-200'
+                      }`}
+                    >
+                      {item.displayName} · {item.confirmed ? `${item.direction} ${item.confidence}%` : `SOON ${item.checksPassed}/${item.totalChecks}`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Clean Custom AB Bot Live Signal Monitor (Disciplined WAIT -> PRE_ALERT -> GET READY -> LOCKED -> LET'S START NEW TRADE) */}
           <div
             data-testid="mobile-bot-monitor"
             data-cycle-phase={tradeCycle.phase}
             className={`relative rounded-2xl border p-4 space-y-2.5 overflow-hidden ${
-              tradeCycle.phase === 'GET_READY'
+              tradeCycle.phase === 'PRE_ALERT' || tradeCycle.phase === 'GET_READY'
                 ? 'border-sky-400/80 bg-sky-950/25'
                 : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
                   ? tradeCycle.locked.direction === 'UP'
@@ -684,20 +742,22 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
                 AB Bot · {selectedAssetName} ({formatExpiryLabel(expirySeconds)})
               </span>
               <span className="font-mono text-[11px] font-semibold text-slate-400 tabular-nums shrink-0">
-                {tradeCycle.phase === 'GET_READY'
-                  ? `GET READY · ${getCycleRemainingSeconds(tradeCycle, nowMs)}s`
-                  : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
-                    ? `LOCKED · ${getCycleRemainingSeconds(tradeCycle, nowMs)}s`
-                    : tradeCycle.phase === 'NEXT_READY'
-                      ? 'NEXT CANDLE'
-                      : `WAIT · ${livePattern ? `${livePattern.checksPassed}/${livePattern.totalChecks}` : '0/6'}`}
+                {tradeCycle.phase === 'PRE_ALERT'
+                  ? `INCOMING · ~${getCycleRemainingSeconds(tradeCycle, nowMs)}s`
+                  : tradeCycle.phase === 'GET_READY'
+                    ? `GET READY · ${getCycleRemainingSeconds(tradeCycle, nowMs)}s`
+                    : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
+                      ? `LOCKED · ${getCycleRemainingSeconds(tradeCycle, nowMs)}s`
+                      : tradeCycle.phase === 'NEXT_READY'
+                        ? 'NEXT CANDLE'
+                        : `WAIT · ${livePattern ? `${livePattern.checksPassed}/${livePattern.totalChecks}` : '0/8'}`}
               </span>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div
                 className={`flex items-center gap-2 text-xl sm:text-2xl font-extrabold font-display tracking-tight ${
-                  tradeCycle.phase === 'GET_READY'
+                  tradeCycle.phase === 'PRE_ALERT' || tradeCycle.phase === 'GET_READY'
                     ? 'text-sky-400'
                     : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
                       ? tradeCycle.locked.direction === 'UP'
@@ -716,7 +776,9 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
                 {tradeCycle.phase === 'LOCKED' && tradeCycle.locked?.direction === 'DOWN' && (
                   <ArrowDownRight className="w-6 h-6 shrink-0" />
                 )}
-                {(tradeCycle.phase === 'WAITING' || tradeCycle.phase === 'GET_READY') && (
+                {(tradeCycle.phase === 'WAITING' ||
+                  tradeCycle.phase === 'PRE_ALERT' ||
+                  tradeCycle.phase === 'GET_READY') && (
                   <Clock className="w-5 h-5 shrink-0" />
                 )}
                 {tradeCycle.phase === 'NEXT_READY' && <Play className="w-5 h-5 shrink-0" />}
@@ -737,21 +799,25 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
               dir={lang === 'ur' ? 'rtl' : 'ltr'}
               className={`text-xs text-slate-300 leading-relaxed ${lang === 'ur' ? 'urdu-text' : ''}`}
             >
-              {tradeCycle.phase === 'GET_READY' && tradeCycle.pending
+              {tradeCycle.phase === 'PRE_ALERT' && tradeCycle.preAlert
                 ? lang === 'ur'
-                  ? `تیار ہو جائیں! ${tradeCycle.pending.patternNameUr} پر ڈبل چیک جاری ہے — کنفرم ہوتے ہی ابھی UP/DOWN لاک ہو گا۔`
-                  : `Get ready! Double-checking ${tradeCycle.pending.patternName} for 2s before locking entry.`
-                : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
+                  ? `تیار ہو جائیں! ~${getCycleRemainingSeconds(tradeCycle, nowMs)} سیکنڈ میں ${tradeCycle.preAlert.direction} ٹریڈ آنے والی ہے — کوٹیکس پر ${selectedAssetName} کھول لیں۔`
+                  : `Early heads-up! ${tradeCycle.preAlert.direction} trade forming in ~${getCycleRemainingSeconds(tradeCycle, nowMs)}s — open ${selectedAssetName} on Quotex now.`
+                : tradeCycle.phase === 'GET_READY' && tradeCycle.pending
                   ? lang === 'ur'
-                    ? `کنفرم اینٹری ${formatPrice(tradeCycle.locked.entryPrice, decimals)} · موجودہ قیمت ${formatPrice(currentPrice, decimals)} · ${tradeCycle.locked.reasonUr}`
-                    : `Locked Entry ${formatPrice(tradeCycle.locked.entryPrice, decimals)} · Live ${formatPrice(currentPrice, decimals)} · ${tradeCycle.locked.reasonEn}`
-                  : tradeCycle.phase === 'NEXT_READY'
+                    ? `تیار ہو جائیں! ${tradeCycle.pending.patternNameUr} پر ڈبل چیک جاری ہے — کنفرم ہوتے ہی ابھی UP/DOWN لاک ہو گا۔`
+                    : `Get ready! Double-checking ${tradeCycle.pending.patternName} for 2s before locking entry.`
+                  : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
                     ? lang === 'ur'
-                      ? 'پچھلی ٹریڈ مکمل ہو گئی ہے — نئی کینڈل کے لیے نیچے بٹن دبائیں یا اگلی کنفرم ٹریڈ کا انتظار کریں۔'
-                      : 'Previous locked call finished — tap below or wait for the next candle confirmation.'
-                    : lang === 'ur'
-                      ? `ابھی انتظار کریں (${formatExpiryLabelUr(expirySeconds)}) — جب بند کینڈل اور تجربے سے مضبوط اور صاف سیٹ اپ کنفرم ہوگا تبھی UP یا DOWN لاک ہوگا۔`
-                      : `Hold on WAIT — AB Bot locks UP or DOWN only when closed-candle structure and experience confirm cleanly.`}
+                      ? `کنفرم اینٹری ${formatPrice(tradeCycle.locked.entryPrice, decimals)} · موجودہ قیمت ${formatPrice(currentPrice, decimals)} · ${tradeCycle.locked.reasonUr}`
+                      : `Locked Entry ${formatPrice(tradeCycle.locked.entryPrice, decimals)} · Live ${formatPrice(currentPrice, decimals)} · ${tradeCycle.locked.reasonEn}`
+                    : tradeCycle.phase === 'NEXT_READY'
+                      ? lang === 'ur'
+                        ? 'پچھلی ٹریڈ مکمل ہو گئی ہے — نئی کینڈل کے لیے نیچے بٹن دبائیں یا اگلی کنفرم ٹریڈ کا انتظار کریں۔'
+                        : 'Previous locked call finished — tap below or wait for the next candle confirmation.'
+                      : lang === 'ur'
+                        ? `ابھی انتظار کریں (${formatExpiryLabelUr(expirySeconds)}) — جب بند کینڈل اور تجربے سے مضبوط اور صاف سیٹ اپ کنفرم ہوگا تبھی UP یا DOWN لاک ہوگا۔`
+                        : `Hold on WAIT — AB Bot locks UP or DOWN only when closed-candle structure and experience confirm cleanly.`}
             </p>
 
             {tradeCycle.phase === 'NEXT_READY' && (
@@ -810,12 +876,15 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             )}
           </div>
 
-          {/* Primary Mobile 2-Step Action Buttons (min-h-52px thumb targets) */}
+          {/* Primary Mobile 2-Step Action Buttons (min-h-52px thumb targets + WakeLock + Clipboard Sync) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               type="button"
+              data-testid="launch-mobile-pip-btn"
               onClick={() => {
                 if (!autoScan) onToggleAutoScan();
+                void requestScreenWakeLock();
+                copyPairAndSync(selectedAssetName);
                 onLaunchFloatBar(true, pipPreviewVideoRef.current);
               }}
               className={`min-h-[52px] px-4 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer ${
@@ -834,6 +903,10 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
               href="https://quotex.com/en/trade"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => {
+                void requestScreenWakeLock();
+                copyPairAndSync(selectedAssetName);
+              }}
               className="min-h-[52px] px-4 py-3 rounded-xl bg-[#0B0F17] hover:bg-slate-800/90 border border-slate-700 font-bold text-sm text-slate-100 flex items-center justify-center gap-2 transition-colors"
             >
               <ExternalLink className="w-4 h-4 text-blue-400 shrink-0" />

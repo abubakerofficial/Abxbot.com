@@ -220,4 +220,74 @@ test('tradeCycle settles UP and DOWN WIN/LOSS outcomes accurately without invers
   assert.equal(lossStep.newlySettled?.outcome, 'LOSS');
 });
 
+test('tradeCycle enters PRE_ALERT 5-20s before entry, promotes cleanly to GET_READY -> LOCKED, and aborts safely on veto', () => {
+  const t0 = 1_700_000_000_000;
+  let state = createInitialTradeCycle('BTC/USD (OTC)', 60, t0);
+
+  const incomingPattern: LivePatternReadout = {
+    ...makeConfirmedPattern('UP', 60),
+    direction: 'SKIP',
+    confirmed: false,
+    grade: 'WAIT',
+    checksPassed: 3,
+    confidence: 66,
+    preAlert: {
+      direction: 'UP',
+      leadSeconds: 15,
+      confidence: 68,
+      headlineEn: 'INCOMING IN ~15s: BTC/USD (OTC) leaning UP',
+      headlineUr: 'تیار رہیں! ~15 سیکنڈ میں BTC/USD (OTC) پر اپ (UP) ٹریڈ آنے والی ہے',
+    },
+  };
+
+  // 1. Enters PRE_ALERT 15s ahead
+  const preStep = advanceTradeCycle({
+    state,
+    asset: 'BTC/USD (OTC)',
+    expirySeconds: 60,
+    currentPrice: 94120,
+    latestCandleTime: 1000,
+    livePattern: incomingPattern,
+    nowMs: t0 + 3000,
+  });
+  assert.equal(preStep.nextState.phase, 'PRE_ALERT');
+  assert.ok(preStep.enteredPreAlert);
+  assert.equal(preStep.enteredPreAlert.direction, 'UP');
+  assert.equal(preStep.enteredPreAlert.leadSeconds, 15);
+  assert.match(formatCycleHeadline(preStep.nextState, 'en', t0 + 3000), /UPCOMING IN ~15s/i);
+  assert.match(formatCycleHeadline(preStep.nextState, 'ur', t0 + 3000), /15s میں/);
+  state = preStep.nextState;
+
+  // 2. When setup confirms cleanly, PRE_ALERT promotes directly to GET_READY
+  const readyStep = advanceTradeCycle({
+    state,
+    asset: 'BTC/USD (OTC)',
+    expirySeconds: 60,
+    currentPrice: 94130,
+    latestCandleTime: 1000,
+    livePattern: makeConfirmedPattern('UP', 60),
+    nowMs: t0 + 9000,
+  });
+  assert.equal(readyStep.nextState.phase, 'GET_READY');
+  assert.ok(readyStep.enteredGetReady);
+
+  // 3. Aborting PRE_ALERT on WRONG_TRADE drops back cleanly to WAITING
+  const aborted = advanceTradeCycle({
+    state,
+    asset: 'BTC/USD (OTC)',
+    expirySeconds: 60,
+    currentPrice: 94100,
+    latestCandleTime: 1000,
+    livePattern: {
+      ...incomingPattern,
+      tradeVerdictStatus: 'WRONG_TRADE',
+      preAlert: undefined,
+    },
+    nowMs: t0 + 6000,
+  });
+  assert.equal(aborted.nextState.phase, 'WAITING');
+  assert.equal(aborted.nextState.preAlert, null);
+});
+
+
 

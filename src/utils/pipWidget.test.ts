@@ -247,5 +247,78 @@ test('buildVoiceAnnouncement names exact pair, direction, WIN/LOSS outcome, and 
   });
   assert.match(lossMsg, /Loss on Bitcoin USD/i);
   assert.match(lossMsg, /Let's start next trade/i);
+
+  const preAlertMsg = buildVoiceAnnouncement({
+    event: 'PRE_ALERT',
+    assetName: 'BTC/USD (OTC)',
+    direction: 'UP',
+    leadSeconds: 15,
+    lang: 'en',
+  });
+  assert.match(preAlertMsg, /15 seconds/i);
+  assert.match(preAlertMsg, /Bitcoin USD OTC/i);
+  assert.match(preAlertMsg, /UP/);
 });
+
+test('selectNaturalFemaleVoice ranks neural female voices above robotic/male system voices', async () => {
+  const { selectNaturalFemaleVoice } = await import('./pipWidget');
+  const voices = [
+    { name: 'eSpeak David English', lang: 'en-US' },
+    { name: 'Microsoft Daniel', lang: 'en-GB' },
+    { name: 'Microsoft Ava Online (Natural) - English (United States)', lang: 'en-US' },
+    { name: 'Compact English', lang: 'en-US' },
+  ];
+  const selected = selectNaturalFemaleVoice(voices, 'en');
+  assert.equal(selected?.name, 'Microsoft Ava Online (Natural) - English (United States)');
+
+  const safariVoices = [
+    { name: 'Alex', lang: 'en-US' },
+    { name: 'Samantha', lang: 'en-US' },
+  ];
+  assert.equal(selectNaturalFemaleVoice(safariVoices, 'en')?.name, 'Samantha');
+});
+
+test('buildPipWidgetModel formats PRE_ALERT phase clearly with sky-blue highlight', () => {
+  const now = 1_700_000_000_000;
+  const model = buildPipWidgetModel({
+    assetName: 'BTC/USD (OTC)',
+    timeframe: '1m',
+    currentPrice: 94210.5,
+    decimals: 2,
+    signal: null,
+    tradeCycle: {
+      phase: 'PRE_ALERT',
+      asset: 'BTC/USD (OTC)',
+      expirySeconds: 60,
+      waitStartedAt: now - 4000,
+      preAlert: {
+        direction: 'UP',
+        startedAt: now - 1000,
+        targetEntryAt: now + 14_000,
+        leadSeconds: 15,
+        patternName: 'Bullish Engulfing',
+        patternNameUr: 'بلش اینگلفنگ',
+        confidence: 68,
+        checksPassed: 3,
+        totalChecks: 6,
+      },
+      pending: null,
+      locked: null,
+      lastOutcome: null,
+      nextReadyUntil: 0,
+    },
+    activeTrade: null,
+    lastSettledTrade: null,
+    nowMs: now,
+    isScanning: false,
+    autoScan: true,
+    winRate: 80,
+    lang: 'en',
+  });
+
+  assert.equal(model.accentColor, '#38BDF8');
+  assert.match(model.headline, /UPCOMING IN ~14s/i);
+  assert.equal(model.confidenceText, 'IN ~14s');
+});
+
 

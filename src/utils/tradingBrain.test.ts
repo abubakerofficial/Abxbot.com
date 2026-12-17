@@ -339,5 +339,23 @@ test('detectRaschkeSetups catches Turtle Soup 20-bar false breakdown sweep and B
   assert.equal(raschke.turtleSoupBias, 'BULLISH');
 });
 
+test('analyzeNextCandleSetup extracts inside-candle upper wick rejection trap on live forming candle', async () => {
+  const { analyzeNextCandleSetup } = await import('./tradingBrain');
+  const bars = makeTrendingCandles(18, 'UP');
+  const lastClosed = bars[bars.length - 2];
+  // Live forming bar spikes higher then gets heavily rejected near its low (>= 50% upper wick, closeLoc <= 42%)
+  bars[bars.length - 1] = {
+    time: lastClosed.time + 60,
+    open: lastClosed.close,
+    high: lastClosed.close + 0.9,
+    low: lastClosed.close - 0.1,
+    close: lastClosed.close + 0.05,
+    volume: 220,
+  };
+  const scan = analyzeNextCandleSetup(bars, 0.55);
+  assert.equal(scan.candleVetoDirection, 'UP');
+});
+
+
 
 

@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { GoogleGenAI } from '@google/genai';
 import { ALLOWED_SYMBOLS } from './src/data/assets.ts';
 import type { Timeframe } from './src/types/trading.ts';
 import { analyzeChartWithGemini } from './src/utils/aiBrain.ts';
@@ -13,6 +14,20 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+
+const audioAi = process.env.GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
+
+const voiceClipCache = new Map<string, string>();
 
 async function startServer() {
   const app = express();
@@ -59,6 +74,67 @@ async function startServer() {
 
     const snapshot = await getBackendOtcRadarSnapshot(tf, expiry, otcOnly);
     res.json(snapshot);
+  });
+
+  app.post('/api/voice', async (req, res) => {
+    const rawText =
+      req.body && typeof req.body === 'object' && typeof (req.body as { text?: unknown }).text === 'string'
+        ? (req.body as { text: string }).text.trim()
+        : '';
+    if (!rawText || rawText.length > 260) {
+      res.status(400).json({ available: false, error: 'Invalid voice phrase.' });
+      return;
+    }
+    if (!audioAi) {
+      res.json({ available: false });
+      return;
+    }
+    const cacheKey = rawText.toLowerCase();
+    const cached = voiceClipCache.get(cacheKey);
+    if (cached) {
+      res.json({ available: true, mimeType: 'audio/wav', audioBase64: cached });
+      return;
+    }
+    try {
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text: rawText,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: 'Warm, expressive, natural human female trading assistant speaking clearly',
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language: 'en-US',
+              voice: 'Kore',
+            },
+          ],
+        },
+        store: false,
+      });
+      const data = interaction.output_audio?.data;
+      if (data) {
+        if (voiceClipCache.size >= 60) {
+          const oldest = voiceClipCache.keys().next().value;
+          if (oldest) voiceClipCache.delete(oldest);
+        }
+        voiceClipCache.set(cacheKey, data);
+        res.json({ available: true, mimeType: 'audio/wav', audioBase64: data });
+        return;
+      }
+      res.json({ available: false });
+    } catch {
+      res.json({ available: false });
+    }
   });
 
   app.post('/api/analyze', async (req, res) => {

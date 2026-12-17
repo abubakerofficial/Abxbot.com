@@ -59,6 +59,18 @@ export const QUOTEX_ASSETS: AssetPair[] = [
   { id: 'cad-jpy-otc', symbol: 'CADJPY_OTC', displayName: 'CAD/JPY (OTC)', category: 'Forex OTC', payout: 0.89, decimals: 3, basePrice: 110.05, fxBase: 'CAD', fxQuote: 'JPY' },
   { id: 'chf-jpy-otc', symbol: 'CHFJPY_OTC', displayName: 'CHF/JPY (OTC)', category: 'Forex OTC', payout: 0.89, decimals: 3, basePrice: 173.8, fxBase: 'CHF', fxQuote: 'JPY' },
 
+  // ─── CRYPTO OTC (QUOTEX 24/7 HIGH-PAYOUT) ───────────────────────────────────
+  { id: 'btc-usd-otc', symbol: 'BTCUSD_OTC', displayName: 'BTC/USD (OTC)', category: 'Crypto OTC', payout: 0.92, decimals: 2, basePrice: 94250.0 },
+  { id: 'eth-usd-otc', symbol: 'ETHUSD_OTC', displayName: 'ETH/USD (OTC)', category: 'Crypto OTC', payout: 0.91, decimals: 2, basePrice: 3420.5 },
+  { id: 'sol-usd-otc', symbol: 'SOLUSD_OTC', displayName: 'SOL/USD (OTC)', category: 'Crypto OTC', payout: 0.91, decimals: 2, basePrice: 214.8 },
+  { id: 'ton-usd-otc', symbol: 'TONUSD_OTC', displayName: 'TON/USD (OTC)', category: 'Crypto OTC', payout: 0.9, decimals: 3, basePrice: 5.65 },
+  { id: 'xrp-usd-otc', symbol: 'XRPUSD_OTC', displayName: 'XRP/USD (OTC)', category: 'Crypto OTC', payout: 0.9, decimals: 4, basePrice: 2.385 },
+  { id: 'doge-usd-otc', symbol: 'DOGEUSD_OTC', displayName: 'DOGE/USD (OTC)', category: 'Crypto OTC', payout: 0.9, decimals: 5, basePrice: 0.3915 },
+  { id: 'ltc-usd-otc', symbol: 'LTCUSD_OTC', displayName: 'LTC/USD (OTC)', category: 'Crypto OTC', payout: 0.9, decimals: 2, basePrice: 98.4 },
+  { id: 'bnb-usd-otc', symbol: 'BNBUSD_OTC', displayName: 'BNB/USD (OTC)', category: 'Crypto OTC', payout: 0.9, decimals: 2, basePrice: 692.3 },
+  { id: 'ada-usd-otc', symbol: 'ADAUSD_OTC', displayName: 'ADA/USD (OTC)', category: 'Crypto OTC', payout: 0.9, decimals: 4, basePrice: 0.885 },
+  { id: 'pepe-usd-otc', symbol: 'PEPEUSD_OTC', displayName: 'PEPE/USD (OTC)', category: 'Crypto OTC', payout: 0.91, decimals: 6, basePrice: 0.0000195 },
+
   // ─── CRYPTO LIVE 24/7 PAIRS ───────────────────────────────────────────────
   { id: 'btc-usd', symbol: 'BTCUSDT', displayName: 'BTC/USD', category: 'Crypto', payout: 0.91, decimals: 2, basePrice: 94250.0, binanceSymbol: 'BTCUSDT' },
   { id: 'eth-usd', symbol: 'ETHUSDT', displayName: 'ETH/USD', category: 'Crypto', payout: 0.89, decimals: 2, basePrice: 3420.5, binanceSymbol: 'ETHUSDT' },
@@ -89,6 +101,7 @@ export const QUOTEX_ASSETS: AssetPair[] = [
 ];
 
 export const ASSET_CATEGORIES: AssetPair['category'][] = [
+  'Crypto OTC',
   'Forex OTC',
   'Forex',
   'Crypto',

@@ -2,9 +2,11 @@ import React from 'react';
 import { ArrowDownRight, ArrowUpRight, Ban, RefreshCw, X } from 'lucide-react';
 import type { AISignal, Language, TradeRecord } from '../types/trading';
 import { formatSignedCurrency } from '../utils/indicators';
+import { formatCycleHeadline, type TradeCycleState } from '../utils/tradeCycle';
 
 interface FloatingOverlayHUDProps {
   signal: AISignal | null;
+  tradeCycle?: TradeCycleState | null;
   activeTrade: TradeRecord | null;
   lastSettledTrade: TradeRecord | null;
   currentPrice: number;
@@ -18,6 +20,7 @@ interface FloatingOverlayHUDProps {
 
 export const FloatingOverlayHUD: React.FC<FloatingOverlayHUDProps> = ({
   signal,
+  tradeCycle,
   activeTrade,
   lastSettledTrade,
   currentPrice,
@@ -43,11 +46,24 @@ export const FloatingOverlayHUD: React.FC<FloatingOverlayHUDProps> = ({
         (activeTrade.direction === 'DOWN' && currentPrice < activeTrade.entryPrice))
   );
 
+  const cycleDir =
+    tradeCycle?.phase === 'LOCKED'
+      ? tradeCycle.locked?.direction
+      : tradeCycle?.phase === 'GET_READY'
+        ? tradeCycle.pending?.direction
+        : tradeCycle?.phase === 'PRE_ALERT'
+          ? tradeCycle.preAlert?.direction
+          : null;
+
   const verdictColor =
-    signal?.signal === 'UP'
-      ? 'text-emerald-400'
-      : signal?.signal === 'DOWN'
-        ? 'text-red-400'
+    signal?.signal === 'UP' || cycleDir === 'UP'
+      ? tradeCycle?.phase === 'PRE_ALERT' || tradeCycle?.phase === 'GET_READY'
+        ? 'text-sky-400'
+        : 'text-emerald-400'
+      : signal?.signal === 'DOWN' || cycleDir === 'DOWN'
+        ? tradeCycle?.phase === 'PRE_ALERT' || tradeCycle?.phase === 'GET_READY'
+          ? 'text-sky-400'
+          : 'text-red-400'
         : 'text-amber-400';
 
   return (
@@ -59,7 +75,7 @@ export const FloatingOverlayHUD: React.FC<FloatingOverlayHUDProps> = ({
         <div className="flex items-center gap-2 text-xs font-semibold">
           <span>AB Bot by Abubakar</span>
           <span className="text-slate-500">·</span>
-          <span className="font-mono text-slate-400">{signal?.asset ?? 'Quotex'}</span>
+          <span className="font-mono text-slate-400">{tradeCycle?.asset ?? signal?.asset ?? 'Quotex'}</span>
         </div>
         <button
           type="button"
@@ -74,19 +90,21 @@ export const FloatingOverlayHUD: React.FC<FloatingOverlayHUDProps> = ({
       <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0">
           <div className={`flex items-center gap-1 text-base font-extrabold font-display ${verdictColor}`}>
-            {signal?.signal === 'UP' && <ArrowUpRight className="w-5 h-5" />}
-            {signal?.signal === 'DOWN' && <ArrowDownRight className="w-5 h-5" />}
-            {signal?.signal === 'SKIP' && <Ban className="w-4 h-4" />}
+            {(signal?.signal === 'UP' || cycleDir === 'UP') && <ArrowUpRight className="w-5 h-5" />}
+            {(signal?.signal === 'DOWN' || cycleDir === 'DOWN') && <ArrowDownRight className="w-5 h-5" />}
+            {!cycleDir && signal?.signal === 'SKIP' && <Ban className="w-4 h-4" />}
             <span>
-              {!signal
-                ? lang === 'ur'
-                  ? 'سکین کریں'
-                  : 'READY'
-                : signal.signal === 'UP'
-                  ? 'UP (BUY)'
-                  : signal.signal === 'DOWN'
-                    ? 'DOWN (SELL)'
-                    : 'SKIP'}
+              {tradeCycle && tradeCycle.phase !== 'WAITING'
+                ? formatCycleHeadline(tradeCycle, lang, nowMs)
+                : !signal
+                  ? lang === 'ur'
+                    ? 'سکین کریں'
+                    : 'READY'
+                  : signal.signal === 'UP'
+                    ? 'UP (BUY)'
+                    : signal.signal === 'DOWN'
+                      ? 'DOWN (SELL)'
+                      : 'SKIP'}
             </span>
             {signal && (
               <span className="text-xs font-mono text-slate-300 ml-1 tabular-nums">

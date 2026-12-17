@@ -39,6 +39,13 @@ export interface LivePatternReadout {
   nextCandleForecastEn?: string;
   nextCandleForecastUr?: string;
   bookAccuracyPct?: number;
+  preAlert?: {
+    direction: 'UP' | 'DOWN';
+    leadSeconds: number;
+    confidence: number;
+    headlineEn: string;
+    headlineUr: string;
+  };
   tradeSetup?: {
     entryPrice: number;
     stopLoss: number;
@@ -547,6 +554,16 @@ export function evaluateLivePattern(
                     ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
                     : `${assetName} کا پورا گراف اور کینڈل سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
 
+    const preAlertConf = Math.min(73, Math.max(54, 52 + Math.round(rawEdge * 0.42)));
+    const canEarlyWarn =
+      !isHardWrongTrade &&
+      candidateChecks >= 3 &&
+      rawEdge >= 16 &&
+      preAlertConf >= 64 &&
+      (!bookBrain || (!bookBrain.veto && !bookStrongOpposition));
+    const earlyDir: 'UP' | 'DOWN' = isCandidateUp ? 'UP' : 'DOWN';
+    const leadSeconds = expirySeconds <= 15 ? 8 : expirySeconds <= 30 ? 12 : 16;
+
     return {
       direction: 'SKIP',
       confirmed: false,
@@ -576,6 +593,15 @@ export function evaluateLivePattern(
       nextCandleForecastEn,
       nextCandleForecastUr,
       bookAccuracyPct: primary.bookAccuracyPct,
+      preAlert: canEarlyWarn
+        ? {
+            direction: earlyDir,
+            leadSeconds,
+            confidence: preAlertConf,
+            headlineEn: `INCOMING IN ~${leadSeconds}s: ${assetName} leaning ${earlyDir} (${candidateChecks}/${totalChecks}) — Open Pair`,
+            headlineUr: `تیار رہیں! ~${leadSeconds} سیکنڈ میں ${assetName} پر ${earlyDir === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ آنے والی ہے`,
+          }
+        : undefined,
     };
   }
 
@@ -648,6 +674,20 @@ export function evaluateLivePattern(
     riskRewardRatio: '1:2.3',
   };
 
+  const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 10 : 15;
+  const dirLabelUr = isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)';
+  const preAlertObj = {
+    direction: (isUp ? 'UP' : 'DOWN') as 'UP' | 'DOWN',
+    leadSeconds,
+    confidence,
+    headlineEn: isConfirmed
+      ? `READY NOW: ${assetName} ${isUp ? 'UP' : 'DOWN'} (${confidence}%)`
+      : `INCOMING IN ~${leadSeconds}s: ${assetName} preparing ${isUp ? 'UP' : 'DOWN'} (${confidence}%) — Open on Quotex`,
+    headlineUr: isConfirmed
+      ? `ابھی تیار: ${assetName} ${dirLabelUr} (${confidence}%)`
+      : `~${leadSeconds} سیکنڈ میں ${assetName} پر ${dirLabelUr} ٹریڈ آنے والی ہے — کوٹیکس پر پیئر کھول لیں!`,
+  };
+
   if (isUp) {
     return {
       direction: 'UP',
@@ -682,6 +722,7 @@ export function evaluateLivePattern(
       nextCandleForecastEn,
       nextCandleForecastUr,
       bookAccuracyPct: primary.bookAccuracyPct,
+      preAlert: preAlertObj,
       tradeSetup,
     };
   }
@@ -718,6 +759,7 @@ export function evaluateLivePattern(
     nextCandleForecastEn,
     nextCandleForecastUr,
     bookAccuracyPct: primary.bookAccuracyPct,
+    preAlert: preAlertObj,
     tradeSetup,
   };
 }

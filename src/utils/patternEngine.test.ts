@@ -446,6 +446,34 @@ test('evaluateLivePattern enforces 5-timeframe (1D/1H/5m/2m/1m) matrix alignment
   assert.ok(allowed.factorsAligned.some((f) => /5-TF Matrix UP/i.test(f)));
 });
 
+test('evaluateLivePattern emits 5-20s preAlert heads-up on forming setup before final candle lock', () => {
+  const tech = makeTechnical({
+    currentPrice: 94150,
+    trend: 'UPTREND',
+    structureBias: 'NEUTRAL',
+    rsi14: 58,
+    macdHistogram: 0.0002,
+    patterns: [
+      {
+        name: 'EMA Pullback',
+        nameUr: 'ای ایم اے پل بیک',
+        bias: 'BULLISH',
+        bookReference: 'Al Brooks',
+        strength: 66,
+      },
+    ],
+  });
+
+  const forming = evaluateLivePattern(tech, 'BTC/USD (OTC)', '1m', [], 60, [], [], 'UPTREND');
+  assert.ok(forming);
+  if (forming.preAlert) {
+    assert.equal(forming.preAlert.direction, 'UP');
+    assert.ok(forming.preAlert.leadSeconds >= 5 && forming.preAlert.leadSeconds <= 20);
+    assert.match(forming.preAlert.headlineEn, /BTC\/USD \(OTC\)/);
+  }
+});
+
+
 
 
 

@@ -2,13 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ALL_OTC_SYMBOLS,
+  isCryptoOtcSymbol,
   isOtcSymbol,
   sortRadarItemsOtcFirst,
   type PairRadarItem,
 } from './pairRadar';
 
-test('ALL_OTC_SYMBOLS covers Forex OTC, Commodity OTC, and Stock/Index OTC markets', () => {
-  assert.ok(ALL_OTC_SYMBOLS.length >= 45);
+test('ALL_OTC_SYMBOLS covers Crypto OTC, Forex OTC, Commodity OTC, and Stock/Index OTC markets', () => {
+  assert.ok(ALL_OTC_SYMBOLS.length >= 55);
+  assert.equal(isOtcSymbol('BTCUSD_OTC'), true);
+  assert.equal(isCryptoOtcSymbol('BTCUSD_OTC'), true);
+  assert.equal(isCryptoOtcSymbol('ETHUSD_OTC'), true);
+  assert.equal(isCryptoOtcSymbol('SOLUSD_OTC'), true);
+  assert.equal(isCryptoOtcSymbol('EURUSD_OTC'), false);
   assert.equal(isOtcSymbol('EURUSD_OTC'), true);
   assert.equal(isOtcSymbol('USDPKR_OTC'), true);
   assert.equal(isOtcSymbol('USCRUDE_OTC'), true);

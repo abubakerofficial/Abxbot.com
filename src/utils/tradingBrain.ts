@@ -576,22 +576,55 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
   const streakExhaustion: CandleScanVerdict['streakExhaustion'] =
     bullStreak >= 5 ? 'BULL_EXTENDED' : bearStreak >= 5 ? 'BEAR_EXTENDED' : 'NONE';
 
-  // 4. Live forming candle sanity check
+  // 4. Live forming candle internal extraction (intrabar rejection & reclaim pressure)
   const forming = candles.length >= 6 ? candles[candles.length - 1] : null;
   const formingBody = forming ? forming.close - forming.open : 0;
+  const formingRange = forming ? Math.max(forming.high - forming.low, 1e-9) : 1e-9;
+  const formingUpperWickRatio = forming
+    ? (forming.high - Math.max(forming.open, forming.close)) / formingRange
+    : 0;
+  const formingLowerWickRatio = forming
+    ? (Math.min(forming.open, forming.close) - forming.low) / formingRange
+    : 0;
+  const formingCloseLoc = forming ? (forming.close - forming.low) / formingRange : 0.5;
+
   const sharpLiveDrop = Boolean(atr14 > 0 && formingBody < -atr14 * 1.35);
   const sharpLiveSpike = Boolean(atr14 > 0 && formingBody > atr14 * 1.35);
+  const formingUpperTrap = Boolean(
+    forming &&
+      atr14 > 0 &&
+      formingRange > atr14 * 0.28 &&
+      formingUpperWickRatio >= 0.5 &&
+      formingCloseLoc <= 0.42
+  );
+  const formingLowerTrap = Boolean(
+    forming &&
+      atr14 > 0 &&
+      formingRange > atr14 * 0.28 &&
+      formingLowerWickRatio >= 0.5 &&
+      formingCloseLoc >= 0.58
+  );
 
   let candleVetoDirection: CandleScanVerdict['candleVetoDirection'] = null;
   if ((isAlternatingChop && bodyRatio < 0.62) || isBarbwireOverlap) {
     candleVetoDirection = 'BOTH';
-  } else if (opposingWickTrap === 'UP_TRAP' || streakExhaustion === 'BULL_EXTENDED' || sharpLiveDrop) {
+  } else if (
+    opposingWickTrap === 'UP_TRAP' ||
+    streakExhaustion === 'BULL_EXTENDED' ||
+    sharpLiveDrop ||
+    formingUpperTrap
+  ) {
     candleVetoDirection = 'UP';
-  } else if (opposingWickTrap === 'DOWN_TRAP' || streakExhaustion === 'BEAR_EXTENDED' || sharpLiveSpike) {
+  } else if (
+    opposingWickTrap === 'DOWN_TRAP' ||
+    streakExhaustion === 'BEAR_EXTENDED' ||
+    sharpLiveSpike ||
+    formingLowerTrap
+  ) {
     candleVetoDirection = 'DOWN';
   }
 
-  // 5. Score Next-Candle Direction from Pure Candle Structure
+  // 5. Score Next-Candle Direction from Pure Candle Structure + Inside-Candle Absorption
   let bullPts = 0;
   let bearPts = 0;
 
@@ -634,6 +667,13 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
   if (forming && atr14 > 0) {
     if (formingBody > atr14 * 0.14 && !sharpLiveSpike) bullPts += 3;
     else if (formingBody < -atr14 * 0.14 && !sharpLiveDrop) bearPts += 3;
+
+    // Live inside-candle wick rejection & close-reclaim scoring
+    if (formingLowerWickRatio >= 0.36 && formingCloseLoc >= 0.65 && !formingUpperTrap) {
+      bullPts += 4;
+    } else if (formingUpperWickRatio >= 0.36 && formingCloseLoc <= 0.35 && !formingLowerTrap) {
+      bearPts += 4;
+    }
   }
 
   const net = bullPts - bearPts;

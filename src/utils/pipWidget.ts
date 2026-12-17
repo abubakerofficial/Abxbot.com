@@ -108,7 +108,12 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     bgTint = 'rgba(37, 99, 235, 0.18)';
   } else if (tradeCycle) {
     headline = formatCycleHeadline(tradeCycle, lang, nowMs);
-    if (tradeCycle.phase === 'GET_READY' && tradeCycle.pending) {
+    if (tradeCycle.phase === 'PRE_ALERT' && tradeCycle.preAlert) {
+      const rem = getCycleRemainingSeconds(tradeCycle, nowMs);
+      accentColor = '#38BDF8';
+      bgTint = 'rgba(14, 165, 233, 0.22)';
+      confidenceText = `IN ~${rem}s`;
+    } else if (tradeCycle.phase === 'GET_READY' && tradeCycle.pending) {
       const rem = getCycleRemainingSeconds(tradeCycle, nowMs);
       accentColor = '#38BDF8';
       bgTint = 'rgba(56, 189, 248, 0.22)';
@@ -182,6 +187,12 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
         (activeTrade.direction === 'DOWN' && currentPrice < activeTrade.entryPrice));
     const statusLabel = isTie ? 'AT ENTRY' : isProfit ? 'IN PROFIT' : 'IN LOSS';
     subline = `Active ${activeTrade.direction} · ${remainingSec}s left · ${statusLabel}`;
+  } else if (tradeCycle?.phase === 'PRE_ALERT' && tradeCycle.preAlert) {
+    const rem = getCycleRemainingSeconds(tradeCycle, nowMs);
+    subline =
+      lang === 'ur'
+        ? `تیار ہو جائیں! ~${rem}s میں ${tradeCycle.preAlert.direction} آنے والی ہے`
+        : `Heads up! ${tradeCycle.preAlert.direction} forming (~${rem}s) — open pair on Quotex`;
   } else if (tradeCycle?.phase === 'GET_READY' && tradeCycle.pending) {
     subline =
       lang === 'ur'
@@ -365,22 +376,113 @@ export function formatSpokenAssetName(assetName: string): string {
     .trim();
 }
 
+export interface MinimalVoiceInfo {
+  name: string;
+  lang: string;
+  localService?: boolean;
+}
+
+const FEMALE_NEURAL_NAMES = [
+  'aria',
+  'jenny',
+  'sonia',
+  'ava',
+  'allison',
+  'samantha',
+  'google uk english female',
+  'google हिन्दी',
+  'neerja',
+  'swara',
+  'uzma',
+  'zira',
+  'natasha',
+  'clara',
+  'karen',
+  'victoria',
+  'serena',
+  'moira',
+  'tessa',
+  'female',
+  'emma',
+  'libby',
+  'kore',
+];
+
+const MALE_VOICE_NAMES = [
+  'david',
+  'mark',
+  'daniel',
+  'alex',
+  'rishi',
+  'ryan',
+  'guy',
+  'george',
+  'james',
+  'thomas',
+  'male',
+];
+
+export function selectNaturalFemaleVoice<T extends MinimalVoiceInfo>(
+  voices: T[],
+  lang: Language = 'en'
+): T | null {
+  if (!Array.isArray(voices) || voices.length === 0) return null;
+
+  let best: T | null = null;
+  let bestScore = -Infinity;
+
+  for (const voice of voices) {
+    const lowerName = (voice.name || '').toLowerCase();
+    const lowerLang = (voice.lang || '').toLowerCase();
+    let score = 0;
+
+    if (FEMALE_NEURAL_NAMES.some((k) => lowerName.includes(k))) score += 50;
+    if (lowerName.includes('natural') || lowerName.includes('online')) score += 30;
+    if (lowerName.includes('google')) score += 16;
+    if (lowerName.includes('apple') || lowerName.includes('enhanced') || lowerName.includes('premium')) score += 12;
+    if (MALE_VOICE_NAMES.some((m) => lowerName.includes(m))) score -= 70;
+    if (lowerName.includes('espeak') || lowerName.includes('compact')) score -= 35;
+
+    if (lang === 'ur' && (lowerLang.startsWith('ur') || lowerLang.startsWith('hi') || lowerLang.includes('en-in'))) {
+      score += 18;
+    } else if (lowerLang.startsWith('en-us') || lowerLang.startsWith('en-gb') || lowerLang.startsWith('en')) {
+      score += 12;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = voice;
+    }
+  }
+
+  return best;
+}
+
 export function buildVoiceAnnouncement(params: {
-  event: 'GET_READY' | 'ENTRY' | 'SETTLED';
+  event: 'PRE_ALERT' | 'GET_READY' | 'ENTRY' | 'SETTLED';
   assetName: string;
   direction?: 'UP' | 'DOWN';
   outcome?: 'PROFIT' | 'LOSS' | 'TIE';
   confidence?: number;
   expiryLabel?: string;
+  leadSeconds?: number;
   lang: Language;
 }): string {
   const spokenAsset = formatSpokenAssetName(params.assetName);
 
+  if (params.event === 'PRE_ALERT') {
+    const dir = params.direction === 'DOWN' ? 'DOWN' : 'UP';
+    const lead = params.leadSeconds ?? 15;
+    return params.lang === 'ur'
+      ? `Tayar ho jayein! ${lead} second mein ${spokenAsset} par ${dir} trade aanay wali hai. Quotex pair khol lein.`
+      : `Heads up! Next ${dir} trade forming on ${spokenAsset} in ${lead} seconds. Open the pair on Quotex now.`;
+  }
+
   if (params.event === 'GET_READY') {
     const dir = params.direction === 'DOWN' ? 'DOWN' : 'UP';
     return params.lang === 'ur'
-      ? `Tayar ho jayein! ${spokenAsset} par confirm ${dir} trade aa rahi hai.`
-      : `Get ready! Next ${dir} trade forming on ${spokenAsset}.`;
+      ? `Bas tayar rahein! ${spokenAsset} par confirm ${dir} entry ban rahi hai.`
+      : `Get ready! Confirming ${dir} trade on ${spokenAsset} right now.`;
   }
 
   if (params.event === 'ENTRY') {
@@ -388,7 +490,7 @@ export function buildVoiceAnnouncement(params: {
     const conf = typeof params.confidence === 'number' ? `, ${params.confidence} percent` : '';
     const exp = params.expiryLabel ? `, ${params.expiryLabel}` : '';
     return params.lang === 'ur'
-      ? `Let's take next trade! ${spokenAsset} par confirm ${dir}${exp}${conf}.`
+      ? `Ab ${dir} laga do! ${spokenAsset}${exp}${conf}.`
       : `Let's take next trade! Confirmed ${dir} on ${spokenAsset}${exp}${conf}.`;
   }
 
@@ -408,7 +510,11 @@ export function buildVoiceAnnouncement(params: {
     : `Tie on ${spokenAsset}. Let's start next trade!`;
 }
 
-export function speakTradeVoice(text: string): void {
+const clientAudioUrlCache = new Map<string, string>();
+let serverVoiceUnavailable = false;
+let activeAudioEl: HTMLAudioElement | null = null;
+
+function speakWithBrowserFemaleVoice(text: string, lang: Language = 'en'): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
     const synth = window.speechSynthesis;
@@ -417,13 +523,119 @@ export function speakTradeVoice(text: string): void {
       synth.resume();
     }
     const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 1.03;
-    utter.pitch = 1.0;
+    const voices = synth.getVoices();
+    const chosen = selectNaturalFemaleVoice(voices, lang);
+    if (chosen) {
+      utter.voice = chosen;
+    }
+    utter.rate = 0.96;
+    utter.pitch = 1.07;
     utter.volume = 1.0;
     synth.speak(utter);
   } catch {
     // Ignore browser speech synthesis restriction errors
   }
+}
+
+function playWavBase64(base64: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      if (activeAudioEl) {
+        activeAudioEl.pause();
+        activeAudioEl = null;
+      }
+      const audio = new Audio(`data:audio/wav;base64,${base64}`);
+      activeAudioEl = audio;
+      audio.onended = () => {
+        if (activeAudioEl === audio) activeAudioEl = null;
+      };
+      audio
+        .play()
+        .then(() => resolve(true))
+        .catch(() => resolve(false));
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+export function speakTradeVoice(text: string, lang: Language = 'en'): void {
+  if (typeof window === 'undefined') return;
+  const key = text.trim().toLowerCase();
+  const cached = clientAudioUrlCache.get(key);
+  if (cached) {
+    void playWavBase64(cached).then((ok) => {
+      if (!ok) speakWithBrowserFemaleVoice(text, lang);
+    });
+    return;
+  }
+
+  if (!serverVoiceUnavailable) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 1800);
+    fetch('/api/voice', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, lang }),
+      signal: controller.signal,
+    })
+      .then(async (resp) => {
+        window.clearTimeout(timer);
+        if (!resp.ok) throw new Error('voice unavailable');
+        const json = (await resp.json()) as { available?: boolean; audioBase64?: string };
+        if (json.available && json.audioBase64) {
+          if (clientAudioUrlCache.size >= 40) {
+            const first = clientAudioUrlCache.keys().next().value;
+            if (first) clientAudioUrlCache.delete(first);
+          }
+          clientAudioUrlCache.set(key, json.audioBase64);
+          const ok = await playWavBase64(json.audioBase64);
+          if (!ok) speakWithBrowserFemaleVoice(text, lang);
+          return;
+        }
+        serverVoiceUnavailable = true;
+        speakWithBrowserFemaleVoice(text, lang);
+      })
+      .catch(() => {
+        window.clearTimeout(timer);
+        speakWithBrowserFemaleVoice(text, lang);
+      });
+    return;
+  }
+
+  speakWithBrowserFemaleVoice(text, lang);
+}
+
+/**
+ * Early 5-20s pre-alert tone + warm female voice giving the trader advance time to open the pair on Quotex!
+ */
+export function playPreAlertChimeAndVoice(
+  direction: 'UP' | 'DOWN',
+  assetName: string,
+  leadSeconds: number,
+  lang: Language,
+  soundEnabled: boolean,
+  speakVoice: boolean
+): void {
+  if (soundEnabled) {
+    triggerMobileVibration([80, 60, 80]);
+    playToneSequence([
+      { freq: 523.25, start: 0, duration: 0.11, type: 'sine', gain: 0.08 },
+      { freq: 783.99, start: 0.13, duration: 0.16, type: 'sine', gain: 0.09 },
+    ]);
+  }
+  if (!speakVoice) return;
+  speakTradeVoice(
+    buildVoiceAnnouncement({
+      event: 'PRE_ALERT',
+      assetName,
+      direction,
+      leadSeconds,
+      lang,
+    }),
+    lang
+  );
 }
 
 /**
@@ -451,7 +663,8 @@ export function playGetReadyHornAlert(
       assetName,
       direction,
       lang,
-    })
+    }),
+    lang
   );
 }
 
@@ -493,7 +706,8 @@ export function playConfirmedEntryAlert(
       confidence,
       expiryLabel,
       lang,
-    })
+    }),
+    lang
   );
 }
 
@@ -523,7 +737,8 @@ export function playCycleSettledAlert(
       assetName,
       outcome,
       lang,
-    })
+    }),
+    lang
   );
 }
 
@@ -543,7 +758,8 @@ export function playAlertToggleConfirmation(
     speakTradeVoice(
       lang === 'ur'
         ? 'AB Bot voice alerts active.'
-        : 'AB Bot voice alerts enabled.'
+        : 'AB Bot voice alerts enabled.',
+      lang
     );
   }
 }
@@ -571,7 +787,8 @@ export function playSignalSoundAndVoice(
     speakTradeVoice(
       lang === 'ur'
         ? `${spoken} par abhi trade ghalat hai. Confirm setup ka intezar karein.`
-        : `Skip ${spoken} right now. Waiting for confirmed candle setup.`
+        : `Skip ${spoken} right now. Waiting for confirmed candle setup.`,
+      lang
     );
   }
 }

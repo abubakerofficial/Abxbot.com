@@ -34,10 +34,12 @@ import {
   playConfirmedEntryAlert,
   playCycleSettledAlert,
   playGetReadyHornAlert,
+  playPreAlertChimeAndVoice,
   playSignalSoundAndVoice,
   renderPipWidgetCanvas,
   unlockAlertAudio,
 } from './utils/pipWidget';
+import { startBackgroundTicker } from './utils/backgroundWorker';
 import {
   evaluateLivePattern,
   formatExpiryLabel,
@@ -212,6 +214,10 @@ export default function App() {
   const [pipNotice, setPipNotice] = useState<string | null>(null);
   const [pipStream, setPipStream] = useState<MediaStream | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [liveTickQuote, setLiveTickQuote] = useState<{ symbol: string; price: number }>({
+    symbol: '',
+    price: 0,
+  });
   const [cycleExperience, setCycleExperience] = useState<TradeRecord[]>([]);
   const [tradeCycle, setTradeCycle] = useState<TradeCycleState>(() =>
     createInitialTradeCycle('EUR/USD', 60)
@@ -226,6 +232,7 @@ export default function App() {
   const loadedFeedRef = useRef<{ key: string; version: number }>({ key: '', version: 0 });
   const announcedSettledIdsRef = useRef<Set<string>>(new Set());
   const settlingOtherIdsRef = useRef<Set<string>>(new Set());
+  const lastPreAlertAtRef = useRef<number>(0);
   const lastReadyAtRef = useRef<number>(0);
   const lastLockedCycleIdRef = useRef<string>('');
   const lastSettledCycleIdRef = useRef<string>('');
@@ -240,6 +247,17 @@ export default function App() {
 
   const asset = useMemo(() => getAssetBySymbol(selectedSymbol), [selectedSymbol]);
   const technical = useMemo(() => computeTechnicalSummary(candles), [candles]);
+  const effectiveCurrentPrice =
+    liveTickQuote.symbol === selectedSymbol && liveTickQuote.price > 0
+      ? liveTickQuote.price
+      : technical.currentPrice;
+  const getLatestLivePrice = useCallback(() => {
+    const q = liveQuoteRef.current;
+    if (q && q.symbol === selectedSymbol && q.price > 0) {
+      return q.price;
+    }
+    return technical.currentPrice;
+  }, [selectedSymbol, technical.currentPrice]);
   const effectiveMtfBundle = useMemo(() => {
     if (!mtfBundle) return null;
     if (
@@ -397,10 +415,18 @@ export default function App() {
   }, [voiceAlerts, soundAlerts, lang]);
 
   useEffect(() => {
-    const id = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 200);
-    return () => window.clearInterval(id);
+    const ticker = startBackgroundTicker(200, (ts) => {
+      setNowMs(ts);
+      const q = liveQuoteRef.current;
+      if (q && q.price > 0) {
+        setLiveTickQuote((prev) =>
+          prev.symbol === q.symbol && prev.price === q.price
+            ? prev
+            : { symbol: q.symbol, price: q.price }
+        );
+      }
+    });
+    return () => ticker.stop();
   }, []);
 
   const recordPriceTick = useCallback((latestCandles: Candle[]) => {
@@ -414,6 +440,7 @@ export default function App() {
       const latestClose = seeded[seeded.length - 1]?.close ?? 0;
       if (latestClose > 0) {
         liveQuoteRef.current = { symbol: sym, price: latestClose, timeMs: Date.now() };
+        setLiveTickQuote({ symbol: sym, price: latestClose });
       }
       candlesRef.current = seeded;
       loadedFeedRef.current = {
@@ -713,17 +740,18 @@ export default function App() {
     };
   }, [autoScan, activeView, timeframe, expirySeconds, experienceTrades, isWaitingForSetup]);
 
-  // Auto-settle expired active trades accurately (current pair + any open trades on other symbols) without mutating inside setState
+  // Auto-settle expired active trades accurately using exact zero-delay live tick price
   useEffect(() => {
+    const liveExitPrice = getLatestLivePrice();
     const dueOnSelected =
-      technical.currentPrice > 0
+      liveExitPrice > 0
         ? tradesRef.current.filter(
             (tr) => tr.outcome === 'ACTIVE' && tr.symbol === selectedSymbol && nowMs >= tr.expiryTime
           )
         : [];
 
     if (dueOnSelected.length > 0) {
-      const exitPrice = technical.currentPrice;
+      const exitPrice = liveExitPrice;
       const settledMap = new Map<
         string,
         { outcome: 'PROFIT' | 'LOSS' | 'TIE'; profitLoss: number; asset: string }
@@ -804,16 +832,16 @@ export default function App() {
           });
       });
     }
-  }, [nowMs, technical.currentPrice, selectedSymbol, soundAlerts, lang, voiceAlerts]);
+  }, [nowMs, getLatestLivePrice, selectedSymbol, soundAlerts, lang, voiceAlerts]);
 
-  // Advance WAIT -> GET_READY (2s horn + verify) -> LOCKED COUNTDOWN -> NEXT_READY cycle cleanly outside setState updaters
+  // Advance WAIT -> PRE_ALERT (5-20s advance heads-up) -> GET_READY (2s horn) -> LOCKED -> NEXT_READY
   useEffect(() => {
     const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
     const result = advanceTradeCycle({
       state: tradeCycle,
       asset: asset.displayName,
       expirySeconds,
-      currentPrice: technical.currentPrice,
+      currentPrice: getLatestLivePrice(),
       latestCandleTime,
       livePattern,
       nowMs,
@@ -821,6 +849,18 @@ export default function App() {
 
     if (result.nextState !== tradeCycle) {
       setTradeCycle(result.nextState);
+    }
+
+    if (result.enteredPreAlert && lastPreAlertAtRef.current !== result.enteredPreAlert.startedAt) {
+      lastPreAlertAtRef.current = result.enteredPreAlert.startedAt;
+      playPreAlertChimeAndVoice(
+        result.enteredPreAlert.direction,
+        asset.displayName,
+        result.enteredPreAlert.leadSeconds,
+        lang,
+        soundAlerts || pipActive,
+        voiceAlerts
+      );
     }
 
     if (result.enteredGetReady && lastReadyAtRef.current !== result.enteredGetReady.startedAt) {
@@ -890,7 +930,7 @@ export default function App() {
     asset.symbol,
     asset.payout,
     expirySeconds,
-    technical.currentPrice,
+    getLatestLivePrice,
     candles,
     livePattern,
     timeframe,
@@ -989,7 +1029,7 @@ export default function App() {
             lockGeminiSignalCycle(
               prev,
               localSignal,
-              technical.currentPrice,
+              getLatestLivePrice(),
               expirySeconds,
               latestCandleTime,
               Date.now()
@@ -1006,7 +1046,7 @@ export default function App() {
         lockGeminiSignalCycle(
           prev,
           nextSignal,
-          technical.currentPrice,
+          getLatestLivePrice(),
           expirySeconds,
           latestCandleTime,
           Date.now()
@@ -1034,6 +1074,7 @@ export default function App() {
     mtfMatrix,
     livePattern,
     technical,
+    getLatestLivePrice,
     trades,
     voiceAlerts,
     pipActive,
@@ -1092,7 +1133,8 @@ export default function App() {
 
   const handlePlaceTrade = useCallback(
     (direction: TradeDirection, stake: number, expirySec: number) => {
-      if (technical.currentPrice <= 0) return;
+      const liveEntry = getLatestLivePrice();
+      if (liveEntry <= 0) return;
       const now = Date.now();
       const pattern =
         liveSignal?.patternDetected ??
@@ -1108,7 +1150,7 @@ export default function App() {
         direction,
         stake,
         payoutRate: asset.payout,
-        entryPrice: technical.currentPrice,
+        entryPrice: liveEntry,
         entryTime: now,
         expirySeconds: expirySec,
         expiryTime: now + expirySec * 1000,
@@ -1120,13 +1162,14 @@ export default function App() {
       };
       setTrades((prev) => [newTrade, ...prev]);
     },
-    [technical, liveSignal, livePattern, asset, timeframe]
+    [getLatestLivePrice, technical.patterns, liveSignal, livePattern, asset, timeframe]
   );
 
   const handleManualSettle = useCallback(
     (tradeId: string, outcome: 'PROFIT' | 'LOSS') => {
       const target = tradesRef.current.find((tr) => tr.id === tradeId);
       const targetAsset = target?.asset ?? asset.displayName;
+      const liveExit = getLatestLivePrice();
       announcedSettledIdsRef.current.add(tradeId);
       setTrades((prev) =>
         prev.map((tr) => {
@@ -1139,13 +1182,13 @@ export default function App() {
             ...tr,
             outcome,
             profitLoss: pnl,
-            exitPrice: tr.exitPrice ?? technical.currentPrice,
+            exitPrice: tr.exitPrice ?? liveExit,
           };
         })
       );
       playCycleSettledAlert(outcome, soundAlerts, targetAsset, lang, voiceAlerts);
     },
-    [technical.currentPrice, asset.displayName, soundAlerts, lang, voiceAlerts]
+    [getLatestLivePrice, asset.displayName, soundAlerts, lang, voiceAlerts]
   );
 
   const handleLogExternalOutcome = useCallback(
@@ -1158,6 +1201,7 @@ export default function App() {
       confidence: number
     ) => {
       const now = Date.now();
+      const livePriceNow = getLatestLivePrice();
       const pnl =
         outcome === 'PROFIT'
           ? Number((stake * asset.payout).toFixed(2))
@@ -1170,8 +1214,8 @@ export default function App() {
         direction,
         stake,
         payoutRate: asset.payout,
-        entryPrice: technical.currentPrice || asset.basePrice,
-        exitPrice: technical.currentPrice || asset.basePrice,
+        entryPrice: livePriceNow || asset.basePrice,
+        exitPrice: livePriceNow || asset.basePrice,
         entryTime: now,
         expirySeconds: 60,
         expiryTime: now,
@@ -1183,7 +1227,7 @@ export default function App() {
       };
       setTrades((prev) => [record, ...prev]);
     },
-    [asset, timeframe, technical.currentPrice]
+    [asset, timeframe, getLatestLivePrice]
   );
 
   const activeDisplaySignal =
@@ -1248,7 +1292,7 @@ export default function App() {
     const model = buildPipWidgetModel({
       assetName: asset.displayName,
       timeframe,
-      currentPrice: technical.currentPrice,
+      currentPrice: effectiveCurrentPrice,
       decimals: asset.decimals,
       signal: activeDisplaySignal,
       livePattern,
@@ -1266,7 +1310,7 @@ export default function App() {
     asset.displayName,
     asset.decimals,
     timeframe,
-    technical.currentPrice,
+    effectiveCurrentPrice,
     activeDisplaySignal,
     livePattern,
     tradeCycle,
@@ -1656,7 +1700,7 @@ export default function App() {
               onScanNow={handleScanLiveChart}
               activeTrade={activeTrade}
               lastSettledTrade={lastSettledTrade}
-              currentPrice={technical.currentPrice}
+              currentPrice={effectiveCurrentPrice}
               nowMs={nowMs}
               onManualSettle={handleManualSettle}
               onLaunchFloatBar={() => handleLaunchFloatBar(false)}
@@ -1686,6 +1730,7 @@ export default function App() {
               activeTrade={activeTrade}
               lastSettledTrade={lastSettledTrade}
               nowMs={nowMs}
+              currentPrice={effectiveCurrentPrice}
               liveQuoteRef={liveQuoteRef}
               onPlaceTrade={handlePlaceTrade}
               onManualSettle={handleManualSettle}
@@ -1702,13 +1747,14 @@ export default function App() {
               onSelectTimeframe={setTimeframe}
               expirySeconds={expirySeconds}
               onSelectExpiry={setExpirySeconds}
-              currentPrice={technical.currentPrice}
+              currentPrice={effectiveCurrentPrice}
               decimals={asset.decimals}
               nowMs={nowMs}
               visionSignal={visionSignal}
               liveSignal={liveSignal}
               livePattern={livePattern}
               tradeCycle={tradeCycle}
+              radarAlerts={otherPairAlerts}
               onStartNewTrade={handleStartNewTradeCycle}
               visionError={visionScanError ?? liveScanError}
               isScanningVision={isScanningVision}
@@ -1772,9 +1818,10 @@ export default function App() {
       {floatingHudOpen && (
         <FloatingOverlayHUD
           signal={activeDisplaySignal}
+          tradeCycle={tradeCycle}
           activeTrade={activeTrade}
           lastSettledTrade={lastSettledTrade}
-          currentPrice={technical.currentPrice}
+          currentPrice={effectiveCurrentPrice}
           nowMs={nowMs}
           isScanning={activeScanning}
           lang={lang}

@@ -5,7 +5,19 @@ import {
   type LivePatternReadout,
 } from './patternEngine';
 
-export type TradeCyclePhase = 'WAITING' | 'GET_READY' | 'LOCKED' | 'NEXT_READY';
+export type TradeCyclePhase = 'WAITING' | 'PRE_ALERT' | 'GET_READY' | 'LOCKED' | 'NEXT_READY';
+
+export interface PreAlertSetup {
+  direction: TradeDirection;
+  startedAt: number;
+  targetEntryAt: number;
+  leadSeconds: number;
+  patternName: string;
+  patternNameUr: string;
+  confidence: number;
+  checksPassed: number;
+  totalChecks: number;
+}
 
 export interface PendingTradeSetup {
   direction: TradeDirection;
@@ -60,6 +72,7 @@ export interface TradeCycleState {
   asset: string;
   expirySeconds: number;
   waitStartedAt: number;
+  preAlert: PreAlertSetup | null;
   pending: PendingTradeSetup | null;
   locked: LockedTradeCall | null;
   lastOutcome: CompletedCycleOutcome | null;
@@ -79,6 +92,7 @@ export function createInitialTradeCycle(
     asset,
     expirySeconds,
     waitStartedAt: nowMs,
+    preAlert: null,
     pending: null,
     locked: null,
     lastOutcome: null,
@@ -104,6 +118,7 @@ export function startNewTradeCycle(
     ...state,
     phase: 'WAITING',
     waitStartedAt: nowMs,
+    preAlert: null,
     pending: null,
     locked: null,
     nextReadyUntil: 0,
@@ -128,6 +143,7 @@ export function lockGeminiSignalCycle(
     phase: 'LOCKED',
     asset: signal.asset,
     expirySeconds,
+    preAlert: null,
     pending: null,
     locked: {
       id: `cyc-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
@@ -165,6 +181,7 @@ export interface AdvanceCycleInput {
 
 export interface AdvanceCycleResult {
   nextState: TradeCycleState;
+  enteredPreAlert: PreAlertSetup | null;
   enteredGetReady: PendingTradeSetup | null;
   newlyLocked: LockedTradeCall | null;
   newlySettled: CompletedCycleOutcome | null;
@@ -186,6 +203,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
   if (state.asset !== asset || state.expirySeconds !== expirySeconds) {
     return {
       nextState: createInitialTradeCycle(asset, expirySeconds, nowMs),
+      enteredPreAlert: null,
       enteredGetReady: null,
       newlyLocked: null,
       newlySettled: null,
@@ -198,6 +216,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     if (nowMs < state.locked.expiresAt) {
       return {
         nextState: state,
+        enteredPreAlert: null,
         enteredGetReady: null,
         newlyLocked: null,
         newlySettled: null,
@@ -232,11 +251,13 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       nextState: {
         ...state,
         phase: 'NEXT_READY',
+        preAlert: null,
         pending: null,
         locked: null,
         lastOutcome: completed,
         nextReadyUntil: nowMs + cooldownMs,
       },
+      enteredPreAlert: null,
       enteredGetReady: null,
       newlyLocked: null,
       newlySettled: completed,
@@ -257,9 +278,11 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
           ...state,
           phase: 'WAITING',
           waitStartedAt: nowMs,
+          preAlert: null,
           pending: null,
           nextReadyUntil: 0,
         },
+        enteredPreAlert: null,
         enteredGetReady: null,
         newlyLocked: null,
         newlySettled: null,
@@ -269,6 +292,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
 
     return {
       nextState: state,
+      enteredPreAlert: null,
       enteredGetReady: null,
       newlyLocked: null,
       newlySettled: null,
@@ -294,8 +318,10 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
           ...state,
           phase: 'WAITING',
           waitStartedAt: nowMs,
+          preAlert: null,
           pending: null,
         },
+        enteredPreAlert: null,
         enteredGetReady: null,
         newlyLocked: null,
         newlySettled: null,
@@ -306,6 +332,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     if (nowMs < state.pending.verifyUntil) {
       return {
         nextState: state,
+        enteredPreAlert: null,
         enteredGetReady: null,
         newlyLocked: null,
         newlySettled: null,
@@ -340,9 +367,11 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       nextState: {
         ...state,
         phase: 'LOCKED',
+        preAlert: null,
         pending: null,
         locked: lockedCall,
       },
+      enteredPreAlert: null,
       enteredGetReady: null,
       newlyLocked: lockedCall,
       newlySettled: null,
@@ -350,7 +379,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     };
   }
 
-  // Stage 1: WAITING — hold calmly on WAIT until a strict confirmed setup triggers GET_READY
+  // Stage 1B (and immediate promotion from WAITING/PRE_ALERT): confirmed A+ setup -> GET_READY
   if (
     currentPrice > 0 &&
     livePattern &&
@@ -359,7 +388,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     livePattern.checksPassed >= 3 &&
     livePattern.confidence >= 74
   ) {
-    const waitedEnough = nowMs - state.waitStartedAt >= 2000;
+    const waitedEnough = state.phase === 'PRE_ALERT' || nowMs - state.waitStartedAt >= 2000;
     if (waitedEnough) {
       const pendingSetup: PendingTradeSetup = {
         direction: livePattern.direction,
@@ -377,8 +406,10 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
         nextState: {
           ...state,
           phase: 'GET_READY',
+          preAlert: null,
           pending: pendingSetup,
         },
+        enteredPreAlert: null,
         enteredGetReady: pendingSetup,
         newlyLocked: null,
         newlySettled: null,
@@ -387,8 +418,82 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     }
   }
 
+  // Stage 1A: PRE_ALERT — 5s to 20s early heads-up BEFORE the setup confirms & locks!
+  const activePre = livePattern?.preAlert;
+  if (state.phase === 'PRE_ALERT' && state.preAlert) {
+    const stillLeaningSameWay = Boolean(
+      currentPrice > 0 &&
+        activePre &&
+        activePre.direction === state.preAlert.direction &&
+        !livePattern?.bookBrain?.veto &&
+        nowMs <= state.preAlert.targetEntryAt + 4000
+    );
+
+    if (!stillLeaningSameWay) {
+      return {
+        nextState: {
+          ...state,
+          phase: 'WAITING',
+          waitStartedAt: nowMs,
+          preAlert: null,
+        },
+        enteredPreAlert: null,
+        enteredGetReady: null,
+        newlyLocked: null,
+        newlySettled: null,
+        enteredNextReady: false,
+      };
+    }
+
+    return {
+      nextState: state,
+      enteredPreAlert: null,
+      enteredGetReady: null,
+      newlyLocked: null,
+      newlySettled: null,
+      enteredNextReady: false,
+    };
+  }
+
+  if (
+    state.phase === 'WAITING' &&
+    currentPrice > 0 &&
+    livePattern &&
+    activePre &&
+    livePattern.checksPassed >= 3 &&
+    !livePattern.bookBrain?.veto &&
+    nowMs - state.waitStartedAt >= 1000
+  ) {
+    const leadSec = Math.min(20, Math.max(5, activePre.leadSeconds));
+    const preSetup: PreAlertSetup = {
+      direction: activePre.direction,
+      startedAt: nowMs,
+      targetEntryAt: nowMs + leadSec * 1000,
+      leadSeconds: leadSec,
+      patternName: livePattern.patternName,
+      patternNameUr: livePattern.patternNameUr,
+      confidence: activePre.confidence,
+      checksPassed: livePattern.checksPassed,
+      totalChecks: livePattern.totalChecks,
+    };
+
+    return {
+      nextState: {
+        ...state,
+        phase: 'PRE_ALERT',
+        preAlert: preSetup,
+      },
+      enteredPreAlert: preSetup,
+      enteredGetReady: null,
+      newlyLocked: null,
+      newlySettled: null,
+      enteredNextReady: false,
+    };
+  }
+
   return {
     nextState: state,
+    enteredPreAlert: null,
     enteredGetReady: null,
     newlyLocked: null,
     newlySettled: null,
@@ -397,6 +502,9 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
 }
 
 export function getCycleRemainingSeconds(state: TradeCycleState, nowMs: number): number {
+  if (state.phase === 'PRE_ALERT' && state.preAlert) {
+    return Math.max(1, Math.ceil((state.preAlert.targetEntryAt - nowMs) / 1000));
+  }
   if (state.phase === 'GET_READY' && state.pending) {
     return Math.max(1, Math.ceil((state.pending.verifyUntil - nowMs) / 1000));
   }
@@ -416,6 +524,15 @@ export function formatCycleHeadline(
 ): string {
   const expEn = formatExpiryLabel(state.expirySeconds).toUpperCase();
   const expUr = formatExpiryLabelUr(state.expirySeconds);
+
+  if (state.phase === 'PRE_ALERT' && state.preAlert) {
+    const sec = getCycleRemainingSeconds(state, nowMs);
+    const dirEn = state.preAlert.direction === 'UP' ? 'UP' : 'DOWN';
+    const dirUr = state.preAlert.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)';
+    return lang === 'ur'
+      ? `تیار ہو جائیں (~${sec}s میں): ${dirUr} ٹریڈ آنے والی ہے`
+      : `UPCOMING IN ~${sec}s: PREPARE ${dirEn} (${expEn})`;
+  }
 
   if (state.phase === 'GET_READY' && state.pending) {
     const sec = getCycleRemainingSeconds(state, nowMs);

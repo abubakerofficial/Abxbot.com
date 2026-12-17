@@ -18,7 +18,7 @@ export interface AssetPair {
   id: string;
   symbol: string;
   displayName: string;
-  category: 'Forex' | 'Forex OTC' | 'Crypto' | 'Commodities' | 'Stocks & Indices';
+  category: 'Forex' | 'Forex OTC' | 'Crypto OTC' | 'Crypto' | 'Commodities' | 'Stocks & Indices';
   payout: number;
   decimals: number;
   basePrice: number;
