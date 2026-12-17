@@ -3,6 +3,7 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   CheckCircle2,
+  ExternalLink,
   Search,
   TrendingDown,
   TrendingUp,
@@ -13,6 +14,7 @@ import type {
   AssetPair,
   Candle,
   Language,
+  MarketIntelligenceReport,
   TechnicalSummary,
   Timeframe,
   TradeDirection,
@@ -35,6 +37,7 @@ interface LiveScannerViewProps {
   htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
   radarItems: PairRadarItem[];
   livePattern: LivePatternReadout | null;
+  marketIntelligence?: MarketIntelligenceReport | null;
   feedSource: 'live' | 'simulated';
   isLoadingCandles: boolean;
   technical: TechnicalSummary;
@@ -71,6 +74,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   htfTrend,
   radarItems,
   livePattern,
+  marketIntelligence,
   feedSource,
   isLoadingCandles,
   technical,
@@ -578,6 +582,70 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                   ? `Chart Backtest: ${livePattern.bookBrain.backtest.wins}/${livePattern.bookBrain.backtest.total} (${livePattern.bookBrain.backtest.winRate}%)`
                   : livePattern.bookBrain.bookCitation}
               </div>
+            </div>
+          )}
+
+          {/* Multi-Source Exchange Consensus, Orderbook Depth & Web Citations Strip */}
+          {marketIntelligence && marketIntelligence.sourcesVisitedCount > 0 && (
+            <div
+              data-testid="market-intelligence-strip"
+              className="px-3.5 py-2 border-t border-slate-800/90 bg-[#0A101B] space-y-1.5 text-[11px] font-mono"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-cyan-400 uppercase tracking-wider">
+                    {lang === 'ur' ? 'عالمی ذرائع:' : 'Live Sources:'}
+                  </span>
+                  {marketIntelligence.sources.map((src) => (
+                    <span
+                      key={src.source}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                        src.bias === 'UP'
+                          ? 'border-emerald-500/35 bg-emerald-950/25 text-emerald-300'
+                          : src.bias === 'DOWN'
+                            ? 'border-red-500/35 bg-red-950/25 text-red-300'
+                            : 'border-slate-700 bg-slate-900/70 text-slate-300'
+                      }`}
+                    >
+                      <span className="font-semibold">{src.source}</span>
+                      <span className="text-slate-400">{src.metricText}</span>
+                    </span>
+                  ))}
+                </div>
+                <div
+                  className={`font-bold tabular-nums ${
+                    marketIntelligence.consensusDirection === 'UP'
+                      ? 'text-emerald-400'
+                      : marketIntelligence.consensusDirection === 'DOWN'
+                        ? 'text-red-400'
+                        : marketIntelligence.consensusDirection === 'CONFLICT'
+                          ? 'text-amber-400'
+                          : 'text-slate-300'
+                  }`}
+                >
+                  {marketIntelligence.consensusDirection} ({marketIntelligence.sourcesVisitedCount} Feeds)
+                </div>
+              </div>
+
+              {marketIntelligence.citations.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-sans text-slate-400">
+                  <span className="text-slate-500">
+                    {lang === 'ur' ? 'لائیو رپورٹس:' : 'Web Sources:'}
+                  </span>
+                  {marketIntelligence.citations.map((cit) => (
+                    <a
+                      key={cit.url}
+                      href={cit.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300 underline-offset-2 hover:underline max-w-[260px] truncate"
+                    >
+                      <span className="truncate">{cit.title}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

@@ -25,6 +25,37 @@ export interface AssetPair {
   fxBase?: string;
   fxQuote?: string;
   binanceSymbol?: string;
+  spotBinanceSymbol?: string;
+  yahooSymbol?: string;
+  coinbasePair?: string;
+  bybitSymbol?: string;
+  okxInstId?: string;
+}
+
+export interface MarketIntelligenceSource {
+  source: string;
+  category: 'orderbook' | 'exchange' | 'macro' | 'search';
+  status: 'live' | 'unavailable';
+  bias: 'UP' | 'DOWN' | 'NEUTRAL';
+  metricText: string;
+  url?: string;
+}
+
+export interface MarketIntelligenceReport {
+  symbol: string;
+  displayName: string;
+  updatedAt: number;
+  sourcesVisitedCount: number;
+  sources: MarketIntelligenceSource[];
+  consensusDirection: 'UP' | 'DOWN' | 'NEUTRAL' | 'CONFLICT';
+  consensusScore: number;
+  orderbookBuyPct: number | null;
+  sentimentLabel: string;
+  sentimentValue: number | null;
+  newsBias: 'UP' | 'DOWN' | 'NEUTRAL';
+  summaryEn: string;
+  summaryUr: string;
+  citations: Array<{ title: string; url: string }>;
 }
 
 export interface DetectedPattern {

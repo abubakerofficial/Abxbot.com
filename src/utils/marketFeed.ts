@@ -254,6 +254,128 @@ async function fetchBinanceKlines(
   return [];
 }
 
+interface YahooChartCacheEntry {
+  fetchedAt: number;
+  candles: Candle[];
+}
+
+const yahooChartCache = new Map<string, YahooChartCacheEntry>();
+const YAHOO_CHART_TTL_MS = 12_000;
+
+function mapIntervalToYahoo(interval: string): { yahooInterval: string; range: string } {
+  switch (interval) {
+    case '1m':
+      return { yahooInterval: '1m', range: '1d' };
+    case '2m':
+      return { yahooInterval: '2m', range: '1d' };
+    case '5m':
+      return { yahooInterval: '5m', range: '5d' };
+    case '15m':
+      return { yahooInterval: '15m', range: '5d' };
+    case '1h':
+      return { yahooInterval: '60m', range: '1mo' };
+    case '1d':
+      return { yahooInterval: '1d', range: '6mo' };
+    default:
+      return { yahooInterval: '1m', range: '1d' };
+  }
+}
+
+export async function fetchYahooChartCandles(
+  yahooSymbol: string,
+  interval: string,
+  limit: number
+): Promise<Candle[]> {
+  // Yahoo Finance blocks browser CORS preflight/requests; execute server-side (Node/Express) only.
+  if (typeof window !== 'undefined') return [];
+
+  const cacheKey = `${yahooSymbol}:${interval}`;
+  const cached = yahooChartCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < YAHOO_CHART_TTL_MS && cached.candles.length >= 10) {
+    return cached.candles.slice(-limit);
+  }
+
+  const { yahooInterval, range } = mapIntervalToYahoo(interval);
+  const endpoints = [
+    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=${yahooInterval}&range=${range}`,
+    `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=${yahooInterval}&range=${range}`,
+  ];
+
+  for (const url of endpoints) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3200);
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'Mozilla/5.0 (compatible; ABBotScanner/1.0)',
+        },
+      });
+      clearTimeout(timer);
+      if (!resp.ok) continue;
+
+      const json = (await resp.json()) as {
+        chart?: {
+          result?: Array<{
+            timestamp?: number[];
+            indicators?: {
+              quote?: Array<{
+                open?: Array<number | null>;
+                high?: Array<number | null>;
+                low?: Array<number | null>;
+                close?: Array<number | null>;
+                volume?: Array<number | null>;
+              }>;
+            };
+          }>;
+        };
+      };
+
+      const res = json?.chart?.result?.[0];
+      const ts = res?.timestamp;
+      const quote = res?.indicators?.quote?.[0];
+      if (!Array.isArray(ts) || !quote || !Array.isArray(quote.close)) continue;
+
+      const parsed: Candle[] = [];
+      for (let i = 0; i < ts.length; i++) {
+        const c = quote.close[i];
+        const o = quote.open?.[i] ?? c;
+        const h = quote.high?.[i] ?? c;
+        const l = quote.low?.[i] ?? c;
+        const v = quote.volume?.[i] ?? 100;
+        if (
+          typeof ts[i] === 'number' &&
+          typeof c === 'number' &&
+          Number.isFinite(c) &&
+          c > 0 &&
+          typeof o === 'number' &&
+          typeof h === 'number' &&
+          typeof l === 'number'
+        ) {
+          parsed.push({
+            time: Math.floor(ts[i]),
+            open: o,
+            high: Math.max(h, o, c),
+            low: Math.min(l, o, c),
+            close: c,
+            volume: typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 100,
+          });
+        }
+      }
+
+      if (parsed.length >= 10) {
+        yahooChartCache.set(cacheKey, { fetchedAt: Date.now(), candles: parsed });
+        return parsed.slice(-limit);
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
+  return cached?.candles.slice(-limit) ?? [];
+}
+
 /**
  * Fetches exact real-time spot price from Binance ticker for accurate active/expiry settlement.
  */
@@ -289,12 +411,13 @@ export async function fetchMarketCandlesData(
   limit: number
 ): Promise<{ source: 'live' | 'simulated'; candles: Candle[] }> {
   const asset = getAssetBySymbol(symbol);
+  const binanceTarget = asset.binanceSymbol ?? asset.spotBinanceSymbol;
 
-  // 1. Live Binance OHLCV klines (supports 1m, 5m, 15m, 1h, 1d natively, and 2m via 1m aggregation)
-  if (asset.binanceSymbol) {
+  // 1. Live Binance OHLCV klines (covers live crypto, live FX majors, Gold, and Crypto OTC underlying benchmarks)
+  if (binanceTarget) {
     if (interval === '2m') {
       const raw1m = await fetchBinanceKlines(
-        asset.binanceSymbol,
+        binanceTarget,
         '1m',
         Math.min(500, Math.max(40, limit * 2 + 4))
       );
@@ -305,14 +428,22 @@ export async function fetchMarketCandlesData(
         }
       }
     } else {
-      const direct = await fetchBinanceKlines(asset.binanceSymbol, interval, limit);
+      const direct = await fetchBinanceKlines(binanceTarget, interval, limit);
       if (direct.length >= 10) {
         return { source: 'live', candles: direct };
       }
     }
   }
 
-  // 2. Live FX Spot Rate Anchoring for ALL Forex & Quotex OTC FX pairs (NZD/USD, AUD/CHF, USD/IDR, USD/PKR, etc.)
+  // 2. Real Yahoo Finance intraday/swing OHLCV (covers ALL real Forex crosses, Stocks, Indices, Silver, Oil, & FX spot benchmarks)
+  if (asset.yahooSymbol) {
+    const yahooCandles = await fetchYahooChartCandles(asset.yahooSymbol, interval, limit);
+    if (yahooCandles.length >= 10) {
+      return { source: 'live', candles: yahooCandles };
+    }
+  }
+
+  // 3. Live FX Spot Rate Anchoring fallback for Exotic OTC pairs if intraday bars are unavailable
   if (asset.fxBase && asset.fxQuote) {
     const rates = await fetchLiveUsdFxRates();
     if (rates) {
@@ -334,10 +465,7 @@ export async function fetchMarketCandlesData(
 
 export type MultiTimeframeCandleBundle = Record<'1d' | '1h' | '5m' | '2m' | '1m', Candle[]>;
 
-/**
- * Fetches all 5 institutional timeframes (1D -> 1H -> 5m -> 2m -> 1m) in parallel for top-down scanning.
- */
-export async function fetchMultiTimeframeBundle(
+export async function fetchServerMultiTimeframeBundle(
   symbol: string
 ): Promise<MultiTimeframeCandleBundle> {
   const [d1, h1, m5, m1] = await Promise.all([
@@ -360,5 +488,29 @@ export async function fetchMultiTimeframeBundle(
     '2m': candles2m,
     '1m': candles1m,
   };
+}
+
+/**
+ * Fetches all 5 institutional timeframes (1D -> 1H -> 5m -> 2m -> 1m) in parallel for top-down scanning.
+ */
+export async function fetchMultiTimeframeBundle(
+  symbol: string
+): Promise<MultiTimeframeCandleBundle> {
+  if (typeof window !== 'undefined') {
+    try {
+      const resp = await fetch(`/api/market/mtf?symbol=${encodeURIComponent(symbol)}`, {
+        credentials: 'same-origin',
+      });
+      if (resp.ok) {
+        const json = (await resp.json()) as { bundle?: MultiTimeframeCandleBundle };
+        if (json?.bundle && Array.isArray(json.bundle['1m']) && json.bundle['1m'].length >= 10) {
+          return json.bundle;
+        }
+      }
+    } catch {
+      // fall back to direct browser calls
+    }
+  }
+  return fetchServerMultiTimeframeBundle(symbol);
 }
 

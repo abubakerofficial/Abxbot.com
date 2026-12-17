@@ -17,6 +17,7 @@ import type {
   ActiveView,
   Candle,
   Language,
+  MarketIntelligenceReport,
   Timeframe,
   TradeDirection,
   TradeRecord,
@@ -177,6 +178,7 @@ export default function App() {
   const [expirySeconds, setExpirySeconds] = useState<number>(60);
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfBundle, setMtfBundle] = useState<MultiTimeframeCandleBundle | null>(null);
+  const [marketIntelligence, setMarketIntelligence] = useState<MarketIntelligenceReport | null>(null);
   const [radarItems, setRadarItems] = useState<PairRadarItem[]>([]);
   const [priceTicks, setPriceTicks] = useState<PriceTick[]>([]);
   const [feedSource, setFeedSource] = useState<'live' | 'simulated'>('live');
@@ -301,7 +303,8 @@ export default function App() {
         priceTicks,
         candles,
         htfTrend,
-        mtfMatrix
+        mtfMatrix,
+        marketIntelligence
       ),
     [
       technical,
@@ -313,6 +316,7 @@ export default function App() {
       candles,
       htfTrend,
       mtfMatrix,
+      marketIntelligence,
     ]
   );
 
@@ -503,6 +507,11 @@ export default function App() {
     setVisionSignal(null);
     setVisionScanError(null);
     setMtfBundle(null);
+    setMarketIntelligence(null);
+    candlesRef.current = [];
+    setCandles([]);
+    setIsLoadingCandles(true);
+    setLiveTickQuote({ symbol: selectedSymbol, price: 0 });
     liveQuoteRef.current = null;
   }, [selectedSymbol]);
 
@@ -512,16 +521,16 @@ export default function App() {
   useEffect(() => {
     setPriceTicks([]);
     fetchCandles(selectedSymbol, timeframe, true);
-    const syncMs = asset.binanceSymbol ? 15000 : 25000;
+    const syncMs = asset.binanceSymbol || asset.spotBinanceSymbol ? 15000 : 25000;
     const intervalId = window.setInterval(() => {
       if (autoScan || hasOpenPositionOnPair) {
-        if (asset.binanceSymbol) {
+        if (asset.binanceSymbol || asset.spotBinanceSymbol || asset.yahooSymbol) {
           fetchCandles(selectedSymbol, timeframe, false);
         }
       }
     }, syncMs);
     return () => window.clearInterval(intervalId);
-  }, [selectedSymbol, timeframe, autoScan, hasOpenPositionOnPair, asset.binanceSymbol, fetchCandles]);
+  }, [selectedSymbol, timeframe, autoScan, hasOpenPositionOnPair, asset.binanceSymbol, asset.spotBinanceSymbol, asset.yahooSymbol, fetchCandles]);
 
   // Zero-Delay Live Tick Engine:
   // 1) Real-time Binance WebSocket (@trade) for live Crypto/EUR/GBP/AUD/Gold pairs (with 450ms REST fallback)
@@ -694,6 +703,37 @@ export default function App() {
     const id = window.setInterval(() => {
       if (autoScan) loadMtf();
     }, 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [selectedSymbol, autoScan]);
+
+  // Live Multi-Source Market Intelligence (Binance Orderbook, Coinbase, Bybit, OKX, Yahoo Macro, Fear&Greed, Web Search)
+  useEffect(() => {
+    let cancelled = false;
+    const loadIntelligence = async () => {
+      try {
+        const resp = await fetch(
+          `/api/market/intelligence?symbol=${encodeURIComponent(selectedSymbol)}`,
+          { credentials: 'same-origin' }
+        );
+        if (!resp.ok) return;
+        const parsed = parseSafeJsonText<MarketIntelligenceReport>(
+          await resp.text(),
+          resp.status
+        );
+        if (!cancelled && parsed.ok && Array.isArray(parsed.data.sources)) {
+          setMarketIntelligence(parsed.data);
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    };
+    void loadIntelligence();
+    const id = window.setInterval(() => {
+      if (autoScan) void loadIntelligence();
+    }, 11000);
     return () => {
       cancelled = true;
       window.clearInterval(id);
@@ -1005,6 +1045,7 @@ export default function App() {
           selectedExpiry: formatExpiryLabel(expirySeconds),
           htfTrend,
           mtfMatrix,
+          marketIntelligence,
           sourceMode: 'live-chart',
           technicalSummary: technical,
           recentCandles: candles.slice(-65),
@@ -1072,6 +1113,7 @@ export default function App() {
     expirySeconds,
     htfTrend,
     mtfMatrix,
+    marketIntelligence,
     livePattern,
     technical,
     getLatestLivePrice,
@@ -1723,6 +1765,7 @@ export default function App() {
               htfTrend={htfTrend}
               radarItems={radarItems}
               livePattern={livePattern}
+              marketIntelligence={marketIntelligence}
               feedSource={feedSource}
               isLoadingCandles={isLoadingCandles}
               technical={technical}

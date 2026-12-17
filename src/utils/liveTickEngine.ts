@@ -84,19 +84,19 @@ export function generateSubSecondOtcTick(
   const minStep = Math.pow(10, -Math.min(asset.decimals, 5));
   const baseRange = Math.max(avgRange, last.close * 0.00025, minStep * 4);
 
-  // Continuous sub-second multi-harmonic tick impulse (updates every millisecond smoothly)
+  // Smooth continuous sub-second tick impulse without high-frequency reversal ping-pong
   const tSec = nowMs / 1000;
   const microImpulse =
-    Math.sin(tSec * 3.7 + seed * 0.19) * 0.42 +
-    Math.cos(tSec * 7.9 + seed * 0.43) * 0.33 +
-    Math.sin(tSec * 13.3 + seed * 0.71) * 0.25;
+    Math.sin(tSec * 2.1 + seed * 0.19) * 0.45 +
+    Math.cos(tSec * 4.3 + seed * 0.43) * 0.35 +
+    Math.sin(tSec * 7.1 + seed * 0.71) * 0.2;
 
-  // Gentle mean-reversion toward forming bar equilibrium + momentum carry from previous bar
-  const barAnchor = last.open + (last.close - prev.open) * 0.12;
+  // Respect prevailing bar momentum + light equilibrium damping
+  const barAnchor = last.open + (last.close - prev.open) * 0.22;
   const deviation = last.close - barAnchor;
-  const pullBack = -deviation * 0.08;
+  const pullBack = -deviation * 0.035;
 
-  const tickSize = baseRange * 0.055;
+  const tickSize = Math.max(baseRange * 0.036, minStep * 2.2);
   const rawNext = last.close + microImpulse * tickSize + pullBack;
   const clampedNext = Math.max(
     last.open - baseRange * 2.2,

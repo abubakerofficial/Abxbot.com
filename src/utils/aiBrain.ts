@@ -1,6 +1,12 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { TRADING_BOOKS } from '../data/tradingBooks.ts';
-import type { Candle, TechnicalSummary, Timeframe, TradeRecord } from '../types/trading.ts';
+import type {
+  Candle,
+  MarketIntelligenceReport,
+  TechnicalSummary,
+  Timeframe,
+  TradeRecord,
+} from '../types/trading.ts';
 import { computeTechnicalSummary } from './indicators.ts';
 import { evaluateLivePattern } from './patternEngine.ts';
 import type { MultiTimeframeMatrix } from './tradingBrain.ts';
@@ -28,6 +34,7 @@ function buildBookBrainSignalPayload(params: {
   rawTrades: unknown[];
   htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
   mtfMatrix?: MultiTimeframeMatrix | null;
+  marketIntelligence?: MarketIntelligenceReport | null;
 }): Record<string, unknown> | null {
   const candles: Candle[] = params.rawCandles
     .filter(
@@ -97,7 +104,8 @@ function buildBookBrainSignalPayload(params: {
     [],
     candles,
     params.htfTrend,
-    params.mtfMatrix ?? null
+    params.mtfMatrix ?? null,
+    params.marketIntelligence ?? null
   );
   if (!readout) return null;
 
@@ -287,6 +295,13 @@ export async function analyzeChartWithGemini(
       ? (body.mtfMatrix as MultiTimeframeMatrix)
       : null;
 
+  const marketIntelligence =
+    body.marketIntelligence &&
+    typeof body.marketIntelligence === 'object' &&
+    Array.isArray((body.marketIntelligence as { sources?: unknown[] }).sources)
+      ? (body.marketIntelligence as MarketIntelligenceReport)
+      : null;
+
   const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
   const imageMimeType = typeof body.imageMimeType === 'string' ? body.imageMimeType.trim() : '';
 
@@ -301,6 +316,7 @@ export async function analyzeChartWithGemini(
         rawTrades: recentTrades,
         htfTrend,
         mtfMatrix,
+        marketIntelligence,
       })
     : null;
 
@@ -357,6 +373,16 @@ export async function analyzeChartWithGemini(
           macroBias: mtfMatrix.macroBias,
           intradayBias: mtfMatrix.intradayBias,
           snapshots: mtfMatrix.snapshots.map((s) => `${s.label}:${s.bias}(RSI ${s.rsi14},ADX ${s.adx})`),
+        })}`
+      : '',
+    marketIntelligence
+      ? `LIVE MULTI-EXCHANGE, ORDERBOOK & WEB SENTIMENT (${marketIntelligence.sourcesVisitedCount} SOURCES): ${JSON.stringify({
+          consensusDirection: marketIntelligence.consensusDirection,
+          consensusScore: marketIntelligence.consensusScore,
+          orderbookBuyPct: marketIntelligence.orderbookBuyPct,
+          sentiment: marketIntelligence.sentimentLabel,
+          newsBias: marketIntelligence.newsBias,
+          sources: marketIntelligence.sources.map((s) => `${s.source}:${s.bias}(${s.metricText})`),
         })}`
       : '',
     recentCandles.length > 0 ? `LAST 15 OHLCV CANDLES: ${JSON.stringify(recentCandles)}` : '',

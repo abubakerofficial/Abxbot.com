@@ -7,7 +7,12 @@ import { GoogleGenAI } from '@google/genai';
 import { ALLOWED_SYMBOLS } from './src/data/assets.ts';
 import type { Timeframe } from './src/types/trading.ts';
 import { analyzeChartWithGemini } from './src/utils/aiBrain.ts';
-import { ALLOWED_INTERVALS, fetchMarketCandlesData } from './src/utils/marketFeed.ts';
+import {
+  ALLOWED_INTERVALS,
+  fetchMarketCandlesData,
+  fetchServerMultiTimeframeBundle,
+} from './src/utils/marketFeed.ts';
+import { fetchLiveMarketIntelligence } from './src/utils/marketIntelligence.ts';
 import { getBackendOtcRadarSnapshot, startBackgroundOtcRadarWorker } from './src/utils/pairRadar.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -74,6 +79,26 @@ async function startServer() {
 
     const snapshot = await getBackendOtcRadarSnapshot(tf, expiry, otcOnly);
     res.json(snapshot);
+  });
+
+  app.get('/api/market/mtf', async (req, res) => {
+    const rawSymbol = String(req.query.symbol ?? 'EURUSDT').toUpperCase();
+    if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
+      res.status(400).json({ error: 'Unsupported market symbol.' });
+      return;
+    }
+    const bundle = await fetchServerMultiTimeframeBundle(rawSymbol);
+    res.json({ symbol: rawSymbol, bundle });
+  });
+
+  app.get('/api/market/intelligence', async (req, res) => {
+    const rawSymbol = String(req.query.symbol ?? 'EURUSDT').toUpperCase();
+    if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
+      res.status(400).json({ error: 'Unsupported market symbol.' });
+      return;
+    }
+    const report = await fetchLiveMarketIntelligence(rawSymbol);
+    res.json(report);
   });
 
   app.post('/api/voice', async (req, res) => {
