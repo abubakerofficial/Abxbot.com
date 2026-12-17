@@ -4,11 +4,14 @@ import { computeTechnicalSummary } from './indicators';
 import { fetchMarketCandlesData } from './marketFeed';
 import { evaluateLivePattern } from './patternEngine';
 
+export type MarketFilterMode = 'all' | 'otc' | 'forex';
+
 export interface PairRadarItem {
   symbol: string;
   displayName: string;
   payout: number;
   isOtc: boolean;
+  isForex?: boolean;
   isCryptoOtc?: boolean;
   direction: 'UP' | 'DOWN' | 'SKIP';
   confirmed: boolean;
@@ -32,8 +35,17 @@ export function isCryptoOtcSymbol(symbol: string): boolean {
   return asset.symbol === symbol && asset.category === 'Crypto OTC';
 }
 
+export function isForexSymbol(symbol: string): boolean {
+  const asset = getAssetBySymbol(symbol);
+  return asset.symbol === symbol && asset.category === 'Forex';
+}
+
 export const ALL_OTC_SYMBOLS: string[] = QUOTEX_ASSETS.filter((a) =>
   isOtcSymbol(a.symbol)
+).map((a) => a.symbol);
+
+export const ALL_FOREX_SYMBOLS: string[] = QUOTEX_ASSETS.filter((a) =>
+  isForexSymbol(a.symbol)
 ).map((a) => a.symbol);
 
 /**
@@ -56,14 +68,41 @@ export function resolveOtcPairSymbol(symbol: string): string {
   return 'EURUSD_OTC';
 }
 
+/**
+ * Resolves any symbol to its matching live Forex pair (or EUR/USD fallback)
+ * when switching into dedicated Forex market mode.
+ */
+export function resolveForexPairSymbol(symbol: string): string {
+  if (isForexSymbol(symbol)) return symbol;
+  const current = getAssetBySymbol(symbol);
+  if (current.symbol === symbol) {
+    const baseDisplay = current.displayName.replace(/\s*\(OTC\)\s*$/i, '').trim().toLowerCase();
+    const byDisplay = QUOTEX_ASSETS.find(
+      (a) => isForexSymbol(a.symbol) && a.displayName.toLowerCase() === baseDisplay
+    );
+    if (byDisplay) return byDisplay.symbol;
+  }
+  return 'EURUSDT';
+}
+
 export function filterOtcOnlyRadarItems(items: PairRadarItem[]): PairRadarItem[] {
   return items.filter((item) => item.isOtc || isOtcSymbol(item.symbol));
 }
 
-export const LIVE_REAL_MARKET_SYMBOLS: string[] = [
-  'EURUSDT',
-  'GBPUSDT',
-  'AUDUSDT',
+export function filterForexOnlyRadarItems(items: PairRadarItem[]): PairRadarItem[] {
+  return items.filter((item) => item.isForex || isForexSymbol(item.symbol));
+}
+
+export function filterRadarItemsByMode(
+  items: PairRadarItem[],
+  mode: MarketFilterMode
+): PairRadarItem[] {
+  if (mode === 'otc') return filterOtcOnlyRadarItems(items);
+  if (mode === 'forex') return filterForexOnlyRadarItems(items);
+  return items;
+}
+
+export const LIVE_CRYPTO_COMMODITY_SYMBOLS: string[] = [
   'BTCUSDT',
   'ETHUSDT',
   'SOLUSDT',
@@ -72,9 +111,15 @@ export const LIVE_REAL_MARKET_SYMBOLS: string[] = [
   'PAXGUSDT',
 ];
 
+export const LIVE_REAL_MARKET_SYMBOLS: string[] = [
+  ...ALL_FOREX_SYMBOLS,
+  ...LIVE_CRYPTO_COMMODITY_SYMBOLS,
+];
+
 export const RADAR_WATCHLIST_SYMBOLS: string[] = [
   ...ALL_OTC_SYMBOLS,
-  ...LIVE_REAL_MARKET_SYMBOLS,
+  ...ALL_FOREX_SYMBOLS,
+  ...LIVE_CRYPTO_COMMODITY_SYMBOLS,
 ];
 
 /**
@@ -104,7 +149,7 @@ export function sortRadarItemsOtcFirst(items: PairRadarItem[]): PairRadarItem[] 
 }
 
 const htfCache = new Map<string, { fetchedAt: number; candles: Candle[]; trend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' }>();
-const HTF_CACHE_TTL_MS = 25_000;
+const HTF_CACHE_TTL_MS = 28_000;
 
 async function getCachedHtfTrend(symbol: string, fallbackTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS') {
   const existing = htfCache.get(symbol);
@@ -130,8 +175,8 @@ export async function scanQuotexWatchlist(
   recentTrades: TradeRecord[],
   symbols: string[] = RADAR_WATCHLIST_SYMBOLS
 ): Promise<PairRadarItem[]> {
-  // Scan in bounded concurrent chunks so all 47+ OTC pairs finish quickly without saturating sockets
-  const CHUNK_SIZE = 18;
+  // Scan in bounded concurrent chunks so all Quotex OTC + full Forex pairs finish fast without saturating sockets
+  const CHUNK_SIZE = 24;
   const preScreened: Array<{
     asset: ReturnType<typeof getAssetBySymbol>;
     candles: Candle[];
@@ -173,6 +218,7 @@ export async function scanQuotexWatchlist(
   const results = await Promise.all(
     preScreened.map(async ({ asset, candles, tech, quickReadout }): Promise<PairRadarItem> => {
       const otc = isOtcSymbol(asset.symbol);
+      const forex = isForexSymbol(asset.symbol);
       const cryptoOtc = isCryptoOtcSymbol(asset.symbol);
       // Only check 1H higher-timeframe confirmation when primary timeframe already shows an active directional/near-ready edge
       if (timeframe === '1h' || quickReadout.direction === 'SKIP') {
@@ -181,6 +227,7 @@ export async function scanQuotexWatchlist(
           displayName: asset.displayName,
           payout: asset.payout,
           isOtc: otc,
+          isForex: forex,
           isCryptoOtc: cryptoOtc,
           direction: quickReadout.direction,
           confirmed: quickReadout.confirmed,
@@ -194,7 +241,7 @@ export async function scanQuotexWatchlist(
             quickReadout.confirmed && quickReadout.direction !== 'SKIP'
               ? 'READY'
               : quickReadout.direction !== 'SKIP' ||
-                  (quickReadout.checksPassed >= 4 && quickReadout.confidence >= 60)
+                  (quickReadout.checksPassed >= 3 && quickReadout.confidence >= 60)
                 ? 'INCOMING'
                 : 'WAIT',
         };
@@ -218,6 +265,7 @@ export async function scanQuotexWatchlist(
         displayName: asset.displayName,
         payout: asset.payout,
         isOtc: otc,
+        isForex: forex,
         isCryptoOtc: cryptoOtc,
         direction: verified.direction,
         confirmed: verified.confirmed,
@@ -231,7 +279,7 @@ export async function scanQuotexWatchlist(
           verified.confirmed && verified.direction !== 'SKIP'
             ? 'READY'
             : verified.direction !== 'SKIP' ||
-                (verified.checksPassed >= 4 && verified.confidence >= 60)
+                (verified.checksPassed >= 3 && verified.confidence >= 60)
               ? 'INCOMING'
               : 'WAIT',
       };
@@ -241,44 +289,47 @@ export async function scanQuotexWatchlist(
   return sortRadarItemsOtcFirst(results);
 }
 
-// ─── BACKEND CONTINUOUS OTC RADAR WORKER CACHE ───────────────────────────────
+// ─── BACKEND CONTINUOUS OTC + FOREX RADAR WORKER CACHE ───────────────────────
 interface CachedRadarEntry {
   updatedAt: number;
   items: PairRadarItem[];
   otcCount: number;
+  forexCount: number;
 }
 
 const backendRadarCache = new Map<string, CachedRadarEntry>();
 const backendRadarInFlight = new Map<string, Promise<CachedRadarEntry>>();
-const BACKEND_RADAR_TTL_MS = 2_800;
+const BACKEND_RADAR_TTL_MS = 4_200;
 let workerTimer: ReturnType<typeof setInterval> | null = null;
 const activeTimeframes = new Set<Timeframe>(['1m', '2m', '5m']);
 
 export async function getBackendOtcRadarSnapshot(
   timeframe: Timeframe,
   expirySeconds: number,
-  otcOnly = false
+  filterOrOtcOnly: boolean | MarketFilterMode = false
 ): Promise<{
   updatedAt: number;
   otcCount: number;
+  forexCount: number;
   totalScanned: number;
   items: PairRadarItem[];
 }> {
+  const mode: MarketFilterMode =
+    typeof filterOrOtcOnly === 'boolean' ? (filterOrOtcOnly ? 'otc' : 'all') : filterOrOtcOnly;
   activeTimeframes.add(timeframe);
   const key = `${timeframe}:${expirySeconds}`;
   const existing = backendRadarCache.get(key);
 
   if (existing && Date.now() - existing.updatedAt < BACKEND_RADAR_TTL_MS) {
-    const filtered = otcOnly ? existing.items.filter((i) => i.isOtc) : existing.items;
     return {
       updatedAt: existing.updatedAt,
       otcCount: existing.otcCount,
+      forexCount: existing.forexCount,
       totalScanned: existing.items.length,
-      items: filtered,
+      items: filterRadarItemsByMode(existing.items, mode),
     };
   }
 
-  // Trigger refresh in background if stale data exists, or await on cold start
   let pending = backendRadarInFlight.get(key);
   if (!pending) {
     pending = scanQuotexWatchlist(timeframe, expirySeconds, [], RADAR_WATCHLIST_SYMBOLS)
@@ -287,6 +338,7 @@ export async function getBackendOtcRadarSnapshot(
           updatedAt: Date.now(),
           items,
           otcCount: items.filter((i) => i.isOtc).length,
+          forexCount: items.filter((i) => i.isForex).length,
         };
         backendRadarCache.set(key, entry);
         return entry;
@@ -298,20 +350,20 @@ export async function getBackendOtcRadarSnapshot(
   }
 
   const resolved = existing ?? (await pending);
-  const filtered = otcOnly ? resolved.items.filter((i) => i.isOtc) : resolved.items;
   return {
     updatedAt: resolved.updatedAt,
     otcCount: resolved.otcCount,
+    forexCount: resolved.forexCount,
     totalScanned: resolved.items.length,
-    items: filtered,
+    items: filterRadarItemsByMode(resolved.items, mode),
   };
 }
 
 export function startBackgroundOtcRadarWorker(): void {
   if (workerTimer) return;
 
-  // Warm 1m OTC scan immediately on server boot
-  void getBackendOtcRadarSnapshot('1m', 60, false);
+  // Warm 1m OTC + Forex scan immediately on server boot
+  void getBackendOtcRadarSnapshot('1m', 60, 'all');
 
   const cycleOrder: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '1d'];
   let idx = 0;
@@ -319,6 +371,6 @@ export function startBackgroundOtcRadarWorker(): void {
     const tfPool = Array.from(activeTimeframes);
     const tf = tfPool.length > 0 ? tfPool[idx % tfPool.length] : cycleOrder[idx % cycleOrder.length];
     idx++;
-    void getBackendOtcRadarSnapshot(tf, 60, false);
-  }, 3200);
+    void getBackendOtcRadarSnapshot(tf, 60, 'all');
+  }, 4500);
 }

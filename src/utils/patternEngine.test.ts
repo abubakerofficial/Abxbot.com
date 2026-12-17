@@ -473,6 +473,82 @@ test('evaluateLivePattern emits 5-20s preAlert heads-up on forming setup before 
   }
 });
 
+test('evaluateLivePattern confirms fast 5s/15s scalps and neutral 1D/1H MTF matrix setups without endless WAIT', async () => {
+  const { analyzeMultiTimeframeMatrix } = await import('./tradingBrain');
+  const flatSeries = Array.from({ length: 38 }, (_, i) => ({
+    time: 1_700_000_000 + i * 60,
+    open: 1.084 + (i % 2 === 0 ? 0.0001 : -0.0001),
+    high: 1.0845,
+    low: 1.0836,
+    close: 1.084 + (i % 2 === 0 ? -0.00005 : 0.00005),
+    volume: 100,
+  }));
+  const neutralMatrix = analyzeMultiTimeframeMatrix({
+    '1d': flatSeries,
+    '1h': flatSeries,
+    '5m': flatSeries,
+    '2m': flatSeries,
+    '1m': flatSeries,
+  });
+
+  const scalpTech = makeTechnical({
+    currentPrice: 1.0845,
+    trend: 'UPTREND',
+    structureBias: 'BULLISH',
+    rsi14: 58,
+    macdHistogram: 0.00025,
+    volumeRatio: 1.25,
+    patterns: [
+      {
+        name: 'Bullish Engulfing',
+        nameUr: 'بلش اینگلفنگ',
+        bias: 'BULLISH',
+        bookReference: 'Steve Nison',
+        strength: 82,
+      },
+    ],
+  });
+
+  const now = Date.now();
+  const fastTicks = [
+    { timeMs: now - 4000, price: 1.0840 },
+    { timeMs: now - 3000, price: 1.0842 },
+    { timeMs: now - 2000, price: 1.0843 },
+    { timeMs: now - 1000, price: 1.0845 },
+  ];
+
+  const scalpResult = evaluateLivePattern(
+    scalpTech,
+    'EUR/USD',
+    '1m',
+    [],
+    15,
+    fastTicks,
+    [],
+    'SIDEWAYS',
+    neutralMatrix
+  );
+  assert.ok(scalpResult);
+  assert.equal(scalpResult.direction, 'UP');
+  assert.equal(scalpResult.confirmed, true);
+
+  const stdResult = evaluateLivePattern(
+    scalpTech,
+    'EUR/USD',
+    '1m',
+    [],
+    60,
+    fastTicks,
+    [],
+    'SIDEWAYS',
+    neutralMatrix
+  );
+  assert.ok(stdResult);
+  assert.equal(stdResult.direction, 'UP');
+  assert.equal(stdResult.confirmed, true);
+});
+
+
 
 
 

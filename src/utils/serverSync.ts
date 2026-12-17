@@ -13,7 +13,9 @@ import {
 import { fetchLiveMarketIntelligence } from './marketIntelligence.ts';
 import {
   getBackendOtcRadarSnapshot,
+  isForexSymbol,
   isOtcSymbol,
+  type MarketFilterMode,
   type PairRadarItem,
 } from './pairRadar.ts';
 import { evaluateLivePattern, type LivePatternReadout } from './patternEngine.ts';
@@ -32,6 +34,7 @@ export interface CanonicalSyncSnapshot {
   symbol: string;
   timeframe: Timeframe;
   expirySeconds: number;
+  marketFilter: MarketFilterMode;
   otcOnly: boolean;
   source: 'live' | 'simulated';
   currentPrice: number;
@@ -43,6 +46,7 @@ export interface CanonicalSyncSnapshot {
   radarItems: PairRadarItem[];
   radarUpdatedAt: number;
   radarOtcCount: number;
+  radarForexCount: number;
 }
 
 interface CycleEntry {
@@ -124,9 +128,15 @@ export async function getCanonicalSyncSnapshot(
   symbol: string,
   timeframe: Timeframe,
   expirySeconds: number,
-  otcOnly: boolean
+  filterOrOtcOnly: boolean | MarketFilterMode = 'all'
 ): Promise<CanonicalSyncSnapshot> {
-  const cacheKey = `${symbol}:${timeframe}:${expirySeconds}:${otcOnly ? '1' : '0'}`;
+  const marketFilter: MarketFilterMode =
+    typeof filterOrOtcOnly === 'boolean'
+      ? filterOrOtcOnly
+        ? 'otc'
+        : 'all'
+      : filterOrOtcOnly;
+  const cacheKey = `${symbol}:${timeframe}:${expirySeconds}:${marketFilter}`;
   const now = Date.now();
   const cached = syncCache.get(cacheKey);
   if (cached && now - cached.fetchedAt < SYNC_CACHE_TTL_MS) {
@@ -143,16 +153,20 @@ export async function getCanonicalSyncSnapshot(
         fetchMarketCandlesData(symbol, timeframe, 80),
         fetchServerMultiTimeframeBundle(symbol).catch(() => null),
         getFastCachedIntelligence(symbol),
-        getBackendOtcRadarSnapshot(timeframe, expirySeconds, otcOnly).catch(() => ({
+        getBackendOtcRadarSnapshot(timeframe, expirySeconds, marketFilter).catch(() => ({
           updatedAt: serverNowMs,
           otcCount: 0,
+          forexCount: 0,
           totalScanned: 0,
           items: [] as PairRadarItem[],
         })),
       ]);
 
       let candles = candlesRes.candles;
-      if (isOtcSymbol(symbol) && candles.length > 0) {
+      if (
+        (isOtcSymbol(symbol) || (isForexSymbol(symbol) && !asset.binanceSymbol)) &&
+        candles.length > 0
+      ) {
         candles = generateSubSecondOtcTick(candles, symbol, serverNowMs, timeframe).candles;
       }
 
@@ -195,7 +209,8 @@ export async function getCanonicalSyncSnapshot(
         symbol,
         timeframe,
         expirySeconds,
-        otcOnly,
+        marketFilter,
+        otcOnly: marketFilter === 'otc',
         source: candlesRes.source,
         currentPrice: tech.currentPrice,
         candles,
@@ -206,6 +221,7 @@ export async function getCanonicalSyncSnapshot(
         radarItems: radarSnapshot.items,
         radarUpdatedAt: radarSnapshot.updatedAt,
         radarOtcCount: radarSnapshot.otcCount,
+        radarForexCount: radarSnapshot.forexCount,
       };
 
       if (syncCache.size >= 160) {

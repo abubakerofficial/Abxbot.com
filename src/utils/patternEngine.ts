@@ -412,43 +412,44 @@ export function evaluateLivePattern(
     experienceNoteUr = `${assetName} پر حالیہ ${assetLosses} لاس کی وجہ سے ${expiryLabelUr} فلٹر سخت کر دیا گیا ہے۔`;
   }
 
-  const requiredEdge = consecutiveLosses >= 2 ? 38 : experienceBoost < 0 ? 30 : 26;
+  const requiredEdge = consecutiveLosses >= 2 ? 32 : experienceBoost < 0 ? 25 : isScalpHorizon ? 15 : 18;
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
   const candidateChecks = Math.min(totalChecks, isCandidateUp ? bullChecks : bearChecks);
-  const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < 28;
+  const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < 26;
   const blockedByLossShield = consecutiveLosses >= 2 && candidateChecks < 3;
 
   // 100-Year Anti-Trap Exhaustion Guards (Al Brooks / Wyckoff / RSI Mean-Reversion)
   // Never sell into extreme oversold exhaustion right on Support; never buy into extreme overbought right at Resistance.
   const sellingIntoOversoldTrap =
     !isCandidateUp &&
-    (technical.rsi14 <= 28 ||
-      (posInRange <= 0.14 && technical.rsi14 <= 36) ||
+    (technical.rsi14 <= 26 ||
+      (posInRange <= 0.12 && technical.rsi14 <= 34) ||
       (technical.bollingerLower > 0 &&
         technical.currentPrice <= technical.bollingerLower * 1.0001 &&
-        technical.rsi14 <= 35));
+        technical.rsi14 <= 34));
 
   const buyingIntoOverboughtTrap =
     isCandidateUp &&
-    (technical.rsi14 >= 72 ||
-      (posInRange >= 0.86 && technical.rsi14 >= 64) ||
+    (technical.rsi14 >= 74 ||
+      (posInRange >= 0.88 && technical.rsi14 >= 66) ||
       (technical.bollingerUpper > 0 &&
         technical.currentPrice >= technical.bollingerUpper * 0.9999 &&
-        technical.rsi14 >= 65));
+        technical.rsi14 >= 66));
 
-  // Elder Triple Screen HTF Conflict Guard: avoid counter-1H-trend entries unless strong S/R / divergence key-level setup
+  // Elder Triple Screen HTF Conflict Guard: avoid counter-1H-trend entries on 1m+ unless strong key-level setup
   const atKeyReversalZone =
-    posInRange <= 0.2 ||
-    posInRange >= 0.8 ||
-    technical.rsi14 <= 34 ||
-    technical.rsi14 >= 66 ||
+    posInRange <= 0.22 ||
+    posInRange >= 0.78 ||
+    technical.rsi14 <= 35 ||
+    technical.rsi14 >= 65 ||
     bookBrain?.srFlip !== 'NONE' ||
     bookBrain?.divergence !== 'NONE';
   const counterHtfConflict =
-    (isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < (atKeyReversalZone ? 28 : 34)) ||
-    (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < (atKeyReversalZone ? 28 : 34));
+    !isScalpHorizon &&
+    ((isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)) ||
+      (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)));
 
   // Candle-by-Candle Confirmation Guard (prevents entering when candle explicitly opposes or edge is weak!)
   const candleScan = bookBrain?.candleScan;
@@ -463,7 +464,7 @@ export function evaluateLivePattern(
       candleScan &&
       candleScan.nextCandleBias === 'NEUTRAL' &&
       primary.bias === 'NEUTRAL' &&
-      rawEdge < 30
+      rawEdge < 18
   );
 
   // Institutional Book Brain Veto (ADX Choppy Filter, Al Brooks Climax Exhaustion, Walk-Forward Chart Backtest Shield, Candle Guard, or Strong Institutional Opposition)
@@ -476,24 +477,28 @@ export function evaluateLivePattern(
   );
   const bookStrongOpposition = Boolean(
     bookBrain &&
-      bookBrain.scoreDelta >= 14 &&
+      bookBrain.scoreDelta >= 15 &&
       ((isCandidateUp && bookBrain.bias === 'BEARISH') ||
         (!isCandidateUp && bookBrain.bias === 'BULLISH'))
   );
 
   // Full 5-Timeframe Top-Down Matrix Guard (1D -> 1H -> 5m -> 2m -> 1m)
+  // Allows neutral higher-TF consolidation (alignedDirection === 'NEUTRAL') while strictly blocking true multi-TF conflicts or opposite trends
   const blockedByMtfConflict = Boolean(
     hasMtf &&
       mtfMatrix &&
-      (mtfMatrix.alignedDirection === 'CONFLICT' ||
-        (isCandidateUp &&
-          (mtfMatrix.alignedDirection !== 'UP' ||
-            mtfMatrix.macroBias === 'DOWNTREND' ||
-            mtfMatrix.intradayBias === 'DOWN')) ||
-        (!isCandidateUp &&
-          (mtfMatrix.alignedDirection !== 'DOWN' ||
-            mtfMatrix.macroBias === 'UPTREND' ||
-            mtfMatrix.intradayBias === 'UP')))
+      (isScalpHorizon
+        ? (isCandidateUp && mtfMatrix.intradayBias === 'DOWN') ||
+          (!isCandidateUp && mtfMatrix.intradayBias === 'UP')
+        : mtfMatrix.alignedDirection === 'CONFLICT' ||
+          (isCandidateUp &&
+            (mtfMatrix.alignedDirection === 'DOWN' ||
+              mtfMatrix.macroBias === 'DOWNTREND' ||
+              mtfMatrix.intradayBias === 'DOWN')) ||
+          (!isCandidateUp &&
+            (mtfMatrix.alignedDirection === 'UP' ||
+              mtfMatrix.macroBias === 'UPTREND' ||
+              mtfMatrix.intradayBias === 'UP')))
   );
 
   const intelOpposesUp = Boolean(
@@ -501,16 +506,14 @@ export function evaluateLivePattern(
       marketIntelligence &&
       isCandidateUp &&
       (marketIntelligence.consensusDirection === 'DOWN' ||
-        marketIntelligence.consensusDirection === 'CONFLICT' ||
-        (marketIntelligence.orderbookBuyPct !== null && marketIntelligence.orderbookBuyPct <= 38))
+        (marketIntelligence.orderbookBuyPct !== null && marketIntelligence.orderbookBuyPct <= 34))
   );
   const intelOpposesDown = Boolean(
     hasIntel &&
       marketIntelligence &&
       !isCandidateUp &&
       (marketIntelligence.consensusDirection === 'UP' ||
-        marketIntelligence.consensusDirection === 'CONFLICT' ||
-        (marketIntelligence.orderbookBuyPct !== null && marketIntelligence.orderbookBuyPct >= 62))
+        (marketIntelligence.orderbookBuyPct !== null && marketIntelligence.orderbookBuyPct >= 66))
   );
   const blockedByIntelligenceConflict = intelOpposesUp || intelOpposesDown;
 
@@ -621,15 +624,15 @@ export function evaluateLivePattern(
                       ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
                       : `${assetName} کا پورا گراف اور کینڈل سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
 
-    const preAlertConf = Math.min(73, Math.max(54, 52 + Math.round(rawEdge * 0.42)));
+    const preAlertConf = Math.min(73, Math.max(58, 54 + Math.round(rawEdge * 0.45)));
     const canEarlyWarn =
       !isHardWrongTrade &&
-      candidateChecks >= 3 &&
-      rawEdge >= 18 &&
-      preAlertConf >= 64 &&
+      candidateChecks >= 2 &&
+      rawEdge >= 12 &&
+      preAlertConf >= 58 &&
       (!bookBrain || (!bookBrain.veto && !bookStrongOpposition));
     const earlyDir: 'UP' | 'DOWN' = isCandidateUp ? 'UP' : 'DOWN';
-    const leadSeconds = expirySeconds <= 15 ? 8 : expirySeconds <= 30 ? 12 : 16;
+    const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 11 : 15;
 
     return {
       direction: 'SKIP',
@@ -675,15 +678,9 @@ export function evaluateLivePattern(
 
   const isUp = isCandidateUp;
   const checksPassed = candidateChecks;
-  const confidence = Math.min(89, Math.max(70, 58 + Math.round(adjustedEdge * 0.62)));
-  const minConfirmedChecks = hasMtf
-    ? consecutiveLosses >= 2
-      ? 5
-      : 4
-    : consecutiveLosses >= 2
-      ? 4
-      : 3;
-  const minConfirmedConfidence = hasMtf ? 77 : 74;
+  const confidence = Math.min(91, Math.max(69, 61 + Math.round(adjustedEdge * 0.65)));
+  const minConfirmedChecks = consecutiveLosses >= 2 ? 4 : 3;
+  const minConfirmedConfidence = isScalpHorizon ? 68 : 70;
   const isConfirmed = checksPassed >= minConfirmedChecks && confidence >= minConfirmedConfidence;
   const grade: LivePatternReadout['grade'] = isConfirmed ? 'A+ CONFIRMED' : 'STRONG';
   const topFactors = (isUp ? bullReasons : bearReasons).slice(0, 4);

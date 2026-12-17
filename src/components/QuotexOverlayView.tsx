@@ -34,7 +34,7 @@ import {
 } from '../utils/patternEngine';
 import { detectQuotexConnectMode } from '../utils/pipWidget';
 import { requestScreenWakeLock } from '../utils/backgroundWorker';
-import { isOtcSymbol, type PairRadarItem } from '../utils/pairRadar';
+import { isForexSymbol, isOtcSymbol, type MarketFilterMode, type PairRadarItem } from '../utils/pairRadar';
 import { formatCycleHeadline, getCycleRemainingSeconds, type TradeCycleState } from '../utils/tradeCycle';
 
 interface QuotexOverlayViewProps {
@@ -77,6 +77,7 @@ interface QuotexOverlayViewProps {
     confidence: number
   ) => void;
   otcOnlyMode: boolean;
+  marketFilter?: MarketFilterMode;
   pcWindowMode?: boolean;
   lang: Language;
 }
@@ -222,9 +223,11 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   onOpenDesk,
   onLogExternalOutcome,
   otcOnlyMode,
+  marketFilter,
   pcWindowMode = true,
   lang,
 }) => {
+  const effectiveFilter: MarketFilterMode = marketFilter ?? (otcOnlyMode ? 'otc' : 'all');
   const [copiedPairToast, setCopiedPairToast] = useState<string | null>(null);
 
   const copyPairAndSync = useCallback((pairLabel: string) => {
@@ -625,7 +628,13 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             >
               {ASSET_CATEGORIES.map((category) => {
                 const items = QUOTEX_ASSETS.filter(
-                  (a) => a.category === category && (!otcOnlyMode || isOtcSymbol(a.symbol))
+                  (a) =>
+                    a.category === category &&
+                    (effectiveFilter === 'otc'
+                      ? isOtcSymbol(a.symbol)
+                      : effectiveFilter === 'forex'
+                        ? isForexSymbol(a.symbol)
+                        : true)
                 );
                 if (items.length === 0) return null;
                 return (
@@ -677,9 +686,13 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             <div className="rounded-xl border border-slate-800 bg-[#0B0F17] p-3 space-y-2">
               <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-300">
                 <span dir={lang === 'ur' ? 'rtl' : 'ltr'} className={lang === 'ur' ? 'urdu-text' : ''}>
-                  {lang === 'ur'
-                    ? 'آنے والی اور تیار OTC / Crypto OTC ٹریڈز (کلک کر کے پیئر کاپی و سلیکٹ کریں):'
-                    : 'Ready / Incoming OTC & Crypto OTC Alerts (tap to sync & copy pair):'}
+                  {effectiveFilter === 'forex'
+                    ? lang === 'ur'
+                      ? 'آنے والی اور تیار فوریکس ٹریڈز (کلک کر کے پیئر کاپی و سلیکٹ کریں):'
+                      : 'Ready / Incoming Live Forex Alerts (tap to sync & copy pair):'
+                    : lang === 'ur'
+                      ? 'آنے والی اور تیار OTC / Crypto OTC ٹریڈز (کلک کر کے پیئر کاپی و سلیکٹ کریں):'
+                      : 'Ready / Incoming OTC & Crypto OTC Alerts (tap to sync & copy pair):'}
                 </span>
                 {copiedPairToast && (
                   <span className="text-emerald-400 font-mono text-[10px]">

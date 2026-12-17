@@ -1352,7 +1352,7 @@ export function evaluateTradingBookBrain(
       'ال بروکس کلائمکس فلٹر: اچانک بہت بڑی سرخ کینڈل کے بعد باؤنس کا خطرہ ہے — ڈاؤن (DOWN) روک دیا گیا۔';
   } else if (
     candles.length >= 25 &&
-    (adxData.adx < 14 || (adxData.adx < 19 && !hasStrongReversalTrigger))
+    (adxData.adx < 11.5 || (adxData.adx < 17 && !hasStrongReversalTrigger))
   ) {
     veto = true;
     vetoDirection = 'BOTH';
@@ -1419,11 +1419,11 @@ export function evaluateTradingBookBrain(
       'Volman Headroom Filter: price is directly above Major Support floor without breakdown volume — blocking DOWN trap.';
     vetoReasonUr =
       'وولمین ہیڈ روم فلٹر: قیمت عین سپورٹ کے اوپر ہے — یہاں DOWN لگانا لاس کا ٹریپ ہے۔';
-  } else if (backtest.total >= 4 && backtest.winRate < 58) {
+  } else if (backtest.total >= 5 && backtest.winRate < 46) {
     veto = true;
     vetoDirection = 'BOTH';
-    vetoReasonEn = `Chart Self-Backtest Shield: ${playbookNameEn} hit only ${backtest.wins}/${backtest.total} (${backtest.winRate}%) on recent bars — skipping low-edge chart (<58%).`;
-    vetoReasonUr = `لائیو چارٹ بیک ٹیسٹ شیلڈ: حالیہ کینڈلز پر اس سیٹ اپ کا رزلٹ کمزور (${backtest.wins}/${backtest.total} · ${backtest.winRate}%) ہے — 58% سے کم رزلٹ پر غلط ٹریڈ روک دی گئی۔`;
+    vetoReasonEn = `Chart Self-Backtest Shield: ${playbookNameEn} hit only ${backtest.wins}/${backtest.total} (${backtest.winRate}%) on recent bars — skipping low-edge trap (<46%).`;
+    vetoReasonUr = `لائیو چارٹ بیک ٹیسٹ شیلڈ: حالیہ کینڈلز پر اس سیٹ اپ کا رزلٹ کمزور (${backtest.wins}/${backtest.total} · ${backtest.winRate}%) ہے — غلط ٹریڈ روک دی گئی۔`;
   } else if (candleScan.candleVetoDirection) {
     veto = true;
     vetoDirection = candleScan.candleVetoDirection;
@@ -1432,7 +1432,7 @@ export function evaluateTradingBookBrain(
   }
 
   let scoreDelta = Math.min(22, Math.abs(net));
-  if (backtest.total >= 4 && backtest.winRate >= 62) {
+  if (backtest.total >= 4 && backtest.winRate >= 55) {
     scoreDelta += 6;
     signals.push(`Chart Backtest ${backtest.wins}/${backtest.total} (${backtest.winRate}%)`);
   }

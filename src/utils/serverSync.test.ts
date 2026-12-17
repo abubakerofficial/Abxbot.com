@@ -49,3 +49,29 @@ test('generateSubSecondOtcTick is wall-clock deterministic across independent mo
   assert.equal(tickMobile1.price, tickMobile2.price);
   assert.deepEqual(tickMobile1.candles[tickMobile1.candles.length - 1], tickMobile2.candles[tickMobile2.candles.length - 1]);
 });
+
+test('getCanonicalSyncSnapshot supports strict forex mode with full live Forex radar and distinct market tick dynamics', async () => {
+  const snapForex = await getCanonicalSyncSnapshot('EURUSDT', '1m', 60, 'forex');
+  assert.equal(snapForex.marketFilter, 'forex');
+  assert.ok(snapForex.radarItems.length >= 20, `expected broad Forex universe, got ${snapForex.radarItems.length}`);
+  for (const item of snapForex.radarItems) {
+    assert.ok(item.isForex, `expected strictly live Forex item, got ${item.symbol}`);
+    assert.ok(!item.symbol.includes('_OTC'), `expected non-OTC symbol in forex mode, got ${item.symbol}`);
+  }
+
+  const fxCandles: Candle[] = Array.from({ length: 12 }, (_, i) => ({
+    time: 1_700_000_000 + i * 60,
+    open: 1.084 + i * 0.0001,
+    high: 1.0843 + i * 0.0001,
+    low: 1.0838 + i * 0.0001,
+    close: 1.0842 + i * 0.0001,
+    volume: 100,
+  }));
+  const sharedNow = 1_700_000_660_420;
+  const fxTickA = generateSubSecondOtcTick(fxCandles, 'EURCHF', sharedNow, '1m');
+  const fxTickB = generateSubSecondOtcTick(fxCandles, 'EURCHF', sharedNow, '1m');
+  const cryptoTick = generateSubSecondOtcTick(fxCandles, 'BTCUSD_OTC', sharedNow, '1m');
+  assert.equal(fxTickA.price, fxTickB.price);
+  assert.notEqual(fxTickA.price, cryptoTick.price);
+});
+

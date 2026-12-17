@@ -16,6 +16,7 @@ import {
   Power,
   RefreshCw,
   ScanLine,
+  TrendingUp,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -72,6 +73,8 @@ interface TopBotBarProps {
   onSelectRecommendedPair?: (symbol: string) => void;
   otcOnlyMode: boolean;
   onToggleOtcOnly: () => void;
+  forexOnlyMode?: boolean;
+  onToggleForexOnly?: () => void;
   pcWindowMode?: boolean;
   onTogglePcWindow?: () => void;
   lang: Language;
@@ -106,6 +109,8 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   onSelectRecommendedPair,
   otcOnlyMode,
   onToggleOtcOnly,
+  forexOnlyMode = false,
+  onToggleForexOnly,
   pcWindowMode = true,
   onTogglePcWindow,
   lang,
@@ -274,9 +279,13 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                         ? `لائیو ٹریڈ: ${assetName} · ${lockedCall.direction === 'UP' ? 'ابھی UP لگائیں' : 'ابھی DOWN لگائیں'} (${cycleRemainingSec}s)`
                         : `ACTIVE TRADE: ${assetName} · TAKE ${lockedCall.direction} (${cycleRemainingSec}s)`
                       : spotlightPair
-                        ? lang === 'ur'
-                          ? `نیکسٹ OTC الرٹ: ${spotlightPair.displayName} · ${spotlightPair.direction === 'UP' ? 'اپ (UP)' : spotlightPair.direction === 'DOWN' ? 'ڈاؤن (DOWN)' : 'تیاری'} (${spotlightPair.confidence}%)`
-                          : `NEXT OTC ALERT: ${spotlightPair.displayName} · ${spotlightPair.direction === 'SKIP' ? 'FORMING' : spotlightPair.direction} (${spotlightPair.confidence}%)`
+                        ? forexOnlyMode
+                          ? lang === 'ur'
+                            ? `نیکسٹ فوریکس الرٹ: ${spotlightPair.displayName} · ${spotlightPair.direction === 'UP' ? 'اپ (UP)' : spotlightPair.direction === 'DOWN' ? 'ڈاؤن (DOWN)' : 'تیاری'} (${spotlightPair.confidence}%)`
+                            : `NEXT FOREX ALERT: ${spotlightPair.displayName} · ${spotlightPair.direction === 'SKIP' ? 'FORMING' : spotlightPair.direction} (${spotlightPair.confidence}%)`
+                          : lang === 'ur'
+                            ? `نیکسٹ OTC الرٹ: ${spotlightPair.displayName} · ${spotlightPair.direction === 'UP' ? 'اپ (UP)' : spotlightPair.direction === 'DOWN' ? 'ڈاؤن (DOWN)' : 'تیاری'} (${spotlightPair.confidence}%)`
+                            : `NEXT OTC ALERT: ${spotlightPair.displayName} · ${spotlightPair.direction === 'SKIP' ? 'FORMING' : spotlightPair.direction} (${spotlightPair.confidence}%)`
                         : ''}
               </div>
               <p
@@ -290,9 +299,13 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                     ? `کوٹیکس پر جلدی سے ${assetName} سیکشن اوپن کر لیں تاکہ عین کینڈل پر ٹریڈ مس نہ ہو`
                     : `Open ${assetName} on Quotex now so you never miss the exact candle open`
                   : spotlightPair
-                    ? lang === 'ur'
-                      ? 'دوسری OTC مارکیٹ پر کنفرم / آنے والی ٹریڈ تیار ہے — کھولنے کے لیے کلک کریں'
-                      : 'Confirmed / forming Quotex OTC opportunity — tap to switch desk & copy pair'
+                    ? forexOnlyMode
+                      ? lang === 'ur'
+                        ? 'دوسرے لائیو فوریکس پیئر پر کنفرم / آنے والی ٹریڈ تیار ہے — کھولنے کے لیے کلک کریں'
+                        : 'Confirmed / forming live Forex opportunity — tap to open on desk'
+                      : lang === 'ur'
+                        ? 'دوسری OTC مارکیٹ پر کنفرم / آنے والی ٹریڈ تیار ہے — کھولنے کے لیے کلک کریں'
+                        : 'Confirmed / forming Quotex OTC opportunity — tap to switch desk & copy pair'
                     : ''}
               </p>
             </div>
@@ -508,6 +521,26 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               {otcOnlyMode ? t(lang, 'otcOnlyOn') : t(lang, 'otcOnlyOff')}
             </span>
           </button>
+
+          {onToggleForexOnly && (
+            <button
+              type="button"
+              data-testid="forex-only-mode-btn"
+              onClick={onToggleForexOnly}
+              aria-pressed={forexOnlyMode}
+              title="Scan and display complete live Forex markets only"
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] text-xs font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                forexOnlyMode
+                  ? 'bg-emerald-500/20 border-emerald-400/75 text-emerald-200'
+                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+              <span className={lang === 'ur' ? 'urdu-text' : ''}>
+                {forexOnlyMode ? t(lang, 'forexOnlyOn') : t(lang, 'forexOnlyOff')}
+              </span>
+            </button>
+          )}
 
           {onTogglePcWindow && (
             <button
@@ -886,9 +919,13 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           }`}
         >
           <span className="text-[11px] font-semibold text-slate-400 shrink-0 whitespace-nowrap">
-            {lang === 'ur'
-              ? 'دیگر OTC پیئرز:'
-              : 'Other OTC Alerts:'}
+            {forexOnlyMode
+              ? lang === 'ur'
+                ? 'دیگر فوریکس پیئرز:'
+                : 'Other Forex Alerts:'
+              : lang === 'ur'
+                ? 'دیگر OTC پیئرز:'
+                : 'Other OTC Alerts:'}
           </span>
           {otherPairAlerts.map((item) => {
             const isReady = item.confirmed && item.direction !== 'SKIP';

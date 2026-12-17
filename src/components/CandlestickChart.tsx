@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { AssetPair, Candle, TradeRecord } from '../types/trading';
 import { calculateBollingerBands, calculateEMA, formatPrice, formatSignedCurrency } from '../utils/indicators';
 
@@ -32,6 +32,34 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [size, setSize] = useState({ width: 800, height: 420 });
 
+  // Precompute indicator curves only when candles array changes (avoids O(N^2) math inside rAF loop)
+  const indicatorCache = useMemo(() => {
+    if (candles.length === 0) {
+      return {
+        allCloses: [] as number[],
+        ema9Base: [] as number[],
+        ema21Base: [] as number[],
+        bbUpperBase: [] as number[],
+        bbLowerBase: [] as number[],
+        offset: 0,
+      };
+    }
+    const allCloses = candles.map((c) => c.close);
+    const visibleLen = Math.min(65, candles.length);
+    const offset = candles.length - visibleLen;
+    const ema9Base = calculateEMA(allCloses, 9);
+    const ema21Base = calculateEMA(allCloses, 21);
+    const bbUpperBase: number[] = [];
+    const bbLowerBase: number[] = [];
+    for (let i = offset; i < candles.length; i++) {
+      const slice = allCloses.slice(Math.max(0, i - 19), i + 1);
+      const bb = calculateBollingerBands(slice, 20, 2);
+      bbUpperBase.push(bb.upper);
+      bbLowerBase.push(bb.lower);
+    }
+    return { allCloses, ema9Base, ema21Base, bbUpperBase, bbLowerBase, offset };
+  }, [candles]);
+
   const latestPropsRef = useRef({
     candles,
     asset,
@@ -41,6 +69,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     hoverIdx,
     size,
     nowMs,
+    indicatorCache,
   });
   latestPropsRef.current = {
     candles,
@@ -51,6 +80,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     hoverIdx,
     size,
     nowMs,
+    indicatorCache,
   };
 
   const smoothedPriceRef = useRef<{ symbol: string; price: number }>({
@@ -76,9 +106,25 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   useEffect(() => {
     let rafId = 0;
     let disposed = false;
+    let lastDrawAt = 0;
 
-    const drawFrame = () => {
+    const drawFrame = (frameTs: number) => {
       if (disposed) return;
+      rafId = window.requestAnimationFrame(drawFrame);
+
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
+
+      const isMobileLike =
+        typeof window !== 'undefined' &&
+        (window.innerWidth < 1024 || Boolean(window.matchMedia?.('(pointer: coarse)').matches));
+      // Cool mobile cadence (~18fps) vs crisp desktop (~30fps) stops CPU/GPU overheating while keeping ticks fluid
+      const minFrameIntervalMs = isMobileLike ? 55 : 33;
+      if (frameTs - lastDrawAt < minFrameIntervalMs) {
+        return;
+      }
+      lastDrawAt = frameTs;
 
       const {
         candles: baseCandles,
@@ -89,11 +135,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         hoverIdx: currHoverIdx,
         size: currSize,
         nowMs: propNowMs,
+        indicatorCache: cachedInd,
       } = latestPropsRef.current;
 
       const canvas = canvasRef.current;
       if (canvas && baseCandles.length > 0) {
-        const dpr = window.devicePixelRatio || 1;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const width = currSize.width;
         const height = currSize.height;
         const targetW = Math.floor(width * dpr);
@@ -109,7 +156,6 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-          // Apply 60fps exponential interpolation toward live millisecond quote ref
           const rawLast = baseCandles[baseCandles.length - 1];
           const liveSnap = liveQuoteRef?.current;
           const targetPrice =
@@ -124,7 +170,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             smoothedPriceRef.current.price =
               Math.abs(diff) < Math.pow(10, -(currAsset.decimals + 3))
                 ? targetPrice
-                : smoothedPriceRef.current.price + diff * 0.44;
+                : smoothedPriceRef.current.price + diff * 0.52;
           }
 
           const displayPrice = smoothedPriceRef.current.price;
@@ -158,19 +204,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           const volAreaH = chartH - priceAreaH - 8;
 
           const visibleCandles = effectiveCandles.slice(-65);
-          const allCloses = effectiveCandles.map((c) => c.close);
-          const ema9All = calculateEMA(allCloses, 9);
-          const ema21All = calculateEMA(allCloses, 21);
           const offset = effectiveCandles.length - visibleCandles.length;
-
-          const bbUpperSeries: number[] = [];
-          const bbLowerSeries: number[] = [];
-          for (let i = offset; i < effectiveCandles.length; i++) {
-            const slice = allCloses.slice(Math.max(0, i - 19), i + 1);
-            const bb = calculateBollingerBands(slice, 20, 2);
-            bbUpperSeries.push(bb.upper);
-            bbLowerSeries.push(bb.lower);
-          }
+          const ema9All = cachedInd.ema9Base;
+          const ema21All = cachedInd.ema21Base;
+          const bbUpperSeries = cachedInd.bbUpperBase;
+          const bbLowerSeries = cachedInd.bbLowerBase;
 
           const assetTrades = currTrades.filter((t) => t.symbol === currAsset.symbol);
           const activeTrades = assetTrades.filter((t) => t.outcome === 'ACTIVE');

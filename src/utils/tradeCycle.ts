@@ -246,7 +246,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       settledCandleTime: latestCandleTime,
     };
 
-    const cooldownMs = expirySeconds <= 15 ? 5000 : 9000;
+    const cooldownMs = expirySeconds <= 15 ? 3000 : 5000;
     return {
       nextState: {
         ...state,
@@ -272,7 +272,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       latestCandleTime > 0 && settledCandleTime > 0 && latestCandleTime > settledCandleTime;
     const cooldownDone = nowMs >= state.nextReadyUntil;
 
-    if (cooldownDone && (newCandleOpened || expirySeconds <= 30 || nowMs >= state.nextReadyUntil + 8000)) {
+    if (cooldownDone && (newCandleOpened || expirySeconds <= 30 || nowMs >= state.nextReadyUntil + 4000)) {
       return {
         nextState: {
           ...state,
@@ -308,7 +308,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
         livePattern.direction === state.pending.direction &&
         livePattern.confirmed &&
         !livePattern.bookBrain?.veto &&
-        livePattern.confidence >= 74
+        livePattern.confidence >= 68
     );
 
     // If candle whipsaws or setup disappears during double-check -> abort safely to WAITING!
@@ -386,9 +386,9 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     livePattern.direction !== 'SKIP' &&
     livePattern.confirmed &&
     livePattern.checksPassed >= 3 &&
-    livePattern.confidence >= 74
+    livePattern.confidence >= 68
   ) {
-    const waitedEnough = state.phase === 'PRE_ALERT' || nowMs - state.waitStartedAt >= 2000;
+    const waitedEnough = state.phase === 'PRE_ALERT' || nowMs - state.waitStartedAt >= 1000;
     if (waitedEnough) {
       const pendingSetup: PendingTradeSetup = {
         direction: livePattern.direction,
@@ -460,9 +460,9 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     currentPrice > 0 &&
     livePattern &&
     activePre &&
-    livePattern.checksPassed >= 3 &&
+    livePattern.checksPassed >= 2 &&
     !livePattern.bookBrain?.veto &&
-    nowMs - state.waitStartedAt >= 1000
+    nowMs - state.waitStartedAt >= 600
   ) {
     const leadSec = Math.min(20, Math.max(5, activePre.leadSeconds));
     const preSetup: PreAlertSetup = {

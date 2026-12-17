@@ -1,7 +1,7 @@
 import type { AssetPair } from '../types/trading';
 
 export const QUOTEX_ASSETS: AssetPair[] = [
-  // ─── FOREX LIVE PAIRS ─────────────────────────────────────────────────────
+  // ─── FOREX LIVE PAIRS (COMPLETE MAJORS, CROSSES, EXOTICS & SPOT METALS) ──
   { id: 'eur-usd', symbol: 'EURUSDT', displayName: 'EUR/USD', category: 'Forex', payout: 0.89, decimals: 5, basePrice: 1.0842, fxBase: 'EUR', fxQuote: 'USD', binanceSymbol: 'EURUSDT', yahooSymbol: 'EURUSD=X' },
   { id: 'gbp-usd', symbol: 'GBPUSDT', displayName: 'GBP/USD', category: 'Forex', payout: 0.87, decimals: 5, basePrice: 1.2715, fxBase: 'GBP', fxQuote: 'USD', binanceSymbol: 'GBPUSDT', yahooSymbol: 'GBPUSD=X' },
   { id: 'aud-usd', symbol: 'AUDUSDT', displayName: 'AUD/USD', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 0.6584, fxBase: 'AUD', fxQuote: 'USD', binanceSymbol: 'AUDUSDT', yahooSymbol: 'AUDUSD=X' },
@@ -11,12 +11,33 @@ export const QUOTEX_ASSETS: AssetPair[] = [
   { id: 'usd-chf', symbol: 'USDCHF', displayName: 'USD/CHF', category: 'Forex', payout: 0.85, decimals: 5, basePrice: 0.8815, fxBase: 'USD', fxQuote: 'CHF', yahooSymbol: 'USDCHF=X' },
   { id: 'eur-gbp', symbol: 'EURGBP', displayName: 'EUR/GBP', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 0.8525, fxBase: 'EUR', fxQuote: 'GBP', yahooSymbol: 'EURGBP=X' },
   { id: 'eur-jpy', symbol: 'EURJPY', displayName: 'EUR/JPY', category: 'Forex', payout: 0.87, decimals: 3, basePrice: 165.8, fxBase: 'EUR', fxQuote: 'JPY', yahooSymbol: 'EURJPY=X' },
+  { id: 'eur-chf', symbol: 'EURCHF', displayName: 'EUR/CHF', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 0.9555, fxBase: 'EUR', fxQuote: 'CHF', yahooSymbol: 'EURCHF=X' },
+  { id: 'eur-cad', symbol: 'EURCAD', displayName: 'EUR/CAD', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 1.5095, fxBase: 'EUR', fxQuote: 'CAD', yahooSymbol: 'EURCAD=X' },
+  { id: 'eur-aud', symbol: 'EURAUD', displayName: 'EUR/AUD', category: 'Forex', payout: 0.87, decimals: 5, basePrice: 1.6465, fxBase: 'EUR', fxQuote: 'AUD', yahooSymbol: 'EURAUD=X' },
+  { id: 'eur-nzd', symbol: 'EURNZD', displayName: 'EUR/NZD', category: 'Forex', payout: 0.87, decimals: 5, basePrice: 1.8235, fxBase: 'EUR', fxQuote: 'NZD', yahooSymbol: 'EURNZD=X' },
   { id: 'gbp-jpy', symbol: 'GBPJPY', displayName: 'GBP/JPY', category: 'Forex', payout: 0.88, decimals: 3, basePrice: 194.6, fxBase: 'GBP', fxQuote: 'JPY', yahooSymbol: 'GBPJPY=X' },
+  { id: 'gbp-cad', symbol: 'GBPCAD', displayName: 'GBP/CAD', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 1.7705, fxBase: 'GBP', fxQuote: 'CAD', yahooSymbol: 'GBPCAD=X' },
+  { id: 'gbp-chf', symbol: 'GBPCHF', displayName: 'GBP/CHF', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 1.1205, fxBase: 'GBP', fxQuote: 'CHF', yahooSymbol: 'GBPCHF=X' },
+  { id: 'gbp-aud', symbol: 'GBPAUD', displayName: 'GBP/AUD', category: 'Forex', payout: 0.87, decimals: 5, basePrice: 1.931, fxBase: 'GBP', fxQuote: 'AUD', yahooSymbol: 'GBPAUD=X' },
+  { id: 'gbp-nzd', symbol: 'GBPNZD', displayName: 'GBP/NZD', category: 'Forex', payout: 0.87, decimals: 5, basePrice: 2.1385, fxBase: 'GBP', fxQuote: 'NZD', yahooSymbol: 'GBPNZD=X' },
   { id: 'aud-chf', symbol: 'AUDCHF', displayName: 'AUD/CHF', category: 'Forex', payout: 0.85, decimals: 5, basePrice: 0.5805, fxBase: 'AUD', fxQuote: 'CHF', yahooSymbol: 'AUDCHF=X' },
   { id: 'aud-jpy', symbol: 'AUDJPY', displayName: 'AUD/JPY', category: 'Forex', payout: 0.86, decimals: 3, basePrice: 100.85, fxBase: 'AUD', fxQuote: 'JPY', yahooSymbol: 'AUDJPY=X' },
   { id: 'aud-cad', symbol: 'AUDCAD', displayName: 'AUD/CAD', category: 'Forex', payout: 0.85, decimals: 5, basePrice: 0.9165, fxBase: 'AUD', fxQuote: 'CAD', yahooSymbol: 'AUDCAD=X' },
+  { id: 'aud-nzd', symbol: 'AUDNZD', displayName: 'AUD/NZD', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 1.1075, fxBase: 'AUD', fxQuote: 'NZD', yahooSymbol: 'AUDNZD=X' },
+  { id: 'nzd-jpy', symbol: 'NZDJPY', displayName: 'NZD/JPY', category: 'Forex', payout: 0.86, decimals: 3, basePrice: 91.1, fxBase: 'NZD', fxQuote: 'JPY', yahooSymbol: 'NZDJPY=X' },
+  { id: 'nzd-cad', symbol: 'NZDCAD', displayName: 'NZD/CAD', category: 'Forex', payout: 0.85, decimals: 5, basePrice: 0.828, fxBase: 'NZD', fxQuote: 'CAD', yahooSymbol: 'NZDCAD=X' },
+  { id: 'nzd-chf', symbol: 'NZDCHF', displayName: 'NZD/CHF', category: 'Forex', payout: 0.85, decimals: 5, basePrice: 0.524, fxBase: 'NZD', fxQuote: 'CHF', yahooSymbol: 'NZDCHF=X' },
   { id: 'cad-jpy', symbol: 'CADJPY', displayName: 'CAD/JPY', category: 'Forex', payout: 0.85, decimals: 3, basePrice: 110.05, fxBase: 'CAD', fxQuote: 'JPY', yahooSymbol: 'CADJPY=X' },
+  { id: 'cad-chf', symbol: 'CADCHF', displayName: 'CAD/CHF', category: 'Forex', payout: 0.85, decimals: 5, basePrice: 0.633, fxBase: 'CAD', fxQuote: 'CHF', yahooSymbol: 'CADCHF=X' },
   { id: 'chf-jpy', symbol: 'CHFJPY', displayName: 'CHF/JPY', category: 'Forex', payout: 0.85, decimals: 3, basePrice: 173.8, fxBase: 'CHF', fxQuote: 'JPY', yahooSymbol: 'CHFJPY=X' },
+  { id: 'usd-sgd', symbol: 'USDSGD', displayName: 'USD/SGD', category: 'Forex', payout: 0.85, decimals: 5, basePrice: 1.338, fxBase: 'USD', fxQuote: 'SGD', yahooSymbol: 'SGD=X' },
+  { id: 'usd-hkd', symbol: 'USDHKD', displayName: 'USD/HKD', category: 'Forex', payout: 0.84, decimals: 4, basePrice: 7.778, fxBase: 'USD', fxQuote: 'HKD', yahooSymbol: 'HKD=X' },
+  { id: 'usd-zar', symbol: 'USDZAR', displayName: 'USD/ZAR', category: 'Forex', payout: 0.85, decimals: 4, basePrice: 18.05, fxBase: 'USD', fxQuote: 'ZAR', yahooSymbol: 'ZAR=X' },
+  { id: 'usd-mxn', symbol: 'USDMXN', displayName: 'USD/MXN', category: 'Forex', payout: 0.85, decimals: 4, basePrice: 20.18, fxBase: 'USD', fxQuote: 'MXN', yahooSymbol: 'MXN=X' },
+  { id: 'usd-try', symbol: 'USDTRY', displayName: 'USD/TRY', category: 'Forex', payout: 0.85, decimals: 4, basePrice: 34.45, fxBase: 'USD', fxQuote: 'TRY', yahooSymbol: 'TRY=X' },
+  { id: 'usd-inr', symbol: 'USDINR', displayName: 'USD/INR', category: 'Forex', payout: 0.85, decimals: 3, basePrice: 84.4, fxBase: 'USD', fxQuote: 'INR', yahooSymbol: 'INR=X' },
+  { id: 'usd-pkr', symbol: 'USDPKR', displayName: 'USD/PKR', category: 'Forex', payout: 0.85, decimals: 2, basePrice: 278.5, fxBase: 'USD', fxQuote: 'PKR', yahooSymbol: 'PKR=X' },
+
 
   // ─── FOREX OTC & EXOTIC QUOTEX PAIRS (24/7) ───────────────────────────────
   { id: 'eur-usd-otc', symbol: 'EURUSD_OTC', displayName: 'EUR/USD (OTC)', category: 'Forex OTC', payout: 0.91, decimals: 5, basePrice: 1.0842, fxBase: 'EUR', fxQuote: 'USD', spotBinanceSymbol: 'EURUSDT', yahooSymbol: 'EURUSD=X' },

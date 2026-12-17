@@ -63,11 +63,14 @@ import {
 } from './utils/marketFeed';
 import { applyLiveTickToCandles, generateSubSecondOtcTick } from './utils/liveTickEngine';
 import {
+  ALL_FOREX_SYMBOLS,
   ALL_OTC_SYMBOLS,
-  filterOtcOnlyRadarItems,
+  filterRadarItemsByMode,
+  resolveForexPairSymbol,
   resolveOtcPairSymbol,
   scanQuotexWatchlist,
   sortRadarItemsOtcFirst,
+  type MarketFilterMode,
   type PairRadarItem,
 } from './utils/pairRadar';
 import {
@@ -79,6 +82,7 @@ import type { CanonicalSyncSnapshot } from './utils/serverSync';
 const STORAGE_TRADES_KEY = 'ab_bot_trades_v2';
 const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
 const STORAGE_OTC_ONLY_KEY = 'ab_bot_otc_only_v1';
+const STORAGE_MARKET_FILTER_KEY = 'ab_bot_market_filter_v1';
 const STORAGE_PC_WINDOW_KEY = 'ab_bot_pc_window_v1';
 
 interface DocumentPictureInPictureAPI {
@@ -180,11 +184,13 @@ function loadSavedLang(): Language {
   }
 }
 
-function loadSavedOtcOnly(): boolean {
+function loadSavedMarketFilter(): MarketFilterMode {
   try {
-    return localStorage.getItem(STORAGE_OTC_ONLY_KEY) === '1';
+    const raw = localStorage.getItem(STORAGE_MARKET_FILTER_KEY);
+    if (raw === 'otc' || raw === 'forex' || raw === 'all') return raw;
+    return localStorage.getItem(STORAGE_OTC_ONLY_KEY) === '1' ? 'otc' : 'all';
   } catch {
-    return false;
+    return 'all';
   }
 }
 
@@ -199,10 +205,12 @@ function loadSavedPcWindow(): boolean {
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('desk');
   const [lang, setLang] = useState<Language>(loadSavedLang);
-  const [otcOnlyMode, setOtcOnlyMode] = useState<boolean>(loadSavedOtcOnly);
+  const [marketFilter, setMarketFilter] = useState<MarketFilterMode>(loadSavedMarketFilter);
+  const otcOnlyMode = marketFilter === 'otc';
+  const forexOnlyMode = marketFilter === 'forex';
   const [pcWindowMode, setPcWindowMode] = useState<boolean>(loadSavedPcWindow);
   const [selectedSymbol, setSelectedSymbol] = useState<string>(() =>
-    loadSavedOtcOnly() ? 'EURUSD_OTC' : 'EURUSDT'
+    loadSavedMarketFilter() === 'otc' ? 'EURUSD_OTC' : 'EURUSDT'
   );
   const [timeframe, setTimeframe] = useState<Timeframe>('1m');
   const [expirySeconds, setExpirySeconds] = useState<number>(60);
@@ -373,8 +381,8 @@ export default function App() {
   }, [trades, selectedSymbol]);
 
   const effectiveRadarItems = useMemo(
-    () => (otcOnlyMode ? filterOtcOnlyRadarItems(radarItems) : radarItems),
-    [radarItems, otcOnlyMode]
+    () => filterRadarItemsByMode(radarItems, marketFilter),
+    [radarItems, marketFilter]
   );
 
   const recommendedRadarItem = useMemo(
@@ -399,16 +407,32 @@ export default function App() {
 
   const handleSelectAsset = useCallback(
     (nextSymbol: string) => {
-      setSelectedSymbol(otcOnlyMode ? resolveOtcPairSymbol(nextSymbol) : nextSymbol);
+      setSelectedSymbol(
+        marketFilter === 'otc'
+          ? resolveOtcPairSymbol(nextSymbol)
+          : marketFilter === 'forex'
+            ? resolveForexPairSymbol(nextSymbol)
+            : nextSymbol
+      );
     },
-    [otcOnlyMode]
+    [marketFilter]
   );
 
   const handleToggleOtcOnly = useCallback(() => {
-    setOtcOnlyMode((prev) => {
-      const next = !prev;
-      if (next) {
+    setMarketFilter((prev) => {
+      const next: MarketFilterMode = prev === 'otc' ? 'all' : 'otc';
+      if (next === 'otc') {
         setSelectedSymbol((curr) => resolveOtcPairSymbol(curr));
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleForexOnly = useCallback(() => {
+    setMarketFilter((prev) => {
+      const next: MarketFilterMode = prev === 'forex' ? 'all' : 'forex';
+      if (next === 'forex') {
+        setSelectedSymbol((curr) => resolveForexPairSymbol(curr));
       }
       return next;
     });
@@ -432,11 +456,12 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_OTC_ONLY_KEY, otcOnlyMode ? '1' : '0');
+      localStorage.setItem(STORAGE_MARKET_FILTER_KEY, marketFilter);
+      localStorage.setItem(STORAGE_OTC_ONLY_KEY, marketFilter === 'otc' ? '1' : '0');
     } catch {
       // ignore
     }
-  }, [otcOnlyMode]);
+  }, [marketFilter]);
 
   useEffect(() => {
     try {
@@ -496,7 +521,8 @@ export default function App() {
   }, [voiceAlerts, soundAlerts, lang]);
 
   useEffect(() => {
-    const ticker = startBackgroundTicker(200, (ts) => {
+    const ticker = startBackgroundTicker(450, (ts) => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setNowMs(ts + serverOffsetMsRef.current);
       const q = liveQuoteRef.current;
       if (q && q.price > 0) {
@@ -603,7 +629,7 @@ export default function App() {
     const pullSync = async () => {
       try {
         const resp = await fetch(
-          `/api/market/sync?symbol=${encodeURIComponent(selectedSymbol)}&timeframe=${encodeURIComponent(timeframe)}&expiry=${expirySeconds}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
+          `/api/market/sync?symbol=${encodeURIComponent(selectedSymbol)}&timeframe=${encodeURIComponent(timeframe)}&expiry=${expirySeconds}&marketFilter=${marketFilter}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
           { credentials: 'same-origin' }
         );
         if (!resp.ok) return;
@@ -642,7 +668,7 @@ export default function App() {
         }
         if (Array.isArray(snap.radarItems) && snap.radarItems.length > 0) {
           const sorted = sortRadarItemsOtcFirst(snap.radarItems);
-          setRadarItems(otcOnlyMode ? filterOtcOnlyRadarItems(sorted) : sorted);
+          setRadarItems(filterRadarItemsByMode(sorted, marketFilter));
         }
 
         if (snap.tradeCycle) {
@@ -760,6 +786,7 @@ export default function App() {
     selectedSymbol,
     timeframe,
     expirySeconds,
+    marketFilter,
     otcOnlyMode,
     autoScan,
     hasOpenPositionOnPair,
@@ -876,9 +903,10 @@ export default function App() {
 
       connectWs();
 
-      // Flush WebSocket / live quote ticks into React candles & orderflow detector every 150ms
+      // Flush WebSocket / live quote ticks into React candles & orderflow detector every 300ms (low mobile CPU)
       flushId = window.setInterval(() => {
         if (cancelled) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
         const quote = liveQuoteRef.current;
         if (!quote || quote.symbol !== selectedSymbol || quote.price <= 0) return;
         const now = Date.now();
@@ -889,7 +917,7 @@ export default function App() {
           );
           setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: quote.price }]);
         }
-      }, 150);
+      }, 300);
 
       return () => {
         cancelled = true;
@@ -909,7 +937,7 @@ export default function App() {
       };
     }
 
-    // OTC / Non-Binance FX: 85ms ultra-smooth micro-tick engine feeding 60fps canvas + 170ms React state
+    // OTC / Non-Binance FX: 115ms micro-tick engine feeding throttled canvas + 350ms React state (battery & heat safe)
     const expectedKey = `${selectedSymbol}:${timeframe}`;
     let lastTickEmit = 0;
     let lastSeedVersion = -1;
@@ -917,6 +945,7 @@ export default function App() {
 
     otcTickId = window.setInterval(() => {
       if (cancelled) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (loadedFeedRef.current.key !== expectedKey) return;
       if (lastSeedVersion !== loadedFeedRef.current.version || workingCandles.length === 0) {
         workingCandles = candlesRef.current;
@@ -930,14 +959,14 @@ export default function App() {
         workingCandles = tick.candles;
         liveQuoteRef.current = { symbol: selectedSymbol, price: tick.price, timeMs: Date.now() };
 
-        if (Date.now() - lastTickEmit >= 170) {
+        if (Date.now() - lastTickEmit >= 350) {
           lastTickEmit = Date.now();
           candlesRef.current = workingCandles;
           setCandles(workingCandles);
           setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: tick.price }]);
         }
       }
-    }, 85);
+    }, 115);
 
     return () => {
       cancelled = true;
@@ -1010,7 +1039,7 @@ export default function App() {
       if (Date.now() - lastSyncOkAtRef.current < 5000) return;
       try {
         const resp = await fetch(
-          `/api/market/otc-radar?timeframe=${encodeURIComponent(timeframe)}&expiry=${expirySeconds}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
+          `/api/market/otc-radar?timeframe=${encodeURIComponent(timeframe)}&expiry=${expirySeconds}&marketFilter=${marketFilter}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
           { credentials: 'same-origin' }
         );
         if (resp.ok) {
@@ -1021,7 +1050,7 @@ export default function App() {
           if (parsed.ok && Array.isArray(parsed.data.items) && parsed.data.items.length > 0) {
             if (!cancelled) {
               const sorted = sortRadarItemsOtcFirst(parsed.data.items);
-              setRadarItems(otcOnlyMode ? filterOtcOnlyRadarItems(sorted) : sorted);
+              setRadarItems(filterRadarItemsByMode(sorted, marketFilter));
             }
             return;
           }
@@ -1033,11 +1062,15 @@ export default function App() {
         timeframe,
         expirySeconds,
         experienceTrades,
-        otcOnlyMode ? ALL_OTC_SYMBOLS : undefined
+        marketFilter === 'otc'
+          ? ALL_OTC_SYMBOLS
+          : marketFilter === 'forex'
+            ? ALL_FOREX_SYMBOLS
+            : undefined
       );
       if (!cancelled && items.length > 0) {
         const sorted = sortRadarItemsOtcFirst(items);
-        setRadarItems(otcOnlyMode ? filterOtcOnlyRadarItems(sorted) : sorted);
+        setRadarItems(filterRadarItemsByMode(sorted, marketFilter));
       }
     };
     const pollMs = isWaitingForSetup ? 3200 : 6000;
@@ -1046,7 +1079,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [autoScan, activeView, timeframe, expirySeconds, experienceTrades, isWaitingForSetup, otcOnlyMode]);
+  }, [autoScan, activeView, timeframe, expirySeconds, experienceTrades, isWaitingForSetup, marketFilter, otcOnlyMode]);
 
   // Auto-settle expired active trades accurately using exact zero-delay live tick price
   useEffect(() => {
@@ -2034,6 +2067,8 @@ export default function App() {
               onSelectRecommendedPair={handleSelectAsset}
               otcOnlyMode={otcOnlyMode}
               onToggleOtcOnly={handleToggleOtcOnly}
+              forexOnlyMode={forexOnlyMode}
+              onToggleForexOnly={handleToggleForexOnly}
               pcWindowMode={pcWindowMode}
               onTogglePcWindow={() => setPcWindowMode((v) => !v)}
               lang={lang}
@@ -2065,6 +2100,7 @@ export default function App() {
               onPlaceTrade={handlePlaceTrade}
               onManualSettle={handleManualSettle}
               otcOnlyMode={otcOnlyMode}
+              marketFilter={marketFilter}
               pcWindowMode={pcWindowMode}
               lang={lang}
             />
@@ -2104,6 +2140,7 @@ export default function App() {
               onOpenDesk={() => setActiveView('desk')}
               onLogExternalOutcome={handleLogExternalOutcome}
               otcOnlyMode={otcOnlyMode}
+              marketFilter={marketFilter}
               pcWindowMode={pcWindowMode}
               lang={lang}
             />

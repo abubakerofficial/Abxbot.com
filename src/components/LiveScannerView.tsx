@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -22,7 +22,13 @@ import type {
 } from '../types/trading';
 import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
-import { isOtcSymbol, type PairRadarItem } from '../utils/pairRadar';
+import {
+  filterRadarItemsByMode,
+  isForexSymbol,
+  isOtcSymbol,
+  type MarketFilterMode,
+  type PairRadarItem,
+} from '../utils/pairRadar';
 import type { LivePatternReadout } from '../utils/patternEngine';
 import { CandlestickChart, type LiveQuoteSnapshot } from './CandlestickChart';
 
@@ -50,6 +56,7 @@ interface LiveScannerViewProps {
   onPlaceTrade: (direction: TradeDirection, stake: number, expirySeconds: number) => void;
   onManualSettle: (tradeId: string, outcome: 'PROFIT' | 'LOSS') => void;
   otcOnlyMode: boolean;
+  marketFilter?: MarketFilterMode;
   pcWindowMode?: boolean;
   lang: Language;
 }
@@ -64,6 +71,15 @@ const EXPIRY_OPTIONS = [
   { label: '5m', seconds: 300 },
 ];
 const STAKE_PRESETS = [10, 25, 50, 100];
+const FOREX_MAJOR_SYMBOLS = new Set([
+  'EURUSDT',
+  'GBPUSDT',
+  'USDJPYX',
+  'USDCHFX',
+  'AUDUSDT',
+  'USDCADX',
+  'NZDUSDX',
+]);
 
 export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   asset,
@@ -89,6 +105,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   onPlaceTrade,
   onManualSettle,
   otcOnlyMode,
+  marketFilter,
   pcWindowMode = true,
   lang,
 }) => {
@@ -96,44 +113,91 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   const [showBollinger, setShowBollinger] = useState(true);
   const [stake, setStake] = useState<number>(50);
   const [pairSearch, setPairSearch] = useState('');
-  const [radarFilter, setRadarFilter] = useState<'all' | 'otc' | 'crypto-otc'>('otc');
+  const [radarFilter, setRadarFilter] = useState<
+    'all' | 'otc' | 'crypto-otc' | 'forex' | 'forex-majors' | 'forex-crosses'
+  >('otc');
 
-  const effectiveRadarFilter = otcOnlyMode && radarFilter === 'all' ? 'otc' : radarFilter;
+  const effectiveFilter: MarketFilterMode = marketFilter ?? (otcOnlyMode ? 'otc' : 'all');
 
-  const baseAssets = useMemo(
-    () => (otcOnlyMode ? QUOTEX_ASSETS.filter((item) => isOtcSymbol(item.symbol)) : QUOTEX_ASSETS),
-    [otcOnlyMode]
-  );
+  useEffect(() => {
+    if (effectiveFilter === 'forex') {
+      setRadarFilter((prev) =>
+        prev === 'forex' || prev === 'forex-majors' || prev === 'forex-crosses' ? prev : 'forex'
+      );
+    } else if (effectiveFilter === 'otc') {
+      setRadarFilter((prev) => (prev === 'otc' || prev === 'crypto-otc' ? prev : 'otc'));
+    } else {
+      setRadarFilter((prev) =>
+        prev === 'forex-majors' || prev === 'forex-crosses' ? 'forex' : prev
+      );
+    }
+  }, [effectiveFilter]);
 
-  const otcPoolRadar = useMemo(
-    () =>
-      otcOnlyMode
-        ? radarItems.filter((item) => item.isOtc || isOtcSymbol(item.symbol))
-        : radarItems,
-    [radarItems, otcOnlyMode]
+  const effectiveRadarFilter =
+    effectiveFilter === 'forex'
+      ? radarFilter === 'forex-majors' || radarFilter === 'forex-crosses'
+        ? radarFilter
+        : 'forex'
+      : effectiveFilter === 'otc'
+        ? radarFilter === 'crypto-otc'
+          ? 'crypto-otc'
+          : 'otc'
+        : radarFilter;
+
+  const baseAssets = useMemo(() => {
+    if (effectiveFilter === 'otc') {
+      return QUOTEX_ASSETS.filter((item) => isOtcSymbol(item.symbol));
+    }
+    if (effectiveFilter === 'forex') {
+      return QUOTEX_ASSETS.filter((item) => isForexSymbol(item.symbol));
+    }
+    return QUOTEX_ASSETS;
+  }, [effectiveFilter]);
+
+  const poolRadar = useMemo(
+    () => filterRadarItemsByMode(radarItems, effectiveFilter),
+    [radarItems, effectiveFilter]
   );
 
   const visibleRadarItems = useMemo(() => {
     const filtered =
       effectiveRadarFilter === 'crypto-otc'
-        ? otcPoolRadar.filter(
+        ? poolRadar.filter(
             (item) =>
               item.isCryptoOtc ||
               (item.symbol.includes('USD_OTC') &&
                 /(BTC|ETH|SOL|TON|XRP|DOGE|LTC|BNB|ADA|PEPE)/.test(item.symbol))
           )
         : effectiveRadarFilter === 'otc'
-          ? otcPoolRadar.filter((item) => item.isOtc || item.symbol.includes('_OTC'))
-          : otcPoolRadar;
-    return (filtered.length > 0 ? filtered : otcPoolRadar).slice(0, 26);
-  }, [otcPoolRadar, effectiveRadarFilter]);
+          ? poolRadar.filter((item) => item.isOtc || item.symbol.includes('_OTC'))
+          : effectiveRadarFilter === 'forex'
+            ? poolRadar.filter((item) => item.isForex || isForexSymbol(item.symbol))
+            : effectiveRadarFilter === 'forex-majors'
+              ? poolRadar.filter((item) => FOREX_MAJOR_SYMBOLS.has(item.symbol))
+              : effectiveRadarFilter === 'forex-crosses'
+                ? poolRadar.filter(
+                    (item) =>
+                      (item.isForex || isForexSymbol(item.symbol)) &&
+                      !FOREX_MAJOR_SYMBOLS.has(item.symbol)
+                  )
+                : poolRadar;
+    return (filtered.length > 0 ? filtered : poolRadar).slice(0, 35);
+  }, [poolRadar, effectiveRadarFilter]);
 
   const otcReadyCount = useMemo(
     () =>
-      otcPoolRadar.filter(
+      poolRadar.filter(
         (item) => (item.isOtc || item.symbol.includes('_OTC')) && item.confirmed && item.direction !== 'SKIP'
       ).length,
-    [otcPoolRadar]
+    [poolRadar]
+  );
+
+  const forexReadyCount = useMemo(
+    () =>
+      poolRadar.filter(
+        (item) => (item.isForex || isForexSymbol(item.symbol)) && item.confirmed && item.direction !== 'SKIP'
+      ).length,
+    [poolRadar]
   );
 
   const filteredAssets = useMemo(() => {
@@ -145,14 +209,15 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         .replace(/[^a-z0-9]/g, '');
       return hay.includes(q);
     });
-    if (
-      !matches.some((m) => m.symbol === asset.symbol) &&
-      (!otcOnlyMode || isOtcSymbol(asset.symbol))
-    ) {
+    const assetAllowed =
+      effectiveFilter === 'all' ||
+      (effectiveFilter === 'otc' && isOtcSymbol(asset.symbol)) ||
+      (effectiveFilter === 'forex' && isForexSymbol(asset.symbol));
+    if (!matches.some((m) => m.symbol === asset.symbol) && assetAllowed) {
       return [asset, ...matches];
     }
     return matches;
-  }, [pairSearch, asset, baseAssets, otcOnlyMode]);
+  }, [pairSearch, asset, baseAssets, effectiveFilter]);
 
   const primaryPattern = technical.patterns[0];
   const livePrice =
@@ -202,13 +267,17 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 }}
                 aria-label="Search Quotex pairs"
                 placeholder={
-                  otcOnlyMode
+                  effectiveFilter === 'otc'
                     ? lang === 'ur'
                       ? 'OTC تلاش کریں...'
                       : 'Search OTC pairs...'
-                    : lang === 'ur'
-                      ? 'پیئر تلاش کریں...'
-                      : 'Search NZD, BTC...'
+                    : effectiveFilter === 'forex'
+                      ? lang === 'ur'
+                        ? 'فوریکس پیئر تلاش کریں...'
+                        : 'Search EUR, GBP, JPY...'
+                      : lang === 'ur'
+                        ? 'پیئر تلاش کریں...'
+                        : 'Search NZD, BTC...'
                 }
                 className="h-10 sm:h-9 w-full sm:w-44 pl-8 pr-2.5 bg-[#111827] border border-slate-700/80 rounded-lg text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
@@ -331,38 +400,52 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         </div>
       </div>
 
-      {/* Live Multi-Pair Quotex OTC-First Signal Radar (Jump directly to confirmed live setups) */}
-      {otcPoolRadar.length > 0 && (
+      {/* Live Multi-Pair Signal Radar (OTC + Full Forex Live Universe) */}
+      {poolRadar.length > 0 && (
         <div
           aria-label="Live Quotex Signal Radar"
           data-testid="quotex-signal-radar"
           className="flex items-center gap-2 overflow-x-auto pb-1"
         >
           <span className="text-[11px] font-mono font-semibold text-slate-400 uppercase tracking-wider shrink-0">
-            {otcOnlyMode
+            {effectiveFilter === 'forex'
               ? lang === 'ur'
-                ? 'کوٹیکس OTC صرف:'
-                : 'OTC Only:'
-              : lang === 'ur'
-                ? 'OTC ریڈار:'
-                : 'OTC Radar:'}
+                ? 'فوریکس لائیو:'
+                : 'Forex Live:'
+              : effectiveFilter === 'otc'
+                ? lang === 'ur'
+                  ? 'کوٹیکس OTC صرف:'
+                  : 'OTC Only:'
+                : lang === 'ur'
+                  ? 'مارکیٹ ریڈار:'
+                  : 'Market Radar:'}
           </span>
           <div
             role="group"
-            aria-label="OTC Radar Filter"
+            aria-label="Market Radar Filter"
             className="inline-flex items-center p-0.5 rounded-md border border-slate-700 bg-[#101726] shrink-0"
           >
             {(
-              (otcOnlyMode
+              (effectiveFilter === 'forex'
                 ? [
-                    { id: 'otc', label: `All OTC (${otcReadyCount})` },
-                    { id: 'crypto-otc', label: 'Crypto OTC' },
+                    { id: 'forex', label: `All Forex (${forexReadyCount})` },
+                    { id: 'forex-majors', label: 'Majors' },
+                    { id: 'forex-crosses', label: 'Crosses' },
                   ]
-                : [
-                    { id: 'otc', label: `OTC (${otcReadyCount})` },
-                    { id: 'crypto-otc', label: 'Crypto OTC' },
-                    { id: 'all', label: 'All' },
-                  ]) as ReadonlyArray<{ id: 'all' | 'otc' | 'crypto-otc'; label: string }>
+                : effectiveFilter === 'otc'
+                  ? [
+                      { id: 'otc', label: `All OTC (${otcReadyCount})` },
+                      { id: 'crypto-otc', label: 'Crypto OTC' },
+                    ]
+                  : [
+                      { id: 'otc', label: `OTC (${otcReadyCount})` },
+                      { id: 'forex', label: `Forex (${forexReadyCount})` },
+                      { id: 'crypto-otc', label: 'Crypto OTC' },
+                      { id: 'all', label: 'All' },
+                    ]) as ReadonlyArray<{
+                id: 'all' | 'otc' | 'crypto-otc' | 'forex' | 'forex-majors' | 'forex-crosses';
+                label: string;
+              }>
             ).map((tab) => (
               <button
                 key={tab.id}
@@ -430,8 +513,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         </div>
       )}
 
-      {/* Honest OTC vs Real-Exchange Notice (1-line compact on mobile so chart stays in view) */}
-      {!asset.binanceSymbol && (
+      {/* Honest OTC vs Real-Exchange Notice (shown only for Quotex private OTC pairs) */}
+      {isOtcSymbol(asset.symbol) && (
         <div
           data-testid="otc-feed-notice"
           dir={lang === 'ur' ? 'rtl' : 'ltr'}

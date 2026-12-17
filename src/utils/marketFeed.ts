@@ -260,7 +260,9 @@ interface YahooChartCacheEntry {
 }
 
 const yahooChartCache = new Map<string, YahooChartCacheEntry>();
-const YAHOO_CHART_TTL_MS = 12_000;
+const yahooFailureCooldown = new Map<string, number>();
+const YAHOO_CHART_TTL_MS = 18_000;
+const YAHOO_FAIL_COOLDOWN_MS = 25_000;
 
 function mapIntervalToYahoo(interval: string): { yahooInterval: string; range: string } {
   switch (interval) {
@@ -294,6 +296,10 @@ export async function fetchYahooChartCandles(
   if (cached && Date.now() - cached.fetchedAt < YAHOO_CHART_TTL_MS && cached.candles.length >= 10) {
     return cached.candles.slice(-limit);
   }
+  const lastFailAt = yahooFailureCooldown.get(cacheKey);
+  if (lastFailAt && Date.now() - lastFailAt < YAHOO_FAIL_COOLDOWN_MS) {
+    return cached?.candles.slice(-limit) ?? [];
+  }
 
   const { yahooInterval, range } = mapIntervalToYahoo(interval);
   const endpoints = [
@@ -303,7 +309,7 @@ export async function fetchYahooChartCandles(
 
   for (const url of endpoints) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3200);
+    const timer = setTimeout(() => controller.abort(), 2000);
     try {
       const resp = await fetch(url, {
         signal: controller.signal,
@@ -365,6 +371,7 @@ export async function fetchYahooChartCandles(
       }
 
       if (parsed.length >= 10) {
+        yahooFailureCooldown.delete(cacheKey);
         yahooChartCache.set(cacheKey, { fetchedAt: Date.now(), candles: parsed });
         return parsed.slice(-limit);
       }
@@ -373,6 +380,7 @@ export async function fetchYahooChartCandles(
     }
   }
 
+  yahooFailureCooldown.set(cacheKey, Date.now());
   return cached?.candles.slice(-limit) ?? [];
 }
 

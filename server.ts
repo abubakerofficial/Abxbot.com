@@ -48,7 +48,14 @@ async function startServer() {
     const rawSymbol = String(req.query.symbol ?? 'EURUSD_OTC').toUpperCase();
     const rawTf = String(req.query.timeframe ?? '1m').toLowerCase();
     const rawExpiry = Number(req.query.expiry ?? 60);
+    const rawFilter = String(req.query.marketFilter ?? '').toLowerCase();
     const otcOnly = String(req.query.otcOnly ?? '0') === '1';
+    const marketFilter =
+      rawFilter === 'forex' || rawFilter === 'otc' || rawFilter === 'all'
+        ? rawFilter
+        : otcOnly
+          ? 'otc'
+          : 'all';
 
     if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
       res.status(400).json({ error: 'Unsupported market symbol.' });
@@ -57,7 +64,7 @@ async function startServer() {
     const tf: Timeframe = ALLOWED_INTERVALS.has(rawTf) ? (rawTf as Timeframe) : '1m';
     const expiry = Number.isFinite(rawExpiry) ? Math.min(300, Math.max(5, Math.floor(rawExpiry))) : 60;
 
-    const snapshot = await getCanonicalSyncSnapshot(rawSymbol, tf, expiry, otcOnly);
+    const snapshot = await getCanonicalSyncSnapshot(rawSymbol, tf, expiry, marketFilter);
     res.json(snapshot);
   });
 
@@ -93,9 +100,16 @@ async function startServer() {
     const tf: Timeframe = ALLOWED_INTERVALS.has(rawTf) ? (rawTf as Timeframe) : '1m';
     const rawExpiry = Number(req.query.expiry ?? 60);
     const expiry = Number.isFinite(rawExpiry) ? Math.min(300, Math.max(5, Math.floor(rawExpiry))) : 60;
+    const rawFilter = String(req.query.marketFilter ?? '').toLowerCase();
     const otcOnly = String(req.query.otcOnly ?? '0') === '1';
+    const marketFilter =
+      rawFilter === 'forex' || rawFilter === 'otc' || rawFilter === 'all'
+        ? rawFilter
+        : otcOnly
+          ? 'otc'
+          : 'all';
 
-    const snapshot = await getBackendOtcRadarSnapshot(tf, expiry, otcOnly);
+    const snapshot = await getBackendOtcRadarSnapshot(tf, expiry, marketFilter);
     res.json(snapshot);
   });
 
