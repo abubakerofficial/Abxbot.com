@@ -1,7 +1,7 @@
 export type SignalDirection = 'UP' | 'DOWN' | 'SKIP';
 export type TradeDirection = 'UP' | 'DOWN';
 export type TradeOutcome = 'ACTIVE' | 'PROFIT' | 'LOSS' | 'TIE';
-export type Timeframe = '1m' | '2m' | '5m' | '15m' | '1h' | '1d';
+export type Timeframe = '1m' | '2m' | '5m' | '15m' | '1h' | '4h' | '1d';
 export type Language = 'en' | 'ur';
 export type ActiveView = 'desk' | 'quotex' | 'journal';
 
@@ -26,6 +26,7 @@ export interface AssetPair {
   fxQuote?: string;
   binanceSymbol?: string;
   spotBinanceSymbol?: string;
+  goldApiSymbol?: 'XAU' | 'XAG';
   yahooSymbol?: string;
   coinbasePair?: string;
   bybitSymbol?: string;
@@ -153,6 +154,10 @@ export interface TradeRecord {
   patternName: string;
   confidence: number;
   sourceMode: 'live-chart' | 'quotex-vision';
+  tradeMode?: 'binary' | 'forex';
+  stopLoss?: number;
+  takeProfit?: number;
+  lotSize?: number;
 }
 
 export interface JournalStats {

@@ -10,6 +10,7 @@ import {
   stepTimeframeOnZoom,
 } from '../utils/chartViewport';
 import { calculateBollingerBands, calculateEMA, formatPrice, formatSignedCurrency } from '../utils/indicators';
+import { getIntervalStepSeconds } from '../utils/marketFeed';
 
 export interface LiveQuoteSnapshot {
   symbol: string;
@@ -276,11 +277,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           if (smoothedPriceRef.current.symbol !== currAsset.symbol) {
             smoothedPriceRef.current = { symbol: currAsset.symbol, price: targetPrice };
           } else {
-            const diff = targetPrice - smoothedPriceRef.current.price;
-            smoothedPriceRef.current.price =
-              Math.abs(diff) < Math.pow(10, -(currAsset.decimals + 3))
-                ? targetPrice
-                : smoothedPriceRef.current.price + diff * 0.52;
+            // Zero artificial lag: snap immediately to latest live tick/WebSocket price
+            smoothedPriceRef.current.price = targetPrice;
           }
 
           const displayPrice = smoothedPriceRef.current.price;
@@ -345,6 +343,14 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             for (const t of activeTrades) {
               if (t.entryPrice < minPrice) minPrice = t.entryPrice;
               if (t.entryPrice > maxPrice) maxPrice = t.entryPrice;
+              if (typeof t.stopLoss === 'number' && t.stopLoss > 0) {
+                if (t.stopLoss < minPrice) minPrice = t.stopLoss;
+                if (t.stopLoss > maxPrice) maxPrice = t.stopLoss;
+              }
+              if (typeof t.takeProfit === 'number' && t.takeProfit > 0) {
+                if (t.takeProfit < minPrice) minPrice = t.takeProfit;
+                if (t.takeProfit > maxPrice) maxPrice = t.takeProfit;
+              }
             }
           }
 
@@ -377,10 +383,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             ctx.fillText(formatPrice(val, currAsset.decimals), width - padRight + 8, y + 4);
           }
 
-          // Time axis labels (include Month/Day on 1h/1d zoom views)
+          // Time axis labels (include Month/Day on 1h/4h/1d zoom views)
           ctx.textAlign = 'center';
           const labelEvery = Math.max(5, Math.floor(visibleCandles.length / 6));
-          const showDate = currTf === '1h' || currTf === '1d';
+          const showDate = currTf === '1h' || currTf === '4h' || currTf === '1d';
           for (let i = 0; i < visibleCandles.length; i += labelEvery) {
             const c = visibleCandles[i];
             const x = indexToX(i);
@@ -523,7 +529,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             }
           }
 
-          // Right-axis price tag
+          // Right-axis live price tag + zero-delay wall-clock candle countdown
           ctx.fillStyle = lastColor;
           ctx.fillRect(width - padRight + 2, clampedLiveY - 10, padRight - 6, 20);
           ctx.fillStyle = '#0B0F17';
@@ -535,8 +541,70 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             clampedLiveY + 4
           );
 
-          // Active trade entry horizontal line + live status banner
+          const stepSecTf = getIntervalStepSeconds(currTf);
+          const nowExactSec = Math.floor(Date.now() / 1000);
+          const remCandleSec = Math.max(0, stepSecTf - (nowExactSec % stepSecTf));
+          const cdText =
+            remCandleSec >= 3600
+              ? `${Math.floor(remCandleSec / 3600)}h:${String(Math.floor((remCandleSec % 3600) / 60)).padStart(2, '0')}`
+              : `${String(Math.floor(remCandleSec / 60)).padStart(2, '0')}:${String(remCandleSec % 60).padStart(2, '0')}`;
+          const cdY = Math.min(padTop + priceAreaH - 6, clampedLiveY + 11);
+          ctx.fillStyle = '#0F172A';
+          ctx.fillRect(width - padRight + 2, cdY, padRight - 6, 15);
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(width - padRight + 2, cdY, padRight - 6, 15);
+          ctx.fillStyle = '#94A3B8';
+          ctx.font = '600 10px "JetBrains Mono", monospace';
+          ctx.fillText(cdText, width - padRight + 6, cdY + 11);
+
+          // Active trade entry horizontal line + optional Forex SL / TP1 lines + live status banner
           for (const trade of activeTrades) {
+            if (typeof trade.takeProfit === 'number' && trade.takeProfit > 0) {
+              const tpy = priceToY(trade.takeProfit);
+              if (tpy >= padTop && tpy <= padTop + priceAreaH) {
+                ctx.strokeStyle = '#10B981';
+                ctx.lineWidth = 1.25;
+                ctx.setLineDash([4, 4]);
+                ctx.beginPath();
+                ctx.moveTo(padLeft, tpy);
+                ctx.lineTo(width - padRight, tpy);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                const tpLabel = `TP ${formatPrice(trade.takeProfit, currAsset.decimals)}`;
+                ctx.font = '700 10px "JetBrains Mono", monospace';
+                const tpW = ctx.measureText(tpLabel).width;
+                const tpBoxY = Math.max(padTop + 2, tpy - 17);
+                ctx.fillStyle = 'rgba(6, 78, 59, 0.92)';
+                ctx.fillRect(width - padRight - tpW - 14, tpBoxY, tpW + 10, 15);
+                ctx.fillStyle = '#A7F3D0';
+                ctx.textAlign = 'right';
+                ctx.fillText(tpLabel, width - padRight - 9, tpBoxY + 11);
+              }
+            }
+            if (typeof trade.stopLoss === 'number' && trade.stopLoss > 0) {
+              const sly = priceToY(trade.stopLoss);
+              if (sly >= padTop && sly <= padTop + priceAreaH) {
+                ctx.strokeStyle = '#EF4444';
+                ctx.lineWidth = 1.25;
+                ctx.setLineDash([4, 4]);
+                ctx.beginPath();
+                ctx.moveTo(padLeft, sly);
+                ctx.lineTo(width - padRight, sly);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                const slLabel = `SL ${formatPrice(trade.stopLoss, currAsset.decimals)}`;
+                ctx.font = '700 10px "JetBrains Mono", monospace';
+                const slW = ctx.measureText(slLabel).width;
+                const slBoxY = Math.min(padTop + priceAreaH - 17, sly + 3);
+                ctx.fillStyle = 'rgba(127, 29, 29, 0.92)';
+                ctx.fillRect(width - padRight - slW - 14, slBoxY, slW + 10, 15);
+                ctx.fillStyle = '#FECACA';
+                ctx.textAlign = 'right';
+                ctx.fillText(slLabel, width - padRight - 9, slBoxY + 11);
+              }
+            }
+
             const ey = priceToY(trade.entryPrice);
             if (ey < padTop || ey > padTop + priceAreaH) continue;
             const liveSpot = targetPrice;
@@ -561,7 +629,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               Math.max(0, Math.ceil((trade.expiryTime - effectiveNowMs) / 1000))
             );
             const statusText = isTie ? 'AT ENTRY' : isCurrentlyWinning ? 'IN PROFIT' : 'IN LOSS';
-            const label = `${trade.direction} ENTRY ${formatPrice(trade.entryPrice, currAsset.decimals)} · ${remainingSec}s · ${statusText}`;
+            const label =
+              trade.tradeMode === 'forex'
+                ? `${trade.direction === 'UP' ? 'BUY' : 'SELL'} ${formatPrice(trade.entryPrice, currAsset.decimals)} · ${statusText}`
+                : `${trade.direction} ENTRY ${formatPrice(trade.entryPrice, currAsset.decimals)} · ${remainingSec}s · ${statusText}`;
             ctx.font = '600 11px "JetBrains Mono", monospace';
             const textW = ctx.measureText(label).width;
             const tagX = padLeft + 10;

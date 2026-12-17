@@ -62,7 +62,7 @@ async function startServer() {
       return;
     }
     const tf: Timeframe = ALLOWED_INTERVALS.has(rawTf) ? (rawTf as Timeframe) : '1m';
-    const expiry = Number.isFinite(rawExpiry) ? Math.min(300, Math.max(5, Math.floor(rawExpiry))) : 60;
+    const expiry = Number.isFinite(rawExpiry) ? Math.min(86400, Math.max(5, Math.floor(rawExpiry))) : 60;
 
     const snapshot = await getCanonicalSyncSnapshot(rawSymbol, tf, expiry, marketFilter);
     res.json(snapshot);
@@ -71,7 +71,7 @@ async function startServer() {
   app.get('/api/market/candles', async (req, res) => {
     const rawSymbol = String(req.query.symbol ?? 'EURUSDT').toUpperCase();
     const rawInterval = String(req.query.interval ?? '1m').toLowerCase();
-    const rawLimit = Number(req.query.limit ?? 80);
+    const rawLimit = Number(req.query.limit ?? 220);
 
     if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
       res.status(400).json({ error: 'Unsupported market symbol.' });
@@ -83,8 +83,8 @@ async function startServer() {
     }
 
     const limit = Number.isFinite(rawLimit)
-      ? Math.min(120, Math.max(20, Math.floor(rawLimit)))
-      : 80;
+      ? Math.min(240, Math.max(20, Math.floor(rawLimit)))
+      : 220;
 
     const data = await fetchMarketCandlesData(rawSymbol, rawInterval, limit);
     res.json({

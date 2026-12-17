@@ -289,5 +289,104 @@ test('tradeCycle enters PRE_ALERT 5-20s before entry, promotes cleanly to GET_RE
   assert.equal(aborted.nextState.preAlert, null);
 });
 
+test('tradeCycle in forex mode uses BUY/SELL SL/TP headlines and auto-settles on TP or SL hit before timer', () => {
+  const t0 = 1_700_000_000_000;
+  let state = createInitialTradeCycle('XAU/USD (Gold)', 900, t0, 'forex');
+  const forexPattern: LivePatternReadout = {
+    ...makeConfirmedPattern('UP', 900),
+    tradeSetup: {
+      entryPrice: 3710,
+      stopLoss: 3702,
+      takeProfit1: 3722,
+      takeProfit2: 3730,
+      riskRewardRatio: '1:2.3',
+    },
+  };
 
+  state = advanceTradeCycle({
+    state,
+    asset: 'XAU/USD (Gold)',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 3710,
+    latestCandleTime: 1000,
+    livePattern: forexPattern,
+    nowMs: t0 + 3000,
+  }).nextState;
+  assert.equal(state.phase, 'GET_READY');
 
+  state = advanceTradeCycle({
+    state,
+    asset: 'XAU/USD (Gold)',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 3710,
+    latestCandleTime: 1000,
+    livePattern: forexPattern,
+    nowMs: t0 + 5200,
+  }).nextState;
+  assert.equal(state.phase, 'LOCKED');
+  assert.equal(state.locked?.takeProfit, 3722);
+  assert.equal(state.locked?.stopLoss, 3702);
+  assert.match(formatCycleHeadline(state, 'en', t0 + 6000), /BUY \(LONG\)/);
+
+  // Price touches TP1 well before 15m expiry -> immediate PROFIT settlement
+  const tpHit = advanceTradeCycle({
+    state,
+    asset: 'XAU/USD (Gold)',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 3723,
+    latestCandleTime: 1000,
+    livePattern: forexPattern,
+    nowMs: t0 + 15_000,
+  });
+  assert.equal(tpHit.nextState.phase, 'NEXT_READY');
+  assert.equal(tpHit.newlySettled?.outcome, 'PROFIT');
+
+  // SELL setup hitting Stop Loss settles as LOSS
+  let sellState = createInitialTradeCycle('BTC/USD', 900, t0, 'forex');
+  const sellPattern: LivePatternReadout = {
+    ...makeConfirmedPattern('DOWN', 900),
+    tradeSetup: {
+      entryPrice: 94000,
+      stopLoss: 94300,
+      takeProfit1: 93550,
+      takeProfit2: 93250,
+      riskRewardRatio: '1:2.3',
+    },
+  };
+  sellState = advanceTradeCycle({
+    state: sellState,
+    asset: 'BTC/USD',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 94000,
+    latestCandleTime: 1000,
+    livePattern: sellPattern,
+    nowMs: t0 + 3000,
+  }).nextState;
+  sellState = advanceTradeCycle({
+    state: sellState,
+    asset: 'BTC/USD',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 94000,
+    latestCandleTime: 1000,
+    livePattern: sellPattern,
+    nowMs: t0 + 5200,
+  }).nextState;
+  assert.match(formatCycleHeadline(sellState, 'en', t0 + 6000), /SELL \(SHORT\)/);
+
+  const slHit = advanceTradeCycle({
+    state: sellState,
+    asset: 'BTC/USD',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 94350,
+    latestCandleTime: 1000,
+    livePattern: sellPattern,
+    nowMs: t0 + 12_000,
+  });
+  assert.equal(slHit.newlySettled?.outcome, 'LOSS');
+});

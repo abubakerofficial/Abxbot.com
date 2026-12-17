@@ -5,7 +5,7 @@ export const MIN_VISIBLE_BARS = 14;
 export const DEFAULT_VISIBLE_BARS = 56;
 export const MAX_VISIBLE_BARS = 240;
 
-export const TIMEFRAME_ZOOM_ORDER: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '1d'];
+export const TIMEFRAME_ZOOM_ORDER: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '4h', '1d'];
 
 export interface ChartSliceRange {
   startIdx: number;

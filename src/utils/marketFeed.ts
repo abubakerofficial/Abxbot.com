@@ -1,16 +1,83 @@
 import { getAssetBySymbol } from '../data/assets.ts';
 import type { Candle } from '../types/trading.ts';
 
-export const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '1h', '1d']);
+export const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '1h', '4h', '1d']);
 
 interface FxRateCache {
   fetchedAt: number;
   rates: Record<string, number>;
 }
 
+const goldApiCache = new Map<'XAU' | 'XAG', { fetchedAt: number; price: number }>();
+const goldApiInFlight = new Map<'XAU' | 'XAG', Promise<number | null>>();
+const GOLD_API_TTL_MS = 1_500;
+
+export async function fetchLiveGoldApiSpot(metal: 'XAU' | 'XAG'): Promise<number | null> {
+  const existing = goldApiCache.get(metal);
+  if (existing && Date.now() - existing.fetchedAt < GOLD_API_TTL_MS) {
+    return existing.price;
+  }
+  let pending = goldApiInFlight.get(metal);
+  if (!pending) {
+    pending = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2200);
+      try {
+        const resp = await fetch(`https://api.gold-api.com/price/${metal}`, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        clearTimeout(timer);
+        if (!resp.ok) return existing?.price ?? null;
+        const json = (await resp.json()) as { price?: number };
+        const p = Number(json?.price);
+        if (Number.isFinite(p) && p > 0) {
+          goldApiCache.set(metal, { fetchedAt: Date.now(), price: p });
+          return p;
+        }
+      } catch {
+        clearTimeout(timer);
+      }
+      return existing?.price ?? null;
+    })().finally(() => {
+      goldApiInFlight.delete(metal);
+    });
+    goldApiInFlight.set(metal, pending);
+  }
+  return pending;
+}
+
+const coinbaseSpotCache = new Map<string, { fetchedAt: number; price: number }>();
+
+async function fetchLiveCoinbaseSpotPrice(pair: string): Promise<number | null> {
+  const cached = coinbaseSpotCache.get(pair);
+  if (cached && Date.now() - cached.fetchedAt < 1_500) {
+    return cached.price;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1800);
+  try {
+    const resp = await fetch(`https://api.coinbase.com/v2/prices/${encodeURIComponent(pair)}/spot`, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    clearTimeout(timer);
+    if (!resp.ok) return cached?.price ?? null;
+    const json = (await resp.json()) as { data?: { amount?: string } };
+    const p = Number(json?.data?.amount);
+    if (Number.isFinite(p) && p > 0) {
+      coinbaseSpotCache.set(pair, { fetchedAt: Date.now(), price: p });
+      return p;
+    }
+  } catch {
+    clearTimeout(timer);
+  }
+  return cached?.price ?? null;
+}
+
 let fxCache: FxRateCache | null = null;
 let fxInFlight: Promise<Record<string, number> | null> | null = null;
-const FX_CACHE_TTL_MS = 60_000;
+const FX_CACHE_TTL_MS = 20_000;
 
 async function fetchLiveUsdFxRates(): Promise<Record<string, number> | null> {
   if (fxCache && Date.now() - fxCache.fetchedAt < FX_CACHE_TTL_MS) {
@@ -111,6 +178,8 @@ export function getIntervalStepSeconds(interval: string): number {
       return 900;
     case '1h':
       return 3600;
+    case '4h':
+      return 14400;
     case '1d':
       return 86400;
     default:
@@ -142,15 +211,17 @@ export function generateFallbackCandles(
   const tfMultiplier =
     interval === '1d'
       ? 9.5
-      : interval === '1h'
-        ? 3.2
-        : interval === '15m'
-          ? 1.9
-          : interval === '5m'
-            ? 1.35
-            : interval === '2m'
-              ? 1.15
-              : 1;
+      : interval === '4h'
+        ? 5.6
+        : interval === '1h'
+          ? 3.2
+          : interval === '15m'
+            ? 1.9
+            : interval === '5m'
+              ? 1.35
+              : interval === '2m'
+                ? 1.15
+                : 1;
   const volatility = baseAnchor * (isFx ? 0.00048 : 0.0024) * tfMultiplier;
 
   const bucketDelta = (bucketTime: number) => {
@@ -276,6 +347,8 @@ function mapIntervalToYahoo(interval: string): { yahooInterval: string; range: s
       return { yahooInterval: '15m', range: '5d' };
     case '1h':
       return { yahooInterval: '60m', range: '1mo' };
+    case '4h':
+      return { yahooInterval: '60m', range: '3mo' };
     case '1d':
       return { yahooInterval: '1d', range: '6mo' };
     default:
@@ -421,18 +494,37 @@ const marketCandlesInFlight = new Map<
   string,
   Promise<{ source: 'live' | 'simulated'; candles: Candle[] }>
 >();
-const MARKET_CANDLES_TTL_MS = 1_200;
+const MARKET_CANDLES_TTL_MS = 750;
+
+function rescaleCandlesToSpot(candles: Candle[], spot: number, decimals: number): Candle[] {
+  if (candles.length === 0 || !Number.isFinite(spot) || spot <= 0) return candles;
+  const lastClose = candles[candles.length - 1].close;
+  if (!Number.isFinite(lastClose) || lastClose <= 0) return candles;
+  const factor = spot / lastClose;
+  if (factor < 0.75 || factor > 1.35) return candles;
+  return candles.map((c) => ({
+    ...c,
+    open: Number((c.open * factor).toFixed(decimals)),
+    high: Number((c.high * factor).toFixed(decimals)),
+    low: Number((c.low * factor).toFixed(decimals)),
+    close: Number((c.close * factor).toFixed(decimals)),
+  }));
+}
 
 async function fetchBtcGoldRatioCandles(interval: string, limit: number, decimals: number): Promise<Candle[]> {
   const fetchLimit = interval === '2m' ? Math.min(500, Math.max(60, limit * 2 + 4)) : limit;
   const binanceIv = interval === '2m' ? '1m' : interval;
-  const [btcRaw, paxgRaw] = await Promise.all([
+  const [btcRaw, paxgRaw, xauSpot] = await Promise.all([
     fetchBinanceKlines('BTCUSDT', binanceIv, fetchLimit),
     fetchBinanceKlines('PAXGUSDT', binanceIv, fetchLimit),
+    fetchLiveGoldApiSpot('XAU'),
   ]);
   const btcBars = interval === '2m' ? aggregateCandlesToInterval(btcRaw, 120).slice(-limit) : btcRaw;
-  const goldBars = interval === '2m' ? aggregateCandlesToInterval(paxgRaw, 120).slice(-limit) : paxgRaw;
+  let goldBars = interval === '2m' ? aggregateCandlesToInterval(paxgRaw, 120).slice(-limit) : paxgRaw;
   if (btcBars.length < 10 || goldBars.length < 10) return [];
+  if (xauSpot && xauSpot > 0) {
+    goldBars = rescaleCandlesToSpot(goldBars, xauSpot, 2);
+  }
 
   const goldByTime = new Map<number, Candle>();
   for (const g of goldBars) goldByTime.set(g.time, g);
@@ -472,8 +564,9 @@ async function fetchMarketCandlesDataUncached(
 
   const binanceTarget = asset.binanceSymbol ?? asset.spotBinanceSymbol;
 
-  // 1. Live Binance OHLCV klines (covers live crypto, live FX majors, Gold, and Crypto OTC underlying benchmarks)
+  // 1. Live Binance OHLCV klines (covers live crypto, Gold basis, and Crypto OTC benchmarks)
   if (binanceTarget) {
+    let direct: Candle[] = [];
     if (interval === '2m') {
       const raw1m = await fetchBinanceKlines(
         binanceTarget,
@@ -481,28 +574,43 @@ async function fetchMarketCandlesDataUncached(
         Math.min(500, Math.max(40, limit * 2 + 4))
       );
       if (raw1m.length >= 20) {
-        const agg2m = aggregateCandlesToInterval(raw1m, 120).slice(-limit);
-        if (agg2m.length >= 10) {
-          return { source: 'live', candles: agg2m };
-        }
+        direct = aggregateCandlesToInterval(raw1m, 120).slice(-limit);
       }
     } else {
-      const direct = await fetchBinanceKlines(binanceTarget, interval, limit);
-      if (direct.length >= 10) {
-        return { source: 'live', candles: direct };
+      direct = await fetchBinanceKlines(binanceTarget, interval, limit);
+    }
+    if (direct.length >= 10) {
+      if (asset.goldApiSymbol === 'XAU') {
+        const xauSpot = await fetchLiveGoldApiSpot('XAU');
+        if (xauSpot && xauSpot > 0) {
+          return { source: 'live', candles: rescaleCandlesToSpot(direct, xauSpot, asset.decimals) };
+        }
       }
+      return { source: 'live', candles: direct };
     }
   }
 
-  // 2. Real Yahoo Finance intraday/swing OHLCV (covers ALL real Forex crosses, Stocks, Indices, Silver, Oil, & FX spot benchmarks)
-  if (asset.yahooSymbol) {
-    const yahooCandles = await fetchYahooChartCandles(asset.yahooSymbol, interval, limit);
-    if (yahooCandles.length >= 10) {
-      return { source: 'live', candles: yahooCandles };
+  // 2. Live Metals Spot API (XAU/USD Gold & XAG/USD Silver) + FX Spot Rate (Coinbase / Open ER)
+  if (asset.goldApiSymbol) {
+    const metalSpot = await fetchLiveGoldApiSpot(asset.goldApiSymbol);
+    if (metalSpot && metalSpot > 0) {
+      return {
+        source: 'live',
+        candles: generateFallbackCandles(symbol, interval, limit, metalSpot),
+      };
     }
   }
 
-  // 3. Live FX Spot Rate Anchoring fallback for Exotic OTC pairs if intraday bars are unavailable
+  if (asset.coinbasePair) {
+    const cbSpot = await fetchLiveCoinbaseSpotPrice(asset.coinbasePair);
+    if (cbSpot && cbSpot > 0) {
+      return {
+        source: 'live',
+        candles: generateFallbackCandles(symbol, interval, limit, cbSpot),
+      };
+    }
+  }
+
   if (asset.fxBase && asset.fxQuote) {
     const rates = await fetchLiveUsdFxRates();
     if (rates) {
@@ -513,6 +621,22 @@ async function fetchMarketCandlesDataUncached(
           candles: generateFallbackCandles(symbol, interval, limit, liveCross),
         };
       }
+    }
+  }
+
+  // 3. Real Yahoo Finance intraday/swing OHLCV fallback for Commodities/Stocks/Indices
+  if (asset.yahooSymbol) {
+    const rawYahoo = await fetchYahooChartCandles(
+      asset.yahooSymbol,
+      interval,
+      interval === '4h' ? Math.min(480, limit * 4 + 8) : limit
+    );
+    const yahooCandles =
+      interval === '4h' && rawYahoo.length >= 8
+        ? aggregateCandlesToInterval(rawYahoo, 14400).slice(-limit)
+        : rawYahoo;
+    if (yahooCandles.length >= 10) {
+      return { source: 'live', candles: yahooCandles };
     }
   }
 

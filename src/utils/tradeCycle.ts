@@ -50,6 +50,10 @@ export interface LockedTradeCall {
   experienceNoteEn: string;
   experienceNoteUr: string;
   source: 'engine' | 'gemini';
+  mode?: 'binary' | 'forex';
+  stopLoss?: number;
+  takeProfit?: number;
+  takeProfit2?: number;
 }
 
 export interface CompletedCycleOutcome {
@@ -71,6 +75,7 @@ export interface TradeCycleState {
   phase: TradeCyclePhase;
   asset: string;
   expirySeconds: number;
+  mode?: 'binary' | 'forex';
   waitStartedAt: number;
   preAlert: PreAlertSetup | null;
   pending: PendingTradeSetup | null;
@@ -85,12 +90,14 @@ export const GET_READY_VERIFY_MS = 2000;
 export function createInitialTradeCycle(
   asset: string,
   expirySeconds: number,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  mode: 'binary' | 'forex' = 'binary'
 ): TradeCycleState {
   return {
     phase: 'WAITING',
     asset,
     expirySeconds,
+    mode,
     waitStartedAt: nowMs,
     preAlert: null,
     pending: null,
@@ -177,6 +184,7 @@ export interface AdvanceCycleInput {
   latestCandleTime: number;
   livePattern: LivePatternReadout | null;
   nowMs: number;
+  mode?: 'binary' | 'forex';
 }
 
 export interface AdvanceCycleResult {
@@ -191,18 +199,23 @@ export interface AdvanceCycleResult {
 /**
  * Pure, deterministic 4-stage disciplined state machine:
  *   WAITING    --(confirmed A+ setup)--> GET_READY (Horn/Vibrate + 2s double-check verification!)
- *   GET_READY  --(still confirmed after 2s)--> LOCKED (Entry chime + Vibrate + full expiry countdown, NEVER flips!)
+ *   GET_READY  --(still confirmed after 2s)--> LOCKED (Entry chime + Vibrate + full expiry/SL-TP, NEVER flips!)
  *              --(invalidates during check)--> WAITING (Trap avoided!)
- *   LOCKED     --(countdown reaches 0)--> NEXT_READY ("Let's Start New Trade!")
+ *   LOCKED     --(countdown reaches 0 OR TP/SL hit in Forex)--> NEXT_READY ("Let's Start New Trade!")
  *   NEXT_READY --(next candle or manual click)--> WAITING
  */
 export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult {
   const { state, asset, expirySeconds, currentPrice, latestCandleTime, livePattern, nowMs } = input;
+  const activeMode: 'binary' | 'forex' = input.mode ?? state.mode ?? 'binary';
 
-  // Reset cleanly if user switched asset pair or expiry horizon
-  if (state.asset !== asset || state.expirySeconds !== expirySeconds) {
+  // Reset cleanly if user switched asset pair, mode, or horizon
+  if (
+    state.asset !== asset ||
+    state.expirySeconds !== expirySeconds ||
+    (state.mode ?? 'binary') !== activeMode
+  ) {
     return {
-      nextState: createInitialTradeCycle(asset, expirySeconds, nowMs),
+      nextState: createInitialTradeCycle(asset, expirySeconds, nowMs, activeMode),
       enteredPreAlert: null,
       enteredGetReady: null,
       newlyLocked: null,
@@ -211,9 +224,26 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     };
   }
 
-  // Stage 3: LOCKED — NEVER flip UP/DOWN while countdown is active!
+  // Stage 3: LOCKED — NEVER flip UP/DOWN while countdown or Forex SL/TP is active!
   if (state.phase === 'LOCKED' && state.locked) {
-    if (nowMs < state.locked.expiresAt) {
+    const locked = state.locked;
+    const isForexLocked = (locked.mode ?? activeMode) === 'forex';
+    const hitTp =
+      isForexLocked &&
+      typeof locked.takeProfit === 'number' &&
+      currentPrice > 0 &&
+      (locked.direction === 'UP'
+        ? currentPrice >= locked.takeProfit
+        : currentPrice <= locked.takeProfit);
+    const hitSl =
+      isForexLocked &&
+      typeof locked.stopLoss === 'number' &&
+      currentPrice > 0 &&
+      (locked.direction === 'UP'
+        ? currentPrice <= locked.stopLoss
+        : currentPrice >= locked.stopLoss);
+
+    if (!hitTp && !hitSl && nowMs < locked.expiresAt) {
       return {
         nextState: state,
         enteredPreAlert: null,
@@ -224,12 +254,12 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       };
     }
 
-    const exitPrice = currentPrice > 0 ? currentPrice : state.locked.entryPrice;
-    const outcome = settleDirectionPrice(
-      state.locked.direction,
-      state.locked.entryPrice,
-      exitPrice
-    );
+    const exitPrice = currentPrice > 0 ? currentPrice : locked.entryPrice;
+    const outcome = hitTp
+      ? 'PROFIT'
+      : hitSl
+        ? 'LOSS'
+        : settleDirectionPrice(locked.direction, locked.entryPrice, exitPrice);
 
     const completed: CompletedCycleOutcome = {
       id: state.locked.id,
@@ -342,14 +372,16 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
 
     // Passed double-check verification -> LOCK THE CONFIRMED TRADE!
     const lp = livePattern!;
+    const effectiveHorizonSec =
+      activeMode === 'forex' ? Math.max(expirySeconds, 900) : expirySeconds;
     const lockedCall: LockedTradeCall = {
       id: `cyc-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
       asset,
       direction: state.pending.direction,
       entryPrice: currentPrice,
       lockedAt: nowMs,
-      expirySeconds,
-      expiresAt: nowMs + expirySeconds * 1000,
+      expirySeconds: effectiveHorizonSec,
+      expiresAt: nowMs + effectiveHorizonSec * 1000,
       candleTime: latestCandleTime,
       confidence: lp.confidence,
       patternName: lp.patternName,
@@ -361,6 +393,10 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       experienceNoteEn: lp.experienceNoteEn,
       experienceNoteUr: lp.experienceNoteUr,
       source: 'engine',
+      mode: activeMode,
+      stopLoss: lp.tradeSetup?.stopLoss,
+      takeProfit: lp.tradeSetup?.takeProfit1,
+      takeProfit2: lp.tradeSetup?.takeProfit2,
     };
 
     return {
@@ -544,6 +580,17 @@ export function formatCycleHeadline(
   }
 
   if (state.phase === 'LOCKED' && state.locked) {
+    const isFx = (state.locked.mode ?? state.mode ?? 'binary') === 'forex';
+    if (isFx) {
+      if (state.locked.direction === 'UP') {
+        return lang === 'ur'
+          ? 'کنفرم فوریکس ٹریڈ: ابھی BUY (خریدیں) لگائیں · TP/SL آن'
+          : 'FOREX TRADE ACTIVE: BUY (LONG) · TP / SL TRACKING';
+      }
+      return lang === 'ur'
+        ? 'کنفرم فوریکس ٹریڈ: ابھی SELL (بیچیں) لگائیں · TP/SL آن'
+        : 'FOREX TRADE ACTIVE: SELL (SHORT) · TP / SL TRACKING';
+    }
     const rem = getCycleRemainingSeconds(state, nowMs);
     if (state.locked.direction === 'UP') {
       return lang === 'ur'
@@ -563,6 +610,12 @@ export function formatCycleHeadline(
     }
     const tag = res === 'PROFIT' ? 'WIN ✓' : res === 'LOSS' ? 'LOSS ✕' : 'TIE';
     return `${tag} — LET'S START NEW TRADE!`;
+  }
+
+  if (state.mode === 'forex') {
+    return lang === 'ur'
+      ? 'فوریکس سکینر — پورا چارٹ سکین کر کے BUY / SELL سیٹ اپ تلاش ہو رہا ہے'
+      : 'FOREX SCANNER — HUNTING A+ BUY / SELL SETUP WITH SL & TP';
   }
 
   return lang === 'ur'

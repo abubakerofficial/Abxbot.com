@@ -29,16 +29,19 @@ test('computeChartSliceRange clamps zoom visibleCount and horizontal panOffset c
   assert.equal(pannedLeft.isAtLiveEdge, false);
 });
 
-test('stepTimeframeOnZoom steps cleanly between 1m, 1h, and 1d charts and formats spans', () => {
+test('stepTimeframeOnZoom steps cleanly between 1m, 1h, 4h, and 1d charts and formats spans', () => {
   assert.equal(stepTimeframeOnZoom('1m', 'out'), '2m');
   assert.equal(stepTimeframeOnZoom('15m', 'out'), '1h');
-  assert.equal(stepTimeframeOnZoom('1h', 'out'), '1d');
+  assert.equal(stepTimeframeOnZoom('1h', 'out'), '4h');
+  assert.equal(stepTimeframeOnZoom('4h', 'out'), '1d');
   assert.equal(stepTimeframeOnZoom('1d', 'out'), null);
-  assert.equal(stepTimeframeOnZoom('1d', 'in'), '1h');
+  assert.equal(stepTimeframeOnZoom('1d', 'in'), '4h');
+  assert.equal(stepTimeframeOnZoom('4h', 'in'), '1h');
   assert.equal(stepTimeframeOnZoom('1m', 'in'), null);
 
   assert.equal(formatVisibleSpanLabel(45, '1m'), '45m');
   assert.equal(formatVisibleSpanLabel(12, '1h'), '12H');
   assert.equal(formatVisibleSpanLabel(24, '1h'), '1D');
+  assert.equal(formatVisibleSpanLabel(6, '4h'), '1D');
   assert.equal(formatVisibleSpanLabel(90, '1d'), '90D');
 });

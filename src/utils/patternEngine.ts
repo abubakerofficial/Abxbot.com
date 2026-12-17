@@ -62,14 +62,39 @@ export interface LivePatternReadout {
   };
 }
 
+export function timeframeToSeconds(tf: Timeframe): number {
+  switch (tf) {
+    case '1m':
+      return 60;
+    case '2m':
+      return 120;
+    case '5m':
+      return 300;
+    case '15m':
+      return 900;
+    case '1h':
+      return 3600;
+    case '4h':
+      return 14400;
+    case '1d':
+      return 86400;
+    default:
+      return 60;
+  }
+}
+
 export function formatExpiryLabel(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
+  if (seconds >= 86400) return `${Math.round(seconds / 86400)}d`;
+  if (seconds >= 3600) return `${Math.round(seconds / 3600)}h`;
   const mins = Math.round(seconds / 60);
   return `${mins}m`;
 }
 
 export function formatExpiryLabelUr(seconds: number): string {
   if (seconds < 60) return `${seconds} سیکنڈ`;
+  if (seconds >= 86400) return `${Math.round(seconds / 86400)} دن`;
+  if (seconds >= 3600) return `${Math.round(seconds / 3600)} گھنٹہ`;
   const mins = Math.round(seconds / 60);
   return `${mins} منٹ`;
 }

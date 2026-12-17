@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ALL_OTC_SYMBOLS,
   filterOtcOnlyRadarItems,
+  filterRadarItemsByMode,
   isCryptoOtcSymbol,
   isOtcSymbol,
   resolveOtcPairSymbol,
@@ -94,3 +95,36 @@ test('sortRadarItemsOtcFirst and filterOtcOnlyRadarItems keep OTC markets strict
   assert.equal(otcOnly.every((item) => item.isOtc), true);
   assert.equal(otcOnly.some((item) => item.symbol === 'BTCUSDT'), false);
 });
+
+test('filterRadarItemsByMode in forex mode pins XAU/USD Gold, BTC/USD, and BTC/Gold first cleanly', () => {
+  const mkItem = (symbol: string, displayName: string, confidence = 65): PairRadarItem => ({
+    symbol,
+    displayName,
+    payout: 0.89,
+    isOtc: false,
+    isForex: true,
+    direction: 'SKIP',
+    confirmed: false,
+    confidence,
+    checksPassed: 3,
+    totalChecks: 7,
+    htfTrend: 'SIDEWAYS',
+    price: 100,
+    decimals: 2,
+    upcomingStatus: 'WAIT',
+  });
+  const forexRanked = filterRadarItemsByMode(
+    [
+      mkItem('USDJPY', 'USD/JPY', 70),
+      mkItem('BTCXAU', 'BTC/Gold', 68),
+      mkItem('BTCUSDT', 'BTC/USD', 69),
+      mkItem('PAXGUSDT', 'XAU/USD (Gold)', 66),
+    ],
+    'forex'
+  );
+  assert.deepEqual(
+    forexRanked.map((i) => i.symbol),
+    ['PAXGUSDT', 'BTCUSDT', 'BTCXAU', 'USDJPY']
+  );
+});
+

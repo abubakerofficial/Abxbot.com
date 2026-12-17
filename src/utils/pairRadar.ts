@@ -104,17 +104,43 @@ export function filterRadarItemsByMode(
   mode: MarketFilterMode
 ): PairRadarItem[] {
   if (mode === 'otc') return filterOtcOnlyRadarItems(items);
-  if (mode === 'forex') return filterForexOnlyRadarItems(items);
+  if (mode === 'forex') return sortRadarItemsForexPriority(filterForexOnlyRadarItems(items));
   return items;
+}
+
+const FEATURED_FOREX_PRIORITY = new Map<string, number>([
+  ['PAXGUSDT', 0],
+  ['BTCUSDT', 1],
+  ['BTCXAU', 2],
+  ['XAGUSD', 3],
+  ['EURUSDT', 4],
+  ['GBPUSDT', 5],
+  ['USDJPY', 6],
+  ['AUDUSDT', 7],
+  ['USCRUDE', 8],
+  ['ETHUSDT', 9],
+]);
+
+export function sortRadarItemsForexPriority(items: PairRadarItem[]): PairRadarItem[] {
+  return [...items].sort((a, b) => {
+    const aReady = a.confirmed && a.direction !== 'SKIP' ? 0 : a.upcomingStatus === 'INCOMING' ? 1 : 2;
+    const bReady = b.confirmed && b.direction !== 'SKIP' ? 0 : b.upcomingStatus === 'INCOMING' ? 1 : 2;
+    if (aReady !== bReady) return aReady - bReady;
+    const aFeat = FEATURED_FOREX_PRIORITY.get(a.symbol) ?? 99;
+    const bFeat = FEATURED_FOREX_PRIORITY.get(b.symbol) ?? 99;
+    if (aFeat !== bFeat) return aFeat - bFeat;
+    if (b.confidence !== a.confidence) return b.confidence - a.confidence;
+    return a.symbol.localeCompare(b.symbol);
+  });
 }
 
 export const LIVE_CRYPTO_COMMODITY_SYMBOLS: string[] = [
   'PAXGUSDT',
+  'BTCUSDT',
   'BTCXAU',
   'XAGUSD',
   'USCRUDE',
   'UKBRENT',
-  'BTCUSDT',
   'ETHUSDT',
   'SOLUSDT',
   'BNBUSDT',

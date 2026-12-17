@@ -51,8 +51,11 @@ test('generateSubSecondOtcTick is wall-clock deterministic across independent mo
 });
 
 test('getCanonicalSyncSnapshot supports strict forex mode with full live Forex radar and distinct market tick dynamics', async () => {
-  const snapForex = await getCanonicalSyncSnapshot('EURUSDT', '1m', 60, 'forex');
+  const snapForex = await getCanonicalSyncSnapshot('PAXGUSDT', '15m', 60, 'forex');
   assert.equal(snapForex.marketFilter, 'forex');
+  assert.equal(snapForex.tradeCycle.mode, 'forex');
+  assert.equal(snapForex.tradeCycle.expirySeconds, 900);
+  assert.ok(snapForex.currentPrice > 2500, `expected live XAU/USD Gold spot (>2500), got ${snapForex.currentPrice}`);
   assert.ok(snapForex.radarItems.length >= 20, `expected broad Forex universe, got ${snapForex.radarItems.length}`);
   const forexSyms = new Set(snapForex.radarItems.map((item) => item.symbol));
   assert.ok(forexSyms.has('PAXGUSDT'), 'expected Gold (PAXGUSDT) inside Forex radar');

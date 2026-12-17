@@ -20,7 +20,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { AISignal, Language, TradeRecord } from '../types/trading';
+import type { AISignal, Language, Timeframe, TradeRecord } from '../types/trading';
 import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
 import {
@@ -44,9 +44,19 @@ const EXPIRY_HORIZONS = [
   { label: '5m', seconds: 300 },
 ];
 
+const FOREX_TOP_TIMEFRAMES: ReadonlyArray<{ tf: Timeframe; label: string }> = [
+  { tf: '5m', label: '5m' },
+  { tf: '15m', label: '15m' },
+  { tf: '1h', label: '1H' },
+  { tf: '4h', label: '4H' },
+  { tf: '1d', label: '1D' },
+];
+
 interface TopBotBarProps {
   assetName: string;
   decimals: number;
+  timeframe?: Timeframe;
+  onSelectTimeframe?: (tf: Timeframe) => void;
   expirySeconds: number;
   onSelectExpiry: (seconds: number) => void;
   signal: AISignal | null;
@@ -83,6 +93,8 @@ interface TopBotBarProps {
 export const TopBotBar: React.FC<TopBotBarProps> = ({
   assetName,
   decimals,
+  timeframe = '1m',
+  onSelectTimeframe,
   expirySeconds,
   onSelectExpiry,
   signal,
@@ -336,31 +348,60 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   : cyclePhase === 'GET_READY'
                     ? 'GET READY'
                     : cyclePhase === 'LOCKED'
-                      ? `LOCKED ${expiryLabel.toUpperCase()}`
+                      ? forexOnlyMode
+                        ? `FOREX ${timeframe.toUpperCase()} SL/TP`
+                        : `LOCKED ${expiryLabel.toUpperCase()}`
                       : cyclePhase === 'NEXT_READY'
                         ? 'NEXT CANDLE'
-                        : `${expiryLabel.toUpperCase()} ENGINE`}
+                        : forexOnlyMode
+                          ? `FOREX ${timeframe.toUpperCase()} ENGINE`
+                          : `${expiryLabel.toUpperCase()} ENGINE`}
               </span>
-              <div
-                role="group"
-                aria-label="Forecast expiry horizon"
-                className="inline-flex items-center gap-0.5 p-0.5 bg-[#0B0F17] border border-slate-800 rounded-md shrink-0"
-              >
-                {EXPIRY_HORIZONS.map((opt) => (
-                  <button
-                    key={opt.seconds}
-                    type="button"
-                    onClick={() => onSelectExpiry(opt.seconds)}
-                    className={`px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded transition-colors cursor-pointer ${
-                      expirySeconds === opt.seconds
-                        ? 'bg-blue-600 text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+              {forexOnlyMode && onSelectTimeframe ? (
+                <div
+                  role="group"
+                  data-testid="forex-timeframe-group"
+                  aria-label="Forex institutional chart timeframe"
+                  className="inline-flex items-center gap-0.5 p-0.5 bg-[#0B0F17] border border-emerald-500/35 rounded-md shrink-0"
+                >
+                  {FOREX_TOP_TIMEFRAMES.map((opt) => (
+                    <button
+                      key={opt.tf}
+                      type="button"
+                      onClick={() => onSelectTimeframe(opt.tf)}
+                      className={`px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded transition-colors cursor-pointer ${
+                        timeframe === opt.tf
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div
+                  role="group"
+                  data-testid="binary-expiry-group"
+                  aria-label="Forecast expiry horizon"
+                  className="inline-flex items-center gap-0.5 p-0.5 bg-[#0B0F17] border border-slate-800 rounded-md shrink-0"
+                >
+                  {EXPIRY_HORIZONS.map((opt) => (
+                    <button
+                      key={opt.seconds}
+                      type="button"
+                      onClick={() => onSelectExpiry(opt.seconds)}
+                      className={`px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded transition-colors cursor-pointer ${
+                        expirySeconds === opt.seconds
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <div
               data-testid="ai-signal-result"
@@ -474,8 +515,15 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           {activeTrade && (
             <div className="flex flex-wrap items-center gap-2 pr-2 mr-1 border-r border-slate-800 text-xs font-mono tabular-nums">
               <span className="text-slate-200 font-semibold">
-                {activeTrade.direction} {remainingSec}s
+                {activeTrade.tradeMode === 'forex'
+                  ? `${activeTrade.direction === 'UP' ? 'BUY' : 'SELL'} ${activeTrade.lotSize ? `${activeTrade.lotSize}L` : ''}`
+                  : `${activeTrade.direction} ${remainingSec}s`}
               </span>
+              {activeTrade.tradeMode === 'forex' && activeTrade.stopLoss && activeTrade.takeProfit && (
+                <span className="hidden sm:inline text-[11px] text-slate-400">
+                  SL {formatPrice(activeTrade.stopLoss, decimals)} · TP {formatPrice(activeTrade.takeProfit, decimals)}
+                </span>
+              )}
               <span
                 className={
                   isTie

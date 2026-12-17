@@ -18,7 +18,7 @@ import {
   type MarketFilterMode,
   type PairRadarItem,
 } from './pairRadar.ts';
-import { evaluateLivePattern, type LivePatternReadout } from './patternEngine.ts';
+import { evaluateLivePattern, timeframeToSeconds, type LivePatternReadout } from './patternEngine.ts';
 import {
   advanceTradeCycle,
   createInitialTradeCycle,
@@ -59,7 +59,7 @@ const syncCache = new Map<string, { fetchedAt: number; snapshot: CanonicalSyncSn
 const syncInFlight = new Map<string, Promise<CanonicalSyncSnapshot>>();
 const intelSlowCache = new Map<string, { fetchedAt: number; report: MarketIntelligenceReport }>();
 
-const SYNC_CACHE_TTL_MS = 900;
+const SYNC_CACHE_TTL_MS = 450;
 const INTEL_SLOW_TTL_MS = 18_000;
 
 async function getFastCachedIntelligence(symbol: string): Promise<MarketIntelligenceReport | null> {
@@ -84,20 +84,22 @@ function getOrAdvanceCanonicalCycle(params: {
   key: string;
   assetName: string;
   expirySeconds: number;
+  mode: 'binary' | 'forex';
   currentPrice: number;
   latestCandleTime: number;
   livePattern: LivePatternReadout | null;
   nowMs: number;
 }): TradeCycleState {
-  const { key, assetName, expirySeconds, currentPrice, latestCandleTime, livePattern, nowMs } = params;
+  const { key, assetName, expirySeconds, mode, currentPrice, latestCandleTime, livePattern, nowMs } = params;
   const existing = canonicalCycles.get(key);
   const baseState =
-    existing?.state ?? createInitialTradeCycle(assetName, expirySeconds, nowMs);
+    existing?.state ?? createInitialTradeCycle(assetName, expirySeconds, nowMs, mode);
 
   const res = advanceTradeCycle({
     state: baseState,
     asset: assetName,
     expirySeconds,
+    mode,
     currentPrice,
     latestCandleTime,
     livePattern,
@@ -140,7 +142,10 @@ export async function getCanonicalSyncSnapshot(
   const now = Date.now();
   const cached = syncCache.get(cacheKey);
   if (cached && now - cached.fetchedAt < SYNC_CACHE_TTL_MS) {
-    return cached.snapshot;
+    return {
+      ...cached.snapshot,
+      serverNowMs: Date.now(),
+    };
   }
 
   let pending = syncInFlight.get(cacheKey);
@@ -179,12 +184,16 @@ export async function getCanonicalSyncSnapshot(
             ? computeTechnicalSummary(mtfBundle['1h']).trend
             : tech.trend;
 
+      const cycleMode: 'binary' | 'forex' = marketFilter === 'forex' ? 'forex' : 'binary';
+      const effectiveHorizonSec =
+        cycleMode === 'forex' ? timeframeToSeconds(timeframe) : expirySeconds;
+
       const livePattern = evaluateLivePattern(
         tech,
         asset.displayName,
         timeframe,
         [],
-        expirySeconds,
+        effectiveHorizonSec,
         [],
         candles,
         htfTrend,
@@ -193,11 +202,12 @@ export async function getCanonicalSyncSnapshot(
       );
 
       const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
-      const cycleKey = `${symbol}:${timeframe}:${expirySeconds}`;
+      const cycleKey = `${symbol}:${timeframe}:${effectiveHorizonSec}:${cycleMode}`;
       const tradeCycle = getOrAdvanceCanonicalCycle({
         key: cycleKey,
         assetName: asset.displayName,
-        expirySeconds,
+        expirySeconds: effectiveHorizonSec,
+        mode: cycleMode,
         currentPrice: tech.currentPrice,
         latestCandleTime,
         livePattern,

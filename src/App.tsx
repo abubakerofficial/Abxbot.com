@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { FloatingOverlayHUD } from './components/FloatingOverlayHUD';
 import type { LiveQuoteSnapshot } from './components/CandlestickChart';
-import { LiveScannerView } from './components/LiveScannerView';
+import { LiveScannerView, type PlaceTradeOrderOptions } from './components/LiveScannerView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { QuotexOverlayView } from './components/QuotexOverlayView';
 import { TopBotBar } from './components/TopBotBar';
@@ -45,6 +45,7 @@ import { startBackgroundTicker } from './utils/backgroundWorker';
 import {
   evaluateLivePattern,
   formatExpiryLabel,
+  timeframeToSeconds,
   type PriceTick,
 } from './utils/patternEngine';
 import {
@@ -57,6 +58,7 @@ import {
 import { parseSafeJsonText } from './utils/imagePrep';
 import {
   fetchLiveBinanceSpotPrice,
+  fetchLiveGoldApiSpot,
   fetchMarketCandlesData,
   fetchMultiTimeframeBundle,
   type MultiTimeframeCandleBundle,
@@ -209,10 +211,15 @@ export default function App() {
   const otcOnlyMode = marketFilter === 'otc';
   const forexOnlyMode = marketFilter === 'forex';
   const [pcWindowMode, setPcWindowMode] = useState<boolean>(loadSavedPcWindow);
-  const [selectedSymbol, setSelectedSymbol] = useState<string>(() =>
-    loadSavedMarketFilter() === 'otc' ? 'EURUSD_OTC' : 'EURUSDT'
+  const [selectedSymbol, setSelectedSymbol] = useState<string>(() => {
+    const mode = loadSavedMarketFilter();
+    if (mode === 'otc') return 'EURUSD_OTC';
+    if (mode === 'forex') return 'PAXGUSDT';
+    return 'EURUSDT';
+  });
+  const [timeframe, setTimeframe] = useState<Timeframe>(() =>
+    loadSavedMarketFilter() === 'forex' ? '15m' : '1m'
   );
-  const [timeframe, setTimeframe] = useState<Timeframe>('1m');
   const [expirySeconds, setExpirySeconds] = useState<number>(60);
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfBundle, setMtfBundle] = useState<MultiTimeframeCandleBundle | null>(null);
@@ -261,7 +268,12 @@ export default function App() {
   });
   const [cycleExperience, setCycleExperience] = useState<TradeRecord[]>([]);
   const [tradeCycle, setTradeCycle] = useState<TradeCycleState>(() =>
-    createInitialTradeCycle('EUR/USD', 60)
+    createInitialTradeCycle(
+      'EUR/USD',
+      60,
+      Date.now(),
+      loadSavedMarketFilter() === 'forex' ? 'forex' : 'binary'
+    )
   );
   const pipWindowRef = useRef<Window | null>(null);
   const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -339,6 +351,7 @@ export default function App() {
     () => [...trades, ...cycleExperience].slice(0, 30),
     [trades, cycleExperience]
   );
+  const effectiveExpirySeconds = forexOnlyMode ? timeframeToSeconds(timeframe) : expirySeconds;
   const livePattern = useMemo(
     () =>
       evaluateLivePattern(
@@ -346,7 +359,7 @@ export default function App() {
         asset.displayName,
         timeframe,
         experienceTrades,
-        expirySeconds,
+        effectiveExpirySeconds,
         priceTicks,
         candles,
         htfTrend,
@@ -358,7 +371,7 @@ export default function App() {
       asset.displayName,
       timeframe,
       experienceTrades,
-      expirySeconds,
+      effectiveExpirySeconds,
       priceTicks,
       candles,
       htfTrend,
@@ -423,6 +436,7 @@ export default function App() {
       const next: MarketFilterMode = prev === 'otc' ? 'all' : 'otc';
       if (next === 'otc') {
         setSelectedSymbol((curr) => resolveOtcPairSymbol(curr));
+        setTimeframe((tf) => (tf === '4h' ? '1m' : tf));
       }
       return next;
     });
@@ -433,6 +447,9 @@ export default function App() {
       const next: MarketFilterMode = prev === 'forex' ? 'all' : 'forex';
       if (next === 'forex') {
         setSelectedSymbol((curr) => resolveForexPairSymbol(curr));
+        setTimeframe((tf) => (tf === '1m' || tf === '2m' ? '15m' : tf));
+      } else {
+        setTimeframe((tf) => (tf === '4h' ? '1h' : tf));
       }
       return next;
     });
@@ -521,7 +538,7 @@ export default function App() {
   }, [voiceAlerts, soundAlerts, lang]);
 
   useEffect(() => {
-    const ticker = startBackgroundTicker(450, (ts) => {
+    const ticker = startBackgroundTicker(100, (ts) => {
       if (typeof document !== 'undefined' && document.hidden) return;
       setNowMs(ts + serverOffsetMsRef.current);
       const q = liveQuoteRef.current;
@@ -628,21 +645,27 @@ export default function App() {
     let cancelled = false;
     const pullSync = async () => {
       try {
+        const reqStartedAt = Date.now();
         const resp = await fetch(
-          `/api/market/sync?symbol=${encodeURIComponent(selectedSymbol)}&timeframe=${encodeURIComponent(timeframe)}&expiry=${expirySeconds}&marketFilter=${marketFilter}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
+          `/api/market/sync?symbol=${encodeURIComponent(selectedSymbol)}&timeframe=${encodeURIComponent(timeframe)}&expiry=${effectiveExpirySeconds}&marketFilter=${marketFilter}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
           { credentials: 'same-origin' }
         );
         if (!resp.ok) return;
         const parsed = parseSafeJsonText<CanonicalSyncSnapshot>(await resp.text(), resp.status);
+        const reqFinishedAt = Date.now();
         if (!parsed.ok || cancelled) return;
 
         const snap = parsed.data;
         if (snap.symbol !== selectedSymbol || snap.timeframe !== timeframe) return;
 
-        lastSyncOkAtRef.current = Date.now();
+        lastSyncOkAtRef.current = reqFinishedAt;
         if (snap.serverNowMs > 0) {
-          serverOffsetMsRef.current = snap.serverNowMs - Date.now();
-          setNowMs(snap.serverNowMs);
+          const rttHalf = Math.max(0, Math.round((reqFinishedAt - reqStartedAt) / 2));
+          const estimatedServerNow = snap.serverNowMs + rttHalf;
+          const rawOffset = estimatedServerNow - reqFinishedAt;
+          // Only apply clock correction if device clock genuinely differs from UTC server by >1.5s; prevents network latency lag
+          serverOffsetMsRef.current = Math.abs(rawOffset) > 1500 ? rawOffset : 0;
+          setNowMs(Date.now() + serverOffsetMsRef.current);
         }
 
         if (Array.isArray(snap.candles) && snap.candles.length > 0) {
@@ -651,10 +674,19 @@ export default function App() {
             Boolean(asset.binanceSymbol) &&
             Boolean(currentQuote) &&
             currentQuote!.symbol === selectedSymbol &&
-            Date.now() - currentQuote!.timeMs < 950;
+            Date.now() - currentQuote!.timeMs < 1500;
           if (!hasFresherWsQuote) {
             commitSeedCandles(selectedSymbol, timeframe, snap.candles, snap.source);
           } else {
+            const patched = applyLiveTickToCandles(
+              snap.candles,
+              currentQuote!.price,
+              Date.now(),
+              timeframe,
+              asset.decimals
+            );
+            candlesRef.current = patched;
+            setCandles(patched);
             setFeedSource(snap.source);
           }
           setIsLoadingCandles(false);
@@ -785,7 +817,7 @@ export default function App() {
   }, [
     selectedSymbol,
     timeframe,
-    expirySeconds,
+    effectiveExpirySeconds,
     marketFilter,
     otcOnlyMode,
     autoScan,
@@ -795,6 +827,7 @@ export default function App() {
     asset.displayName,
     asset.symbol,
     asset.payout,
+    asset.decimals,
     commitSeedCandles,
     lang,
     soundAlerts,
@@ -833,7 +866,47 @@ export default function App() {
       const binanceSym = asset.binanceSymbol;
       const lowerSym = binanceSym.toLowerCase();
       const decimals = asset.decimals;
+      const isXauGoldBasis = asset.goldApiSymbol === 'XAU';
+      let goldScaleRatio = 1;
+      let goldRatioResolved = !isXauGoldBasis;
+      let goldRatioIntervalId: number | null = null;
       let lastFlushedPrice = 0;
+
+      const refreshGoldScaleRatio = async () => {
+        if (!isXauGoldBasis || cancelled) return;
+        const [xauSpot, paxgSpot] = await Promise.all([
+          fetchLiveGoldApiSpot('XAU'),
+          fetchLiveBinanceSpotPrice(binanceSym),
+        ]);
+        if (!cancelled && xauSpot && paxgSpot && xauSpot > 0 && paxgSpot > 0) {
+          const nextRatio = xauSpot / paxgSpot;
+          if (nextRatio > 0.75 && nextRatio < 1.35) {
+            goldScaleRatio = nextRatio;
+            goldRatioResolved = true;
+          }
+        }
+      };
+      if (isXauGoldBasis) {
+        void refreshGoldScaleRatio();
+        goldRatioIntervalId = window.setInterval(() => {
+          void refreshGoldScaleRatio();
+        }, 5000);
+      }
+
+      const normalizeIncomingPrice = (rawPrice: number): number => {
+        if (!isXauGoldBasis) return rawPrice;
+        if (!goldRatioResolved) {
+          const seedClose = candlesRef.current[candlesRef.current.length - 1]?.close ?? 0;
+          if (seedClose > 0 && Math.abs(seedClose - rawPrice) / rawPrice > 0.002) {
+            const inferred = seedClose / rawPrice;
+            if (inferred > 0.75 && inferred < 1.35) {
+              goldScaleRatio = inferred;
+              goldRatioResolved = true;
+            }
+          }
+        }
+        return Number((rawPrice * goldScaleRatio).toFixed(decimals));
+      };
 
       const wsEndpoints = [
         `wss://data-stream.binance.vision/ws/${lowerSym}@trade`,
@@ -846,13 +919,17 @@ export default function App() {
           if (cancelled || wsConnected) return;
           const spot = await fetchLiveBinanceSpotPrice(binanceSym);
           if (!cancelled && spot && spot > 0) {
-            liveQuoteRef.current = { symbol: selectedSymbol, price: spot, timeMs: Date.now() };
+            liveQuoteRef.current = {
+              symbol: selectedSymbol,
+              price: normalizeIncomingPrice(spot),
+              timeMs: Date.now(),
+            };
           }
         };
         void pollSpot();
         fallbackPollId = window.setInterval(() => {
           void pollSpot();
-        }, hasOpenPositionOnPair ? 450 : 750);
+        }, hasOpenPositionOnPair ? 300 : 500);
       };
 
       const connectWs = () => {
@@ -873,9 +950,10 @@ export default function App() {
             if (cancelled) return;
             try {
               const payload = JSON.parse(String(event.data)) as { p?: string };
-              const price = Number(payload?.p);
-              if (Number.isFinite(price) && price > 0) {
-                liveQuoteRef.current = { symbol: selectedSymbol, price, timeMs: Date.now() };
+              const rawPrice = Number(payload?.p);
+              if (Number.isFinite(rawPrice) && rawPrice > 0) {
+                const scaled = normalizeIncomingPrice(rawPrice);
+                liveQuoteRef.current = { symbol: selectedSymbol, price: scaled, timeMs: Date.now() };
               }
             } catch {
               // ignore malformed frame
@@ -903,7 +981,7 @@ export default function App() {
 
       connectWs();
 
-      // Flush WebSocket / live quote ticks into React candles & orderflow detector every 300ms (low mobile CPU)
+      // Zero-lag 100ms WebSocket flush into live price, candles & pattern scanner
       flushId = window.setInterval(() => {
         if (cancelled) return;
         if (typeof document !== 'undefined' && document.hidden) return;
@@ -912,15 +990,17 @@ export default function App() {
         const now = Date.now();
         if (quote.price !== lastFlushedPrice || Math.floor(now / 1000) % 2 === 0) {
           lastFlushedPrice = quote.price;
+          setLiveTickQuote({ symbol: selectedSymbol, price: quote.price });
           setCandles((prev) =>
             applyLiveTickToCandles(prev, quote.price, now, timeframe, decimals)
           );
           setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: quote.price }]);
         }
-      }, 300);
+      }, 100);
 
       return () => {
         cancelled = true;
+        if (goldRatioIntervalId !== null) window.clearInterval(goldRatioIntervalId);
         if (ws) {
           const closingWs = ws;
           closingWs.onclose = null;
@@ -937,7 +1017,7 @@ export default function App() {
       };
     }
 
-    // OTC / Non-Binance FX: 115ms micro-tick engine feeding throttled canvas + 350ms React state (battery & heat safe)
+    // OTC / Non-Binance FX: crisp 100ms micro-tick engine feeding throttled canvas + 140ms React state
     const expectedKey = `${selectedSymbol}:${timeframe}`;
     let lastTickEmit = 0;
     let lastSeedVersion = -1;
@@ -959,20 +1039,28 @@ export default function App() {
         workingCandles = tick.candles;
         liveQuoteRef.current = { symbol: selectedSymbol, price: tick.price, timeMs: Date.now() };
 
-        if (Date.now() - lastTickEmit >= 350) {
+        if (Date.now() - lastTickEmit >= 140) {
           lastTickEmit = Date.now();
           candlesRef.current = workingCandles;
+          setLiveTickQuote({ symbol: selectedSymbol, price: tick.price });
           setCandles(workingCandles);
           setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: tick.price }]);
         }
       }
-    }, 115);
+    }, 100);
 
     return () => {
       cancelled = true;
       if (otcTickId !== null) window.clearInterval(otcTickId);
     };
-  }, [selectedSymbol, timeframe, asset.binanceSymbol, asset.decimals, hasOpenPositionOnPair]);
+  }, [
+    selectedSymbol,
+    timeframe,
+    asset.binanceSymbol,
+    asset.goldApiSymbol,
+    asset.decimals,
+    hasOpenPositionOnPair,
+  ]);
 
   // Full 5-Timeframe Top-Down Matrix (1D -> 1H -> 5m -> 2m -> 1m) background scan for active pair
   useEffect(() => {
@@ -1039,7 +1127,7 @@ export default function App() {
       if (Date.now() - lastSyncOkAtRef.current < 5000) return;
       try {
         const resp = await fetch(
-          `/api/market/otc-radar?timeframe=${encodeURIComponent(timeframe)}&expiry=${expirySeconds}&marketFilter=${marketFilter}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
+          `/api/market/otc-radar?timeframe=${encodeURIComponent(timeframe)}&expiry=${effectiveExpirySeconds}&marketFilter=${marketFilter}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
           { credentials: 'same-origin' }
         );
         if (resp.ok) {
@@ -1060,7 +1148,7 @@ export default function App() {
       }
       const items = await scanQuotexWatchlist(
         timeframe,
-        expirySeconds,
+        effectiveExpirySeconds,
         experienceTrades,
         marketFilter === 'otc'
           ? ALL_OTC_SYMBOLS
@@ -1079,16 +1167,37 @@ export default function App() {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [autoScan, activeView, timeframe, expirySeconds, experienceTrades, isWaitingForSetup, marketFilter, otcOnlyMode]);
+  }, [
+    autoScan,
+    activeView,
+    timeframe,
+    effectiveExpirySeconds,
+    experienceTrades,
+    isWaitingForSetup,
+    marketFilter,
+    otcOnlyMode,
+  ]);
 
-  // Auto-settle expired active trades accurately using exact zero-delay live tick price
+  // Auto-settle active binary trades on expiry OR Forex BUY/SELL trades on live SL/TP touch
   useEffect(() => {
     const liveExitPrice = getLatestLivePrice();
     const dueOnSelected =
       liveExitPrice > 0
-        ? tradesRef.current.filter(
-            (tr) => tr.outcome === 'ACTIVE' && tr.symbol === selectedSymbol && nowMs >= tr.expiryTime
-          )
+        ? tradesRef.current.filter((tr) => {
+            if (tr.outcome !== 'ACTIVE' || tr.symbol !== selectedSymbol) return false;
+            if (tr.tradeMode === 'forex') {
+              const hitTp =
+                typeof tr.takeProfit === 'number' &&
+                ((tr.direction === 'UP' && liveExitPrice >= tr.takeProfit) ||
+                  (tr.direction === 'DOWN' && liveExitPrice <= tr.takeProfit));
+              const hitSl =
+                typeof tr.stopLoss === 'number' &&
+                ((tr.direction === 'UP' && liveExitPrice <= tr.stopLoss) ||
+                  (tr.direction === 'DOWN' && liveExitPrice >= tr.stopLoss));
+              return hitTp || hitSl || nowMs >= tr.expiryTime;
+            }
+            return nowMs >= tr.expiryTime;
+          })
         : [];
 
     if (dueOnSelected.length > 0) {
@@ -1099,6 +1208,32 @@ export default function App() {
       >();
 
       for (const tr of dueOnSelected) {
+        if (tr.tradeMode === 'forex') {
+          const hitTp =
+            typeof tr.takeProfit === 'number' &&
+            ((tr.direction === 'UP' && exitPrice >= tr.takeProfit) ||
+              (tr.direction === 'DOWN' && exitPrice <= tr.takeProfit));
+          const hitSl =
+            typeof tr.stopLoss === 'number' &&
+            ((tr.direction === 'UP' && exitPrice <= tr.stopLoss) ||
+              (tr.direction === 'DOWN' && exitPrice >= tr.stopLoss));
+          if (hitTp) {
+            settledMap.set(tr.id, {
+              outcome: 'PROFIT',
+              profitLoss: Number((tr.stake * Math.max(tr.payoutRate, 1.5)).toFixed(2)),
+              asset: tr.asset,
+            });
+            continue;
+          }
+          if (hitSl) {
+            settledMap.set(tr.id, {
+              outcome: 'LOSS',
+              profitLoss: Number((-tr.stake).toFixed(2)),
+              asset: tr.asset,
+            });
+            continue;
+          }
+        }
         const settled = evaluateTradeOutcome(
           tr.direction,
           tr.entryPrice,
@@ -1182,7 +1317,8 @@ export default function App() {
     const result = advanceTradeCycle({
       state: tradeCycle,
       asset: asset.displayName,
-      expirySeconds,
+      expirySeconds: effectiveExpirySeconds,
+      mode: forexOnlyMode ? 'forex' : 'binary',
       currentPrice: getLatestLivePrice(),
       latestCandleTime,
       livePattern,
@@ -1271,7 +1407,8 @@ export default function App() {
     asset.displayName,
     asset.symbol,
     asset.payout,
-    expirySeconds,
+    effectiveExpirySeconds,
+    forexOnlyMode,
     getLatestLivePrice,
     candles,
     livePattern,
@@ -1344,7 +1481,7 @@ export default function App() {
         body: JSON.stringify({
           asset: asset.displayName,
           timeframe,
-          selectedExpiry: formatExpiryLabel(expirySeconds),
+          selectedExpiry: formatExpiryLabel(effectiveExpirySeconds),
           htfTrend,
           mtfMatrix,
           marketIntelligence,
@@ -1373,7 +1510,7 @@ export default function App() {
               prev,
               localSignal,
               getLatestLivePrice(),
-              expirySeconds,
+              effectiveExpirySeconds,
               latestCandleTime,
               Date.now()
             )
@@ -1389,7 +1526,7 @@ export default function App() {
         tradeCycleRef.current,
         nextSignal,
         getLatestLivePrice(),
-        expirySeconds,
+        effectiveExpirySeconds,
         latestCandleTime,
         Date.now() + serverOffsetMsRef.current
       );
@@ -1426,7 +1563,7 @@ export default function App() {
     candles,
     asset.displayName,
     timeframe,
-    expirySeconds,
+    effectiveExpirySeconds,
     htfTrend,
     mtfMatrix,
     marketIntelligence,
@@ -1452,7 +1589,7 @@ export default function App() {
           body: JSON.stringify({
             asset: assetLabel,
             timeframe,
-            selectedExpiry: formatExpiryLabel(expirySeconds),
+            selectedExpiry: formatExpiryLabel(effectiveExpirySeconds),
             sourceMode: 'quotex-vision',
             imageBase64,
             imageMimeType,
@@ -1487,11 +1624,16 @@ export default function App() {
         setIsScanningVision(false);
       }
     },
-    [timeframe, trades, voiceAlerts, pipActive, lang]
+    [timeframe, effectiveExpirySeconds, trades, voiceAlerts, pipActive, lang]
   );
 
   const handlePlaceTrade = useCallback(
-    (direction: TradeDirection, stake: number, expirySec: number) => {
+    (
+      direction: TradeDirection,
+      stake: number,
+      expirySec: number,
+      options?: PlaceTradeOrderOptions
+    ) => {
       const liveEntry = getLatestLivePrice();
       if (liveEntry <= 0) return;
       const now = Date.now();
@@ -1518,10 +1660,22 @@ export default function App() {
         patternName: pattern,
         confidence: liveSignal?.confidence ?? livePattern?.confidence ?? 80,
         sourceMode: 'live-chart',
+        tradeMode: options?.tradeMode ?? (forexOnlyMode ? 'forex' : 'binary'),
+        stopLoss: options?.stopLoss,
+        takeProfit: options?.takeProfit,
+        lotSize: options?.lotSize,
       };
       setTrades((prev) => [newTrade, ...prev]);
     },
-    [getLatestLivePrice, technical.patterns, liveSignal, livePattern, asset, timeframe]
+    [
+      getLatestLivePrice,
+      technical.patterns,
+      liveSignal,
+      livePattern,
+      asset,
+      timeframe,
+      forexOnlyMode,
+    ]
   );
 
   const handleManualSettle = useCallback(
@@ -2041,7 +2195,9 @@ export default function App() {
             <TopBotBar
               assetName={asset.displayName}
               decimals={asset.decimals}
-              expirySeconds={expirySeconds}
+              timeframe={timeframe}
+              onSelectTimeframe={setTimeframe}
+              expirySeconds={effectiveExpirySeconds}
               onSelectExpiry={setExpirySeconds}
               signal={activeDisplaySignal}
               livePattern={livePattern}

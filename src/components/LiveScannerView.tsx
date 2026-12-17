@@ -32,6 +32,13 @@ import {
 import type { LivePatternReadout } from '../utils/patternEngine';
 import { CandlestickChart, type LiveQuoteSnapshot } from './CandlestickChart';
 
+export interface PlaceTradeOrderOptions {
+  tradeMode?: 'binary' | 'forex';
+  stopLoss?: number;
+  takeProfit?: number;
+  lotSize?: number;
+}
+
 interface LiveScannerViewProps {
   asset: AssetPair;
   onSelectAsset: (symbol: string) => void;
@@ -53,7 +60,12 @@ interface LiveScannerViewProps {
   nowMs: number;
   currentPrice?: number;
   liveQuoteRef?: React.RefObject<LiveQuoteSnapshot | null>;
-  onPlaceTrade: (direction: TradeDirection, stake: number, expirySeconds: number) => void;
+  onPlaceTrade: (
+    direction: TradeDirection,
+    stake: number,
+    expirySeconds: number,
+    options?: PlaceTradeOrderOptions
+  ) => void;
   onManualSettle: (tradeId: string, outcome: 'PROFIT' | 'LOSS') => void;
   otcOnlyMode: boolean;
   marketFilter?: MarketFilterMode;
@@ -61,7 +73,8 @@ interface LiveScannerViewProps {
   lang: Language;
 }
 
-const TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '1d'];
+const BINARY_TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '1d'];
+const FOREX_TIMEFRAMES: Timeframe[] = ['5m', '15m', '1h', '4h', '1d'];
 const EXPIRY_OPTIONS = [
   { label: '5s', seconds: 5 },
   { label: '15s', seconds: 15 },
@@ -71,6 +84,16 @@ const EXPIRY_OPTIONS = [
   { label: '5m', seconds: 300 },
 ];
 const STAKE_PRESETS = [10, 25, 50, 100];
+const FOREX_LOT_PRESETS = [0.01, 0.05, 0.1, 0.5, 1.0];
+const FOREX_FEATURED_QUICK_MARKETS = [
+  { symbol: 'PAXGUSDT', label: 'XAU/USD Gold' },
+  { symbol: 'BTCUSDT', label: 'BTC/USD' },
+  { symbol: 'BTCXAU', label: 'BTC/Gold' },
+  { symbol: 'XAGUSD', label: 'XAG/USD Silver' },
+  { symbol: 'EURUSDT', label: 'EUR/USD' },
+  { symbol: 'GBPUSDT', label: 'GBP/USD' },
+  { symbol: 'USDJPY', label: 'USD/JPY' },
+];
 const FOREX_MAJOR_SYMBOLS = new Set([
   'EURUSDT',
   'GBPUSDT',
@@ -124,12 +147,15 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   const [showEMA, setShowEMA] = useState(true);
   const [showBollinger, setShowBollinger] = useState(true);
   const [stake, setStake] = useState<number>(50);
+  const [lotSize, setLotSize] = useState<number>(0.1);
   const [pairSearch, setPairSearch] = useState('');
   const [radarFilter, setRadarFilter] = useState<
     'all' | 'otc' | 'crypto-otc' | 'forex' | 'forex-gold-btc' | 'forex-majors' | 'forex-crosses'
   >('otc');
 
   const effectiveFilter: MarketFilterMode = marketFilter ?? (otcOnlyMode ? 'otc' : 'all');
+  const isForexMode = effectiveFilter === 'forex';
+  const displayedTimeframes = isForexMode ? FOREX_TIMEFRAMES : BINARY_TIMEFRAMES;
 
   useEffect(() => {
     if (effectiveFilter === 'forex') {
@@ -206,7 +232,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                         !FOREX_GOLD_BTC_SYMBOLS.has(item.symbol)
                     )
                   : poolRadar;
-    return (filtered.length > 0 ? filtered : poolRadar).slice(0, 42);
+    return (filtered.length > 0 ? filtered : poolRadar).slice(0, 64);
   }, [poolRadar, effectiveRadarFilter]);
 
   const otcReadyCount = useMemo(
@@ -336,16 +362,18 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           <div
             role="group"
             aria-label="Chart timeframe"
-            className="grid grid-cols-6 sm:inline-flex items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-lg w-full sm:w-auto"
+            className={`grid ${isForexMode ? 'grid-cols-5' : 'grid-cols-6'} sm:inline-flex items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-lg w-full sm:w-auto`}
           >
-            {TIMEFRAMES.map((tf) => (
+            {displayedTimeframes.map((tf) => (
               <button
                 key={tf}
                 type="button"
                 onClick={() => onSelectTimeframe(tf)}
                 className={`px-2 py-1.5 min-h-[34px] sm:min-h-0 text-xs font-mono font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap text-center ${
                   timeframe === tf
-                    ? 'bg-slate-800 text-slate-100'
+                    ? isForexMode
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-800 text-slate-100'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -424,6 +452,37 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           </span>
         </div>
       </div>
+
+      {/* Always-available Quick Gold, BTC/USD & Major Forex Strip when in Forex Mode */}
+      {isForexMode && (
+        <div
+          data-testid="forex-featured-strip"
+          aria-label="Featured Live Gold BTC and Forex Markets"
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+        >
+          <span className="text-[11px] font-mono font-semibold text-amber-300 uppercase tracking-wider shrink-0">
+            {lang === 'ur' ? 'لائیو مارکیٹس:' : 'Live Markets:'}
+          </span>
+          {FOREX_FEATURED_QUICK_MARKETS.map((mkt) => {
+            const isActive = asset.symbol === mkt.symbol;
+            return (
+              <button
+                key={mkt.symbol}
+                type="button"
+                data-testid={`quick-market-${mkt.symbol}`}
+                onClick={() => onSelectAsset(mkt.symbol)}
+                className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'bg-amber-500/20 border-amber-400/75 text-amber-200'
+                    : 'bg-[#101726] border-slate-700/80 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                {mkt.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Live Multi-Pair Signal Radar (OTC + Full Forex Live Universe) */}
       {poolRadar.length > 0 && (
@@ -859,157 +918,292 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           )}
         </div>
 
-        {/* Right: Quotex-Style UP / DOWN Trade Execution Panel */}
+        {/* Right: Quotex Binary Options OR Institutional Forex BUY/SELL SL-TP Order Ticket */}
         <div className="border border-slate-800/90 rounded-xl bg-[#101726] p-4 space-y-4">
           <div className="flex items-center justify-between pb-2.5 border-b border-slate-800/90">
             <span className="text-sm font-bold text-slate-100 font-display">
               {asset.displayName}
             </span>
             <span className="text-xs font-mono font-semibold text-emerald-400 tabular-nums">
-              +{Math.round(asset.payout * 100)}%
+              {isForexMode ? `FOREX · ${timeframe.toUpperCase()}` : `+${Math.round(asset.payout * 100)}%`}
             </span>
           </div>
 
-          {/* Stake Selector */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="trade-stake-input"
-              className="block text-[11px] font-medium text-slate-400"
-            >
-              {t(lang, 'stake')}
-            </label>
-            <input
-              id="trade-stake-input"
-              type="number"
-              min={1}
-              max={100000}
-              value={stake}
-              onChange={(e) => setStake(Math.max(1, Number(e.target.value) || 1))}
-              className="w-full h-10 px-3 bg-[#0B0F17] border border-slate-700/80 rounded-lg text-sm font-mono font-semibold tabular-nums text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-            <div className="grid grid-cols-4 gap-1.5">
-              {STAKE_PRESETS.map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setStake(preset)}
-                  className={`py-1.5 text-xs font-mono rounded-md border transition-colors cursor-pointer ${
-                    stake === preset
-                      ? 'bg-slate-800 border-slate-600 text-slate-100'
-                      : 'border-slate-800 text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  ${preset}
-                </button>
-              ))}
-            </div>
-          </div>
+          {(() => {
+            const atrUnit =
+              technical.atr14 && technical.atr14 > 0
+                ? technical.atr14
+                : Math.max(livePrice * 0.0012, Math.pow(10, -asset.decimals) * 15);
+            const slDistance = Number((atrUnit * 1.4).toFixed(asset.decimals));
+            const tp1Distance = Number((atrUnit * 2.1).toFixed(asset.decimals));
+            const tp2Distance = Number((atrUnit * 3.2).toFixed(asset.decimals));
+            const buySl = Number((livePrice - slDistance).toFixed(asset.decimals));
+            const buyTp1 = Number((livePrice + tp1Distance).toFixed(asset.decimals));
+            const sellSl = Number((livePrice + slDistance).toFixed(asset.decimals));
+            const sellTp1 = Number((livePrice - tp1Distance).toFixed(asset.decimals));
+            const isUpSignal =
+              livePattern?.direction === 'UP' ||
+              (livePattern?.direction !== 'DOWN' && technical.trend !== 'DOWNTREND');
+            const previewSl = isUpSignal ? buySl : sellSl;
+            const previewTp1 = isUpSignal ? buyTp1 : sellTp1;
+            const previewTp2 = isUpSignal
+              ? Number((livePrice + tp2Distance).toFixed(asset.decimals))
+              : Number((livePrice - tp2Distance).toFixed(asset.decimals));
 
-          {/* Time Expiry Selector */}
-          <div className="space-y-1.5">
-            <span className="block text-[11px] font-medium text-slate-400">
-              {t(lang, 'expiry')}
-            </span>
-            <div className="grid grid-cols-3 gap-1.5">
-              {EXPIRY_OPTIONS.map((opt) => (
-                <button
-                  key={opt.seconds}
-                  type="button"
-                  onClick={() => onSelectExpiry(opt.seconds)}
-                  className={`py-2 text-xs font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
-                    expirySeconds === opt.seconds
-                      ? 'bg-slate-800 border-blue-500/70 text-slate-100'
-                      : 'bg-[#0B0F17] border-slate-800 text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
+            return (
+              <>
+                {isForexMode ? (
+                  <>
+                    {/* Lot Size Selector */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+                        <span>{lang === 'ur' ? 'لاٹ سائز (Lots)' : 'Position Size (Lots)'}</span>
+                        <span className="font-mono text-slate-200">{lotSize.toFixed(2)} Lot</span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {FOREX_LOT_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setLotSize(preset)}
+                            className={`py-1.5 text-xs font-mono rounded-md border transition-colors cursor-pointer ${
+                              lotSize === preset
+                                ? 'bg-emerald-600/25 border-emerald-400/70 text-emerald-200'
+                                : 'bg-[#0B0F17] border-slate-800 text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-          {/* Quotex-Style Payout Summary */}
-          <div className="py-2.5 px-3 rounded-lg bg-[#0B0F17] border border-slate-800/80 flex items-center justify-between text-xs font-mono tabular-nums">
-            <span className="text-slate-400 font-sans">Est. Payout</span>
-            <span className="text-emerald-400 font-bold">
-              +${(stake * asset.payout).toFixed(2)}
-            </span>
-          </div>
+                    {/* Forex Auto Stop-Loss & Take-Profit Preview */}
+                    <div
+                      data-testid="forex-order-sl-tp"
+                      className="p-2.5 rounded-lg bg-[#0B0F17] border border-slate-800/80 space-y-1.5 text-xs font-mono tabular-nums"
+                    >
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400 font-sans">
+                          {lang === 'ur' ? 'انٹری / رسک ریشو' : 'Auto SL / TP Levels'}
+                        </span>
+                        <span className="text-sky-300 font-semibold">R:R 1:2.3</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-red-400">Stop Loss</span>
+                        <span className="text-red-300 font-semibold">
+                          {formatPrice(previewSl, asset.decimals)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-emerald-400">Take Profit 1</span>
+                        <span className="text-emerald-300 font-semibold">
+                          {formatPrice(previewTp1, asset.decimals)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-emerald-400">Take Profit 2</span>
+                        <span className="text-emerald-300 font-semibold">
+                          {formatPrice(previewTp2, asset.decimals)}
+                        </span>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {/* Stake Selector */}
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="trade-stake-input"
+                        className="block text-[11px] font-medium text-slate-400"
+                      >
+                        {t(lang, 'stake')}
+                      </label>
+                      <input
+                        id="trade-stake-input"
+                        type="number"
+                        min={1}
+                        max={100000}
+                        value={stake}
+                        onChange={(e) => setStake(Math.max(1, Number(e.target.value) || 1))}
+                        className="w-full h-10 px-3 bg-[#0B0F17] border border-slate-700/80 rounded-lg text-sm font-mono font-semibold tabular-nums text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {STAKE_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setStake(preset)}
+                            className={`py-1.5 text-xs font-mono rounded-md border transition-colors cursor-pointer ${
+                              stake === preset
+                                ? 'bg-slate-800 border-slate-600 text-slate-100'
+                                : 'border-slate-800 text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            ${preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-          {/* Active Trade Countdown OR Big Quotex UP / DOWN Buttons */}
-          {activeTrade ? (
-            <div
-              data-testid="active-trade-panel"
-              className="p-3.5 rounded-lg bg-[#0B0F17] border border-slate-700 space-y-3"
-            >
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-200">
-                  {t(lang, 'activeTradeTitle')} · {activeTrade.direction}
-                </span>
-                <span className="font-mono font-bold text-blue-400 tabular-nums">
-                  {String(Math.floor(remainingSec / 60)).padStart(2, '0')}:
-                  {String(remainingSec % 60).padStart(2, '0')}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-xs font-mono tabular-nums">
-                <span className="text-slate-400">
-                  Entry {formatPrice(activeTrade.entryPrice, asset.decimals)}
-                </span>
-                <span
-                  className={
-                    activeIsTie
-                      ? 'text-amber-400 font-bold'
-                      : activeIsProfit
-                        ? 'text-emerald-400 font-bold'
-                        : 'text-red-400 font-bold'
-                  }
-                >
-                  {activeIsTie
-                    ? 'AT ENTRY'
-                    : activeIsProfit
-                      ? `PROFIT +$${(activeTrade.stake * activeTrade.payoutRate).toFixed(2)}`
-                      : `LOSS -$${activeTrade.stake.toFixed(2)}`}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => onManualSettle(activeTrade.id, 'PROFIT')}
-                  className="py-2 px-3 text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 rounded-lg transition-colors cursor-pointer"
-                >
-                  {t(lang, 'markProfit')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onManualSettle(activeTrade.id, 'LOSS')}
-                  className="py-2 px-3 text-xs font-bold bg-red-600/20 hover:bg-red-600/35 text-red-300 border border-red-500/40 rounded-lg transition-colors cursor-pointer"
-                >
-                  {t(lang, 'markLoss')}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 xl:grid-cols-1 gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => onPlaceTrade('UP', stake, expirySeconds)}
-                disabled={technical.currentPrice <= 0}
-                className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 px-4 text-sm font-extrabold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <ArrowUpRight className="w-5 h-5" />
-                <span>{t(lang, 'upBtn')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onPlaceTrade('DOWN', stake, expirySeconds)}
-                disabled={technical.currentPrice <= 0}
-                className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 px-4 text-sm font-extrabold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <ArrowDownRight className="w-5 h-5" />
-                <span>{t(lang, 'downBtn')}</span>
-              </button>
-            </div>
-          )}
+                    {/* Time Expiry Selector */}
+                    <div className="space-y-1.5">
+                      <span className="block text-[11px] font-medium text-slate-400">
+                        {t(lang, 'expiry')}
+                      </span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {EXPIRY_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.seconds}
+                            type="button"
+                            onClick={() => onSelectExpiry(opt.seconds)}
+                            className={`py-2 text-xs font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
+                              expirySeconds === opt.seconds
+                                ? 'bg-slate-800 border-blue-500/70 text-slate-100'
+                                : 'bg-[#0B0F17] border-slate-800 text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Quotex-Style Payout Summary */}
+                    <div className="py-2.5 px-3 rounded-lg bg-[#0B0F17] border border-slate-800/80 flex items-center justify-between text-xs font-mono tabular-nums">
+                      <span className="text-slate-400 font-sans">Est. Payout</span>
+                      <span className="text-emerald-400 font-bold">
+                        +${(stake * asset.payout).toFixed(2)}
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                {/* Active Trade Panel OR BUY/SELL Execution Buttons */}
+                {activeTrade ? (
+                  <div
+                    data-testid="active-trade-panel"
+                    className="p-3.5 rounded-lg bg-[#0B0F17] border border-slate-700 space-y-3"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-200">
+                        {activeTrade.tradeMode === 'forex'
+                          ? `${activeTrade.direction === 'UP' ? 'BUY (LONG)' : 'SELL (SHORT)'} · ${activeTrade.lotSize ?? 0.1} Lot`
+                          : `${t(lang, 'activeTradeTitle')} · ${activeTrade.direction}`}
+                      </span>
+                      {activeTrade.tradeMode === 'forex' ? (
+                        <span className="font-mono font-bold text-emerald-400">LIVE SL/TP</span>
+                      ) : (
+                        <span className="font-mono font-bold text-blue-400 tabular-nums">
+                          {String(Math.floor(remainingSec / 60)).padStart(2, '0')}:
+                          {String(remainingSec % 60).padStart(2, '0')}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                      <span className="text-slate-400">
+                        Entry {formatPrice(activeTrade.entryPrice, asset.decimals)}
+                      </span>
+                      <span
+                        className={
+                          activeIsTie
+                            ? 'text-amber-400 font-bold'
+                            : activeIsProfit
+                              ? 'text-emerald-400 font-bold'
+                              : 'text-red-400 font-bold'
+                        }
+                      >
+                        {activeIsTie
+                          ? 'AT ENTRY'
+                          : activeIsProfit
+                            ? `PROFIT +$${(activeTrade.stake * activeTrade.payoutRate).toFixed(2)}`
+                            : `LOSS -$${activeTrade.stake.toFixed(2)}`}
+                      </span>
+                    </div>
+                    {activeTrade.tradeMode === 'forex' &&
+                      activeTrade.stopLoss &&
+                      activeTrade.takeProfit && (
+                        <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                          <span className="text-red-300">
+                            SL {formatPrice(activeTrade.stopLoss, asset.decimals)}
+                          </span>
+                          <span className="text-emerald-300">
+                            TP {formatPrice(activeTrade.takeProfit, asset.decimals)}
+                          </span>
+                        </div>
+                      )}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onManualSettle(activeTrade.id, 'PROFIT')}
+                        className="py-2 px-3 text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 rounded-lg transition-colors cursor-pointer"
+                      >
+                        {t(lang, 'markProfit')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onManualSettle(activeTrade.id, 'LOSS')}
+                        className="py-2 px-3 text-xs font-bold bg-red-600/20 hover:bg-red-600/35 text-red-300 border border-red-500/40 rounded-lg transition-colors cursor-pointer"
+                      >
+                        {t(lang, 'markLoss')}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 xl:grid-cols-1 gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isForexMode
+                          ? onPlaceTrade('UP', Math.max(10, Math.round(lotSize * 500)), 14400, {
+                              tradeMode: 'forex',
+                              stopLoss: buySl,
+                              takeProfit: buyTp1,
+                              lotSize,
+                            })
+                          : onPlaceTrade('UP', stake, expirySeconds)
+                      }
+                      disabled={technical.currentPrice <= 0}
+                      className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 px-4 text-sm font-extrabold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <ArrowUpRight className="w-5 h-5" />
+                      <span>
+                        {isForexMode
+                          ? lang === 'ur'
+                            ? 'BUY (خریدیں)'
+                            : 'BUY (LONG)'
+                          : t(lang, 'upBtn')}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isForexMode
+                          ? onPlaceTrade('DOWN', Math.max(10, Math.round(lotSize * 500)), 14400, {
+                              tradeMode: 'forex',
+                              stopLoss: sellSl,
+                              takeProfit: sellTp1,
+                              lotSize,
+                            })
+                          : onPlaceTrade('DOWN', stake, expirySeconds)
+                      }
+                      disabled={technical.currentPrice <= 0}
+                      className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 px-4 text-sm font-extrabold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <ArrowDownRight className="w-5 h-5" />
+                      <span>
+                        {isForexMode
+                          ? lang === 'ur'
+                            ? 'SELL (بیچیں)'
+                            : 'SELL (SHORT)'
+                          : t(lang, 'downBtn')}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       </div>
     </div>
