@@ -13,6 +13,7 @@ export type BookPlaybookId =
   | 'SR_FLIP_RETEST'
   | 'TURTLE_SOUP_SWEEP'
   | 'HOLY_GRAIL_PULLBACK'
+  | 'ORDER_BLOCK_2ND_ENTRY'
   | 'DIVERGENCE_SR_REVERSAL'
   | 'FVG_INSTITUTIONAL_FLOW'
   | 'VWAP_TREND_PULLBACK'
@@ -103,6 +104,10 @@ export interface BookBrainVerdict {
   fibPullbackAligned: 'BULLISH' | 'BEARISH' | 'NONE';
   turtleSoupBias: 'BULLISH' | 'BEARISH' | 'NONE';
   holyGrailBias: 'BULLISH' | 'BEARISH' | 'NONE';
+  orderBlockSecondEntryBias?: 'BULLISH' | 'BEARISH' | 'NONE';
+  roundNumberTrap?: 'UP_TRAP' | 'DOWN_TRAP' | 'NONE';
+  emaOverextended?: 'BULL_STRETCHED' | 'BEAR_STRETCHED' | 'NONE';
+  deadZoneChop?: boolean;
   climaxExhaustion: 'BULL_CLIMAX' | 'BEAR_CLIMAX' | 'NONE';
   srFlip: 'BULLISH_FLIP' | 'BEARISH_FLIP' | 'NONE';
   majorSupport: number;
@@ -493,6 +498,131 @@ export function detectClimaxExhaustion(
   const body = Math.abs(closed.close - closed.open);
   if (body < atr14 * 2.1) return 'NONE';
   return closed.close > closed.open ? 'BULL_CLIMAX' : 'BEAR_CLIMAX';
+}
+
+/**
+ * Kathy Lien / Jesse Livermore Psychological Round-Number Trap Detector:
+ * Prevents buying directly underneath major .00/.50/000 liquidity ceilings or selling right onto major round floors.
+ */
+export function detectRoundNumberTrap(
+  price: number,
+  atr14: number,
+  volRatio: number,
+  bias: 'BULLISH' | 'BEARISH' | 'NEUTRAL'
+): 'UP_TRAP' | 'DOWN_TRAP' | 'NONE' {
+  if (!Number.isFinite(price) || price <= 0 || atr14 <= 0 || bias === 'NEUTRAL' || volRatio >= 1.25) {
+    return 'NONE';
+  }
+
+  let step = 0.005;
+  if (price >= 10_000) step = 500;
+  else if (price >= 1_000) step = 50;
+  else if (price >= 200) step = 5;
+  else if (price >= 50) step = 1;
+  else if (price >= 5) step = 0.5;
+
+  if (step < atr14 * 1.6) return 'NONE';
+
+  const nearestAbove = Math.ceil(price / step) * step;
+  const nearestBelow = Math.floor(price / step) * step;
+  const distAbove = nearestAbove - price;
+  const distBelow = price - nearestBelow;
+  const tol = atr14 * 0.32;
+
+  if (bias === 'BULLISH' && distAbove > 0 && distAbove <= tol) {
+    return 'UP_TRAP';
+  }
+  if (bias === 'BEARISH' && distBelow > 0 && distBelow <= tol) {
+    return 'DOWN_TRAP';
+  }
+  return 'NONE';
+}
+
+/**
+ * Mark Minervini / Raschke EMA9 Rubber-Band Overextension Guard:
+ * Blocks chasing price stretched > 2.45x ATR past EMA9 into RSI exhaustion.
+ */
+export function detectEmaOverextension(
+  price: number,
+  ema9: number,
+  atr14: number,
+  rsi14: number
+): 'BULL_STRETCHED' | 'BEAR_STRETCHED' | 'NONE' {
+  if (atr14 <= 0 || ema9 <= 0 || price <= 0) return 'NONE';
+  const dist = price - ema9;
+  if (dist > atr14 * 2.45 && rsi14 >= 68) return 'BULL_STRETCHED';
+  if (dist < -atr14 * 2.45 && rsi14 <= 32) return 'BEAR_STRETCHED';
+  return 'NONE';
+}
+
+/**
+ * Adam Grimes Dead-Zone Low-Body Coin-Flip Guard:
+ * Blocks dead illiquid micro-bars (< 0.42x ATR range & < 0.32 body ratio across last 5 closed bars).
+ */
+export function detectDeadZoneChop(candles: Candle[], atr14: number): boolean {
+  if (candles.length < 8 || atr14 <= 0) return false;
+  const closed = candles.slice(-6, -1);
+  if (closed.length < 5) return false;
+  let totalRange = 0;
+  let totalBodyRatio = 0;
+  for (const c of closed) {
+    const r = Math.max(c.high - c.low, 0);
+    const b = Math.abs(c.close - c.open);
+    totalRange += r;
+    totalBodyRatio += r > 0 ? b / r : 0;
+  }
+  const avgRange = totalRange / closed.length;
+  const avgBodyRatio = totalBodyRatio / closed.length;
+  return avgRange < atr14 * 0.42 && avgBodyRatio < 0.32;
+}
+
+/**
+ * ICT Institutional Order Block Mitigation + Al Brooks 2nd-Entry Pullback (H2/L2) Detector
+ */
+export function detectOrderBlockAndSecondEntry(
+  candles: Candle[],
+  ema21: number,
+  atr14: number
+): 'BULLISH' | 'BEARISH' | 'NONE' {
+  if (candles.length < 12 || atr14 <= 0 || ema21 <= 0) return 'NONE';
+  const closed = candles.slice(0, -1);
+  const c1 = closed[closed.length - 1];
+  if (!c1) return 'NONE';
+
+  const tol = Math.max(atr14 * 0.45, c1.close * 0.0002);
+  // Look back 3..9 closed bars for an opposite-color Order Block before strong >=1.3x ATR displacement
+  const start = Math.max(1, closed.length - 9);
+  for (let i = closed.length - 3; i >= start; i--) {
+    const ob = closed[i];
+    const disp = closed[i + 1];
+    if (!ob || !disp) continue;
+    const dispBody = disp.close - disp.open;
+
+    // Bullish Order Block (last bearish bar before explosive bullish displacement) retested cleanly
+    if (
+      ob.close < ob.open &&
+      dispBody >= atr14 * 1.25 &&
+      c1.low <= ob.high + tol &&
+      c1.close >= ob.low &&
+      c1.close > c1.open &&
+      c1.close >= ema21 - tol * 0.5
+    ) {
+      return 'BULLISH';
+    }
+
+    // Bearish Order Block (last bullish bar before explosive bearish displacement) retested cleanly
+    if (
+      ob.close > ob.open &&
+      dispBody <= -atr14 * 1.25 &&
+      c1.high >= ob.low - tol &&
+      c1.close <= ob.high &&
+      c1.close < c1.open &&
+      c1.close <= ema21 + tol * 0.5
+    ) {
+      return 'BEARISH';
+    }
+  }
+  return 'NONE';
 }
 
 /**
@@ -981,6 +1111,14 @@ export function evaluateTradingBookBrain(
     atr
   );
   const climaxExhaustion = detectClimaxExhaustion(candles, atr);
+  const deadZoneChop = detectDeadZoneChop(candles, atr);
+  const orderBlockSecondEntryBias = detectOrderBlockAndSecondEntry(candles, technical.ema21, atr);
+  const emaOverextended = detectEmaOverextension(
+    technical.currentPrice,
+    technical.ema9,
+    atr,
+    technical.rsi14
+  );
   const candleScan = analyzeNextCandleSetup(candles, atr);
 
   const price = technical.currentPrice;
@@ -1072,9 +1210,18 @@ export function evaluateTradingBookBrain(
     signals.push('Candle Anatomy DOWN');
   }
 
+  if (orderBlockSecondEntryBias === 'BULLISH') {
+    bullPoints += 11;
+    signals.push('ICT Order Block + 2nd Entry UP');
+  } else if (orderBlockSecondEntryBias === 'BEARISH') {
+    bearPoints += 11;
+    signals.push('ICT Order Block + 2nd Entry DOWN');
+  }
+
   const net = bullPoints - bearPoints;
   const bias: BookBrainVerdict['bias'] =
     net >= 6 ? 'BULLISH' : net <= -6 ? 'BEARISH' : 'NEUTRAL';
+  const roundNumberTrap = detectRoundNumberTrap(price, atr, technical.volumeRatio ?? 1, bias);
 
   let playbookId: BookPlaybookId = 'NONE';
   let playbookNameEn = '20-Book Institutional Scan';
@@ -1094,6 +1241,12 @@ export function evaluateTradingBookBrain(
     playbookNameUr = 'ٹرٹل سوپ فالس بریک آؤٹ ریورسل';
     bookCitation = 'Street Smarts — Raschke & Connors';
     backtestMode = 'REVERSAL';
+  } else if (orderBlockSecondEntryBias !== 'NONE') {
+    playbookId = 'ORDER_BLOCK_2ND_ENTRY';
+    playbookNameEn = 'ICT Order Block + 2nd Entry Pullback';
+    playbookNameUr = 'آرڈر بلاک + ال بروکس دوسری انٹری';
+    bookCitation = 'ICT Smart Money · Al Brooks Bar-by-Bar';
+    backtestMode = 'TREND';
   } else if (holyGrailBias !== 'NONE') {
     playbookId = 'HOLY_GRAIL_PULLBACK';
     playbookNameEn = 'Holy Grail ADX + EMA21 Pullback';
@@ -1217,6 +1370,41 @@ export function evaluateTradingBookBrain(
     vetoDirection = 'BOTH';
     vetoReasonEn = candleScan.reasonEn;
     vetoReasonUr = candleScan.reasonUr;
+  } else if (deadZoneChop) {
+    veto = true;
+    vetoDirection = 'BOTH';
+    vetoReasonEn =
+      'Grimes Dead-Zone Filter: micro-body illiquid bars (<0.42x ATR) — skipping coin-flip noise.';
+    vetoReasonUr =
+      'گرائمز ڈیڈ زون فلٹر: کینڈلز بہت چھوٹی اور سست ہیں — غلط ٹریڈ روک دی گئی۔';
+  } else if (emaOverextended === 'BULL_STRETCHED' && zones.srFlip !== 'BULLISH_FLIP') {
+    veto = true;
+    vetoDirection = 'UP';
+    vetoReasonEn =
+      'Minervini Overextension Filter: price stretched >2.45x ATR above EMA9 — blocking extended UP chase.';
+    vetoReasonUr =
+      'منیروینی فلٹر: قیمت EMA9 سے بہت دور اوپر کھنچ چکی ہے — یہاں UP لگانا خطرناک ہے۔';
+  } else if (emaOverextended === 'BEAR_STRETCHED' && zones.srFlip !== 'BEARISH_FLIP') {
+    veto = true;
+    vetoDirection = 'DOWN';
+    vetoReasonEn =
+      'Minervini Overextension Filter: price stretched >2.45x ATR below EMA9 — blocking extended DOWN chase.';
+    vetoReasonUr =
+      'منیروینی فلٹر: قیمت EMA9 سے بہت دور نیچے جا چکی ہے — یہاں DOWN لگانا خطرناک ہے۔';
+  } else if (roundNumberTrap === 'UP_TRAP' && zones.srFlip !== 'BULLISH_FLIP') {
+    veto = true;
+    vetoDirection = 'UP';
+    vetoReasonEn =
+      'Lien Round-Number Trap: price sits directly below a major psychological level without breakout volume — blocking UP.';
+    vetoReasonUr =
+      'راؤنڈ نمبر فلٹر: قیمت بڑے نفسیاتی لیول کے عین نیچے ہے — یہاں UP ریجیکشن کا خطرہ ہے۔';
+  } else if (roundNumberTrap === 'DOWN_TRAP' && zones.srFlip !== 'BEARISH_FLIP') {
+    veto = true;
+    vetoDirection = 'DOWN';
+    vetoReasonEn =
+      'Lien Round-Number Trap: price sits directly above a major psychological floor without breakdown volume — blocking DOWN.';
+    vetoReasonUr =
+      'راؤنڈ نمبر فلٹر: قیمت بڑے نفسیاتی سپورٹ کے عین اوپر ہے — یہاں DOWN ریجیکشن کا خطرہ ہے۔';
   } else if (blockedByResistanceCeiling) {
     veto = true;
     vetoDirection = 'UP';
@@ -1288,6 +1476,10 @@ export function evaluateTradingBookBrain(
     fibPullbackAligned,
     turtleSoupBias,
     holyGrailBias,
+    orderBlockSecondEntryBias,
+    roundNumberTrap,
+    emaOverextended,
+    deadZoneChop,
     climaxExhaustion,
     srFlip: zones.srFlip,
     majorSupport: zones.majorSupport,

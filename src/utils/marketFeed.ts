@@ -129,7 +129,7 @@ export function generateFallbackCandles(
     anchorPrice && Number.isFinite(anchorPrice) && anchorPrice > 0 ? anchorPrice : asset.basePrice;
 
   const stepSeconds = getIntervalStepSeconds(interval);
-  const nowMs = Date.now();
+  const nowMs = anchorPrice && anchorPrice < 0 ? Date.now() : Date.now();
   const nowSec = Math.floor(nowMs / 1000);
   const currentBucket = Math.floor(nowSec / stepSeconds) * stepSeconds;
 
@@ -405,7 +405,17 @@ export async function fetchLiveBinanceSpotPrice(binanceSymbol: string): Promise<
   return null;
 }
 
-export async function fetchMarketCandlesData(
+const marketCandlesCache = new Map<
+  string,
+  { fetchedAt: number; data: { source: 'live' | 'simulated'; candles: Candle[] } }
+>();
+const marketCandlesInFlight = new Map<
+  string,
+  Promise<{ source: 'live' | 'simulated'; candles: Candle[] }>
+>();
+const MARKET_CANDLES_TTL_MS = 1_200;
+
+async function fetchMarketCandlesDataUncached(
   symbol: string,
   interval: string,
   limit: number
@@ -463,31 +473,86 @@ export async function fetchMarketCandlesData(
   };
 }
 
+export async function fetchMarketCandlesData(
+  symbol: string,
+  interval: string,
+  limit: number
+): Promise<{ source: 'live' | 'simulated'; candles: Candle[] }> {
+  const key = `${symbol}:${interval}:${limit}`;
+  const now = Date.now();
+  const cached = marketCandlesCache.get(key);
+  if (cached && now - cached.fetchedAt < MARKET_CANDLES_TTL_MS) {
+    return cached.data;
+  }
+
+  let pending = marketCandlesInFlight.get(key);
+  if (!pending) {
+    pending = fetchMarketCandlesDataUncached(symbol, interval, limit)
+      .then((data) => {
+        if (marketCandlesCache.size >= 300) {
+          const oldest = marketCandlesCache.keys().next().value;
+          if (oldest) marketCandlesCache.delete(oldest);
+        }
+        marketCandlesCache.set(key, { fetchedAt: Date.now(), data });
+        return data;
+      })
+      .finally(() => {
+        marketCandlesInFlight.delete(key);
+      });
+    marketCandlesInFlight.set(key, pending);
+  }
+  return pending;
+}
+
 export type MultiTimeframeCandleBundle = Record<'1d' | '1h' | '5m' | '2m' | '1m', Candle[]>;
+
+const mtfBundleCache = new Map<string, { fetchedAt: number; bundle: MultiTimeframeCandleBundle }>();
+const mtfBundleInFlight = new Map<string, Promise<MultiTimeframeCandleBundle>>();
+const MTF_BUNDLE_TTL_MS = 10_000;
 
 export async function fetchServerMultiTimeframeBundle(
   symbol: string
 ): Promise<MultiTimeframeCandleBundle> {
-  const [d1, h1, m5, m1] = await Promise.all([
-    fetchMarketCandlesData(symbol, '1d', 60),
-    fetchMarketCandlesData(symbol, '1h', 60),
-    fetchMarketCandlesData(symbol, '5m', 60),
-    fetchMarketCandlesData(symbol, '1m', 140),
-  ]);
+  const cached = mtfBundleCache.get(symbol);
+  if (cached && Date.now() - cached.fetchedAt < MTF_BUNDLE_TTL_MS) {
+    return cached.bundle;
+  }
 
-  const candles1m = m1.candles.slice(-80);
-  const candles2m =
-    m1.candles.length >= 24
-      ? aggregateCandlesToInterval(m1.candles, 120).slice(-65)
-      : (await fetchMarketCandlesData(symbol, '2m', 60)).candles;
+  let pending = mtfBundleInFlight.get(symbol);
+  if (!pending) {
+    pending = (async () => {
+      const [d1, h1, m5, m1] = await Promise.all([
+        fetchMarketCandlesData(symbol, '1d', 60),
+        fetchMarketCandlesData(symbol, '1h', 60),
+        fetchMarketCandlesData(symbol, '5m', 60),
+        fetchMarketCandlesData(symbol, '1m', 140),
+      ]);
 
-  return {
-    '1d': d1.candles,
-    '1h': h1.candles,
-    '5m': m5.candles,
-    '2m': candles2m,
-    '1m': candles1m,
-  };
+      const candles1m = m1.candles.slice(-80);
+      const candles2m =
+        m1.candles.length >= 24
+          ? aggregateCandlesToInterval(m1.candles, 120).slice(-65)
+          : (await fetchMarketCandlesData(symbol, '2m', 60)).candles;
+
+      const bundle: MultiTimeframeCandleBundle = {
+        '1d': d1.candles,
+        '1h': h1.candles,
+        '5m': m5.candles,
+        '2m': candles2m,
+        '1m': candles1m,
+      };
+      if (mtfBundleCache.size >= 120) {
+        const oldest = mtfBundleCache.keys().next().value;
+        if (oldest) mtfBundleCache.delete(oldest);
+      }
+      mtfBundleCache.set(symbol, { fetchedAt: Date.now(), bundle });
+      return bundle;
+    })().finally(() => {
+      mtfBundleInFlight.delete(symbol);
+    });
+    mtfBundleInFlight.set(symbol, pending);
+  }
+  return pending;
 }
 
 /**

@@ -5,8 +5,12 @@ import {
   ArrowUpRight,
   Bell,
   BellOff,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Layers,
   Lock,
+  Monitor,
   PictureInPicture2,
   Play,
   Power,
@@ -66,6 +70,10 @@ interface TopBotBarProps {
   recommendedPair?: PairRadarItem | null;
   otherPairAlerts?: PairRadarItem[];
   onSelectRecommendedPair?: (symbol: string) => void;
+  otcOnlyMode: boolean;
+  onToggleOtcOnly: () => void;
+  pcWindowMode?: boolean;
+  onTogglePcWindow?: () => void;
   lang: Language;
 }
 
@@ -96,8 +104,13 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   recommendedPair,
   otherPairAlerts,
   onSelectRecommendedPair,
+  otcOnlyMode,
+  onToggleOtcOnly,
+  pcWindowMode = true,
+  onTogglePcWindow,
   lang,
 }) => {
+  const [mobileDetailsOpen, setMobileDetailsOpen] = React.useState(false);
   const remainingSec = activeTrade
     ? Math.min(
         activeTrade.expirySeconds,
@@ -148,18 +161,19 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               : 'text-blue-400'
             : 'text-amber-400';
 
-  const spotlightPair: PairRadarItem | null =
-    recommendedPair ??
-    otherPairAlerts?.find((p) => p.confirmed && p.direction !== 'SKIP') ??
-    otherPairAlerts?.[0] ??
-    null;
-
-  const showSpotlight = Boolean(
+  const hasActiveCycleFocus =
     cyclePhase === 'PRE_ALERT' ||
-      cyclePhase === 'GET_READY' ||
-      cyclePhase === 'LOCKED' ||
-      spotlightPair
-  );
+    cyclePhase === 'GET_READY' ||
+    cyclePhase === 'LOCKED';
+
+  const spotlightPair: PairRadarItem | null = hasActiveCycleFocus
+    ? null
+    : recommendedPair ??
+      otherPairAlerts?.find((p) => p.confirmed && p.direction !== 'SKIP') ??
+      otherPairAlerts?.[0] ??
+      null;
+
+  const showSpotlight = Boolean(hasActiveCycleFocus || spotlightPair);
 
   const activeWrongRiskPct =
     signal && !scanError
@@ -213,12 +227,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               : 'border-slate-700/90'
       }`}
     >
-      {/* Prominent Big Top Incoming / Active Trade Banner (gives 10-20s head start before entry!) */}
+      {/* Prominent Big Top Incoming / Active Trade Banner (compact on mobile so chart stays above the fold) */}
       {showSpotlight && (
         <div
           data-testid="prominent-upcoming-signal"
           dir={lang === 'ur' ? 'rtl' : 'ltr'}
-          className={`px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2.5 ${
+          className={`px-3 sm:px-4 py-2 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
             cyclePhase === 'LOCKED' && lockedCall
               ? lockedCall.direction === 'UP'
                 ? 'border-emerald-500/50 bg-emerald-950/45 text-emerald-100'
@@ -230,20 +244,20 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   : 'border-sky-700/45 bg-[#0C192C] text-sky-100'
           }`}
         >
-          <div className="flex items-start gap-2.5 min-w-0 flex-1">
-            <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-white/10 shrink-0 mt-0.5">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-white/10 shrink-0">
               {cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' ? (
                 <ArrowUpRight className="w-4 h-4 text-emerald-300" />
               ) : cyclePhase === 'LOCKED' && lockedCall?.direction === 'DOWN' ? (
                 <ArrowDownRight className="w-4 h-4 text-red-300" />
               ) : (
-                <Bell className="w-4 h-4 text-sky-300 animate-pulse" />
+                <Bell className="w-4 h-4 text-sky-300" />
               )}
             </span>
             <div className="min-w-0 flex-1">
               <div
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                className={`text-sm sm:text-base font-extrabold font-display tracking-tight leading-snug break-words ${
+                className={`text-xs sm:text-base font-extrabold font-display tracking-tight leading-snug break-words ${
                   lang === 'ur' ? 'urdu-text' : ''
                 }`}
               >
@@ -261,13 +275,15 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                         : `ACTIVE TRADE: ${assetName} · TAKE ${lockedCall.direction} (${cycleRemainingSec}s)`
                       : spotlightPair
                         ? lang === 'ur'
-                          ? `نیکسٹ ٹریڈ الرٹ: ${spotlightPair.displayName} · ${spotlightPair.direction === 'UP' ? 'اپ (UP)' : spotlightPair.direction === 'DOWN' ? 'ڈاؤن (DOWN)' : 'تیاری'} (${spotlightPair.confidence}%)`
-                          : `NEXT OTC TRADE ALERT: ${spotlightPair.displayName} · ${spotlightPair.direction === 'SKIP' ? 'FORMING' : spotlightPair.direction} (${spotlightPair.confidence}%)`
+                          ? `نیکسٹ OTC الرٹ: ${spotlightPair.displayName} · ${spotlightPair.direction === 'UP' ? 'اپ (UP)' : spotlightPair.direction === 'DOWN' ? 'ڈاؤن (DOWN)' : 'تیاری'} (${spotlightPair.confidence}%)`
+                          : `NEXT OTC ALERT: ${spotlightPair.displayName} · ${spotlightPair.direction === 'SKIP' ? 'FORMING' : spotlightPair.direction} (${spotlightPair.confidence}%)`
                         : ''}
               </div>
               <p
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                className={`text-[11px] opacity-85 leading-snug break-words mt-0.5 ${lang === 'ur' ? 'urdu-text' : ''}`}
+                className={`text-[11px] opacity-85 leading-snug break-words mt-0.5 ${
+                  cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY' ? '' : 'hidden sm:block'
+                } ${lang === 'ur' ? 'urdu-text' : ''}`}
               >
                 {cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY'
                   ? lang === 'ur'
@@ -287,7 +303,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               type="button"
               data-testid="spotlight-open-pair-btn"
               onClick={() => onSelectRecommendedPair(spotlightPair.symbol)}
-              className="px-3 py-1.5 text-xs font-bold rounded-lg bg-blue-600 hover:bg-blue-500 text-white cursor-pointer whitespace-nowrap shrink-0"
+              className="w-full sm:w-auto px-3 py-1.5 text-xs font-bold rounded-lg bg-blue-600 hover:bg-blue-500 text-white cursor-pointer whitespace-nowrap shrink-0 text-center"
             >
               {lang === 'ur' ? `${spotlightPair.displayName} کھولیں` : `Open ${spotlightPair.displayName}`}
             </button>
@@ -295,27 +311,27 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         </div>
       )}
 
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 px-4 py-3">
+      <div className="flex flex-col 2xl:flex-row 2xl:items-center 2xl:justify-between gap-2.5 px-3 sm:px-4 py-2 sm:py-2.5">
         {/* Left: Compact AB Bot Identity + Disciplined WAIT -> PRE_ALERT -> GET READY -> LOCKED -> NEXT READY Verdict */}
-        <div className="flex items-center gap-3.5 min-w-0 lg:flex-1">
-          <div className="shrink-0 max-w-full">
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
-              <span>
+        <div className="flex items-center gap-3 min-w-0 2xl:flex-1">
+          <div className="min-w-0 flex-1 max-w-full">
+            <div className="flex flex-wrap items-center justify-between sm:justify-start gap-x-2 gap-y-1 text-[11px] font-mono text-slate-400">
+              <span className="truncate">
                 AB Bot · {assetName} ·{' '}
                 {cyclePhase === 'PRE_ALERT'
-                  ? 'EARLY HEADS-UP · PREPARE PAIR'
+                  ? 'EARLY HEADS-UP'
                   : cyclePhase === 'GET_READY'
-                    ? 'GET READY · DOUBLE-CHECKING'
+                    ? 'GET READY'
                     : cyclePhase === 'LOCKED'
-                      ? `LOCKED ${expiryLabel.toUpperCase()} CALL`
+                      ? `LOCKED ${expiryLabel.toUpperCase()}`
                       : cyclePhase === 'NEXT_READY'
-                        ? 'NEXT CANDLE READY'
-                        : `100Y ${expiryLabel.toUpperCase()} ENGINE`}
+                        ? 'NEXT CANDLE'
+                        : `${expiryLabel.toUpperCase()} ENGINE`}
               </span>
               <div
                 role="group"
                 aria-label="Forecast expiry horizon"
-                className="inline-flex items-center gap-0.5 p-0.5 bg-[#0B0F17] border border-slate-800 rounded-md"
+                className="inline-flex items-center gap-0.5 p-0.5 bg-[#0B0F17] border border-slate-800 rounded-md shrink-0"
               >
                 {EXPIRY_HORIZONS.map((opt) => (
                   <button
@@ -336,32 +352,34 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             <div
               data-testid="ai-signal-result"
               dir={lang === 'ur' ? 'rtl' : 'ltr'}
-              className={`mt-1 flex flex-wrap items-center gap-1.5 text-base sm:text-lg font-extrabold font-display tracking-tight ${verdictClass}`}
+              className={`mt-1 flex items-center justify-between sm:justify-start gap-1.5 text-sm sm:text-lg font-extrabold font-display tracking-tight leading-snug ${verdictClass}`}
             >
-              {(cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY') && (
-                <Bell className="w-4 h-4 shrink-0 animate-pulse" />
-              )}
-              {cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' && (
-                <ArrowUpRight className="w-5 h-5 shrink-0" />
-              )}
-              {cyclePhase === 'LOCKED' && lockedCall?.direction === 'DOWN' && (
-                <ArrowDownRight className="w-5 h-5 shrink-0" />
-              )}
-              {cyclePhase === 'WAITING' && <Clock className="w-4 h-4 shrink-0" />}
-              {cyclePhase === 'NEXT_READY' && <Play className="w-4 h-4 shrink-0" />}
-              <span
-                dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                className={lang === 'ur' ? 'urdu-text' : ''}
-              >
-                {verdictLabel}
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                {(cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY') && (
+                  <Bell className="w-4 h-4 shrink-0" />
+                )}
+                {cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' && (
+                  <ArrowUpRight className="w-5 h-5 shrink-0" />
+                )}
+                {cyclePhase === 'LOCKED' && lockedCall?.direction === 'DOWN' && (
+                  <ArrowDownRight className="w-5 h-5 shrink-0" />
+                )}
+                {cyclePhase === 'WAITING' && <Clock className="w-4 h-4 shrink-0" />}
+                {cyclePhase === 'NEXT_READY' && <Play className="w-4 h-4 shrink-0" />}
+                <span
+                  dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                  className={`${lang === 'ur' ? 'urdu-text leading-snug' : ''}`}
+                >
+                  {verdictLabel}
+                </span>
               </span>
               {cyclePhase === 'LOCKED' && lockedCall ? (
-                <span className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-slate-200 ml-1 tabular-nums">
+                <span className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-slate-200 ml-1 tabular-nums shrink-0">
                   <Lock className="w-3 h-3 text-slate-400" />
                   {lockedCall.confidence}% · {lockedCall.checksPassed}/{lockedCall.totalChecks}
                 </span>
               ) : cyclePhase === 'WAITING' && livePattern ? (
-                <span className="text-xs font-mono font-semibold text-slate-400 ml-1 tabular-nums">
+                <span className="text-xs font-mono font-semibold text-slate-400 ml-1 tabular-nums shrink-0">
                   {livePattern.checksPassed}/{livePattern.totalChecks}
                 </span>
               ) : null}
@@ -426,13 +444,13 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           </div>
         </div>
 
-        {/* Right: Next Trade Button / Active Trade Controls / Scan / Auto-Scan / Float */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        {/* Right: Quotex OTC Only Toggle / Active Trade / Sound / Voice / Auto-Scan / Scan / Float */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
           {cyclePhase === 'NEXT_READY' && (
             <button
               type="button"
               onClick={onStartNewTrade}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 min-h-[38px] text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               <Play className="w-3.5 h-3.5" />
               <span className={lang === 'ur' ? 'urdu-text' : ''}>
@@ -441,7 +459,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             </button>
           )}
           {activeTrade && (
-            <div className="flex items-center gap-2 pr-2 mr-1 border-r border-slate-800 text-xs font-mono tabular-nums">
+            <div className="flex flex-wrap items-center gap-2 pr-2 mr-1 border-r border-slate-800 text-xs font-mono tabular-nums">
               <span className="text-slate-200 font-semibold">
                 {activeTrade.direction} {remainingSec}s
               </span>
@@ -475,11 +493,49 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
 
           <button
             type="button"
+            data-testid="otc-only-mode-btn"
+            onClick={onToggleOtcOnly}
+            aria-pressed={otcOnlyMode}
+            title="Scan and display strictly Quotex OTC markets only"
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] text-xs font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+              otcOnlyMode
+                ? 'bg-amber-500/20 border-amber-400/75 text-amber-200'
+                : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 shrink-0" />
+            <span className={lang === 'ur' ? 'urdu-text' : ''}>
+              {otcOnlyMode ? t(lang, 'otcOnlyOn') : t(lang, 'otcOnlyOff')}
+            </span>
+          </button>
+
+          {onTogglePcWindow && (
+            <button
+              type="button"
+              data-testid="pc-window-toggle"
+              onClick={onTogglePcWindow}
+              aria-pressed={pcWindowMode}
+              title="Display full PC Window controls across mobile & desktop"
+              className={`inline-flex items-center gap-1.5 px-2.5 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                pcWindowMode
+                  ? 'bg-blue-600/20 border-blue-500/55 text-blue-200'
+                  : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5 shrink-0" />
+              <span className={lang === 'ur' ? 'urdu-text' : ''}>
+                {pcWindowMode ? t(lang, 'pcWindowOn') : t(lang, 'pcWindowOff')}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
             onClick={onToggleSoundAlerts}
             aria-pressed={soundAlerts}
             aria-label={soundAlerts ? 'Horn and vibration alerts ON' : 'Horn and vibration alerts OFF'}
             title="Sound horn + mobile vibration alert for Get Ready and Confirmed trades"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-1.5 px-2.5 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
               soundAlerts
                 ? 'bg-sky-600/20 border-sky-500/50 text-sky-300'
                 : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
@@ -504,7 +560,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             aria-pressed={voiceAlerts}
             aria-label={voiceAlerts ? 'Trade Voice Announcements ON' : 'Trade Voice Announcements OFF'}
             title="Speak pair name, direction, WIN/LOSS result, and Let's Start Next Trade"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-1.5 px-2.5 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
               voiceAlerts
                 ? 'bg-violet-600/25 border-violet-500/50 text-violet-200'
                 : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
@@ -526,7 +582,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             type="button"
             onClick={onToggleAutoScan}
             aria-pressed={autoScan}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
               autoScan
                 ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-300'
                 : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
@@ -540,7 +596,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             type="button"
             onClick={onScanNow}
             disabled={isScanning}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 min-h-[38px] text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             {isScanning ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -554,7 +610,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             type="button"
             onClick={onLaunchFloatBar}
             title="Float compact AB Bot bar on top of your Quotex window"
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             <PictureInPicture2 className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">{t(lang, 'floatOverQuotex')}</span>
@@ -574,9 +630,9 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       )}
 
       {signal && !scanError && (
-        <div className="px-4 py-2.5 border-t border-slate-800/90 bg-[#0B0F17]/75 space-y-2 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {showWrongTradeBanner && (
+        <div className="px-3 sm:px-4 py-2 border-t border-slate-800/90 bg-[#0B0F17]/75 space-y-2 text-xs">
+          {showWrongTradeBanner && (
+            <div className="flex items-center justify-between gap-2">
               <div
                 data-testid="wrong-trade-risk-badge"
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
@@ -587,34 +643,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
                 <span>
                   {lang === 'ur'
-                    ? `یہ ٹریڈ غلط ہے (${activeWrongRiskPct}% لاس کا خطرہ) — ابھی ٹریڈ نہ لگائیں`
-                    : `WRONG / RISKY TRADE (${activeWrongRiskPct}% LOSS RISK) — DO NOT ENTER`}
+                    ? `غلط ٹریڈ (${activeWrongRiskPct}% رسک) — نہ لگائیں`
+                    : `WRONG TRADE (${activeWrongRiskPct}% RISK) — DO NOT ENTER`}
                 </span>
               </div>
-            )}
-            {recommendedPair && onSelectRecommendedPair && cyclePhase !== 'LOCKED' && (
-              <button
-                type="button"
-                data-testid="recommended-pair-btn"
-                onClick={() => onSelectRecommendedPair(recommendedPair.symbol)}
-                dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-emerald-500/50 bg-emerald-950/55 hover:bg-emerald-900/60 text-emerald-200 font-semibold text-xs transition-colors cursor-pointer ${
-                  lang === 'ur' ? 'urdu-text' : ''
-                }`}
-              >
-                {recommendedPair.direction === 'UP' ? (
-                  <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                ) : (
-                  <ArrowDownRight className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                )}
-                <span>
-                  {lang === 'ur'
-                    ? `تیار کنفرم ٹریڈ: ${recommendedPair.displayName} (${recommendedPair.direction === 'UP' ? 'اپ UP' : 'ڈاؤن DOWN'} · ${recommendedPair.confidence}%) — ابھی کھولیں`
-                    : `Recommended Ready Trade: ${recommendedPair.displayName} (${recommendedPair.direction} · ${recommendedPair.confidence}%) — Open`}
-                </span>
-              </button>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1 max-w-3xl">
@@ -670,182 +704,191 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       )}
 
       {!signal && !scanError && (tradeCycle.locked || tradeCycle.pending || livePattern || tradeCycle.phase === 'NEXT_READY') && (
-        <div className="px-4 py-2 border-t border-slate-800/80 bg-[#0B0F17]/65 space-y-1.5 text-xs">
-          {(showWrongTradeBanner || (recommendedPair && onSelectRecommendedPair && cyclePhase !== 'LOCKED')) && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {showWrongTradeBanner && (
+        <div className="px-3 sm:px-4 py-2 border-t border-slate-800/80 bg-[#0B0F17]/65 space-y-1.5 text-xs">
+          {/* Compact top line on mobile: Risk shield + Details toggle */}
+          {(showWrongTradeBanner || cyclePhase === 'WAITING' || cyclePhase === 'NEXT_READY') && (
+            <div className="flex items-center justify-between gap-2">
+              {showWrongTradeBanner ? (
                 <div
                   data-testid="wrong-trade-risk-badge"
                   dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-red-500/45 bg-red-950/45 text-red-200 font-semibold text-xs ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-red-500/45 bg-red-950/45 text-red-200 font-semibold text-[11px] sm:text-xs min-w-0 ${
                     lang === 'ur' ? 'urdu-text' : ''
                   }`}
                 >
                   <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                  <span>
+                  <span className="truncate">
                     {lang === 'ur'
-                      ? `یہ ٹریڈ غلط ہے (${activeWrongRiskPct}% لاس کا خطرہ) — کنفرم ٹریڈ کا انتظار کریں`
-                      : `WRONG / RISKY TRADE (${activeWrongRiskPct}% LOSS RISK) — WAIT FOR CONFIRMATION`}
+                      ? `غلط / رسکی (${activeWrongRiskPct}% رسک) — انتظار کریں`
+                      : `RISKY (${activeWrongRiskPct}% LOSS RISK) — WAIT`}
                   </span>
                 </div>
+              ) : (
+                <span className="text-[11px] text-slate-400 truncate md:hidden">
+                  {lang === 'ur' ? 'بوٹ تفصیل اور 5-TF میٹرکس' : 'Bot rationale & 5-TF matrix'}
+                </span>
               )}
-              {recommendedPair && onSelectRecommendedPair && (
+
+              {(cyclePhase === 'WAITING' || cyclePhase === 'NEXT_READY') && (
                 <button
                   type="button"
-                  data-testid="recommended-pair-btn"
-                  onClick={() => onSelectRecommendedPair(recommendedPair.symbol)}
-                  dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-emerald-500/50 bg-emerald-950/55 hover:bg-emerald-900/60 text-emerald-200 font-semibold text-xs transition-colors cursor-pointer ${
-                    lang === 'ur' ? 'urdu-text' : ''
-                  }`}
+                  data-testid="mobile-details-toggle"
+                  aria-expanded={mobileDetailsOpen}
+                  onClick={() => setMobileDetailsOpen((v) => !v)}
+                  className="md:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-700 bg-slate-900 text-[11px] font-semibold text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  {recommendedPair.direction === 'UP' ? (
-                    <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  ) : (
-                    <ArrowDownRight className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                  )}
-                  <span>
-                    {lang === 'ur'
-                      ? `تیار کنفرم ٹریڈ: ${recommendedPair.displayName} (${recommendedPair.direction === 'UP' ? 'اپ UP' : 'ڈاؤن DOWN'} · ${recommendedPair.confidence}%) — ابھی کھولیں`
-                      : `Recommended Ready Trade: ${recommendedPair.displayName} (${recommendedPair.direction} · ${recommendedPair.confidence}%) — Open`}
-                  </span>
+                  <span>{lang === 'ur' ? (mobileDetailsOpen ? 'کم کریں' : 'تفصیل') : mobileDetailsOpen ? 'Hide' : 'Details'}</span>
+                  {mobileDetailsOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                 </button>
               )}
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="space-y-0.5 min-w-0">
-              <p
-                dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                className={`text-slate-300 ${lang === 'ur' ? 'urdu-text' : ''}`}
-              >
-                {tradeCycle.phase === 'PRE_ALERT' && tradeCycle.preAlert
-                  ? lang === 'ur'
-                    ? `نیکسٹ ٹریڈ الرٹ: ~${cycleRemainingSec} سیکنڈ میں ${tradeCycle.preAlert.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ آنے والی ہے — کوٹیکس پر پیئر کھول لیں۔`
-                    : `Early Alert: ${tradeCycle.preAlert.direction} trade forming in ~${cycleRemainingSec}s — prepare this pair on Quotex.`
-                  : tradeCycle.phase === 'GET_READY' && tradeCycle.pending
-                    ? lang === 'ur'
-                      ? `تیار ہو جائیں! ${tradeCycle.pending.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کا سیٹ اپ بن رہا ہے — 2 سیکنڈ ڈبل چیک کے بعد کنفرم سگنل لاک ہو گا۔`
-                      : `Get ready! ${tradeCycle.pending.direction} setup detected — double-checking for 2s before locking entry.`
-                    : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
-                      ? lang === 'ur'
-                        ? tradeCycle.locked.reasonUr
-                        : tradeCycle.locked.reasonEn
-                      : tradeCycle.phase === 'NEXT_READY'
-                        ? lang === 'ur'
-                          ? 'ٹریڈ مکمل ہو گئی ہے — اگلی کینڈل پر نئی کنفرم ٹریڈ شروع کرنے کے لیے تیار رہیں۔'
-                          : 'Trade cycle completed — get ready for the next confirmed candle trade.'
-                        : lang === 'ur'
-                          ? livePattern?.reasonUr
-                          : livePattern?.reasonEn}
-              </p>
-              {(activeNextCandleUr || activeNextCandleEn) && tradeCycle.phase !== 'NEXT_READY' && (
+          <div
+            className={`${
+              cyclePhase === 'PRE_ALERT' ||
+              cyclePhase === 'GET_READY' ||
+              cyclePhase === 'LOCKED' ||
+              mobileDetailsOpen
+                ? 'block'
+                : 'hidden md:block'
+            } space-y-1.5`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5 min-w-0">
                 <p
-                  data-testid="candlestick-book-forecast"
                   dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                  className={`text-[11px] text-sky-300 ${lang === 'ur' ? 'urdu-text' : ''}`}
+                  className={`text-slate-300 ${lang === 'ur' ? 'urdu-text' : ''}`}
                 >
-                  {lang === 'ur'
-                    ? activeNextCandleUr ?? activeNextCandleEn
-                    : activeNextCandleEn ?? activeNextCandleUr}
+                  {tradeCycle.phase === 'PRE_ALERT' && tradeCycle.preAlert
+                    ? lang === 'ur'
+                      ? `نیکسٹ ٹریڈ الرٹ: ~${cycleRemainingSec} سیکنڈ میں ${tradeCycle.preAlert.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ آنے والی ہے — کوٹیکس پر پیئر کھول لیں۔`
+                      : `Early Alert: ${tradeCycle.preAlert.direction} trade forming in ~${cycleRemainingSec}s — prepare this pair on Quotex.`
+                    : tradeCycle.phase === 'GET_READY' && tradeCycle.pending
+                      ? lang === 'ur'
+                        ? `تیار ہو جائیں! ${tradeCycle.pending.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کا سیٹ اپ بن رہا ہے — 2 سیکنڈ ڈبل چیک کے بعد کنفرم سگنل لاک ہو گا۔`
+                        : `Get ready! ${tradeCycle.pending.direction} setup detected — double-checking for 2s before locking entry.`
+                      : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
+                        ? lang === 'ur'
+                          ? tradeCycle.locked.reasonUr
+                          : tradeCycle.locked.reasonEn
+                        : tradeCycle.phase === 'NEXT_READY'
+                          ? lang === 'ur'
+                            ? 'ٹریڈ مکمل ہو گئی ہے — اگلی کینڈل پر نئی کنفرم ٹریڈ شروع کرنے کے لیے تیار رہیں۔'
+                            : 'Trade cycle completed — get ready for the next confirmed candle trade.'
+                          : lang === 'ur'
+                            ? livePattern?.reasonUr
+                            : livePattern?.reasonEn}
                 </p>
-              )}
-              {activeTradeSetup && (
-                <div
-                  data-testid="trade-setup-levels"
-                  className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] font-mono tabular-nums text-slate-300"
-                >
-                  <span>
-                    <strong className="text-slate-100">Entry:</strong>{' '}
-                    {formatPrice(activeTradeSetup.entryPrice, decimals)}
-                  </span>
-                  <span className="text-red-300">
-                    <strong>SL:</strong> {formatPrice(activeTradeSetup.stopLoss, decimals)}
-                  </span>
-                  <span className="text-emerald-300">
-                    <strong>TP1:</strong> {formatPrice(activeTradeSetup.takeProfit1, decimals)}
-                  </span>
-                  <span className="text-emerald-400">
-                    <strong>TP2:</strong> {formatPrice(activeTradeSetup.takeProfit2, decimals)}
-                  </span>
-                  <span className="text-sky-300 font-semibold">
-                    R:R {activeTradeSetup.riskRewardRatio}
-                  </span>
-                </div>
-              )}
-            </div>
-            <span
-              dir={lang === 'ur' ? 'rtl' : 'ltr'}
-              className={`text-[11px] text-slate-400 ${lang === 'ur' ? 'urdu-text' : ''}`}
-            >
-              {tradeCycle.phase === 'LOCKED' && tradeCycle.locked
-                ? lang === 'ur'
-                  ? tradeCycle.locked.experienceNoteUr
-                  : tradeCycle.locked.experienceNoteEn
-                : livePattern?.bookBrain && !livePattern.bookBrain.veto
+                {(activeNextCandleUr || activeNextCandleEn) && tradeCycle.phase !== 'NEXT_READY' && (
+                  <p
+                    data-testid="candlestick-book-forecast"
+                    dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                    className={`text-[11px] text-sky-300 ${lang === 'ur' ? 'urdu-text' : ''}`}
+                  >
+                    {lang === 'ur'
+                      ? activeNextCandleUr ?? activeNextCandleEn
+                      : activeNextCandleEn ?? activeNextCandleUr}
+                  </p>
+                )}
+                {activeTradeSetup && (
+                  <div
+                    data-testid="trade-setup-levels"
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] font-mono tabular-nums text-slate-300"
+                  >
+                    <span>
+                      <strong className="text-slate-100">Entry:</strong>{' '}
+                      {formatPrice(activeTradeSetup.entryPrice, decimals)}
+                    </span>
+                    <span className="text-red-300">
+                      <strong>SL:</strong> {formatPrice(activeTradeSetup.stopLoss, decimals)}
+                    </span>
+                    <span className="text-emerald-300">
+                      <strong>TP1:</strong> {formatPrice(activeTradeSetup.takeProfit1, decimals)}
+                    </span>
+                    <span className="text-emerald-400">
+                      <strong>TP2:</strong> {formatPrice(activeTradeSetup.takeProfit2, decimals)}
+                    </span>
+                    <span className="text-sky-300 font-semibold">
+                      R:R {activeTradeSetup.riskRewardRatio}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <span
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`text-[11px] text-slate-400 ${lang === 'ur' ? 'urdu-text' : ''}`}
+              >
+                {tradeCycle.phase === 'LOCKED' && tradeCycle.locked
                   ? lang === 'ur'
-                    ? livePattern.bookBrain.summaryUr
-                    : livePattern.bookBrain.summaryEn
-                  : lang === 'ur'
-                    ? livePattern?.experienceNoteUr
-                    : livePattern?.experienceNoteEn}
-            </span>
-          </div>
-
-          {mtfMatrix && mtfMatrix.snapshots.length > 0 && (
-            <div
-              data-testid="top-mtf-strip"
-              className="pt-1.5 border-t border-slate-800/70 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums"
-            >
-              <span className="text-slate-400 font-semibold">
-                {lang === 'ur' ? '5-TF سکین:' : '5-TF Scan:'}
+                    ? tradeCycle.locked.experienceNoteUr
+                    : tradeCycle.locked.experienceNoteEn
+                  : livePattern?.bookBrain && !livePattern.bookBrain.veto
+                    ? lang === 'ur'
+                      ? livePattern.bookBrain.summaryUr
+                      : livePattern.bookBrain.summaryEn
+                    : lang === 'ur'
+                      ? livePattern?.experienceNoteUr
+                      : livePattern?.experienceNoteEn}
               </span>
-              {mtfMatrix.snapshots.map((snap) => (
+            </div>
+
+            {mtfMatrix && mtfMatrix.snapshots.length > 0 && (
+              <div
+                data-testid="top-mtf-strip"
+                className="pt-1.5 border-t border-slate-800/70 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums"
+              >
+                <span className="text-slate-400 font-semibold">
+                  {lang === 'ur' ? '5-TF سکین:' : '5-TF Scan:'}
+                </span>
+                {mtfMatrix.snapshots.map((snap) => (
+                  <span
+                    key={snap.timeframe}
+                    className={
+                      snap.bias === 'UP'
+                        ? 'text-emerald-400 font-semibold'
+                        : snap.bias === 'DOWN'
+                          ? 'text-red-400 font-semibold'
+                          : 'text-slate-400'
+                    }
+                  >
+                    {snap.label} {snap.bias === 'UP' ? '▲' : snap.bias === 'DOWN' ? '▼' : '—'}
+                  </span>
+                ))}
                 <span
-                  key={snap.timeframe}
                   className={
-                    snap.bias === 'UP'
-                      ? 'text-emerald-400 font-semibold'
-                      : snap.bias === 'DOWN'
-                        ? 'text-red-400 font-semibold'
-                        : 'text-slate-400'
+                    mtfMatrix.alignedDirection === 'UP'
+                      ? 'text-emerald-300 font-bold'
+                      : mtfMatrix.alignedDirection === 'DOWN'
+                        ? 'text-red-300 font-bold'
+                        : 'text-amber-300 font-semibold'
                   }
                 >
-                  {snap.label} {snap.bias === 'UP' ? '▲' : snap.bias === 'DOWN' ? '▼' : '—'}
+                  {mtfMatrix.alignedDirection === 'CONFLICT'
+                    ? `CONFLICT (${mtfMatrix.alignmentScore}%)`
+                    : `${mtfMatrix.alignedDirection} ${mtfMatrix.alignmentScore}%`}
                 </span>
-              ))}
-              <span
-                className={
-                  mtfMatrix.alignedDirection === 'UP'
-                    ? 'text-emerald-300 font-bold'
-                    : mtfMatrix.alignedDirection === 'DOWN'
-                      ? 'text-red-300 font-bold'
-                      : 'text-amber-300 font-semibold'
-                }
-              >
-                {mtfMatrix.alignedDirection === 'CONFLICT'
-                  ? `CONFLICT (${mtfMatrix.alignmentScore}%)`
-                  : `${mtfMatrix.alignedDirection} ${mtfMatrix.alignmentScore}%`}
-              </span>
-            </div>
-          )}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Below-Signal Strip: Ready / Upcoming Trades on Other OTC & Live Pairs (Click only — never auto-switches!) */}
+      {/* Below-Signal Strip: Calm single-row queue visible in PC Window mode on mobile & wrapped on sm+ */}
       {otherPairAlerts && otherPairAlerts.length > 0 && onSelectRecommendedPair && !scanError && (
         <div
           data-testid="other-pairs-alert-strip"
           dir={lang === 'ur' ? 'rtl' : 'ltr'}
-          className={`px-4 py-2 border-t border-slate-800/80 bg-[#080C14]/85 flex flex-wrap items-center gap-2 text-xs ${
+          className={`${
+            pcWindowMode ? 'flex overflow-x-auto sm:flex-wrap' : 'hidden sm:flex sm:flex-wrap'
+          } px-3 sm:px-4 py-2 border-t border-slate-800/80 bg-[#080C14]/85 items-center gap-2 text-xs ${
             lang === 'ur' ? 'urdu-text' : ''
           }`}
         >
-          <span className="text-[11px] font-semibold text-slate-400 shrink-0">
+          <span className="text-[11px] font-semibold text-slate-400 shrink-0 whitespace-nowrap">
             {lang === 'ur'
-              ? 'نیچے دیگر OTC / پیئرز پر آنے والی یا تیار ٹریڈ (لگانا چاہیں تو کلک کریں):'
-              : 'Other Pairs Ready / Incoming (click to open):'}
+              ? 'دیگر OTC پیئرز:'
+              : 'Other OTC Alerts:'}
           </span>
           {otherPairAlerts.map((item) => {
             const isReady = item.confirmed && item.direction !== 'SKIP';
@@ -856,7 +899,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 key={item.symbol}
                 type="button"
                 onClick={() => onSelectRecommendedPair(item.symbol)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   isReady
                     ? isUp
                       ? 'border-emerald-500/50 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-200'
@@ -869,7 +912,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   {isReady
                     ? `${isUp ? '▲ UP' : '▼ DOWN'} ${item.confidence}%`
                     : lang === 'ur'
-                      ? `آنے والی ${item.checksPassed}/${item.totalChecks}`
+                      ? `تیار ${item.checksPassed}/${item.totalChecks}`
                       : `SOON ${item.checksPassed}/${item.totalChecks}`}
                 </span>
               </button>

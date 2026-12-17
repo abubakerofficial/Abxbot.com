@@ -14,6 +14,7 @@ import {
 } from './src/utils/marketFeed.ts';
 import { fetchLiveMarketIntelligence } from './src/utils/marketIntelligence.ts';
 import { getBackendOtcRadarSnapshot, startBackgroundOtcRadarWorker } from './src/utils/pairRadar.ts';
+import { getCanonicalSyncSnapshot } from './src/utils/serverSync.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -41,6 +42,23 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', app: 'AB Bot by Abubakar' });
+  });
+
+  app.get('/api/market/sync', async (req, res) => {
+    const rawSymbol = String(req.query.symbol ?? 'EURUSD_OTC').toUpperCase();
+    const rawTf = String(req.query.timeframe ?? '1m').toLowerCase();
+    const rawExpiry = Number(req.query.expiry ?? 60);
+    const otcOnly = String(req.query.otcOnly ?? '0') === '1';
+
+    if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
+      res.status(400).json({ error: 'Unsupported market symbol.' });
+      return;
+    }
+    const tf: Timeframe = ALLOWED_INTERVALS.has(rawTf) ? (rawTf as Timeframe) : '1m';
+    const expiry = Number.isFinite(rawExpiry) ? Math.min(300, Math.max(5, Math.floor(rawExpiry))) : 60;
+
+    const snapshot = await getCanonicalSyncSnapshot(rawSymbol, tf, expiry, otcOnly);
+    res.json(snapshot);
   });
 
   app.get('/api/market/candles', async (req, res) => {

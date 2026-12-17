@@ -36,6 +36,30 @@ export const ALL_OTC_SYMBOLS: string[] = QUOTEX_ASSETS.filter((a) =>
   isOtcSymbol(a.symbol)
 ).map((a) => a.symbol);
 
+/**
+ * Resolves any non-OTC symbol to its matching Quotex OTC pair (or default OTC pair),
+ * keeping OTC-only mode strictly within Quotex OTC markets.
+ */
+export function resolveOtcPairSymbol(symbol: string): string {
+  if (isOtcSymbol(symbol)) return symbol;
+  const current = getAssetBySymbol(symbol);
+  if (current.symbol === symbol) {
+    const exactDisplay = `${current.displayName} (OTC)`.toLowerCase();
+    const byDisplay = QUOTEX_ASSETS.find(
+      (a) => isOtcSymbol(a.symbol) && a.displayName.toLowerCase() === exactDisplay
+    );
+    if (byDisplay) return byDisplay.symbol;
+    if (current.category === 'Crypto' || current.category === 'Commodities') {
+      return 'BTCUSD_OTC';
+    }
+  }
+  return 'EURUSD_OTC';
+}
+
+export function filterOtcOnlyRadarItems(items: PairRadarItem[]): PairRadarItem[] {
+  return items.filter((item) => item.isOtc || isOtcSymbol(item.symbol));
+}
+
 export const LIVE_REAL_MARKET_SYMBOLS: string[] = [
   'EURUSDT',
   'GBPUSDT',
@@ -74,7 +98,8 @@ export function sortRadarItemsOtcFirst(items: PairRadarItem[]): PairRadarItem[] 
     const rankDiff = tierRank(a) - tierRank(b);
     if (rankDiff !== 0) return rankDiff;
     if (b.confidence !== a.confidence) return b.confidence - a.confidence;
-    return b.payout - a.payout;
+    if (b.payout !== a.payout) return b.payout - a.payout;
+    return a.symbol.localeCompare(b.symbol);
   });
 }
 

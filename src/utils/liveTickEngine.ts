@@ -54,8 +54,8 @@ export function applyLiveTickToCandles(
 }
 
 /**
- * Generates responsive, realistic sub-second Quotex-style micro-ticks for OTC & FX pairs
- * so the active forming candle pulses continuously at ~100ms resolution without frozen gaps.
+ * Generates wall-clock deterministic, responsive Quotex-style micro-ticks for OTC & FX pairs
+ * so the active forming candle pulses continuously at ~100ms resolution and stays identical across all devices.
  */
 export function generateSubSecondOtcTick(
   candles: Candle[],
@@ -70,34 +70,36 @@ export function generateSubSecondOtcTick(
   const asset = getAssetBySymbol(symbol);
   const last = candles[candles.length - 1];
   const prev = candles.length >= 2 ? candles[candles.length - 2] : last;
+  const stepSeconds = getIntervalStepSeconds(interval);
 
   let seed = 0;
   for (let i = 0; i < symbol.length; i++) {
     seed = (seed * 31 + symbol.charCodeAt(i)) % 100000;
   }
 
-  // Estimate per-bar natural range from recent candles so ticks never wildly overshoot
-  const sampleBars = candles.slice(-14);
+  // Estimate natural bar range from completed prior bars so wave amplitude stays constant within the forming bar
+  const completedSample = candles.length >= 3 ? candles.slice(-15, -1) : candles.slice(-14);
   const avgRange =
-    sampleBars.reduce((sum, c) => sum + Math.max(0, c.high - c.low), 0) /
-    Math.max(1, sampleBars.length);
+    completedSample.reduce((sum, c) => sum + Math.max(0, c.high - c.low), 0) /
+    Math.max(1, completedSample.length);
   const minStep = Math.pow(10, -Math.min(asset.decimals, 5));
-  const baseRange = Math.max(avgRange, last.close * 0.00025, minStep * 4);
+  const baseRange = Math.max(avgRange, last.open * 0.00025, minStep * 4);
 
-  // Smooth continuous sub-second tick impulse without high-frequency reversal ping-pong
   const tSec = nowMs / 1000;
-  const microImpulse =
+  const elapsedFrac = Math.min(1, Math.max(0.02, (tSec - last.time) / Math.max(1, stepSeconds)));
+  const microWave =
     Math.sin(tSec * 2.1 + seed * 0.19) * 0.45 +
     Math.cos(tSec * 4.3 + seed * 0.43) * 0.35 +
     Math.sin(tSec * 7.1 + seed * 0.71) * 0.2;
 
-  // Respect prevailing bar momentum + light equilibrium damping
-  const barAnchor = last.open + (last.close - prev.open) * 0.22;
-  const deviation = last.close - barAnchor;
-  const pullBack = -deviation * 0.035;
+  // Anchor deterministically to invariant forming-bar open + prior closed impulse (never stateful random walk)
+  const driftBias = Math.max(
+    -baseRange * 0.9,
+    Math.min(baseRange * 0.9, (last.open - prev.open) * 0.35)
+  );
+  const amplitude = Math.max(baseRange * 0.55, minStep * 10);
+  const rawNext = last.open + driftBias * elapsedFrac + microWave * amplitude;
 
-  const tickSize = Math.max(baseRange * 0.036, minStep * 2.2);
-  const rawNext = last.close + microImpulse * tickSize + pullBack;
   const clampedNext = Math.max(
     last.open - baseRange * 2.2,
     Math.min(last.open + baseRange * 2.2, rawNext)

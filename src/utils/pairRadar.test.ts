@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ALL_OTC_SYMBOLS,
+  filterOtcOnlyRadarItems,
   isCryptoOtcSymbol,
   isOtcSymbol,
+  resolveOtcPairSymbol,
   sortRadarItemsOtcFirst,
   type PairRadarItem,
 } from './pairRadar';
@@ -22,7 +24,17 @@ test('ALL_OTC_SYMBOLS covers Crypto OTC, Forex OTC, Commodity OTC, and Stock/Ind
   assert.equal(isOtcSymbol('BTCUSDT'), false);
 });
 
-test('sortRadarItemsOtcFirst surfaces confirmed OTC setups ahead of real market and incoming setups', () => {
+test('resolveOtcPairSymbol converts non-OTC markets to matching Quotex OTC pairs', () => {
+  assert.equal(resolveOtcPairSymbol('EURUSDT'), 'EURUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('GBPUSDT'), 'GBPUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('BTCUSDT'), 'BTCUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('SOLUSDT'), 'SOLUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('PAXGUSDT'), 'BTCUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('AUDUSDT'), 'EURUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('USDPKR_OTC'), 'USDPKR_OTC');
+});
+
+test('sortRadarItemsOtcFirst and filterOtcOnlyRadarItems keep OTC markets strictly separated when enabled', () => {
   const sample: PairRadarItem[] = [
     {
       symbol: 'BTCUSDT',
@@ -75,4 +87,9 @@ test('sortRadarItemsOtcFirst surfaces confirmed OTC setups ahead of real market 
   assert.equal(ranked[0].symbol, 'EURUSD_OTC');
   assert.equal(ranked[1].symbol, 'BTCUSDT');
   assert.equal(ranked[2].symbol, 'USDPKR_OTC');
+
+  const otcOnly = filterOtcOnlyRadarItems(ranked);
+  assert.equal(otcOnly.length, 2);
+  assert.equal(otcOnly.every((item) => item.isOtc), true);
+  assert.equal(otcOnly.some((item) => item.symbol === 'BTCUSDT'), false);
 });

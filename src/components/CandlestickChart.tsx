@@ -147,10 +147,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           ctx.fillStyle = '#0D131F';
           ctx.fillRect(0, 0, width, height);
 
-          const padLeft = 14;
-          const padRight = 76;
-          const padTop = width < 520 ? 48 : 34;
-          const padBottom = 30;
+          const padLeft = width < 480 ? 8 : 14;
+          const padRight = width < 480 ? 62 : 76;
+          const padTop = width < 520 ? 36 : 34;
+          const padBottom = 26;
           const chartW = Math.max(100, width - padLeft - padRight);
           const chartH = Math.max(120, height - padTop - padBottom);
           const priceAreaH = chartH * 0.82;
@@ -500,8 +500,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
-    const padLeft = 14;
-    const padRight = 76;
+    const padLeft = size.width < 480 ? 8 : 14;
+    const padRight = size.width < 480 ? 62 : 76;
     const chartW = Math.max(100, size.width - padLeft - padRight);
     if (x < padLeft || x > padLeft + chartW || visibleCandles.length === 0) {
       setHoverIdx(null);
@@ -518,21 +518,21 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     <div
       ref={containerRef}
       data-testid="candlestick-chart"
-      className="relative w-full h-[360px] sm:h-[420px] bg-[#0D131F] overflow-hidden select-none"
+      className="relative w-full h-[300px] sm:h-[420px] bg-[#0D131F] overflow-hidden select-none"
     >
       {inspected && (
-        <div className="pointer-events-none absolute top-2 left-3 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-slate-400">
-          <span className="text-slate-200 font-semibold">{asset.displayName}</span>
+        <div className="pointer-events-none absolute top-2 left-2.5 sm:left-3 right-16 z-10 flex items-center gap-x-2.5 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap overflow-hidden">
+          <span className="text-slate-200 font-semibold truncate">{asset.displayName}</span>
           <span>O {formatPrice(inspected.open, asset.decimals)}</span>
-          <span>H {formatPrice(inspected.high, asset.decimals)}</span>
-          <span>L {formatPrice(inspected.low, asset.decimals)}</span>
+          <span className="hidden sm:inline">H {formatPrice(inspected.high, asset.decimals)}</span>
+          <span className="hidden sm:inline">L {formatPrice(inspected.low, asset.decimals)}</span>
           <span className={inspected.close >= inspected.open ? 'text-emerald-400' : 'text-red-400'}>
             C {formatPrice(inspected.close, asset.decimals)}
           </span>
           {showEMA && (
             <>
-              <span className="text-amber-400">EMA 9</span>
-              <span className="text-sky-400">EMA 21</span>
+              <span className="hidden sm:inline text-amber-400">EMA 9</span>
+              <span className="hidden sm:inline text-sky-400">EMA 21</span>
             </>
           )}
         </div>

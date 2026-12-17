@@ -510,15 +510,189 @@ export function buildVoiceAnnouncement(params: {
     : `Tie on ${spokenAsset}. Let's start next trade!`;
 }
 
+export type AlertPriorityEvent = 'ENTRY' | 'SETTLED' | 'GET_READY' | 'PRE_ALERT' | 'SKIP';
+
+export interface CalmAlertItem {
+  event: AlertPriorityEvent;
+  text: string;
+  lang: Language;
+  dedupeKey: string;
+  enqueuedAt: number;
+}
+
+export interface CalmAlertQueueState {
+  isSpeaking: boolean;
+  active: CalmAlertItem | null;
+  pending: CalmAlertItem | null;
+  recentKeys: Record<string, number>;
+}
+
+const ALERT_PRIORITY: Record<AlertPriorityEvent, number> = {
+  ENTRY: 4,
+  SETTLED: 3,
+  GET_READY: 2,
+  PRE_ALERT: 1,
+  SKIP: 0,
+};
+
+export function createCalmAlertQueueState(): CalmAlertQueueState {
+  return {
+    isSpeaking: false,
+    active: null,
+    pending: null,
+    recentKeys: {},
+  };
+}
+
+export function enqueueCalmVoiceAlert(
+  state: CalmAlertQueueState,
+  item: Omit<CalmAlertItem, 'enqueuedAt'>,
+  nowMs: number,
+  dedupeWindowMs = 4500
+): {
+  nextState: CalmAlertQueueState;
+  action: 'SPEAK_NOW' | 'PREEMPT_ENTRY' | 'QUEUED' | 'DROPPED_DUPLICATE' | 'DROPPED_LOWER_PRIORITY';
+} {
+  const cleanedKeys: Record<string, number> = {};
+  for (const [k, ts] of Object.entries(state.recentKeys)) {
+    if (nowMs - ts < 15_000) cleanedKeys[k] = ts;
+  }
+
+  const lastSame = cleanedKeys[item.dedupeKey];
+  if (typeof lastSame === 'number' && nowMs - lastSame < dedupeWindowMs) {
+    return { nextState: { ...state, recentKeys: cleanedKeys }, action: 'DROPPED_DUPLICATE' };
+  }
+
+  const fullItem: CalmAlertItem = { ...item, enqueuedAt: nowMs };
+  cleanedKeys[item.dedupeKey] = nowMs;
+
+  if (!state.isSpeaking || !state.active) {
+    return {
+      nextState: {
+        isSpeaking: true,
+        active: fullItem,
+        pending: null,
+        recentKeys: cleanedKeys,
+      },
+      action: 'SPEAK_NOW',
+    };
+  }
+
+  // Only preempt active speech if a brand-new confirmed ENTRY arrives over a lower-priority alert
+  if (
+    fullItem.event === 'ENTRY' &&
+    state.active.event !== 'ENTRY' &&
+    fullItem.dedupeKey !== state.active.dedupeKey
+  ) {
+    return {
+      nextState: {
+        isSpeaking: true,
+        active: fullItem,
+        pending: null,
+        recentKeys: cleanedKeys,
+      },
+      action: 'PREEMPT_ENTRY',
+    };
+  }
+
+  // Keep calm: never cancel active voice; hold at most 1 highest-priority pending follow-up
+  const pendingPri = state.pending ? ALERT_PRIORITY[state.pending.event] : -1;
+  const newPri = ALERT_PRIORITY[fullItem.event];
+  if (newPri < pendingPri || fullItem.event === 'SKIP') {
+    return { nextState: { ...state, recentKeys: cleanedKeys }, action: 'DROPPED_LOWER_PRIORITY' };
+  }
+
+  return {
+    nextState: {
+      ...state,
+      pending: fullItem,
+      recentKeys: cleanedKeys,
+    },
+    action: 'QUEUED',
+  };
+}
+
+export function completeCalmVoiceAlert(state: CalmAlertQueueState): {
+  nextState: CalmAlertQueueState;
+  nextToSpeak: CalmAlertItem | null;
+} {
+  if (state.pending) {
+    return {
+      nextState: {
+        ...state,
+        isSpeaking: true,
+        active: state.pending,
+        pending: null,
+      },
+      nextToSpeak: state.pending,
+    };
+  }
+  return {
+    nextState: {
+      ...state,
+      isSpeaking: false,
+      active: null,
+      pending: null,
+    },
+    nextToSpeak: null,
+  };
+}
+
 const clientAudioUrlCache = new Map<string, string>();
 let serverVoiceUnavailable = false;
 let activeAudioEl: HTMLAudioElement | null = null;
+let calmQueueState = createCalmAlertQueueState();
+let safetySpeakTimer: number | null = null;
+let lastChimePlayedAt = 0;
 
-function speakWithBrowserFemaleVoice(text: string, lang: Language = 'en'): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+function shouldPlayChime(priority: AlertPriorityEvent): boolean {
+  const now = Date.now();
+  const minGap = priority === 'ENTRY' ? 750 : 1800;
+  if (now - lastChimePlayedAt < minGap) return false;
+  lastChimePlayedAt = now;
+  return true;
+}
+
+function scheduleFollowUpCompletion(tokenText: string): void {
+  if (typeof window === 'undefined') return;
+  if (safetySpeakTimer !== null) {
+    window.clearTimeout(safetySpeakTimer);
+    safetySpeakTimer = null;
+  }
+  // Safety fallback in case SpeechSynthesis.onend doesn't fire on restricted browsers
+  const estMs = Math.min(6500, Math.max(2200, tokenText.length * 65));
+  safetySpeakTimer = window.setTimeout(() => {
+    safetySpeakTimer = null;
+    if (calmQueueState.active?.text === tokenText) {
+      finishActiveVoiceAndFlush();
+    }
+  }, estMs);
+}
+
+function finishActiveVoiceAndFlush(): void {
+  if (typeof window !== 'undefined' && safetySpeakTimer !== null) {
+    window.clearTimeout(safetySpeakTimer);
+    safetySpeakTimer = null;
+  }
+  const { nextState, nextToSpeak } = completeCalmVoiceAlert(calmQueueState);
+  calmQueueState = nextState;
+  if (nextToSpeak && typeof window !== 'undefined') {
+    window.setTimeout(() => {
+      dispatchVoicePlayback(nextToSpeak.text, nextToSpeak.lang, false);
+    }, 220);
+  }
+}
+
+function speakWithBrowserFemaleVoice(text: string, lang: Language = 'en', forceCancel = false): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    finishActiveVoiceAndFlush();
+    return;
+  }
   try {
     const synth = window.speechSynthesis;
-    synth.cancel();
+    if (forceCancel) {
+      synth.cancel();
+    }
     if (typeof synth.resume === 'function') {
       synth.resume();
     }
@@ -531,16 +705,19 @@ function speakWithBrowserFemaleVoice(text: string, lang: Language = 'en'): void 
     utter.rate = 0.96;
     utter.pitch = 1.07;
     utter.volume = 1.0;
+    utter.onend = () => finishActiveVoiceAndFlush();
+    utter.onerror = () => finishActiveVoiceAndFlush();
+    scheduleFollowUpCompletion(text);
     synth.speak(utter);
   } catch {
-    // Ignore browser speech synthesis restriction errors
+    finishActiveVoiceAndFlush();
   }
 }
 
-function playWavBase64(base64: string): Promise<boolean> {
+function playWavBase64(base64: string, forceCancel = false): Promise<boolean> {
   return new Promise((resolve) => {
     try {
-      if (activeAudioEl) {
+      if (forceCancel && activeAudioEl) {
         activeAudioEl.pause();
         activeAudioEl = null;
       }
@@ -548,6 +725,11 @@ function playWavBase64(base64: string): Promise<boolean> {
       activeAudioEl = audio;
       audio.onended = () => {
         if (activeAudioEl === audio) activeAudioEl = null;
+        finishActiveVoiceAndFlush();
+      };
+      audio.onerror = () => {
+        if (activeAudioEl === audio) activeAudioEl = null;
+        finishActiveVoiceAndFlush();
       };
       audio
         .play()
@@ -559,13 +741,14 @@ function playWavBase64(base64: string): Promise<boolean> {
   });
 }
 
-export function speakTradeVoice(text: string, lang: Language = 'en'): void {
+function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolean): void {
   if (typeof window === 'undefined') return;
   const key = text.trim().toLowerCase();
   const cached = clientAudioUrlCache.get(key);
   if (cached) {
-    void playWavBase64(cached).then((ok) => {
-      if (!ok) speakWithBrowserFemaleVoice(text, lang);
+    scheduleFollowUpCompletion(text);
+    void playWavBase64(cached, forceCancel).then((ok) => {
+      if (!ok) speakWithBrowserFemaleVoice(text, lang, forceCancel);
     });
     return;
   }
@@ -590,21 +773,44 @@ export function speakTradeVoice(text: string, lang: Language = 'en'): void {
             if (first) clientAudioUrlCache.delete(first);
           }
           clientAudioUrlCache.set(key, json.audioBase64);
-          const ok = await playWavBase64(json.audioBase64);
-          if (!ok) speakWithBrowserFemaleVoice(text, lang);
+          scheduleFollowUpCompletion(text);
+          const ok = await playWavBase64(json.audioBase64, forceCancel);
+          if (!ok) speakWithBrowserFemaleVoice(text, lang, forceCancel);
           return;
         }
         serverVoiceUnavailable = true;
-        speakWithBrowserFemaleVoice(text, lang);
+        speakWithBrowserFemaleVoice(text, lang, forceCancel);
       })
       .catch(() => {
         window.clearTimeout(timer);
-        speakWithBrowserFemaleVoice(text, lang);
+        speakWithBrowserFemaleVoice(text, lang, forceCancel);
       });
     return;
   }
 
-  speakWithBrowserFemaleVoice(text, lang);
+  speakWithBrowserFemaleVoice(text, lang, forceCancel);
+}
+
+export function speakTradeVoice(
+  text: string,
+  lang: Language = 'en',
+  priority: AlertPriorityEvent = 'ENTRY',
+  dedupeKey?: string
+): void {
+  if (typeof window === 'undefined') return;
+  const resolvedKey = dedupeKey ?? `${priority}:${text.trim().toLowerCase()}`;
+  const { nextState, action } = enqueueCalmVoiceAlert(
+    calmQueueState,
+    { event: priority, text, lang, dedupeKey: resolvedKey },
+    Date.now()
+  );
+  calmQueueState = nextState;
+
+  if (action === 'SPEAK_NOW') {
+    dispatchVoicePlayback(text, lang, false);
+  } else if (action === 'PREEMPT_ENTRY') {
+    dispatchVoicePlayback(text, lang, true);
+  }
 }
 
 /**
@@ -618,7 +824,7 @@ export function playPreAlertChimeAndVoice(
   soundEnabled: boolean,
   speakVoice: boolean
 ): void {
-  if (soundEnabled) {
+  if (soundEnabled && shouldPlayChime('PRE_ALERT')) {
     triggerMobileVibration([80, 60, 80]);
     playToneSequence([
       { freq: 523.25, start: 0, duration: 0.11, type: 'sine', gain: 0.08 },
@@ -634,7 +840,9 @@ export function playPreAlertChimeAndVoice(
       leadSeconds,
       lang,
     }),
-    lang
+    lang,
+    'PRE_ALERT',
+    `PRE_ALERT:${assetName}:${direction}`
   );
 }
 
@@ -648,7 +856,7 @@ export function playGetReadyHornAlert(
   soundEnabled: boolean,
   speakVoice: boolean
 ): void {
-  if (soundEnabled) {
+  if (soundEnabled && shouldPlayChime('GET_READY')) {
     triggerMobileVibration([110, 70, 110]);
     playToneSequence([
       { freq: 587.33, start: 0, duration: 0.14, type: 'sawtooth', gain: 0.08 },
@@ -664,7 +872,9 @@ export function playGetReadyHornAlert(
       direction,
       lang,
     }),
-    lang
+    lang,
+    'GET_READY',
+    `GET_READY:${assetName}:${direction}`
   );
 }
 
@@ -680,7 +890,7 @@ export function playConfirmedEntryAlert(
   speakVoice: boolean,
   expiryLabel?: string
 ): void {
-  if (soundEnabled) {
+  if (soundEnabled && shouldPlayChime('ENTRY')) {
     triggerMobileVibration([220, 80, 260]);
     if (direction === 'UP') {
       playToneSequence([
@@ -707,7 +917,9 @@ export function playConfirmedEntryAlert(
       expiryLabel,
       lang,
     }),
-    lang
+    lang,
+    'ENTRY',
+    `ENTRY:${assetName}:${direction}`
   );
 }
 
@@ -718,7 +930,7 @@ export function playCycleSettledAlert(
   lang: Language = 'en',
   speakVoice = false
 ): void {
-  if (soundEnabled) {
+  if (soundEnabled && shouldPlayChime('SETTLED')) {
     triggerMobileVibration(outcome === 'PROFIT' ? [90, 60, 90] : 140);
     if (outcome === 'PROFIT') {
       playToneSequence([
@@ -738,7 +950,9 @@ export function playCycleSettledAlert(
       outcome,
       lang,
     }),
-    lang
+    lang,
+    'SETTLED',
+    `SETTLED:${assetName}:${outcome}`
   );
 }
 
@@ -759,7 +973,9 @@ export function playAlertToggleConfirmation(
       lang === 'ur'
         ? 'AB Bot voice alerts active.'
         : 'AB Bot voice alerts enabled.',
-      lang
+      lang,
+      'GET_READY',
+      `TOGGLE:${lang}`
     );
   }
 }
@@ -781,14 +997,18 @@ export function playSignalSoundAndVoice(
     );
     return;
   }
-  playToneSequence([{ freq: 440, start: 0, duration: 0.2, type: 'sine', gain: 0.07 }]);
+  if (shouldPlayChime('SKIP')) {
+    playToneSequence([{ freq: 440, start: 0, duration: 0.2, type: 'sine', gain: 0.07 }]);
+  }
   if (speakVoice) {
     const spoken = formatSpokenAssetName(signal.asset);
     speakTradeVoice(
       lang === 'ur'
         ? `${spoken} par abhi trade ghalat hai. Confirm setup ka intezar karein.`
         : `Skip ${spoken} right now. Waiting for confirmed candle setup.`,
-      lang
+      lang,
+      'SKIP',
+      `SKIP:${signal.asset}`
     );
   }
 }

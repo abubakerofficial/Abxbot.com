@@ -34,7 +34,7 @@ import {
 } from '../utils/patternEngine';
 import { detectQuotexConnectMode } from '../utils/pipWidget';
 import { requestScreenWakeLock } from '../utils/backgroundWorker';
-import type { PairRadarItem } from '../utils/pairRadar';
+import { isOtcSymbol, type PairRadarItem } from '../utils/pairRadar';
 import { formatCycleHeadline, getCycleRemainingSeconds, type TradeCycleState } from '../utils/tradeCycle';
 
 interface QuotexOverlayViewProps {
@@ -76,6 +76,8 @@ interface QuotexOverlayViewProps {
     pattern: string,
     confidence: number
   ) => void;
+  otcOnlyMode: boolean;
+  pcWindowMode?: boolean;
   lang: Language;
 }
 
@@ -219,6 +221,8 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   onLaunchFloatBar,
   onOpenDesk,
   onLogExternalOutcome,
+  otcOnlyMode,
+  pcWindowMode = true,
   lang,
 }) => {
   const [copiedPairToast, setCopiedPairToast] = useState<string | null>(null);
@@ -583,7 +587,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
       </div>
 
       {/* MOBILE-FIRST FLOATING PIP OVER QUOTEX */}
-      {connectMode === 'mobile' ? (
+      {connectMode === 'mobile' && (
         <section
           aria-label="Mobile Floating Bot Setup"
           data-testid="mobile-quotex-panel"
@@ -617,10 +621,12 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
               id="mobile-sync-asset"
               value={selectedSymbol}
               onChange={(e) => onSelectAsset(e.target.value)}
-              className="h-11 px-3 bg-[#0B0F17] border border-slate-700 rounded-xl text-sm font-mono font-semibold text-slate-100 max-w-full"
+              className="h-11 px-3 bg-[#0B0F17] border border-slate-700 rounded-xl text-sm font-mono font-semibold text-slate-100 w-full sm:w-auto max-w-full"
             >
               {ASSET_CATEGORIES.map((category) => {
-                const items = QUOTEX_ASSETS.filter((a) => a.category === category);
+                const items = QUOTEX_ASSETS.filter(
+                  (a) => a.category === category && (!otcOnlyMode || isOtcSymbol(a.symbol))
+                );
                 if (items.length === 0) return null;
                 return (
                   <optgroup key={category} label={category} className="bg-[#0B0F17] text-slate-400">
@@ -951,8 +957,9 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
             </div>
           </div>
         </section>
-      ) : (
-        /* DESKTOP 3-STEP REAL QUOTEX TAB AUTO-SCANNER */
+      )}
+      {/* PC WINDOW 3-STEP QUOTEX CONTROLS (Rendered on desktop mode OR automatically in PC Window mode on every mobile) */}
+      {(connectMode === 'desktop' || pcWindowMode) && (
         <div
           data-testid="desktop-quotex-panel"
           className="grid grid-cols-1 md:grid-cols-3 gap-3"
@@ -1008,17 +1015,18 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
 
           <button
             type="button"
+            data-testid="floating-pc-window-btn"
             onClick={() => onLaunchFloatBar(false)}
             className="flex items-center justify-between text-left px-4 py-3.5 rounded-xl bg-[#101726] hover:bg-slate-800/80 border border-slate-700/90 transition-colors cursor-pointer"
           >
             <div>
               <div className="text-sm font-bold text-slate-100">
-                {t(lang, 'popOutBar')}
+                {t(lang, 'floatingWindowBtn')}
               </div>
               <div className="text-xs text-slate-400 mt-0.5">
                 {lang === 'ur'
-                  ? 'کوٹیکس کے اوپر چھوٹی فلوٹنگ بار کھلی رہے گی'
-                  : 'Keeps compact AB Bot bar floating above Quotex'}
+                  ? 'کوٹیکس کے اوپر چھوٹی فلوٹنگ پی سی ونڈو کھلی رہے گی'
+                  : 'Opens compact AB Bot PC Window floating above Quotex'}
               </div>
             </div>
             <PictureInPicture2 className="w-5 h-5 text-emerald-400 shrink-0 ml-2" />

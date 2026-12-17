@@ -22,7 +22,7 @@ import type {
 } from '../types/trading';
 import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
-import type { PairRadarItem } from '../utils/pairRadar';
+import { isOtcSymbol, type PairRadarItem } from '../utils/pairRadar';
 import type { LivePatternReadout } from '../utils/patternEngine';
 import { CandlestickChart, type LiveQuoteSnapshot } from './CandlestickChart';
 
@@ -49,6 +49,8 @@ interface LiveScannerViewProps {
   liveQuoteRef?: React.RefObject<LiveQuoteSnapshot | null>;
   onPlaceTrade: (direction: TradeDirection, stake: number, expirySeconds: number) => void;
   onManualSettle: (tradeId: string, outcome: 'PROFIT' | 'LOSS') => void;
+  otcOnlyMode: boolean;
+  pcWindowMode?: boolean;
   lang: Language;
 }
 
@@ -86,6 +88,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   liveQuoteRef,
   onPlaceTrade,
   onManualSettle,
+  otcOnlyMode,
+  pcWindowMode = true,
   lang,
 }) => {
   const [showEMA, setShowEMA] = useState(true);
@@ -94,38 +98,61 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   const [pairSearch, setPairSearch] = useState('');
   const [radarFilter, setRadarFilter] = useState<'all' | 'otc' | 'crypto-otc'>('otc');
 
+  const effectiveRadarFilter = otcOnlyMode && radarFilter === 'all' ? 'otc' : radarFilter;
+
+  const baseAssets = useMemo(
+    () => (otcOnlyMode ? QUOTEX_ASSETS.filter((item) => isOtcSymbol(item.symbol)) : QUOTEX_ASSETS),
+    [otcOnlyMode]
+  );
+
+  const otcPoolRadar = useMemo(
+    () =>
+      otcOnlyMode
+        ? radarItems.filter((item) => item.isOtc || isOtcSymbol(item.symbol))
+        : radarItems,
+    [radarItems, otcOnlyMode]
+  );
+
   const visibleRadarItems = useMemo(() => {
     const filtered =
-      radarFilter === 'crypto-otc'
-        ? radarItems.filter((item) => item.isCryptoOtc || (item.symbol.includes('USD_OTC') && /(BTC|ETH|SOL|TON|XRP|DOGE|LTC|BNB|ADA|PEPE)/.test(item.symbol)))
-        : radarFilter === 'otc'
-          ? radarItems.filter((item) => item.isOtc || item.symbol.includes('_OTC'))
-          : radarItems;
-    return (filtered.length > 0 ? filtered : radarItems).slice(0, 26);
-  }, [radarItems, radarFilter]);
+      effectiveRadarFilter === 'crypto-otc'
+        ? otcPoolRadar.filter(
+            (item) =>
+              item.isCryptoOtc ||
+              (item.symbol.includes('USD_OTC') &&
+                /(BTC|ETH|SOL|TON|XRP|DOGE|LTC|BNB|ADA|PEPE)/.test(item.symbol))
+          )
+        : effectiveRadarFilter === 'otc'
+          ? otcPoolRadar.filter((item) => item.isOtc || item.symbol.includes('_OTC'))
+          : otcPoolRadar;
+    return (filtered.length > 0 ? filtered : otcPoolRadar).slice(0, 26);
+  }, [otcPoolRadar, effectiveRadarFilter]);
 
   const otcReadyCount = useMemo(
     () =>
-      radarItems.filter(
+      otcPoolRadar.filter(
         (item) => (item.isOtc || item.symbol.includes('_OTC')) && item.confirmed && item.direction !== 'SKIP'
       ).length,
-    [radarItems]
+    [otcPoolRadar]
   );
 
   const filteredAssets = useMemo(() => {
     const q = pairSearch.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (!q) return QUOTEX_ASSETS;
-    const matches = QUOTEX_ASSETS.filter((item) => {
+    if (!q) return baseAssets;
+    const matches = baseAssets.filter((item) => {
       const hay = `${item.displayName} ${item.symbol} ${item.category}`
         .toLowerCase()
         .replace(/[^a-z0-9]/g, '');
       return hay.includes(q);
     });
-    if (!matches.some((m) => m.symbol === asset.symbol)) {
+    if (
+      !matches.some((m) => m.symbol === asset.symbol) &&
+      (!otcOnlyMode || isOtcSymbol(asset.symbol))
+    ) {
       return [asset, ...matches];
     }
     return matches;
-  }, [pairSearch, asset]);
+  }, [pairSearch, asset, baseAssets, otcOnlyMode]);
 
   const primaryPattern = technical.patterns[0];
   const livePrice =
@@ -149,70 +176,80 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Compact Searchable Quotex Asset & Timeframe Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              value={pairSearch}
-              onChange={(e) => {
-                const val = e.target.value;
-                setPairSearch(val);
-                const clean = val.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-                if (clean.length >= 3) {
-                  const directHit = QUOTEX_ASSETS.find((item) =>
-                    `${item.displayName} ${item.symbol}`
-                      .toLowerCase()
-                      .replace(/[^a-z0-9]/g, '')
-                      .includes(clean)
-                  );
-                  if (directHit && directHit.symbol !== asset.symbol) {
-                    onSelectAsset(directHit.symbol);
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full lg:w-auto">
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
+            <div className="relative min-w-0">
+              <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={pairSearch}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPairSearch(val);
+                  const clean = val.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+                  if (clean.length >= 3) {
+                    const directHit = baseAssets.find((item) =>
+                      `${item.displayName} ${item.symbol}`
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]/g, '')
+                        .includes(clean)
+                    );
+                    if (directHit && directHit.symbol !== asset.symbol) {
+                      onSelectAsset(directHit.symbol);
+                    }
                   }
+                }}
+                aria-label="Search Quotex pairs"
+                placeholder={
+                  otcOnlyMode
+                    ? lang === 'ur'
+                      ? 'OTC تلاش کریں...'
+                      : 'Search OTC pairs...'
+                    : lang === 'ur'
+                      ? 'پیئر تلاش کریں...'
+                      : 'Search NZD, BTC...'
                 }
-              }}
-              aria-label="Search Quotex pairs"
-              placeholder={lang === 'ur' ? 'پیئر تلاش کریں (NZD, IDR...)' : 'Search NZD, AUDCHF, IDR...'}
-              className="h-9 w-40 sm:w-44 pl-8 pr-2.5 bg-[#111827] border border-slate-700/80 rounded-lg text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
+                className="h-10 sm:h-9 w-full sm:w-44 pl-8 pr-2.5 bg-[#111827] border border-slate-700/80 rounded-lg text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
 
-          <label className="sr-only" htmlFor="asset-select">
-            Select Quotex Asset Pair
-          </label>
-          <select
-            id="asset-select"
-            value={asset.symbol}
-            onChange={(e) => onSelectAsset(e.target.value)}
-            className="h-9 px-3 bg-[#111827] border border-slate-700/80 rounded-lg text-sm font-semibold text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer max-w-[230px]"
-          >
-            {ASSET_CATEGORIES.map((category) => {
-              const items = filteredAssets.filter((a) => a.category === category);
-              if (items.length === 0) return null;
-              return (
-                <optgroup key={category} label={category} className="bg-[#0B0F17] text-slate-400">
-                  {items.map((item) => (
-                    <option key={item.symbol} value={item.symbol} className="bg-[#111827] text-slate-100">
-                      {item.displayName} ({Math.round(item.payout * 100)}%)
-                    </option>
-                  ))}
-                </optgroup>
-              );
-            })}
-          </select>
+            <label className="sr-only" htmlFor="asset-select">
+              Select Quotex Asset Pair
+            </label>
+            <select
+              id="asset-select"
+              value={asset.symbol}
+              onChange={(e) => onSelectAsset(e.target.value)}
+              className="h-10 sm:h-9 w-full sm:w-auto sm:max-w-[230px] px-2.5 sm:px-3 bg-[#111827] border border-slate-700/80 rounded-lg text-xs sm:text-sm font-semibold text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-0"
+            >
+              {ASSET_CATEGORIES.map((category) => {
+                const items = filteredAssets.filter((a) => a.category === category);
+                if (items.length === 0) return null;
+                return (
+                  <optgroup key={category} label={category} className="bg-[#0B0F17] text-slate-400">
+                    {items.map((item) => (
+                      <option key={item.symbol} value={item.symbol} className="bg-[#111827] text-slate-100">
+                        {item.displayName} ({Math.round(item.payout * 100)}%)
+                      </option>
+                    ))}
+                  </optgroup>
+                );
+              })}
+            </select>
+          </div>
 
           <div
             role="group"
             aria-label="Chart timeframe"
-            className="flex flex-wrap items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-lg max-w-full"
+            className="grid grid-cols-6 sm:inline-flex items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-lg w-full sm:w-auto"
           >
             {TIMEFRAMES.map((tf) => (
               <button
                 key={tf}
                 type="button"
                 onClick={() => onSelectTimeframe(tf)}
-                className={`px-2 py-1.5 text-xs font-mono font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-2 py-1.5 min-h-[34px] sm:min-h-0 text-xs font-mono font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap text-center ${
                   timeframe === tf
                     ? 'bg-slate-800 text-slate-100'
                     : 'text-slate-400 hover:text-slate-200'
@@ -223,9 +260,10 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             ))}
           </div>
 
-          <div className="hidden sm:flex items-center gap-1.5">
+          <div className={`${pcWindowMode ? 'flex flex-wrap' : 'hidden sm:flex'} items-center gap-1.5`}>
             <button
               type="button"
+              data-testid="ema-toggle-btn"
               onClick={() => setShowEMA((v) => !v)}
               aria-pressed={showEMA}
               className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
@@ -238,6 +276,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             </button>
             <button
               type="button"
+              data-testid="bollinger-toggle-btn"
               onClick={() => setShowBollinger((v) => !v)}
               aria-pressed={showBollinger}
               className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
@@ -248,11 +287,14 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             >
               Bollinger
             </button>
+            <span className="sm:hidden ml-auto text-[11px] font-mono font-semibold text-emerald-400">
+              {Math.round(asset.payout * 100)}%
+            </span>
           </div>
         </div>
 
         {/* Clean Unboxed Price + 1H HTF Trend Telemetry */}
-        <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 sm:gap-3 text-xs font-mono tabular-nums">
           <div className="flex items-baseline gap-2">
             <span data-testid="live-price-value" className="text-base font-bold text-slate-100">
               {formatPrice(livePrice, asset.decimals)}
@@ -266,7 +308,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               {technical.priceChangePct.toFixed(2)}%
             </span>
           </div>
-          <span className="text-slate-600" aria-hidden="true">
+          <span className="hidden sm:inline text-slate-600" aria-hidden="true">
             ·
           </span>
           <span
@@ -290,14 +332,20 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
       </div>
 
       {/* Live Multi-Pair Quotex OTC-First Signal Radar (Jump directly to confirmed live setups) */}
-      {radarItems.length > 0 && (
+      {otcPoolRadar.length > 0 && (
         <div
           aria-label="Live Quotex Signal Radar"
           data-testid="quotex-signal-radar"
           className="flex items-center gap-2 overflow-x-auto pb-1"
         >
           <span className="text-[11px] font-mono font-semibold text-slate-400 uppercase tracking-wider shrink-0">
-            {lang === 'ur' ? 'OTC لائیو ریڈار:' : 'OTC Radar:'}
+            {otcOnlyMode
+              ? lang === 'ur'
+                ? 'کوٹیکس OTC صرف:'
+                : 'OTC Only:'
+              : lang === 'ur'
+                ? 'OTC ریڈار:'
+                : 'OTC Radar:'}
           </span>
           <div
             role="group"
@@ -305,20 +353,25 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             className="inline-flex items-center p-0.5 rounded-md border border-slate-700 bg-[#101726] shrink-0"
           >
             {(
-              [
-                { id: 'otc', label: `OTC (${otcReadyCount})` },
-                { id: 'crypto-otc', label: 'Crypto OTC' },
-                { id: 'all', label: 'All' },
-              ] as const
+              (otcOnlyMode
+                ? [
+                    { id: 'otc', label: `All OTC (${otcReadyCount})` },
+                    { id: 'crypto-otc', label: 'Crypto OTC' },
+                  ]
+                : [
+                    { id: 'otc', label: `OTC (${otcReadyCount})` },
+                    { id: 'crypto-otc', label: 'Crypto OTC' },
+                    { id: 'all', label: 'All' },
+                  ]) as ReadonlyArray<{ id: 'all' | 'otc' | 'crypto-otc'; label: string }>
             ).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 data-testid={tab.id === 'otc' ? 'otc-radar-toggle' : `radar-filter-${tab.id}`}
                 onClick={() => setRadarFilter(tab.id)}
-                aria-pressed={radarFilter === tab.id}
+                aria-pressed={effectiveRadarFilter === tab.id}
                 className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                  radarFilter === tab.id
+                  effectiveRadarFilter === tab.id
                     ? 'bg-blue-600 text-white'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
@@ -377,18 +430,18 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         </div>
       )}
 
-      {/* Honest OTC vs Real-Exchange Notice (Only shown on broker-internal OTC pairs) */}
+      {/* Honest OTC vs Real-Exchange Notice (1-line compact on mobile so chart stays in view) */}
       {!asset.binanceSymbol && (
         <div
           data-testid="otc-feed-notice"
           dir={lang === 'ur' ? 'rtl' : 'ltr'}
-          className={`px-3.5 py-2 rounded-lg border border-amber-500/35 bg-amber-950/25 text-xs text-amber-200 ${
+          className={`px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg border border-amber-500/35 bg-amber-950/25 text-[11px] sm:text-xs text-amber-200 truncate sm:whitespace-normal ${
             lang === 'ur' ? 'urdu-text' : ''
           }`}
         >
           {lang === 'ur'
-            ? 'OTC انتباہ: کوٹیکس OTC بروکر کے اپنے پرائیویٹ کینڈلز پر چلتا ہے۔ بالکل درست لائیو کینڈلز کے لیے Real Market پیئرز (EUR/USD, GBP/USD, BTC/USD, Gold) منتخب کریں یا Connect Quotex سکرین سکینر استعمال کریں۔'
-            : 'OTC Feed Notice: Quotex OTC uses private broker candles. For exact live exchange candles, select Real Market pairs (EUR/USD, GBP/USD, BTC/USD, Gold) or use Connect Quotex Screen Scan.'}
+            ? 'کوٹیکس OTC پرائیویٹ کینڈلز پر چلتا ہے — اسکرین میچنگ کے لیے Connect Quotex استعمال کریں۔'
+            : 'Quotex OTC uses private broker candles — use Connect Quotex Screen Scan for exact frame matching.'}
         </div>
       )}
 
@@ -397,7 +450,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         {/* Left: Live Candlestick Chart + Indicators */}
         <div className="border border-slate-800/90 rounded-xl bg-[#0D131F] overflow-hidden">
           {isLoadingCandles && candles.length === 0 ? (
-            <div className="h-[360px] sm:h-[420px] flex items-center justify-center text-sm text-slate-400">
+            <div className="h-[300px] sm:h-[420px] flex items-center justify-center text-sm text-slate-400">
               Loading market candles...
             </div>
           ) : (
@@ -818,12 +871,12 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               </div>
             </div>
           ) : (
-            <div className="space-y-2.5 pt-1">
+            <div className="grid grid-cols-2 xl:grid-cols-1 gap-2.5 pt-1">
               <button
                 type="button"
                 onClick={() => onPlaceTrade('UP', stake, expirySeconds)}
                 disabled={technical.currentPrice <= 0}
-                className="w-full flex items-center justify-center gap-2 py-3.5 px-4 text-sm font-extrabold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 px-4 text-sm font-extrabold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
               >
                 <ArrowUpRight className="w-5 h-5" />
                 <span>{t(lang, 'upBtn')}</span>
@@ -832,7 +885,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 type="button"
                 onClick={() => onPlaceTrade('DOWN', stake, expirySeconds)}
                 disabled={technical.currentPrice <= 0}
-                className="w-full flex items-center justify-center gap-2 py-3.5 px-4 text-sm font-extrabold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 px-4 text-sm font-extrabold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
               >
                 <ArrowDownRight className="w-5 h-5" />
                 <span>{t(lang, 'downBtn')}</span>

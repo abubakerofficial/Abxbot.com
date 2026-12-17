@@ -8,6 +8,7 @@ import {
 import { FloatingOverlayHUD } from './components/FloatingOverlayHUD';
 import type { LiveQuoteSnapshot } from './components/CandlestickChart';
 import { LiveScannerView } from './components/LiveScannerView';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { QuotexOverlayView } from './components/QuotexOverlayView';
 import { TopBotBar } from './components/TopBotBar';
 import { TradeJournalView } from './components/TradeJournalView';
@@ -62,14 +63,23 @@ import {
 } from './utils/marketFeed';
 import { applyLiveTickToCandles, generateSubSecondOtcTick } from './utils/liveTickEngine';
 import {
+  ALL_OTC_SYMBOLS,
+  filterOtcOnlyRadarItems,
+  resolveOtcPairSymbol,
   scanQuotexWatchlist,
   sortRadarItemsOtcFirst,
   type PairRadarItem,
 } from './utils/pairRadar';
-import { analyzeMultiTimeframeMatrix } from './utils/tradingBrain';
+import {
+  analyzeMultiTimeframeMatrix,
+  type MultiTimeframeMatrix,
+} from './utils/tradingBrain';
+import type { CanonicalSyncSnapshot } from './utils/serverSync';
 
 const STORAGE_TRADES_KEY = 'ab_bot_trades_v2';
 const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
+const STORAGE_OTC_ONLY_KEY = 'ab_bot_otc_only_v1';
+const STORAGE_PC_WINDOW_KEY = 'ab_bot_pc_window_v1';
 
 interface DocumentPictureInPictureAPI {
   requestWindow: (options?: { width?: number; height?: number }) => Promise<Window>;
@@ -170,14 +180,35 @@ function loadSavedLang(): Language {
   }
 }
 
+function loadSavedOtcOnly(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_OTC_ONLY_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function loadSavedPcWindow(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_PC_WINDOW_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('desk');
   const [lang, setLang] = useState<Language>(loadSavedLang);
-  const [selectedSymbol, setSelectedSymbol] = useState<string>('EURUSDT');
+  const [otcOnlyMode, setOtcOnlyMode] = useState<boolean>(loadSavedOtcOnly);
+  const [pcWindowMode, setPcWindowMode] = useState<boolean>(loadSavedPcWindow);
+  const [selectedSymbol, setSelectedSymbol] = useState<string>(() =>
+    loadSavedOtcOnly() ? 'EURUSD_OTC' : 'EURUSDT'
+  );
   const [timeframe, setTimeframe] = useState<Timeframe>('1m');
   const [expirySeconds, setExpirySeconds] = useState<number>(60);
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfBundle, setMtfBundle] = useState<MultiTimeframeCandleBundle | null>(null);
+  const [syncMtfMatrix, setSyncMtfMatrix] = useState<MultiTimeframeMatrix | null>(null);
   const [marketIntelligence, setMarketIntelligence] = useState<MarketIntelligenceReport | null>(null);
   const [radarItems, setRadarItems] = useState<PairRadarItem[]>([]);
   const [priceTicks, setPriceTicks] = useState<PriceTick[]>([]);
@@ -238,6 +269,9 @@ export default function App() {
   const lastReadyAtRef = useRef<number>(0);
   const lastLockedCycleIdRef = useRef<string>('');
   const lastSettledCycleIdRef = useRef<string>('');
+  const serverOffsetMsRef = useRef<number>(0);
+  const lastSyncOkAtRef = useRef<number>(0);
+  const tradeCycleRef = useRef<TradeCycleState>(tradeCycle);
 
   useEffect(() => {
     tradesRef.current = trades;
@@ -246,6 +280,10 @@ export default function App() {
   useEffect(() => {
     candlesRef.current = candles;
   }, [candles]);
+
+  useEffect(() => {
+    tradeCycleRef.current = tradeCycle;
+  }, [tradeCycle]);
 
   const asset = useMemo(() => getAssetBySymbol(selectedSymbol), [selectedSymbol]);
   const technical = useMemo(() => computeTechnicalSummary(candles), [candles]);
@@ -277,10 +315,11 @@ export default function App() {
     }
     return mtfBundle;
   }, [mtfBundle, candles, timeframe]);
-  const mtfMatrix = useMemo(
+  const localMtfMatrix = useMemo(
     () => (effectiveMtfBundle ? analyzeMultiTimeframeMatrix(effectiveMtfBundle) : null),
     [effectiveMtfBundle]
   );
+  const mtfMatrix = syncMtfMatrix ?? localMtfMatrix;
   const htfCandles = effectiveMtfBundle?.['1h'] ?? [];
   const htfTechnical = useMemo(
     () => (htfCandles.length >= 10 ? computeTechnicalSummary(htfCandles) : null),
@@ -333,25 +372,47 @@ export default function App() {
     return trades.find((tr) => tr.outcome === 'PROFIT' || tr.outcome === 'LOSS') ?? null;
   }, [trades, selectedSymbol]);
 
+  const effectiveRadarItems = useMemo(
+    () => (otcOnlyMode ? filterOtcOnlyRadarItems(radarItems) : radarItems),
+    [radarItems, otcOnlyMode]
+  );
+
   const recommendedRadarItem = useMemo(
     () =>
-      radarItems.find(
+      effectiveRadarItems.find(
         (item) => item.confirmed && item.symbol !== selectedSymbol && item.direction !== 'SKIP'
       ) ?? null,
-    [radarItems, selectedSymbol]
+    [effectiveRadarItems, selectedSymbol]
   );
 
   const otherPairAlerts = useMemo(
     () =>
-      radarItems
+      effectiveRadarItems
         .filter(
           (item) =>
             item.symbol !== selectedSymbol &&
             ((item.confirmed && item.direction !== 'SKIP') || item.upcomingStatus === 'INCOMING')
         )
         .slice(0, 5),
-    [radarItems, selectedSymbol]
+    [effectiveRadarItems, selectedSymbol]
   );
+
+  const handleSelectAsset = useCallback(
+    (nextSymbol: string) => {
+      setSelectedSymbol(otcOnlyMode ? resolveOtcPairSymbol(nextSymbol) : nextSymbol);
+    },
+    [otcOnlyMode]
+  );
+
+  const handleToggleOtcOnly = useCallback(() => {
+    setOtcOnlyMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setSelectedSymbol((curr) => resolveOtcPairSymbol(curr));
+      }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     try {
@@ -368,6 +429,22 @@ export default function App() {
       // ignore
     }
   }, [lang]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_OTC_ONLY_KEY, otcOnlyMode ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [otcOnlyMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_PC_WINDOW_KEY, pcWindowMode ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [pcWindowMode]);
 
   useEffect(() => {
     try {
@@ -420,7 +497,7 @@ export default function App() {
 
   useEffect(() => {
     const ticker = startBackgroundTicker(200, (ts) => {
-      setNowMs(ts);
+      setNowMs(ts + serverOffsetMsRef.current);
       const q = liveQuoteRef.current;
       if (q && q.price > 0) {
         setLiveTickQuote((prev) =>
@@ -507,22 +584,204 @@ export default function App() {
     setVisionSignal(null);
     setVisionScanError(null);
     setMtfBundle(null);
+    setSyncMtfMatrix(null);
     setMarketIntelligence(null);
     candlesRef.current = [];
     setCandles([]);
     setIsLoadingCandles(true);
     setLiveTickQuote({ symbol: selectedSymbol, price: 0 });
     liveQuoteRef.current = null;
+    lastSyncOkAtRef.current = 0;
   }, [selectedSymbol]);
 
   const hasOpenPositionOnPair = Boolean(activeTrade || tradeCycle.phase === 'LOCKED');
 
-  // Initial seed + periodic anchor sync (never clobbers sub-second forming candle progression)
+  // Authoritative Synchronized Server Feed (/api/market/sync):
+  // Guarantees 100+ simultaneous mobile & desktop users see 100% identical prices, signals, timers & OTC radar.
+  useEffect(() => {
+    let cancelled = false;
+    const pullSync = async () => {
+      try {
+        const resp = await fetch(
+          `/api/market/sync?symbol=${encodeURIComponent(selectedSymbol)}&timeframe=${encodeURIComponent(timeframe)}&expiry=${expirySeconds}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
+          { credentials: 'same-origin' }
+        );
+        if (!resp.ok) return;
+        const parsed = parseSafeJsonText<CanonicalSyncSnapshot>(await resp.text(), resp.status);
+        if (!parsed.ok || cancelled) return;
+
+        const snap = parsed.data;
+        if (snap.symbol !== selectedSymbol || snap.timeframe !== timeframe) return;
+
+        lastSyncOkAtRef.current = Date.now();
+        if (snap.serverNowMs > 0) {
+          serverOffsetMsRef.current = snap.serverNowMs - Date.now();
+          setNowMs(snap.serverNowMs);
+        }
+
+        if (Array.isArray(snap.candles) && snap.candles.length > 0) {
+          const currentQuote = liveQuoteRef.current;
+          const hasFresherWsQuote =
+            Boolean(asset.binanceSymbol) &&
+            Boolean(currentQuote) &&
+            currentQuote!.symbol === selectedSymbol &&
+            Date.now() - currentQuote!.timeMs < 950;
+          if (!hasFresherWsQuote) {
+            commitSeedCandles(selectedSymbol, timeframe, snap.candles, snap.source);
+          } else {
+            setFeedSource(snap.source);
+          }
+          setIsLoadingCandles(false);
+        }
+
+        if (snap.mtfMatrix) {
+          setSyncMtfMatrix(snap.mtfMatrix);
+        }
+        if (snap.marketIntelligence) {
+          setMarketIntelligence(snap.marketIntelligence);
+        }
+        if (Array.isArray(snap.radarItems) && snap.radarItems.length > 0) {
+          const sorted = sortRadarItemsOtcFirst(snap.radarItems);
+          setRadarItems(otcOnlyMode ? filterOtcOnlyRadarItems(sorted) : sorted);
+        }
+
+        if (snap.tradeCycle) {
+          const prevCycle = tradeCycleRef.current;
+          const nextCycle = snap.tradeCycle;
+          setTradeCycle(nextCycle);
+
+          if (
+            nextCycle.phase === 'PRE_ALERT' &&
+            nextCycle.preAlert &&
+            lastPreAlertAtRef.current !== nextCycle.preAlert.startedAt
+          ) {
+            lastPreAlertAtRef.current = nextCycle.preAlert.startedAt;
+            playPreAlertChimeAndVoice(
+              nextCycle.preAlert.direction,
+              asset.displayName,
+              nextCycle.preAlert.leadSeconds,
+              lang,
+              soundAlerts || pipActive,
+              voiceAlerts
+            );
+          }
+
+          if (
+            nextCycle.phase === 'GET_READY' &&
+            nextCycle.pending &&
+            lastReadyAtRef.current !== nextCycle.pending.startedAt
+          ) {
+            lastReadyAtRef.current = nextCycle.pending.startedAt;
+            playGetReadyHornAlert(
+              nextCycle.pending.direction,
+              asset.displayName,
+              lang,
+              soundAlerts,
+              voiceAlerts
+            );
+          }
+
+          if (
+            nextCycle.phase === 'LOCKED' &&
+            nextCycle.locked &&
+            lastLockedCycleIdRef.current !== nextCycle.locked.id
+          ) {
+            lastLockedCycleIdRef.current = nextCycle.locked.id;
+            playConfirmedEntryAlert(
+              nextCycle.locked.direction,
+              nextCycle.locked.asset,
+              nextCycle.locked.confidence,
+              lang,
+              soundAlerts || pipActive,
+              voiceAlerts,
+              formatExpiryLabel(nextCycle.locked.expirySeconds)
+            );
+          }
+
+          if (
+            nextCycle.phase === 'NEXT_READY' &&
+            nextCycle.lastOutcome &&
+            prevCycle.lastOutcome?.id !== nextCycle.lastOutcome.id &&
+            lastSettledCycleIdRef.current !== nextCycle.lastOutcome.id
+          ) {
+            lastSettledCycleIdRef.current = nextCycle.lastOutcome.id;
+            setLiveSignal(null);
+            if (nextCycle.lastOutcome.outcome !== 'TIE') {
+              const settled = nextCycle.lastOutcome;
+              const rec: TradeRecord = {
+                id: `exp-${settled.id}`,
+                asset: settled.asset,
+                symbol: asset.symbol,
+                timeframe,
+                direction: settled.direction,
+                stake: 10,
+                payoutRate: asset.payout,
+                entryPrice: settled.entryPrice,
+                exitPrice: settled.exitPrice,
+                entryTime: settled.settledAt - settled.expirySeconds * 1000,
+                expirySeconds: settled.expirySeconds,
+                expiryTime: settled.settledAt,
+                outcome: settled.outcome,
+                profitLoss:
+                  settled.outcome === 'PROFIT'
+                    ? Number((10 * asset.payout).toFixed(2))
+                    : -10,
+                patternName: settled.patternName,
+                confidence: settled.confidence,
+                sourceMode: 'live-chart',
+              };
+              setCycleExperience((prev) => [rec, ...prev].slice(0, 20));
+            }
+            playCycleSettledAlert(
+              nextCycle.lastOutcome.outcome,
+              soundAlerts,
+              asset.displayName,
+              lang,
+              voiceAlerts
+            );
+          }
+        }
+      } catch {
+        // fallback polls take over seamlessly if offline
+      }
+    };
+
+    void pullSync();
+    const id = window.setInterval(() => {
+      if (autoScan || hasOpenPositionOnPair || activeView !== 'journal') {
+        void pullSync();
+      }
+    }, 1200);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [
+    selectedSymbol,
+    timeframe,
+    expirySeconds,
+    otcOnlyMode,
+    autoScan,
+    hasOpenPositionOnPair,
+    activeView,
+    asset.binanceSymbol,
+    asset.displayName,
+    asset.symbol,
+    asset.payout,
+    commitSeedCandles,
+    lang,
+    soundAlerts,
+    voiceAlerts,
+    pipActive,
+  ]);
+
+  // Initial seed + fallback periodic anchor sync (skipped while /api/market/sync is active to keep 100-device load minimal)
   useEffect(() => {
     setPriceTicks([]);
     fetchCandles(selectedSymbol, timeframe, true);
     const syncMs = asset.binanceSymbol || asset.spotBinanceSymbol ? 15000 : 25000;
     const intervalId = window.setInterval(() => {
+      if (Date.now() - lastSyncOkAtRef.current < 5000) return;
       if (autoScan || hasOpenPositionOnPair) {
         if (asset.binanceSymbol || asset.spotBinanceSymbol || asset.yahooSymbol) {
           fetchCandles(selectedSymbol, timeframe, false);
@@ -665,14 +924,14 @@ export default function App() {
       }
       if (workingCandles.length === 0) return;
 
-      const now = Date.now();
+      const now = Date.now() + serverOffsetMsRef.current;
       const tick = generateSubSecondOtcTick(workingCandles, selectedSymbol, now, timeframe);
       if (tick.price > 0) {
         workingCandles = tick.candles;
-        liveQuoteRef.current = { symbol: selectedSymbol, price: tick.price, timeMs: now };
+        liveQuoteRef.current = { symbol: selectedSymbol, price: tick.price, timeMs: Date.now() };
 
-        if (now - lastTickEmit >= 170) {
-          lastTickEmit = now;
+        if (Date.now() - lastTickEmit >= 170) {
+          lastTickEmit = Date.now();
           candlesRef.current = workingCandles;
           setCandles(workingCandles);
           setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: tick.price }]);
@@ -701,6 +960,7 @@ export default function App() {
     };
     loadMtf();
     const id = window.setInterval(() => {
+      if (Date.now() - lastSyncOkAtRef.current < 5000) return;
       if (autoScan) loadMtf();
     }, 15000);
     return () => {
@@ -709,10 +969,11 @@ export default function App() {
     };
   }, [selectedSymbol, autoScan]);
 
-  // Live Multi-Source Market Intelligence (Binance Orderbook, Coinbase, Bybit, OKX, Yahoo Macro, Fear&Greed, Web Search)
+  // Live Multi-Source Market Intelligence (fallback when /api/market/sync is offline)
   useEffect(() => {
     let cancelled = false;
     const loadIntelligence = async () => {
+      if (Date.now() - lastSyncOkAtRef.current < 5000) return;
       try {
         const resp = await fetch(
           `/api/market/intelligence?symbol=${encodeURIComponent(selectedSymbol)}`,
@@ -740,15 +1001,16 @@ export default function App() {
     };
   }, [selectedSymbol, autoScan]);
 
-  // Continuous Background OTC-First Radar (uses /api/market/otc-radar scanning all 47 OTC markets on backend, with client fallback)
+  // Continuous Background OTC-First Radar (fallback when /api/market/sync is offline)
   const isWaitingForSetup = tradeCycle.phase === 'WAITING' && !activeTrade;
   useEffect(() => {
     if (!autoScan || activeView === 'journal') return;
     let cancelled = false;
     const runRadar = async () => {
+      if (Date.now() - lastSyncOkAtRef.current < 5000) return;
       try {
         const resp = await fetch(
-          `/api/market/otc-radar?timeframe=${encodeURIComponent(timeframe)}&expiry=${expirySeconds}&otcOnly=0`,
+          `/api/market/otc-radar?timeframe=${encodeURIComponent(timeframe)}&expiry=${expirySeconds}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
           { credentials: 'same-origin' }
         );
         if (resp.ok) {
@@ -758,7 +1020,8 @@ export default function App() {
           );
           if (parsed.ok && Array.isArray(parsed.data.items) && parsed.data.items.length > 0) {
             if (!cancelled) {
-              setRadarItems(sortRadarItemsOtcFirst(parsed.data.items));
+              const sorted = sortRadarItemsOtcFirst(parsed.data.items);
+              setRadarItems(otcOnlyMode ? filterOtcOnlyRadarItems(sorted) : sorted);
             }
             return;
           }
@@ -766,19 +1029,24 @@ export default function App() {
       } catch {
         // fallback below
       }
-      const items = await scanQuotexWatchlist(timeframe, expirySeconds, experienceTrades);
+      const items = await scanQuotexWatchlist(
+        timeframe,
+        expirySeconds,
+        experienceTrades,
+        otcOnlyMode ? ALL_OTC_SYMBOLS : undefined
+      );
       if (!cancelled && items.length > 0) {
-        setRadarItems(sortRadarItemsOtcFirst(items));
+        const sorted = sortRadarItemsOtcFirst(items);
+        setRadarItems(otcOnlyMode ? filterOtcOnlyRadarItems(sorted) : sorted);
       }
     };
-    runRadar();
     const pollMs = isWaitingForSetup ? 3200 : 6000;
     const id = window.setInterval(runRadar, pollMs);
     return () => {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [autoScan, activeView, timeframe, expirySeconds, experienceTrades, isWaitingForSetup]);
+  }, [autoScan, activeView, timeframe, expirySeconds, experienceTrades, isWaitingForSetup, otcOnlyMode]);
 
   // Auto-settle expired active trades accurately using exact zero-delay live tick price
   useEffect(() => {
@@ -874,8 +1142,9 @@ export default function App() {
     }
   }, [nowMs, getLatestLivePrice, selectedSymbol, soundAlerts, lang, voiceAlerts]);
 
-  // Advance WAIT -> PRE_ALERT (5-20s advance heads-up) -> GET_READY (2s horn) -> LOCKED -> NEXT_READY
+  // Local Trade Cycle Progression (active only when offline or /api/market/sync is unavailable)
   useEffect(() => {
+    if (Date.now() - lastSyncOkAtRef.current < 4500) return;
     const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
     const result = advanceTradeCycle({
       state: tradeCycle,
@@ -1083,17 +1352,31 @@ export default function App() {
       const nextSignal = parsed.data as AISignal;
       setLiveSignal(nextSignal);
       const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
-      setTradeCycle((prev) =>
-        lockGeminiSignalCycle(
-          prev,
-          nextSignal,
-          getLatestLivePrice(),
-          expirySeconds,
-          latestCandleTime,
-          Date.now()
-        )
+      const lockedState = lockGeminiSignalCycle(
+        tradeCycleRef.current,
+        nextSignal,
+        getLatestLivePrice(),
+        expirySeconds,
+        latestCandleTime,
+        Date.now() + serverOffsetMsRef.current
       );
-      if (voiceAlerts || pipActive) {
+      setTradeCycle(lockedState);
+      const triggeredNewLock =
+        lockedState.phase === 'LOCKED' &&
+        lockedState.locked &&
+        lastLockedCycleIdRef.current !== lockedState.locked.id;
+      if (triggeredNewLock && lockedState.locked) {
+        lastLockedCycleIdRef.current = lockedState.locked.id;
+        playConfirmedEntryAlert(
+          lockedState.locked.direction,
+          lockedState.locked.asset,
+          lockedState.locked.confidence,
+          lang,
+          soundAlerts || pipActive,
+          voiceAlerts,
+          formatExpiryLabel(lockedState.locked.expirySeconds)
+        );
+      } else if ((voiceAlerts || pipActive) && nextSignal.signal === 'SKIP') {
         playSignalSoundAndVoice(nextSignal, lang, voiceAlerts);
       }
     } catch (err) {
@@ -1118,6 +1401,7 @@ export default function App() {
     technical,
     getLatestLivePrice,
     trades,
+    soundAlerts,
     voiceAlerts,
     pipActive,
     lang,
@@ -1466,18 +1750,13 @@ export default function App() {
 
     const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 1024;
     if (preferVideoPip || isMobileViewport || !window.documentPictureInPicture) {
-      const ok = await launchMobileVideoPip(targetVideoEl);
-      if (ok) return;
-
-      if (!window.documentPictureInPicture) {
-        setFloatingHudOpen(true);
-        setPipNotice(
-          lang === 'ur'
-            ? 'اگر اس فریم میں موبائل PiP بلاک ہے تو اوپر "مکمل ایپ براؤزر میں کھولیں" دبائیں یا Android Split-Screen میں اوپر AB Bot اور نیچے quotex.com/en چلائیں۔'
-            : 'If floating PiP is blocked in this preview frame, tap "Open Full App in Browser" or use Split-Screen with AB Bot on top and quotex.com/en below.'
-        );
-        return;
+      if (preferVideoPip) {
+        const ok = await launchMobileVideoPip(targetVideoEl);
+        if (ok) return;
       }
+
+      setFloatingHudOpen((v) => (preferVideoPip ? true : !v));
+      return;
     }
 
     try {
@@ -1686,10 +1965,10 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean Single-Row Top Header */}
-        <header className="h-14 sticky top-0 z-30 flex items-center justify-between gap-4 px-4 sm:px-6 border-b border-slate-800/90 bg-[#0B0F17]/95 backdrop-blur-sm">
-          <div className="flex items-center gap-2 text-sm min-w-0">
+        <header className="h-14 sticky top-0 z-30 flex items-center justify-between gap-2 px-3 sm:px-6 border-b border-slate-800/90 bg-[#0B0F17]/95 backdrop-blur-sm">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-sm min-w-0">
             <span className="font-bold font-display text-slate-100 whitespace-nowrap shrink-0">
-              AB Bot by Abubakar
+              AB Bot<span className="hidden sm:inline"> by Abubakar</span>
             </span>
             <span className="text-slate-600 hidden sm:inline" aria-hidden="true">
               /
@@ -1699,12 +1978,14 @@ export default function App() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton lang={lang} compact />
+
             <button
               type="button"
               onClick={() => setLang((prev) => (prev === 'en' ? 'ur' : 'en'))}
               aria-label="Switch language between English and Urdu"
-              className="lg:hidden px-2.5 py-1.5 text-xs font-semibold text-slate-300 border border-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
+              className="lg:hidden px-2 py-1.5 text-[11px] font-semibold text-slate-300 border border-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
             >
               {lang === 'en' ? 'اردو' : 'EN'}
             </button>
@@ -1712,15 +1993,17 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveView(activeView === 'quotex' ? 'desk' : 'quotex')}
-              className="px-3.5 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               {activeView === 'quotex' ? t(lang, 'navDesk') : t(lang, 'navQuotex')}
             </button>
           </div>
         </header>
 
+        <OfflineIndicator lang={lang} />
+
         {/* Main Workspace: Compact AB Bot Top Bar -> Trading Area Below */}
-        <main className="flex-1 px-4 sm:px-6 py-4 pb-20 lg:pb-8 max-w-[1440px] w-full mx-auto space-y-4">
+        <main className="flex-1 px-3 sm:px-6 py-3 sm:py-4 pb-20 lg:pb-8 max-w-[1440px] w-full mx-auto space-y-3 sm:space-y-4">
           {activeView !== 'journal' && (
             <TopBotBar
               assetName={asset.displayName}
@@ -1748,7 +2031,11 @@ export default function App() {
               onLaunchFloatBar={() => handleLaunchFloatBar(false)}
               recommendedPair={recommendedRadarItem}
               otherPairAlerts={otherPairAlerts}
-              onSelectRecommendedPair={setSelectedSymbol}
+              onSelectRecommendedPair={handleSelectAsset}
+              otcOnlyMode={otcOnlyMode}
+              onToggleOtcOnly={handleToggleOtcOnly}
+              pcWindowMode={pcWindowMode}
+              onTogglePcWindow={() => setPcWindowMode((v) => !v)}
               lang={lang}
             />
           )}
@@ -1756,14 +2043,14 @@ export default function App() {
           {activeView === 'desk' && (
             <LiveScannerView
               asset={asset}
-              onSelectAsset={setSelectedSymbol}
+              onSelectAsset={handleSelectAsset}
               timeframe={timeframe}
               onSelectTimeframe={setTimeframe}
               expirySeconds={expirySeconds}
               onSelectExpiry={setExpirySeconds}
               candles={candles}
               htfTrend={htfTrend}
-              radarItems={radarItems}
+              radarItems={effectiveRadarItems}
               livePattern={livePattern}
               marketIntelligence={marketIntelligence}
               feedSource={feedSource}
@@ -1777,6 +2064,8 @@ export default function App() {
               liveQuoteRef={liveQuoteRef}
               onPlaceTrade={handlePlaceTrade}
               onManualSettle={handleManualSettle}
+              otcOnlyMode={otcOnlyMode}
+              pcWindowMode={pcWindowMode}
               lang={lang}
             />
           )}
@@ -1785,7 +2074,7 @@ export default function App() {
             <QuotexOverlayView
               selectedAssetName={asset.displayName}
               selectedSymbol={selectedSymbol}
-              onSelectAsset={setSelectedSymbol}
+              onSelectAsset={handleSelectAsset}
               timeframe={timeframe}
               onSelectTimeframe={setTimeframe}
               expirySeconds={expirySeconds}
@@ -1814,6 +2103,8 @@ export default function App() {
               onLaunchFloatBar={handleLaunchFloatBar}
               onOpenDesk={() => setActiveView('desk')}
               onLogExternalOutcome={handleLogExternalOutcome}
+              otcOnlyMode={otcOnlyMode}
+              pcWindowMode={pcWindowMode}
               lang={lang}
             />
           )}

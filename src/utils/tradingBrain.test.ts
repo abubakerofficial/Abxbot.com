@@ -356,6 +356,111 @@ test('analyzeNextCandleSetup extracts inside-candle upper wick rejection trap on
   assert.equal(scan.candleVetoDirection, 'UP');
 });
 
+test('Master Trader Brain guards catch Round-Number Traps, EMA9 Overextension, Dead-Zone Chop, and ICT Order Block 2nd-Entry', async () => {
+  const {
+    detectRoundNumberTrap,
+    detectEmaOverextension,
+    detectDeadZoneChop,
+    detectOrderBlockAndSecondEntry,
+  } = await import('./tradingBrain');
 
+  // 1. Round-Number Trap right under 100.00 with weak volume (<1.25x)
+  assert.equal(detectRoundNumberTrap(99.92, 0.3, 0.9, 'BULLISH'), 'UP_TRAP');
+  assert.equal(detectRoundNumberTrap(100.06, 0.3, 0.9, 'BEARISH'), 'DOWN_TRAP');
+  assert.equal(detectRoundNumberTrap(99.92, 0.3, 1.4, 'BULLISH'), 'NONE');
 
+  // 2. EMA9 Overextension guard (> 2.45x ATR stretched with RSI exhaustion)
+  assert.equal(detectEmaOverextension(103.0, 100.0, 1.0, 72), 'BULL_STRETCHED');
+  assert.equal(detectEmaOverextension(97.0, 100.0, 1.0, 28), 'BEAR_STRETCHED');
+  assert.equal(detectEmaOverextension(101.5, 100.0, 1.0, 62), 'NONE');
 
+  // 3. Dead-Zone Chop guard (tight micro-dojis < 0.42x ATR and < 0.32 body ratio)
+  const deadBars: Candle[] = Array.from({ length: 12 }, (_, i) => ({
+    time: 1_700_000_000 + i * 60,
+    open: 100.0,
+    high: 100.05,
+    low: 99.95,
+    close: 100.01,
+    volume: 60,
+  }));
+  assert.equal(detectDeadZoneChop(deadBars, 0.4), true);
+
+  // 4. ICT Bullish Order Block mitigation (bearish OB followed by >= 1.25x ATR impulse, then clean retest & bullish reclaim above EMA21)
+  const obBars: Candle[] = Array.from({ length: 14 }, (_, i) => ({
+    time: 1_700_000_000 + i * 60,
+    open: 100.0,
+    high: 100.2,
+    low: 99.9,
+    close: 100.1,
+    volume: 110,
+  }));
+  // Bullish Order Block at index 8 (last bearish candle before displacement)
+  obBars[8] = { time: 1_700_000_000 + 8 * 60, open: 100.2, high: 100.25, low: 99.95, close: 100.0, volume: 140 };
+  // Explosive displacement at index 9 (+1.1 vs ATR 0.5)
+  obBars[9] = { time: 1_700_000_000 + 9 * 60, open: 100.0, high: 101.2, low: 99.98, close: 101.1, volume: 320 };
+  obBars[10] = { time: 1_700_000_000 + 10 * 60, open: 101.1, high: 101.25, low: 100.7, close: 100.75, volume: 130 };
+  obBars[11] = { time: 1_700_000_000 + 11 * 60, open: 100.75, high: 100.8, low: 100.3, close: 100.35, volume: 120 };
+  // Last closed bar (index 12) taps OB zone (100.0..100.25) and closes bullish above EMA21 (100.15)
+  obBars[12] = { time: 1_700_000_000 + 12 * 60, open: 100.2, high: 100.65, low: 100.1, close: 100.6, volume: 210 };
+  obBars[13] = { time: 1_700_000_000 + 13 * 60, open: 100.6, high: 100.7, low: 100.55, close: 100.65, volume: 100 };
+
+  assert.equal(detectOrderBlockAndSecondEntry(obBars, 100.15, 0.5), 'BULLISH');
+});
+
+test('Calm Voice Queue never cuts off active voice for lower-priority chatter and preempts cleanly only on ENTRY', async () => {
+  const {
+    createCalmAlertQueueState,
+    enqueueCalmVoiceAlert,
+    completeCalmVoiceAlert,
+  } = await import('./pipWidget');
+
+  let q = createCalmAlertQueueState();
+  const r1 = enqueueCalmVoiceAlert(
+    q,
+    { event: 'PRE_ALERT', text: 'Heads up EUR USD', lang: 'en', dedupeKey: 'PRE:EUR/USD:UP' },
+    10_000
+  );
+  assert.equal(r1.action, 'SPEAK_NOW');
+  q = r1.nextState;
+
+  // Competing lower/equal priority SKIP should be dropped cleanly instead of cutting off
+  const rSkip = enqueueCalmVoiceAlert(
+    q,
+    { event: 'SKIP', text: 'Skip GBP USD', lang: 'en', dedupeKey: 'SKIP:GBP/USD' },
+    10_500
+  );
+  assert.equal(rSkip.action, 'DROPPED_LOWER_PRIORITY');
+  q = rSkip.nextState;
+
+  // Same-key duplicate inside 4.5s window is dropped
+  const rDup = enqueueCalmVoiceAlert(
+    q,
+    { event: 'PRE_ALERT', text: 'Heads up EUR USD', lang: 'en', dedupeKey: 'PRE:EUR/USD:UP' },
+    11_000
+  );
+  assert.equal(rDup.action, 'DROPPED_DUPLICATE');
+  q = rDup.nextState;
+
+  // Higher priority GET_READY queues calmly without chopping ongoing PRE_ALERT voice
+  const rReady = enqueueCalmVoiceAlert(
+    q,
+    { event: 'GET_READY', text: 'Get ready EUR USD', lang: 'en', dedupeKey: 'READY:EUR/USD:UP' },
+    11_200
+  );
+  assert.equal(rReady.action, 'QUEUED');
+  q = rReady.nextState;
+
+  // Confirmed ENTRY preempts PRE_ALERT / GET_READY cleanly
+  const rEntry = enqueueCalmVoiceAlert(
+    q,
+    { event: 'ENTRY', text: 'Confirmed UP EUR USD', lang: 'en', dedupeKey: 'ENTRY:EUR/USD:UP' },
+    12_000
+  );
+  assert.equal(rEntry.action, 'PREEMPT_ENTRY');
+  q = rEntry.nextState;
+  assert.equal(q.active?.event, 'ENTRY');
+
+  const done = completeCalmVoiceAlert(q);
+  assert.equal(done.nextToSpeak, null);
+  assert.equal(done.nextState.isSpeaking, false);
+});

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B0F17" />
+      <stop offset="100%" stop-color="#111827" />
+    </linearGradient>
+    <linearGradient id="emeraldGrad" x1="110" y1="360" x2="402" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <rect x="20" y="20" width="472" height="472" rx="96" stroke="#1E293B" stroke-width="6" />
+  <!-- Candlesticks -->
+  <line x1="142" y1="196" x2="142" y2="366" stroke="#EF4444" stroke-width="10" stroke-linecap="round" />
+  <rect x="122" y="232" width="40" height="84" rx="8" fill="#EF4444" />
+  <line x1="224" y1="168" x2="224" y2="338" stroke="#10B981" stroke-width="10" stroke-linecap="round" />
+  <rect x="204" y="198" width="40" height="98" rx="8" fill="#10B981" />
+  <line x1="306" y1="128" x2="306" y2="292" stroke="#10B981" stroke-width="10" stroke-linecap="round" />
+  <rect x="286" y="156" width="40" height="96" rx="8" fill="#10B981" />
+  <line x1="388" y1="92" x2="388" y2="250" stroke="#38BDF8" stroke-width="10" stroke-linecap="round" />
+  <rect x="368" y="114" width="40" height="84" rx="8" fill="#38BDF8" />
+  <!-- Momentum trend line -->
+  <path d="M110 340 L204 252 L286 226 L396 122" stroke="url(#emeraldGrad)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="396" cy="122" r="14" fill="#38BDF8" stroke="#0B0F17" stroke-width="5" />
+  <!-- AB badge -->
+  <rect x="136" y="378" width="240" height="68" rx="20" fill="#111827" stroke="#10B981" stroke-opacity="0.55" stroke-width="4" />
+  <text x="256" y="424" text-anchor="middle" fill="#F8FAFC" font-family="Inter, Arial, sans-serif" font-weight="800" font-size="36" letter-spacing="3">AB BOT</text>
+</svg>

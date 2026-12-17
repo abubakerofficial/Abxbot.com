@@ -165,8 +165,10 @@ export const MASTER_TRADER_BRAIN = [
   `CORE RULES FOR SCANNING CHARTS & GIVING SIGNALS:`,
   `1. NEVER trade based on a single candlestick pattern alone. A candlestick signal is ONLY valid at a Key Level (Major Support, Major Resistance, Trendline, VWAP, or Supply/Demand Zone).`,
   `2. MULTI-FACTOR CONFLUENCE (3+ Confirmations): Verify Higher-Timeframe / overall trend direction (HH/HL or LH/LL), Key Support/Resistance or pattern breakout/retest, AND strong candlestick + volume confirmation.`,
-  `3. FAKEOUT & CHOPPY MARKET FILTER: If the market is sideways/ranging in mid-range chop or wicks are erratic with no clear structure, strictly output SKIP ("NO TRADE / WAIT") to protect capital. Never force a trade.`,
-  `4. STRICT RISK MANAGEMENT: Every valid BUY/UP or SELL/DOWN setup must maintain a minimum 1:2 Risk-to-Reward ratio with Stop-Loss placed beyond the swing high/low invalidation level.`,
+  `3. FAKEOUT & CHOPPY MARKET FILTER: If the market is sideways/ranging in mid-range chop, dead-zone micro-bars (<0.42x ATR), or wicks are erratic with no clear structure, strictly output SKIP ("NO TRADE / WAIT") to protect capital. Never force a trade.`,
+  `4. HEADROOM & OVEREXTENSION GUARD: Never buy directly underneath a major Resistance ceiling or psychological round number (.00/.50), never sell directly onto Support, and never chase price stretched >2.45x ATR from EMA9.`,
+  `5. ICT ORDER BLOCK & 2ND ENTRY: Prioritize retests of bullish/bearish Order Blocks and Al Brooks 2nd-entry pullbacks to EMA21 after strong displacement.`,
+  `6. STRICT RISK MANAGEMENT & SINGLE-FOCUS DISCIPLINE: Maintain minimum 1:2 Risk-to-Reward with logical Swing/ATR invalidation, and stay locked on ONE active high-probability setup at a time without panicking over simultaneous pairs.`,
   ``,
   `BOOK REFERENCE SYNTHESIS:`,
   ...TRADING_BOOKS.map(
