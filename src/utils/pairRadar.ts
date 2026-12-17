@@ -36,8 +36,12 @@ export function isCryptoOtcSymbol(symbol: string): boolean {
 }
 
 export function isForexSymbol(symbol: string): boolean {
+  if (isOtcSymbol(symbol)) return false;
   const asset = getAssetBySymbol(symbol);
-  return asset.symbol === symbol && asset.category === 'Forex';
+  return (
+    asset.symbol === symbol &&
+    (asset.category === 'Forex' || asset.category === 'Commodities' || asset.category === 'Crypto')
+  );
 }
 
 export const ALL_OTC_SYMBOLS: string[] = QUOTEX_ASSETS.filter((a) =>
@@ -54,6 +58,8 @@ export const ALL_FOREX_SYMBOLS: string[] = QUOTEX_ASSETS.filter((a) =>
  */
 export function resolveOtcPairSymbol(symbol: string): string {
   if (isOtcSymbol(symbol)) return symbol;
+  if (symbol === 'PAXGUSDT') return 'XAUUSD_OTC';
+  if (symbol === 'BTCXAU') return 'BTCXAU_OTC';
   const current = getAssetBySymbol(symbol);
   if (current.symbol === symbol) {
     const exactDisplay = `${current.displayName} (OTC)`.toLowerCase();
@@ -103,24 +109,23 @@ export function filterRadarItemsByMode(
 }
 
 export const LIVE_CRYPTO_COMMODITY_SYMBOLS: string[] = [
+  'PAXGUSDT',
+  'BTCXAU',
+  'XAGUSD',
+  'USCRUDE',
+  'UKBRENT',
   'BTCUSDT',
   'ETHUSDT',
   'SOLUSDT',
   'BNBUSDT',
   'XRPUSDT',
-  'PAXGUSDT',
 ];
 
-export const LIVE_REAL_MARKET_SYMBOLS: string[] = [
-  ...ALL_FOREX_SYMBOLS,
-  ...LIVE_CRYPTO_COMMODITY_SYMBOLS,
-];
+export const LIVE_REAL_MARKET_SYMBOLS: string[] = ALL_FOREX_SYMBOLS;
 
-export const RADAR_WATCHLIST_SYMBOLS: string[] = [
-  ...ALL_OTC_SYMBOLS,
-  ...ALL_FOREX_SYMBOLS,
-  ...LIVE_CRYPTO_COMMODITY_SYMBOLS,
-];
+export const RADAR_WATCHLIST_SYMBOLS: string[] = Array.from(
+  new Set([...ALL_OTC_SYMBOLS, ...ALL_FOREX_SYMBOLS])
+);
 
 /**
  * Ranks scanned pairs with OTC markets (Crypto OTC + Forex OTC) prioritized first at every confirmation tier:

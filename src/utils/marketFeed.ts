@@ -423,12 +423,53 @@ const marketCandlesInFlight = new Map<
 >();
 const MARKET_CANDLES_TTL_MS = 1_200;
 
+async function fetchBtcGoldRatioCandles(interval: string, limit: number, decimals: number): Promise<Candle[]> {
+  const fetchLimit = interval === '2m' ? Math.min(500, Math.max(60, limit * 2 + 4)) : limit;
+  const binanceIv = interval === '2m' ? '1m' : interval;
+  const [btcRaw, paxgRaw] = await Promise.all([
+    fetchBinanceKlines('BTCUSDT', binanceIv, fetchLimit),
+    fetchBinanceKlines('PAXGUSDT', binanceIv, fetchLimit),
+  ]);
+  const btcBars = interval === '2m' ? aggregateCandlesToInterval(btcRaw, 120).slice(-limit) : btcRaw;
+  const goldBars = interval === '2m' ? aggregateCandlesToInterval(paxgRaw, 120).slice(-limit) : paxgRaw;
+  if (btcBars.length < 10 || goldBars.length < 10) return [];
+
+  const goldByTime = new Map<number, Candle>();
+  for (const g of goldBars) goldByTime.set(g.time, g);
+
+  const out: Candle[] = [];
+  for (const b of btcBars) {
+    const g = goldByTime.get(b.time) ?? goldBars[goldBars.length - 1];
+    if (!g || g.close <= 0 || g.open <= 0) continue;
+    const open = Number((b.open / g.open).toFixed(decimals));
+    const close = Number((b.close / g.close).toFixed(decimals));
+    const high = Number(Math.max(open, close, b.high / Math.max(g.low, 1)).toFixed(decimals));
+    const low = Number(Math.min(open, close, b.low / Math.max(g.high, 1)).toFixed(decimals));
+    out.push({
+      time: b.time,
+      open,
+      high,
+      low,
+      close,
+      volume: Number((b.volume + g.volume).toFixed(2)),
+    });
+  }
+  return out.slice(-limit);
+}
+
 async function fetchMarketCandlesDataUncached(
   symbol: string,
   interval: string,
   limit: number
 ): Promise<{ source: 'live' | 'simulated'; candles: Candle[] }> {
   const asset = getAssetBySymbol(symbol);
+  if (symbol === 'BTCXAU' || symbol === 'BTCXAU_OTC') {
+    const ratioCandles = await fetchBtcGoldRatioCandles(interval, limit, asset.decimals);
+    if (ratioCandles.length >= 10) {
+      return { source: 'live', candles: ratioCandles };
+    }
+  }
+
   const binanceTarget = asset.binanceSymbol ?? asset.spotBinanceSymbol;
 
   // 1. Live Binance OHLCV klines (covers live crypto, live FX majors, Gold, and Crypto OTC underlying benchmarks)

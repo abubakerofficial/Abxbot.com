@@ -29,7 +29,8 @@ test('resolveOtcPairSymbol converts non-OTC markets to matching Quotex OTC pairs
   assert.equal(resolveOtcPairSymbol('GBPUSDT'), 'GBPUSD_OTC');
   assert.equal(resolveOtcPairSymbol('BTCUSDT'), 'BTCUSD_OTC');
   assert.equal(resolveOtcPairSymbol('SOLUSDT'), 'SOLUSD_OTC');
-  assert.equal(resolveOtcPairSymbol('PAXGUSDT'), 'BTCUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('PAXGUSDT'), 'XAUUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('BTCXAU'), 'BTCXAU_OTC');
   assert.equal(resolveOtcPairSymbol('AUDUSDT'), 'EURUSD_OTC');
   assert.equal(resolveOtcPairSymbol('USDPKR_OTC'), 'USDPKR_OTC');
 });

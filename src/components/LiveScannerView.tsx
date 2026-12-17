@@ -74,11 +74,23 @@ const STAKE_PRESETS = [10, 25, 50, 100];
 const FOREX_MAJOR_SYMBOLS = new Set([
   'EURUSDT',
   'GBPUSDT',
-  'USDJPYX',
-  'USDCHFX',
+  'USDJPY',
+  'USDCHF',
   'AUDUSDT',
-  'USDCADX',
-  'NZDUSDX',
+  'USDCAD',
+  'NZDUSD',
+]);
+const FOREX_GOLD_BTC_SYMBOLS = new Set([
+  'PAXGUSDT',
+  'BTCXAU',
+  'XAGUSD',
+  'USCRUDE',
+  'UKBRENT',
+  'BTCUSDT',
+  'ETHUSDT',
+  'SOLUSDT',
+  'BNBUSDT',
+  'XRPUSDT',
 ]);
 
 export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
@@ -114,7 +126,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   const [stake, setStake] = useState<number>(50);
   const [pairSearch, setPairSearch] = useState('');
   const [radarFilter, setRadarFilter] = useState<
-    'all' | 'otc' | 'crypto-otc' | 'forex' | 'forex-majors' | 'forex-crosses'
+    'all' | 'otc' | 'crypto-otc' | 'forex' | 'forex-gold-btc' | 'forex-majors' | 'forex-crosses'
   >('otc');
 
   const effectiveFilter: MarketFilterMode = marketFilter ?? (otcOnlyMode ? 'otc' : 'all');
@@ -122,20 +134,29 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   useEffect(() => {
     if (effectiveFilter === 'forex') {
       setRadarFilter((prev) =>
-        prev === 'forex' || prev === 'forex-majors' || prev === 'forex-crosses' ? prev : 'forex'
+        prev === 'forex' ||
+        prev === 'forex-gold-btc' ||
+        prev === 'forex-majors' ||
+        prev === 'forex-crosses'
+          ? prev
+          : 'forex'
       );
     } else if (effectiveFilter === 'otc') {
       setRadarFilter((prev) => (prev === 'otc' || prev === 'crypto-otc' ? prev : 'otc'));
     } else {
       setRadarFilter((prev) =>
-        prev === 'forex-majors' || prev === 'forex-crosses' ? 'forex' : prev
+        prev === 'forex-gold-btc' || prev === 'forex-majors' || prev === 'forex-crosses'
+          ? 'forex'
+          : prev
       );
     }
   }, [effectiveFilter]);
 
   const effectiveRadarFilter =
     effectiveFilter === 'forex'
-      ? radarFilter === 'forex-majors' || radarFilter === 'forex-crosses'
+      ? radarFilter === 'forex-gold-btc' ||
+        radarFilter === 'forex-majors' ||
+        radarFilter === 'forex-crosses'
         ? radarFilter
         : 'forex'
       : effectiveFilter === 'otc'
@@ -165,6 +186,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         ? poolRadar.filter(
             (item) =>
               item.isCryptoOtc ||
+              item.symbol === 'BTCXAU_OTC' ||
               (item.symbol.includes('USD_OTC') &&
                 /(BTC|ETH|SOL|TON|XRP|DOGE|LTC|BNB|ADA|PEPE)/.test(item.symbol))
           )
@@ -172,16 +194,19 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           ? poolRadar.filter((item) => item.isOtc || item.symbol.includes('_OTC'))
           : effectiveRadarFilter === 'forex'
             ? poolRadar.filter((item) => item.isForex || isForexSymbol(item.symbol))
-            : effectiveRadarFilter === 'forex-majors'
-              ? poolRadar.filter((item) => FOREX_MAJOR_SYMBOLS.has(item.symbol))
-              : effectiveRadarFilter === 'forex-crosses'
-                ? poolRadar.filter(
-                    (item) =>
-                      (item.isForex || isForexSymbol(item.symbol)) &&
-                      !FOREX_MAJOR_SYMBOLS.has(item.symbol)
-                  )
-                : poolRadar;
-    return (filtered.length > 0 ? filtered : poolRadar).slice(0, 35);
+            : effectiveRadarFilter === 'forex-gold-btc'
+              ? poolRadar.filter((item) => FOREX_GOLD_BTC_SYMBOLS.has(item.symbol))
+              : effectiveRadarFilter === 'forex-majors'
+                ? poolRadar.filter((item) => FOREX_MAJOR_SYMBOLS.has(item.symbol))
+                : effectiveRadarFilter === 'forex-crosses'
+                  ? poolRadar.filter(
+                      (item) =>
+                        (item.isForex || isForexSymbol(item.symbol)) &&
+                        !FOREX_MAJOR_SYMBOLS.has(item.symbol) &&
+                        !FOREX_GOLD_BTC_SYMBOLS.has(item.symbol)
+                    )
+                  : poolRadar;
+    return (filtered.length > 0 ? filtered : poolRadar).slice(0, 42);
   }, [poolRadar, effectiveRadarFilter]);
 
   const otcReadyCount = useMemo(
@@ -273,11 +298,11 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                       : 'Search OTC pairs...'
                     : effectiveFilter === 'forex'
                       ? lang === 'ur'
-                        ? 'فوریکس پیئر تلاش کریں...'
-                        : 'Search EUR, GBP, JPY...'
+                        ? 'گولڈ، بی ٹی سی، فوریکس...'
+                        : 'Search Gold, BTC, EUR...'
                       : lang === 'ur'
                         ? 'پیئر تلاش کریں...'
-                        : 'Search NZD, BTC...'
+                        : 'Search Gold, NZD, BTC...'
                 }
                 className="h-10 sm:h-9 w-full sm:w-44 pl-8 pr-2.5 bg-[#111827] border border-slate-700/80 rounded-lg text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
@@ -429,6 +454,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               (effectiveFilter === 'forex'
                 ? [
                     { id: 'forex', label: `All Forex (${forexReadyCount})` },
+                    { id: 'forex-gold-btc', label: 'Gold & BTC' },
                     { id: 'forex-majors', label: 'Majors' },
                     { id: 'forex-crosses', label: 'Crosses' },
                   ]
@@ -443,7 +469,14 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                       { id: 'crypto-otc', label: 'Crypto OTC' },
                       { id: 'all', label: 'All' },
                     ]) as ReadonlyArray<{
-                id: 'all' | 'otc' | 'crypto-otc' | 'forex' | 'forex-majors' | 'forex-crosses';
+                id:
+                  | 'all'
+                  | 'otc'
+                  | 'crypto-otc'
+                  | 'forex'
+                  | 'forex-gold-btc'
+                  | 'forex-majors'
+                  | 'forex-crosses';
                 label: string;
               }>
             ).map((tab) => (
@@ -540,6 +573,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             <CandlestickChart
               candles={candles}
               asset={asset}
+              timeframe={timeframe}
+              onSelectTimeframe={onSelectTimeframe}
               trades={trades}
               showEMA={showEMA}
               showBollinger={showBollinger}

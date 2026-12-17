@@ -566,7 +566,7 @@ export default function App() {
       if (showSpinner) setIsLoadingCandles(true);
       try {
         const resp = await fetch(
-          `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}&limit=80`,
+          `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}&limit=220`,
           { credentials: 'same-origin' }
         );
         if (resp.ok) {
@@ -580,13 +580,13 @@ export default function App() {
           }
         }
         // Direct browser fallback (ensures live Binance + OTC charts work on Vercel / static hosts even if /api is unreachable)
-        const direct = await fetchMarketCandlesData(sym, tf, 80);
+        const direct = await fetchMarketCandlesData(sym, tf, 220);
         if (direct.candles.length > 0) {
           commitSeedCandles(sym, tf, direct.candles, direct.source);
         }
       } catch {
         try {
-          const direct = await fetchMarketCandlesData(sym, tf, 80);
+          const direct = await fetchMarketCandlesData(sym, tf, 220);
           if (direct.candles.length > 0) {
             commitSeedCandles(sym, tf, direct.candles, direct.source);
           }

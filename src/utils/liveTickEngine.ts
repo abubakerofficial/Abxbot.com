@@ -12,7 +12,7 @@ export function applyLiveTickToCandles(
   nowMs: number,
   interval: string,
   decimals: number,
-  maxLength = 80
+  maxLength = 260
 ): Candle[] {
   if (!Number.isFinite(spotPrice) || spotPrice <= 0 || candles.length === 0) {
     return candles;

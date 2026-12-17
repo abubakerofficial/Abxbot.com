@@ -150,7 +150,7 @@ export async function getCanonicalSyncSnapshot(
       const asset = getAssetBySymbol(symbol);
 
       const [candlesRes, mtfBundle, marketIntelligence, radarSnapshot] = await Promise.all([
-        fetchMarketCandlesData(symbol, timeframe, 80),
+        fetchMarketCandlesData(symbol, timeframe, 220),
         fetchServerMultiTimeframeBundle(symbol).catch(() => null),
         getFastCachedIntelligence(symbol),
         getBackendOtcRadarSnapshot(timeframe, expirySeconds, marketFilter).catch(() => ({

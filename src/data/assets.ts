@@ -90,6 +90,7 @@ export const QUOTEX_ASSETS: AssetPair[] = [
   { id: 'ltc-usd-otc', symbol: 'LTCUSD_OTC', displayName: 'LTC/USD (OTC)', category: 'Crypto OTC', payout: 0.9, decimals: 2, basePrice: 98.4, spotBinanceSymbol: 'LTCUSDT', yahooSymbol: 'LTC-USD', coinbasePair: 'LTC-USD', bybitSymbol: 'LTCUSDT', okxInstId: 'LTC-USDT' },
   { id: 'bnb-usd-otc', symbol: 'BNBUSD_OTC', displayName: 'BNB/USD (OTC)', category: 'Crypto OTC', payout: 0.9, decimals: 2, basePrice: 692.3, spotBinanceSymbol: 'BNBUSDT', yahooSymbol: 'BNB-USD', bybitSymbol: 'BNBUSDT', okxInstId: 'BNB-USDT' },
   { id: 'ada-usd-otc', symbol: 'ADAUSD_OTC', displayName: 'ADA/USD (OTC)', category: 'Crypto OTC', payout: 0.9, decimals: 4, basePrice: 0.885, spotBinanceSymbol: 'ADAUSDT', yahooSymbol: 'ADA-USD', coinbasePair: 'ADA-USD', bybitSymbol: 'ADAUSDT', okxInstId: 'ADA-USDT' },
+  { id: 'btc-xau-otc', symbol: 'BTCXAU_OTC', displayName: 'BTC/Gold (OTC)', category: 'Crypto OTC', payout: 0.91, decimals: 3, basePrice: 35.4 },
   { id: 'pepe-usd-otc', symbol: 'PEPEUSD_OTC', displayName: 'PEPE/USD (OTC)', category: 'Crypto OTC', payout: 0.91, decimals: 6, basePrice: 0.0000195, spotBinanceSymbol: 'PEPEUSDT', bybitSymbol: 'PEPEUSDT', okxInstId: 'PEPE-USDT' },
 
   // ─── CRYPTO LIVE 24/7 PAIRS ───────────────────────────────────────────────
@@ -105,8 +106,13 @@ export const QUOTEX_ASSETS: AssetPair[] = [
   { id: 'trx-usd', symbol: 'TRXUSDT', displayName: 'TRX/USD', category: 'Crypto', payout: 0.85, decimals: 5, basePrice: 0.245, binanceSymbol: 'TRXUSDT', yahooSymbol: 'TRX-USD', bybitSymbol: 'TRXUSDT', okxInstId: 'TRX-USDT' },
   { id: 'ton-usd', symbol: 'TONUSDT', displayName: 'TON/USD', category: 'Crypto', payout: 0.87, decimals: 3, basePrice: 5.65, binanceSymbol: 'TONUSDT', yahooSymbol: 'TON11419-USD', bybitSymbol: 'TONUSDT', okxInstId: 'TON-USDT' },
 
-  // ─── COMMODITIES ──────────────────────────────────────────────────────────
-  { id: 'xau-usd', symbol: 'PAXGUSDT', displayName: 'XAU/USD (Gold)', category: 'Commodities', payout: 0.88, decimals: 2, basePrice: 2665.4, binanceSymbol: 'PAXGUSDT', yahooSymbol: 'GC=F', bybitSymbol: 'PAXGUSDT' },
+  // ─── COMMODITIES & METALS (LIVE + QUOTEX OTC) ─────────────────────────────
+  { id: 'xau-usd', symbol: 'PAXGUSDT', displayName: 'XAU/USD (Gold)', category: 'Commodities', payout: 0.89, decimals: 2, basePrice: 2665.4, binanceSymbol: 'PAXGUSDT', yahooSymbol: 'GC=F', bybitSymbol: 'PAXGUSDT' },
+  { id: 'btc-xau', symbol: 'BTCXAU', displayName: 'BTC/Gold (BTC/XAU)', category: 'Commodities', payout: 0.90, decimals: 3, basePrice: 35.4, yahooSymbol: 'BTC-USD' },
+  { id: 'xag-usd', symbol: 'XAGUSD', displayName: 'XAG/USD (Silver)', category: 'Commodities', payout: 0.88, decimals: 3, basePrice: 31.25, yahooSymbol: 'SI=F' },
+  { id: 'uscrude', symbol: 'USCRUDE', displayName: 'USCrude Oil (WTI)', category: 'Commodities', payout: 0.87, decimals: 2, basePrice: 70.4, yahooSymbol: 'CL=F' },
+  { id: 'ukbrent', symbol: 'UKBRENT', displayName: 'UKBrent Oil', category: 'Commodities', payout: 0.87, decimals: 2, basePrice: 74.1, yahooSymbol: 'BZ=F' },
+  { id: 'xau-usd-otc', symbol: 'XAUUSD_OTC', displayName: 'XAU/USD Gold (OTC)', category: 'Commodities', payout: 0.91, decimals: 2, basePrice: 2665.4, spotBinanceSymbol: 'PAXGUSDT', yahooSymbol: 'GC=F', bybitSymbol: 'PAXGUSDT' },
   { id: 'xag-usd-otc', symbol: 'XAGUSD_OTC', displayName: 'XAG/USD Silver (OTC)', category: 'Commodities', payout: 0.89, decimals: 3, basePrice: 31.25, yahooSymbol: 'SI=F' },
   { id: 'uscrude-otc', symbol: 'USCRUDE_OTC', displayName: 'USCrude Oil (OTC)', category: 'Commodities', payout: 0.88, decimals: 2, basePrice: 70.4, yahooSymbol: 'CL=F' },
   { id: 'ukbrent-otc', symbol: 'UKBRENT_OTC', displayName: 'UKBrent Oil (OTC)', category: 'Commodities', payout: 0.88, decimals: 2, basePrice: 74.1, yahooSymbol: 'BZ=F' },
