@@ -147,7 +147,7 @@ async function startServer() {
     void pushTick();
     const timer = setInterval(() => {
       void pushTick();
-    }, 200);
+    }, 120);
 
     req.on('close', () => {
       closed = true;

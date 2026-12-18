@@ -49,6 +49,22 @@ function formatPktCalendarTime(epochMs: number): string {
   return `${d} ${String(h12).padStart(2, '0')}:${mins} ${ampm} PKT`;
 }
 
+function formatPktDateLabel(epochMs: number): string {
+  const shifted = new Date(epochMs + 5 * 3600 * 1000);
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${days[shifted.getUTCDay()]}, ${String(shifted.getUTCDate()).padStart(2, '0')} ${months[shifted.getUTCMonth()]} ${shifted.getUTCFullYear()}`;
+}
+
+function formatPktFullDateTimeLabel(epochMs: number): string {
+  const shifted = new Date(epochMs + 5 * 3600 * 1000);
+  const h24 = shifted.getUTCHours();
+  const mins = String(shifted.getUTCMinutes()).padStart(2, '0');
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${formatPktDateLabel(epochMs)} · ${String(h12).padStart(2, '0')}:${mins} ${ampm} PKT`;
+}
+
 function parseNumericMetric(raw: string): number | null {
   const cleaned = (raw || '').replace(/[,%$BKMkmb\s]/g, '').trim();
   if (!cleaned) return null;
@@ -157,6 +173,8 @@ export function parseForexFactoryCalendar(
       impact,
       dateIso,
       pktTimeLabel: formatPktCalendarTime(eventMs),
+      pktDateLabel: formatPktDateLabel(eventMs),
+      pktFullDateTimeLabel: formatPktFullDateTimeLabel(eventMs),
       minutesUntil,
       status,
       forecast,
@@ -349,6 +367,7 @@ export function analyzeNewsCatalysts(
 
     weightedSum += (itemBias === 'UP' ? 1 : itemBias === 'DOWN' ? -1 : 0) * authorityWeight * (impact === 'HIGH' ? 1.3 : 1);
 
+    const pubMs = h.publishedAt ? Date.parse(h.publishedAt) : NaN;
     events.push({
       title: h.title,
       publisher: h.publisher,
@@ -356,6 +375,7 @@ export function analyzeNewsCatalysts(
       bias: itemBias,
       url: h.url,
       publishedAt: h.publishedAt,
+      publishedPktLabel: Number.isFinite(pubMs) ? formatPktFullDateTimeLabel(pubMs) : undefined,
     });
   }
 

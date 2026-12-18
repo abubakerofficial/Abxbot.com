@@ -254,8 +254,11 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
   if (state.phase === 'LOCKED' && state.locked) {
     const locked = state.locked;
     const isForexLocked = (locked.mode ?? activeMode) === 'forex';
+    // Guard against spread-tick / initial entry flicker triggering SL or TP in the first 1.5s after locking
+    const pastEntryGrace = nowMs - locked.lockedAt >= 1500;
     const hitTp =
       isForexLocked &&
+      pastEntryGrace &&
       typeof locked.takeProfit === 'number' &&
       currentPrice > 0 &&
       (locked.direction === 'UP'
@@ -263,6 +266,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
         : currentPrice <= locked.takeProfit);
     const hitSl =
       isForexLocked &&
+      pastEntryGrace &&
       typeof locked.stopLoss === 'number' &&
       currentPrice > 0 &&
       (locked.direction === 'UP'
@@ -695,4 +699,42 @@ export function formatCycleHeadline(
   return lang === 'ur'
     ? `انتظار کریں (WAIT) — پورا گراف سکین ہو رہا ہے (${expUr})`
     : `WAIT (${expEn}) — SCANNING FULL GRAPH`;
+}
+
+/**
+ * Reconciles an incoming backend sync snapshot against the current local trade cycle so
+ * a stale WAITING / PRE_ALERT server frame never wipes out an active LOCKED running trade.
+ */
+export function reconcileActiveTradeCycle(
+  prev: TradeCycleState,
+  incoming: TradeCycleState,
+  nowMs = Date.now(),
+  hasExternalActiveTrade = false
+): TradeCycleState {
+  const sameContext =
+    prev.asset === incoming.asset &&
+    prev.expirySeconds === incoming.expirySeconds &&
+    (prev.mode ?? 'binary') === (incoming.mode ?? 'binary');
+
+  if (sameContext && prev.phase === 'LOCKED' && prev.locked && nowMs < prev.locked.expiresAt) {
+    if (incoming.phase === 'NEXT_READY' && incoming.lastOutcome?.id === prev.locked.id) {
+      return incoming;
+    }
+    if (incoming.phase === 'LOCKED' && incoming.locked?.id === prev.locked.id) {
+      return incoming;
+    }
+    // Preserve the running LOCKED trade until expiry/TP/SL actually finishes!
+    return prev;
+  }
+
+  if (
+    sameContext &&
+    hasExternalActiveTrade &&
+    (incoming.phase === 'PRE_ALERT' || incoming.phase === 'GET_READY') &&
+    prev.phase === 'WAITING'
+  ) {
+    return prev;
+  }
+
+  return incoming;
 }

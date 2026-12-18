@@ -129,6 +129,7 @@ export interface NewsCatalystEvent {
   bias: 'UP' | 'DOWN' | 'NEUTRAL';
   url?: string;
   publishedAt?: string;
+  publishedPktLabel?: string;
 }
 
 export interface MarketIntelligenceSource {
@@ -146,11 +147,36 @@ export interface ForexFactoryEvent {
   impact: 'HIGH' | 'MEDIUM' | 'LOW';
   dateIso: string;
   pktTimeLabel: string;
+  pktDateLabel?: string;
+  pktFullDateTimeLabel?: string;
   minutesUntil: number;
   status: 'UPCOMING' | 'LIVE_WINDOW' | 'RECENT';
   forecast: string;
   previous: string;
   eventBias: 'UP' | 'DOWN' | 'NEUTRAL';
+}
+
+export interface HorizonSnapshot {
+  key: '5m' | '1h' | '1d' | '2d';
+  label: string;
+  bias: 'UP' | 'DOWN' | 'RANGE';
+  changePct: number;
+  high: number;
+  low: number;
+}
+
+export interface MultiHorizonReport {
+  horizons: HorizonSnapshot[];
+  alignedCount: number;
+  dominantDirection: 'UP' | 'DOWN' | 'CONFLICT';
+  pdh: number;
+  pdl: number;
+  high2d: number;
+  low2d: number;
+  zone: 'DISCOUNT' | 'EQUILIBRIUM' | 'PREMIUM';
+  sweep: 'BULL_SWEEP' | 'BEAR_SWEEP' | 'NONE';
+  summaryEn: string;
+  summaryUr: string;
 }
 
 export interface MarketIntelligenceReport {

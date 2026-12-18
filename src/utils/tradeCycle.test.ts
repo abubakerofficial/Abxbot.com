@@ -510,4 +510,67 @@ test('tradeCycle in forex mode honors 1m (60s) and 5m (300s) durations without c
   assert.equal(state5m.locked?.expirySeconds, 300);
 });
 
+test('reconcileActiveTradeCycle preserves active LOCKED trade across stale server WAITING snapshots and honors 1500ms Forex grace guard', async () => {
+  const { reconcileActiveTradeCycle } = await import('./tradeCycle');
+  const t0 = 1_700_000_000_000;
+  let state = createInitialTradeCycle('EUR/USD', 900, t0, 'forex');
+  const fxPattern: LivePatternReadout = {
+    ...makeConfirmedPattern('UP', 900),
+    tradeSetup: {
+      entryPrice: 1.08,
+      stopLoss: 1.078,
+      takeProfit1: 1.084,
+      takeProfit2: 1.086,
+      riskRewardRatio: '1:2.0',
+    },
+  };
+
+  state = advanceTradeCycle({
+    state,
+    asset: 'EUR/USD',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 1.08,
+    latestCandleTime: 1000,
+    livePattern: fxPattern,
+    nowMs: t0 + 2000,
+  }).nextState;
+  state = advanceTradeCycle({
+    state,
+    asset: 'EUR/USD',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 1.08,
+    latestCandleTime: 1000,
+    livePattern: fxPattern,
+    nowMs: t0 + 4500,
+  }).nextState;
+  assert.equal(state.phase, 'LOCKED');
+
+  // Within 1500ms entry grace window, a momentary spread spike below SL must NOT kill the trade
+  const duringGrace = advanceTradeCycle({
+    state,
+    asset: 'EUR/USD',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 1.077,
+    latestCandleTime: 1000,
+    livePattern: fxPattern,
+    nowMs: t0 + 5000,
+  });
+  assert.equal(duringGrace.nextState.phase, 'LOCKED');
+
+  // Stale server WAITING snapshot on same pair/mode/expiry MUST keep active LOCKED trade running
+  const staleWaiting = createInitialTradeCycle('EUR/USD', 900, t0 + 6000, 'forex');
+  const kept = reconcileActiveTradeCycle(state, staleWaiting, t0 + 6000, false);
+  assert.equal(kept.phase, 'LOCKED');
+  assert.equal(kept.locked?.id, state.locked?.id);
+
+  // Switching to a different asset cleanly accepts incoming cycle
+  const switched = createInitialTradeCycle('BTC/USD', 900, t0 + 6000, 'forex');
+  const replaced = reconcileActiveTradeCycle(state, switched, t0 + 6000, false);
+  assert.equal(replaced.asset, 'BTC/USD');
+  assert.equal(replaced.phase, 'WAITING');
+});
+
 

@@ -20,6 +20,13 @@ export interface LiveQuoteSnapshot {
   timeMs: number;
 }
 
+export interface ChartKeyLevels {
+  pdh?: number;
+  pdl?: number;
+  high2d?: number;
+  low2d?: number;
+}
+
 interface CandlestickChartProps {
   candles: Candle[];
   asset: AssetPair;
@@ -31,6 +38,7 @@ interface CandlestickChartProps {
   nowMs: number;
   liveQuoteRef?: React.RefObject<LiveQuoteSnapshot | null>;
   marketStatus?: MarketSessionStatus;
+  keyLevels?: ChartKeyLevels | null;
 }
 
 export const CandlestickChart: React.FC<CandlestickChartProps> = ({
@@ -44,10 +52,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   nowMs,
   liveQuoteRef,
   marketStatus,
+  keyLevels,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hoverY, setHoverY] = useState<number | null>(null);
   const [size, setSize] = useState({ width: 800, height: 420 });
   const [visibleCount, setVisibleCount] = useState<number>(DEFAULT_VISIBLE_BARS);
   const [panOffset, setPanOffset] = useState<number>(0);
@@ -114,11 +124,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     showEMA,
     showBollinger,
     hoverIdx,
+    hoverY,
     size,
     nowMs,
     indicatorCache,
     sliceRange,
     marketStatus,
+    keyLevels,
   });
   latestPropsRef.current = {
     candles,
@@ -128,11 +140,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     showEMA,
     showBollinger,
     hoverIdx,
+    hoverY,
     size,
     nowMs,
     indicatorCache,
     sliceRange,
     marketStatus,
+    keyLevels,
   };
 
   const smoothedPriceRef = useRef<{ symbol: string; price: number }>({
@@ -249,11 +263,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         showEMA: drawEma,
         showBollinger: drawBb,
         hoverIdx: currHoverIdx,
+        hoverY: currHoverY,
         size: currSize,
         nowMs: propNowMs,
         indicatorCache: cachedInd,
         sliceRange: currSlice,
         marketStatus: currMarketStatus,
+        keyLevels: currKeyLevels,
       } = latestPropsRef.current;
 
       const canvas = canvasRef.current;
@@ -302,9 +318,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
           const effectiveNowMs = Math.max(propNowMs, Date.now());
 
-          // Clear canvas so subtle globe glow blends cleanly behind crisp candles
+          // Authentic MT5 / Exness Pro Terminal obsidian background
           ctx.clearRect(0, 0, width, height);
-          ctx.fillStyle = 'rgba(4, 4, 8, 0.86)';
+          ctx.fillStyle = '#060A0F';
           ctx.fillRect(0, 0, width, height);
 
           const padLeft = width < 480 ? 6 : 14;
@@ -373,11 +389,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           const stepX = chartW / Math.max(visibleCandles.length, 1);
           const indexToX = (idx: number) => padLeft + idx * stepX + stepX / 2;
 
-          // Horizontal gridlines & right-axis prices
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+          // MT5 / Exness Horizontal & Vertical Dashed Grid Matrix + Right-Axis Prices
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.11)';
           ctx.lineWidth = 1;
-          ctx.font = '11px "JetBrains Mono", monospace';
-          ctx.fillStyle = '#64748B';
+          ctx.setLineDash([2, 4]);
+          ctx.font = '10.5px "JetBrains Mono", monospace';
+          ctx.fillStyle = '#7C8BA1';
           ctx.textAlign = 'left';
 
           const gridRows = 5;
@@ -389,26 +406,41 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             ctx.lineTo(width - padRight, y);
             ctx.stroke();
 
-            ctx.fillText(formatPrice(val, currAsset.decimals), width - padRight + 8, y + 4);
+            ctx.fillText(formatPrice(val, currAsset.decimals), width - padRight + 6, y + 3.5);
           }
 
-          // Time axis labels (include Month/Day on 1h/4h/1d zoom views)
+          // Time axis labels + vertical dashed MT5 gridlines
           ctx.textAlign = 'center';
           const labelEvery = Math.max(5, Math.floor(visibleCandles.length / 6));
           const showDate = currTf === '1h' || currTf === '4h' || currTf === '1d';
           for (let i = 0; i < visibleCandles.length; i += labelEvery) {
             const c = visibleCandles[i];
             const x = indexToX(i);
-            if (x < padLeft + 20 || x > width - padRight - 36) continue;
+            if (x < padLeft + 18 || x > width - padRight - 32) continue;
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+            ctx.beginPath();
+            ctx.moveTo(x, padTop);
+            ctx.lineTo(x, padTop + chartH);
+            ctx.stroke();
+
             const dt = new Date(c.time * 1000);
             const timeStr = showDate
               ? currTf === '1d'
                 ? `${dt.getDate()}/${dt.getMonth() + 1}`
                 : `${dt.getDate()}/${dt.getMonth() + 1} ${String(dt.getHours()).padStart(2, '0')}h`
               : `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-            ctx.fillStyle = '#64748B';
+            ctx.fillStyle = '#7C8BA1';
             ctx.fillText(timeStr, x, height - 7);
           }
+          ctx.setLineDash([]);
+
+          // Right separator axis line like MT5/Exness
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(width - padRight, padTop - 4);
+          ctx.lineTo(width - padRight, padTop + chartH + 2);
+          ctx.stroke();
 
           // Always stamp the exact live forming candle time at the right edge so clock sync is unmistakable
           if (currSlice.isAtLiveEdge && visibleCandles.length > 0) {
@@ -476,12 +508,39 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             ctx.fillRect(x - bodyWidth / 2, volAreaTop + volAreaH - vh, bodyWidth, vh);
           }
 
-          // Candlesticks
+          // Multi-Horizon Key Levels (PDH / PDL / 2D High / 2D Low)
+          if (currKeyLevels) {
+            const levelSpecs: Array<{ label: string; value?: number; stroke: string; text: string }> = [
+              { label: 'PDH', value: currKeyLevels.pdh, stroke: 'rgba(251, 191, 36, 0.42)', text: '#FBBF24' },
+              { label: 'PDL', value: currKeyLevels.pdl, stroke: 'rgba(56, 189, 248, 0.42)', text: '#38BDF8' },
+              { label: '2D H', value: currKeyLevels.high2d, stroke: 'rgba(168, 85, 247, 0.34)', text: '#C084FC' },
+              { label: '2D L', value: currKeyLevels.low2d, stroke: 'rgba(168, 85, 247, 0.34)', text: '#C084FC' },
+            ];
+            for (const spec of levelSpecs) {
+              if (typeof spec.value !== 'number' || !(spec.value > 0)) continue;
+              const ly = priceToY(spec.value);
+              if (ly < padTop + 4 || ly > padTop + priceAreaH - 4) continue;
+              ctx.strokeStyle = spec.stroke;
+              ctx.lineWidth = 1;
+              ctx.setLineDash([4, 4]);
+              ctx.beginPath();
+              ctx.moveTo(padLeft, ly);
+              ctx.lineTo(width - padRight, ly);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.font = '600 9px "JetBrains Mono", monospace';
+              ctx.fillStyle = spec.text;
+              ctx.textAlign = 'left';
+              ctx.fillText(`${spec.label} ${formatPrice(spec.value, currAsset.decimals)}`, padLeft + 4, ly - 3);
+            }
+          }
+
+          // Candlesticks (Crisp MT5 / Exness #00C875 / #F6465D palette)
           for (let i = 0; i < visibleCandles.length; i++) {
             const c = visibleCandles[i];
             const x = indexToX(i);
             const isUp = c.close >= c.open;
-            const color = isUp ? '#10B981' : '#EF4444';
+            const color = isUp ? '#00C875' : '#F6465D';
 
             const yHigh = priceToY(c.high);
             const yLow = priceToY(c.low);
@@ -578,9 +637,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             // MT5 / Exness-style live ASK (blue) and BID (red) dotted lines & right-axis tags
             const askRawY = priceToY(liveSnap.ask);
             const bidRawY = priceToY(liveSnap.bid);
-            const askLineY = Math.max(padTop + 10, Math.min(padTop + priceAreaH - 26, askRawY));
-            const bidLineY = Math.max(padTop + 26, Math.min(padTop + priceAreaH - 10, bidRawY));
-            const separatedBidY = bidLineY - askLineY < 20 ? Math.min(padTop + priceAreaH - 8, askLineY + 20) : bidLineY;
+            const askLineY = Math.max(padTop + 10, Math.min(padTop + priceAreaH - 42, askRawY));
+            const bidLineY = Math.max(padTop + 30, Math.min(padTop + priceAreaH - 22, bidRawY));
+            const separatedBidY = bidLineY - askLineY < 20 ? Math.min(padTop + priceAreaH - 22, askLineY + 20) : bidLineY;
             const bboDecimals =
               currAsset.symbol === 'PAXGUSDT' ? 3 : currAsset.decimals;
 
@@ -615,16 +674,34 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             ctx.fillStyle = '#FFFFFF';
             ctx.fillText(formatPrice(liveSnap.bid, bboDecimals), width - padRight + 5, separatedBidY + 3.5);
 
-            // Countdown under Bid tag
-            const cdY = Math.min(padTop + priceAreaH - 2, separatedBidY + 10);
-            ctx.fillStyle = '#0F172A';
-            ctx.fillRect(width - padRight + 2, cdY, padRight - 4, 14);
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+            // Countdown cleanly under Bid tag
+            const cdY = Math.min(padTop + priceAreaH - 12, separatedBidY + 10);
+            ctx.fillStyle = '#0B1220';
+            ctx.fillRect(width - padRight + 2, cdY, padRight - 4, 15);
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
             ctx.lineWidth = 0.8;
-            ctx.strokeRect(width - padRight + 2, cdY, padRight - 4, 14);
+            ctx.strokeRect(width - padRight + 2, cdY, padRight - 4, 15);
             ctx.fillStyle = '#38BDF8';
             ctx.font = '600 9.5px "JetBrains Mono", monospace';
-            ctx.fillText(cdText, width - padRight + 5, cdY + 10.5);
+            ctx.fillText(cdText, width - padRight + 5, cdY + 11);
+
+            // Live Spread neatly anchored in the empty bottom-right axis intersection corner
+            const spreadVal = liveSnap.ask - liveSnap.bid;
+            if (spreadVal >= 0 && Number.isFinite(spreadVal)) {
+              const sprTxt = `SPR ${formatPrice(spreadVal, currAsset.decimals > 3 ? 4 : 2)}`;
+              const sprBoxY = height - padBottom + 4;
+              const sprBoxH = Math.max(14, padBottom - 7);
+              ctx.fillStyle = '#0B1220';
+              ctx.fillRect(width - padRight + 2, sprBoxY, padRight - 4, sprBoxH);
+              ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+              ctx.lineWidth = 0.8;
+              ctx.strokeRect(width - padRight + 2, sprBoxY, padRight - 4, sprBoxH);
+              ctx.fillStyle = '#94A3B8';
+              ctx.font = '600 8.5px "JetBrains Mono", monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(sprTxt, width - padRight + padRight / 2, sprBoxY + sprBoxH / 2 + 3);
+              ctx.textAlign = 'left';
+            }
           } else {
             // Right-axis live price tag + zero-delay wall-clock candle countdown (or CLOSED tag)
             ctx.fillStyle = isClosedMarket ? '#64748B' : lastColor;
@@ -791,17 +868,50 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             ctx.fillText(stamp, bx + tw / 2, clampedY + 3.5);
           });
 
-          // Hover crosshair
+          // Full MT5 / Exness crosshair (vertical + horizontal + exact price & time axis pills)
           if (currHoverIdx !== null && currHoverIdx >= 0 && currHoverIdx < visibleCandles.length) {
             const hx = indexToX(currHoverIdx);
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+            const hBar = visibleCandles[currHoverIdx];
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
             ctx.lineWidth = 1;
-            ctx.setLineDash([2, 3]);
+            ctx.setLineDash([3, 3]);
             ctx.beginPath();
             ctx.moveTo(hx, padTop);
             ctx.lineTo(hx, padTop + chartH);
             ctx.stroke();
+
+            if (currHoverY !== null && currHoverY >= padTop && currHoverY <= padTop + priceAreaH) {
+              ctx.beginPath();
+              ctx.moveTo(padLeft, currHoverY);
+              ctx.lineTo(width - padRight, currHoverY);
+              ctx.stroke();
+              const hoveredPrice = maxPrice - ((currHoverY - padTop) / priceAreaH) * priceRange;
+              ctx.setLineDash([]);
+              ctx.fillStyle = '#1E293B';
+              ctx.fillRect(width - padRight + 2, currHoverY - 9, padRight - 4, 18);
+              ctx.strokeStyle = 'rgba(148, 163, 184, 0.6)';
+              ctx.lineWidth = 0.8;
+              ctx.strokeRect(width - padRight + 2, currHoverY - 9, padRight - 4, 18);
+              ctx.fillStyle = '#F8FAFC';
+              ctx.font = '600 10px "JetBrains Mono", monospace';
+              ctx.textAlign = 'left';
+              ctx.fillText(formatPrice(hoveredPrice, currAsset.decimals), width - padRight + 5, currHoverY + 3.5);
+            }
             ctx.setLineDash([]);
+
+            const hDt = new Date(hBar.time * 1000);
+            const hTimeStr = `${String(hDt.getDate()).padStart(2, '0')}/${String(hDt.getMonth() + 1).padStart(2, '0')} ${String(hDt.getHours()).padStart(2, '0')}:${String(hDt.getMinutes()).padStart(2, '0')}`;
+            ctx.font = '600 9.5px "JetBrains Mono", monospace';
+            const htW = ctx.measureText(hTimeStr).width + 10;
+            const htX = Math.max(padLeft, Math.min(width - padRight - htW, hx - htW / 2));
+            ctx.fillStyle = '#1E293B';
+            ctx.fillRect(htX, height - padBottom + 3, htW, 17);
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+            ctx.lineWidth = 0.8;
+            ctx.strokeRect(htX, height - padBottom + 3, htW, 17);
+            ctx.fillStyle = '#F8FAFC';
+            ctx.textAlign = 'center';
+            ctx.fillText(hTimeStr, htX + htW / 2, height - padBottom + 15);
           }
         }
       }
@@ -850,8 +960,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       return;
     }
 
+    const y = e.clientY - rect.top;
     if (x < padLeft || x > padLeft + chartW || visibleCandles.length === 0) {
       setHoverIdx(null);
+      setHoverY(null);
       return;
     }
     const idx = Math.min(
@@ -859,6 +971,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       Math.max(0, Math.floor(((x - padLeft) / chartW) * visibleCandles.length))
     );
     setHoverIdx(idx);
+    setHoverY(y);
   };
 
   const stopMouseDrag = () => {

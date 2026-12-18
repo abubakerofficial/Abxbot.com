@@ -4,11 +4,13 @@ import {
   ClipboardList,
   Globe,
   MonitorUp,
+  Newspaper,
 } from 'lucide-react';
 import { FloatingOverlayHUD } from './components/FloatingOverlayHUD';
 import { GlobeVideoBackground } from './components/GlobeVideoBackground';
 import type { LiveQuoteSnapshot } from './components/CandlestickChart';
 import { LiveScannerView, type PlaceTradeOrderOptions } from './components/LiveScannerView';
+import { NewsAlertPanel } from './components/NewsAlertPanel';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { QuotexOverlayView } from './components/QuotexOverlayView';
 import { TopBotBar } from './components/TopBotBar';
@@ -47,6 +49,7 @@ import {
   playSignalSoundAndVoice,
   renderPipWidgetCanvas,
   setVoiceActiveTradeLock,
+  speakTradeVoice,
   unlockAlertAudio,
 } from './utils/pipWidget';
 import { startBackgroundTicker } from './utils/backgroundWorker';
@@ -60,9 +63,11 @@ import {
   advanceTradeCycle,
   createInitialTradeCycle,
   lockGeminiSignalCycle,
+  reconcileActiveTradeCycle,
   startNewTradeCycle,
   type TradeCycleState,
 } from './utils/tradeCycle';
+import { analyzeMultiHorizons } from './utils/multiHorizonBrain';
 import { parseSafeJsonText } from './utils/imagePrep';
 import {
   fetchLiveBinanceFapiSpotPrice,
@@ -377,6 +382,7 @@ export default function App() {
     [htfCandles]
   );
   const htfTrend = mtfMatrix?.macroBias ?? htfTechnical?.trend ?? technical.trend;
+  const [newsPanelOpen, setNewsPanelOpen] = useState(false);
   const stats = useMemo(() => computeJournalStats(trades), [trades]);
   const experienceTrades = useMemo(
     () => [...trades, ...cycleExperience].slice(0, 30),
@@ -766,16 +772,21 @@ export default function App() {
   useEffect(() => {
     if (!marketStatus.isOpen) {
       setLiveSignal(null);
-      setTradeCycle((prev) =>
-        prev.phase === 'WAITING' && !prev.preAlert && !prev.pending && !prev.locked
-          ? prev
-          : createInitialTradeCycle(
-              asset.displayName,
-              effectiveExpirySeconds,
-              Date.now(),
-              forexOnlyMode ? 'forex' : 'binary'
-            )
-      );
+      setTradeCycle((prev) => {
+        if (prev.phase === 'WAITING' && !prev.preAlert && !prev.pending && !prev.locked) {
+          return prev;
+        }
+        // Never abruptly cancel an active LOCKED running trade on a brief feed/status flicker
+        if (prev.phase === 'LOCKED' && prev.locked && Date.now() < prev.locked.expiresAt) {
+          return prev;
+        }
+        return createInitialTradeCycle(
+          asset.displayName,
+          effectiveExpirySeconds,
+          Date.now(),
+          forexOnlyMode ? 'forex' : 'binary'
+        );
+      });
       const closedKey = `${selectedSymbol}:${marketStatus.statusLabelEn}`;
       if (lastClosedAnnouncedKeyRef.current !== closedKey) {
         lastClosedAnnouncedKeyRef.current = closedKey;
@@ -912,8 +923,13 @@ export default function App() {
 
         if (snap.tradeCycle) {
           const prevCycle = tradeCycleRef.current;
-          const nextCycle = snap.tradeCycle;
           const hasAnyExternalTrade = Boolean(tradesRef.current.find((tr) => tr.outcome === 'ACTIVE'));
+          const nextCycle = reconcileActiveTradeCycle(
+            prevCycle,
+            snap.tradeCycle,
+            Date.now(),
+            hasAnyExternalTrade
+          );
           setTradeCycle(nextCycle);
 
           if (!snapIsOpen) {
@@ -2911,10 +2927,27 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setActiveView(activeView === 'quotex' ? 'desk' : 'quotex')}
-              className="px-2 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-md sm:rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              data-testid="header-news-alerts-btn"
+              onClick={() => setNewsPanelOpen(true)}
+              aria-label="Open live news and Forex Factory calendar alerts"
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-semibold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                effectiveMarketIntelligence?.newsFreezeActive
+                  ? 'border-red-500/70 bg-red-950/70 text-red-200 animate-pulse'
+                  : 'border-amber-500/45 bg-amber-950/35 hover:bg-amber-900/45 text-amber-200'
+              }`}
             >
-              {activeView === 'quotex' ? t(lang, 'navDesk') : t(lang, 'navQuotex')}
+              <Newspaper className="w-3.5 h-3.5 shrink-0" />
+              <span>{lang === 'ur' ? 'نیوز' : 'News'}</span>
+              {(() => {
+                const count =
+                  (effectiveMarketIntelligence?.economicCalendar?.length ?? 0) +
+                  (effectiveMarketIntelligence?.newsEvents?.length ?? 0);
+                return count > 0 ? (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[9.5px] font-mono font-bold tabular-nums leading-none">
+                    {count > 99 ? '99+' : count}
+                  </span>
+                ) : null;
+              })()}
             </button>
           </div>
         </header>
@@ -3001,6 +3034,12 @@ export default function App() {
               marketFilter={marketFilter}
               pcWindowMode={pcWindowMode}
               lang={lang}
+              multiHorizon={analyzeMultiHorizons(
+                effectiveMtfBundle,
+                candles,
+                effectiveCurrentPrice
+              )}
+              onOpenNewsAlerts={() => setNewsPanelOpen(true)}
             />
           )}
 
@@ -3128,6 +3167,28 @@ export default function App() {
         autoPlay
         aria-hidden="true"
         className="fixed -left-[9999px] top-0 w-px h-px pointer-events-none opacity-0"
+      />
+      {/* News & Forex Factory Alerts Panel */}
+      <NewsAlertPanel
+        open={newsPanelOpen}
+        onClose={() => setNewsPanelOpen(false)}
+        assetName={asset.displayName}
+        symbol={selectedSymbol}
+        marketIntelligence={effectiveMarketIntelligence}
+        lang={lang}
+        onSpeakNews={() => {
+          const mi = effectiveMarketIntelligence;
+          const nextEv = mi?.nextHighImpactEvent;
+          const headline = mi?.newsEvents?.[0];
+          const textEn = nextEv
+            ? `${asset.displayName} news alert. ${nextEv.country} ${nextEv.title} on ${nextEv.pktFullDateTimeLabel || nextEv.pktTimeLabel}. Expected bias ${nextEv.eventBias}.`
+            : headline
+              ? `${asset.displayName} latest news: ${headline.title}.`
+              : `${asset.displayName} has no high-impact news scheduled right now.`;
+          speakTradeVoice(textEn, lang, 'MARKET_UPDATE', `news:${selectedSymbol}`, {
+            bypassTradeLock: true,
+          });
+        }}
       />
       </div>
     </div>

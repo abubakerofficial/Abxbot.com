@@ -17,6 +17,7 @@ import type {
   Language,
   MarketIntelligenceReport,
   MarketSessionStatus,
+  MultiHorizonReport,
   SpreadGuardStatus,
   TechnicalSummary,
   Timeframe,
@@ -80,6 +81,8 @@ interface LiveScannerViewProps {
   marketFilter?: MarketFilterMode;
   pcWindowMode?: boolean;
   lang: Language;
+  multiHorizon?: MultiHorizonReport | null;
+  onOpenNewsAlerts?: () => void;
 }
 
 const BINARY_TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '1d'];
@@ -165,6 +168,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   marketFilter,
   pcWindowMode = true,
   lang,
+  multiHorizon,
+  onOpenNewsAlerts,
 }) => {
   const [showEMA, setShowEMA] = useState(true);
   const [showBollinger, setShowBollinger] = useState(true);
@@ -789,6 +794,16 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               nowMs={nowMs}
               liveQuoteRef={liveQuoteRef}
               marketStatus={marketStatus}
+              keyLevels={
+                multiHorizon
+                  ? {
+                      pdh: multiHorizon.pdh,
+                      pdl: multiHorizon.pdl,
+                      high2d: multiHorizon.high2d,
+                      low2d: multiHorizon.low2d,
+                    }
+                  : null
+              }
             />
           )}
 
@@ -906,6 +921,69 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                   : lang === 'ur'
                     ? `متفق ${livePattern.mtfMatrix.alignedDirection} (${livePattern.mtfMatrix.alignmentScore}%)`
                     : `ALIGNED ${livePattern.mtfMatrix.alignedDirection} (${livePattern.mtfMatrix.alignmentScore}%)`}
+              </div>
+            </div>
+          )}
+
+          {/* Deep Multi-Horizon Brain (5m / 1h / 1d / 2d Structure + PDH/PDL Liquidity) */}
+          {multiHorizon && multiHorizon.horizons.length > 0 && (
+            <div
+              data-testid="multi-horizon-strip"
+              className="px-3.5 py-2 border-t border-slate-800/90 bg-[#0A111D] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-bold text-indigo-300 uppercase tracking-wider">
+                  {lang === 'ur' ? '5m–2d برین:' : '5m–2D Brain:'}
+                </span>
+                {multiHorizon.horizons.map((h) => (
+                  <span
+                    key={h.key}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-semibold ${
+                      h.bias === 'UP'
+                        ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
+                        : h.bias === 'DOWN'
+                          ? 'border-red-500/40 bg-red-950/30 text-red-300'
+                          : 'border-slate-700 bg-slate-900/70 text-slate-300'
+                    }`}
+                  >
+                    <span>{h.label}</span>
+                    <span>
+                      {h.bias === 'UP' ? '▲' : h.bias === 'DOWN' ? '▼' : '—'}{' '}
+                      {h.changePct >= 0 ? `+${h.changePct.toFixed(2)}%` : `${h.changePct.toFixed(2)}%`}
+                    </span>
+                  </span>
+                ))}
+                <span
+                  className={`px-1.5 py-0.5 rounded border font-bold ${
+                    multiHorizon.zone === 'DISCOUNT'
+                      ? 'border-emerald-500/35 bg-emerald-950/20 text-emerald-300'
+                      : multiHorizon.zone === 'PREMIUM'
+                        ? 'border-red-500/35 bg-red-950/20 text-red-300'
+                        : 'border-slate-700 bg-slate-900/60 text-slate-300'
+                  }`}
+                >
+                  {multiHorizon.zone}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-slate-400">
+                <span>
+                  PDH <span className="text-amber-300 font-semibold">{formatPrice(multiHorizon.pdh, asset.decimals)}</span>
+                  {' · '}
+                  PDL <span className="text-sky-300 font-semibold">{formatPrice(multiHorizon.pdl, asset.decimals)}</span>
+                  {' · '}
+                  2D <span className="text-slate-200">{formatPrice(multiHorizon.low2d, asset.decimals)}–{formatPrice(multiHorizon.high2d, asset.decimals)}</span>
+                </span>
+                {multiHorizon.sweep !== 'NONE' && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-bold ${
+                      multiHorizon.sweep === 'BEAR_SWEEP'
+                        ? 'bg-red-950/60 border border-red-500/50 text-red-300'
+                        : 'bg-emerald-950/60 border border-emerald-500/50 text-emerald-300'
+                    }`}
+                  >
+                    {multiHorizon.sweep === 'BEAR_SWEEP' ? 'PDH SWEEP ▼' : 'PDL SWEEP ▲'}
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -1268,6 +1346,9 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                               >
                                 {ev.impact}
                               </span>
+                              {ev.publishedPktLabel && (
+                                <span className="text-slate-400 truncate">{ev.publishedPktLabel}</span>
+                              )}
                             </div>
                             <div className="text-slate-300 line-clamp-1 mt-0.5">{ev.title}</div>
                           </div>
@@ -1297,13 +1378,24 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-amber-300 uppercase tracking-wider">
-                      {lang === 'ur' ? 'فوریکس فیکٹری نیوز کیلنڈر (PKT):' : 'Forex Factory Calendar (PKT):'}
+                      {lang === 'ur' ? 'فوریکس فیکٹری نیوز کیلنڈر (تاریخ اور PKT):' : 'Forex Factory Calendar (Date & PKT):'}
                     </span>
-                    {marketIntelligence.newsFreezeActive && (
-                      <span className="px-2 py-0.5 rounded bg-red-950/70 border border-red-500/50 text-red-200 font-bold text-[10px]">
-                        {lang === 'ur' ? 'نیوز فریز — ہائی امپیکٹ' : 'NEWS FREEZE ACTIVE'}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {marketIntelligence.newsFreezeActive && (
+                        <span className="px-2 py-0.5 rounded bg-red-950/70 border border-red-500/50 text-red-200 font-bold text-[10px]">
+                          {lang === 'ur' ? 'نیوز فریز — ہائی امپیکٹ' : 'NEWS FREEZE ACTIVE'}
+                        </span>
+                      )}
+                      {onOpenNewsAlerts && (
+                        <button
+                          type="button"
+                          onClick={onOpenNewsAlerts}
+                          className="px-2 py-0.5 rounded border border-amber-500/40 bg-amber-950/35 hover:bg-amber-900/40 text-amber-200 font-semibold text-[10px] cursor-pointer"
+                        >
+                          {lang === 'ur' ? 'تمام نیوز دیکھیں' : 'View All News'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-1.5 font-sans">
                     {marketIntelligence.economicCalendar.slice(0, 3).map((ev, idx) => (
@@ -1336,8 +1428,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                             </span>
                           </div>
                           <div className="text-slate-200 line-clamp-1 mt-0.5">{ev.title}</div>
-                          <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                            {ev.pktTimeLabel}
+                          <div className="text-[10px] font-mono text-sky-300 mt-0.5">
+                            {ev.pktFullDateTimeLabel || ev.pktTimeLabel}
                             {ev.forecast ? ` · Fcst ${ev.forecast}` : ''}
                             {ev.previous ? ` · Prev ${ev.previous}` : ''}
                           </div>

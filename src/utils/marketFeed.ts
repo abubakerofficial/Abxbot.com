@@ -20,7 +20,7 @@ export interface SwissquoteBboQuote {
 const upstreamAgeCache = new Map<string, { ageMs: number; recordedAt: number }>();
 const swissquoteCache = new Map<string, { fetchedAt: number; quote: SwissquoteBboQuote }>();
 const swissquoteInFlight = new Map<string, Promise<SwissquoteBboQuote | null>>();
-const SWISSQUOTE_TTL_MS = 150;
+const SWISSQUOTE_TTL_MS = 100;
 
 export function recordUpstreamQuoteAge(symbolOrPair: string, ageMs: number): void {
   if (!Number.isFinite(ageMs) || ageMs < 0) return;
