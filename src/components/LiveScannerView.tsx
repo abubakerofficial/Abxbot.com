@@ -31,6 +31,7 @@ import {
   type PairRadarItem,
 } from '../utils/pairRadar';
 import type { LivePatternReadout } from '../utils/patternEngine';
+import { timeframeToSeconds } from '../utils/patternEngine';
 import { CandlestickChart, type LiveQuoteSnapshot } from './CandlestickChart';
 
 export interface PlaceTradeOrderOptions {
@@ -76,7 +77,7 @@ interface LiveScannerViewProps {
 }
 
 const BINARY_TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '1d'];
-const FOREX_TIMEFRAMES: Timeframe[] = ['5m', '15m', '1h', '4h', '1d'];
+const FOREX_TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
 const EXPIRY_OPTIONS = [
   { label: '5s', seconds: 5 },
   { label: '15s', seconds: 15 },
@@ -361,8 +362,12 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               {ASSET_CATEGORIES.map((category) => {
                 const items = filteredAssets.filter((a) => a.category === category);
                 if (items.length === 0) return null;
+                const groupLabel =
+                  isForexMode && category === 'Crypto'
+                    ? 'Bitcoin & Crypto (Forex)'
+                    : category;
                 return (
-                  <optgroup key={category} label={category} className="bg-[#0B0F17] text-slate-400">
+                  <optgroup key={category} label={groupLabel} className="bg-[#0B0F17] text-slate-400">
                     {items.map((item) => (
                       <option key={item.symbol} value={item.symbol} className="bg-[#111827] text-slate-100">
                         {item.displayName} ({Math.round(item.payout * 100)}%)
@@ -377,7 +382,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           <div
             role="group"
             aria-label="Chart timeframe"
-            className={`grid ${isForexMode ? 'grid-cols-5' : 'grid-cols-6'} sm:inline-flex items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-lg w-full sm:w-auto`}
+            className="grid grid-cols-6 sm:inline-flex items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-lg w-full sm:w-auto"
           >
             {displayedTimeframes.map((tf) => (
               <button
@@ -1153,6 +1158,16 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                           {formatPrice(previewTp2, asset.decimals)}
                         </span>
                       </div>
+                      {livePattern?.projectedMoveEn && (
+                        <div
+                          dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                          className={`pt-1.5 border-t border-slate-800/80 text-[11px] text-sky-300 font-sans ${
+                            lang === 'ur' ? 'urdu-text' : ''
+                          }`}
+                        >
+                          {lang === 'ur' ? livePattern.projectedMoveUr : livePattern.projectedMoveEn}
+                        </div>
+                      )}
                     </div>
                   </>
                 ) : (
@@ -1308,12 +1323,17 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                       type="button"
                       onClick={() =>
                         isForexMode
-                          ? onPlaceTrade('UP', Math.max(10, Math.round(lotSize * 500)), 14400, {
-                              tradeMode: 'forex',
-                              stopLoss: buySl,
-                              takeProfit: buyTp1,
-                              lotSize,
-                            })
+                          ? onPlaceTrade(
+                              'UP',
+                              Math.max(10, Math.round(lotSize * 500)),
+                              timeframeToSeconds(timeframe),
+                              {
+                                tradeMode: 'forex',
+                                stopLoss: buySl,
+                                takeProfit: buyTp1,
+                                lotSize,
+                              }
+                            )
                           : onPlaceTrade('UP', stake, expirySeconds)
                       }
                       disabled={technical.currentPrice <= 0 || isMarketClosed}
@@ -1336,12 +1356,17 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                       type="button"
                       onClick={() =>
                         isForexMode
-                          ? onPlaceTrade('DOWN', Math.max(10, Math.round(lotSize * 500)), 14400, {
-                              tradeMode: 'forex',
-                              stopLoss: sellSl,
-                              takeProfit: sellTp1,
-                              lotSize,
-                            })
+                          ? onPlaceTrade(
+                              'DOWN',
+                              Math.max(10, Math.round(lotSize * 500)),
+                              timeframeToSeconds(timeframe),
+                              {
+                                tradeMode: 'forex',
+                                stopLoss: sellSl,
+                                takeProfit: sellTp1,
+                                lotSize,
+                              }
+                            )
                           : onPlaceTrade('DOWN', stake, expirySeconds)
                       }
                       disabled={technical.currentPrice <= 0 || isMarketClosed}

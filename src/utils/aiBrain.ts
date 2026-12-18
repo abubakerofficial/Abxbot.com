@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import { TRADING_BOOKS } from '../data/tradingBooks.ts';
 import type {
   Candle,
@@ -92,6 +92,7 @@ function buildBookBrainSignalPayload(params: {
     params.timeframe === '5m' ||
     params.timeframe === '15m' ||
     params.timeframe === '1h' ||
+    params.timeframe === '4h' ||
     params.timeframe === '1d'
       ? params.timeframe
       : '1m';
@@ -161,6 +162,17 @@ function buildBookBrainSignalPayload(params: {
     targetWindowUr: readout.targetWindowUr,
     exitRuleEn: readout.exitRuleEn,
     exitRuleUr: readout.exitRuleUr,
+    newsAnalysisEn:
+      params.marketIntelligence?.analystVerdictEn ??
+      params.marketIntelligence?.summaryEn ??
+      'News Brain scanning live macro catalysts — follow 1M cycle & MTF confirmation.',
+    newsAnalysisUr:
+      params.marketIntelligence?.analystVerdictUr ??
+      params.marketIntelligence?.summaryUr ??
+      'نیوز برین لائیو خبروں کا جائزہ لے رہا ہے — 1 ماہ کے میکرو سائیکل اور MTF کنفرمیشن کے مطابق چلیں۔',
+    macroCycle1mEn: readout.macroCycle1mEn,
+    macroCycle1mUr: readout.macroCycle1mUr,
+    projectedPktWindow: readout.projectedPktWindow,
     sessionLabel: readout.sessionContext?.sessionNameEn,
     tradeSetup: readout.tradeSetup,
   };
@@ -190,71 +202,79 @@ export const MASTER_TRADER_BRAIN = [
 ].join('\n');
 
 export const SIGNAL_SCHEMA = {
-  type: Type.OBJECT,
+  type: 'object',
   properties: {
     signal: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Strictly one of: UP, DOWN, or SKIP.',
     },
     shouldTrade: {
-      type: Type.BOOLEAN,
+      type: 'boolean',
       description: 'True if Abubakar should take this trade (UP or DOWN); false if SKIP.',
     },
     confidence: {
-      type: Type.INTEGER,
+      type: 'integer',
       description: 'Confidence score from 50 to 96.',
     },
     suggestedExpiry: {
-      type: Type.STRING,
-      description: 'Recommended expiry such as 1m, 2m, 5m, or 15m.',
+      type: 'string',
+      description: 'Recommended expiry such as 1m, 2m, 5m, 15m, 1h, 4h, or 1d.',
     },
     recommendedMinutes: {
-      type: Type.NUMBER,
-      description: 'Recommended trade duration in minutes (e.g. 1, 2, 5, 15, or 0.25 for 15s).',
+      type: 'number',
+      description: 'Recommended trade duration in minutes (e.g. 1, 2, 5, 15, 60, 240, or 0.25 for 15s).',
     },
     patternDetected: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Key candlestick or institutional price action setup detected.',
     },
     shortVerdictEn: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Ultra-short 5-8 word headline for the top bar (e.g. "Take UP trade — strong bullish engulfing").',
     },
     shortVerdictUr: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Ultra-short Urdu command for the top bar (e.g. "ابھی اپ (UP) ٹریڈ لگائیں — سپورٹ سے مضبوط ریورسل").',
     },
     summaryEn: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Concise 2-sentence institutional rationale.',
     },
     summaryUr: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Concise 2-sentence natural Urdu explanation for Abubakar.',
     },
     experienceNote: {
-      type: Type.STRING,
+      type: 'string',
       description: '1 sentence explaining how session PROFIT/LOSS history shaped this call.',
     },
     riskWarning: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Brief invalidation level or discipline note.',
     },
     targetWindowEn: {
-      type: Type.STRING,
-      description: 'Expected target level and bar/minute horizon in English.',
+      type: 'string',
+      description: 'Expected target level, projected points/%, duration and PKT completion clock in English.',
     },
     targetWindowUr: {
-      type: Type.STRING,
-      description: 'Expected target level and minute horizon in Urdu.',
+      type: 'string',
+      description: 'Expected target level, projected points/%, duration and PKT completion clock in Urdu.',
     },
     exitRuleEn: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Explicit instruction on whether to TAKE and when to END/close trade.',
     },
     exitRuleUr: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Explicit Urdu instruction on whether to TAKE trade and when to END/close.',
+    },
+    newsAnalysisEn: {
+      type: 'string',
+      description: 'Concise English assessment of live market news/macro sentiment impact on this pair.',
+    },
+    newsAnalysisUr: {
+      type: 'string',
+      description: 'Concise Urdu assessment of live market news/macro sentiment impact on this pair.',
     },
   },
   required: [
@@ -269,6 +289,12 @@ export const SIGNAL_SCHEMA = {
     'summaryUr',
     'experienceNote',
     'riskWarning',
+    'targetWindowEn',
+    'targetWindowUr',
+    'exitRuleEn',
+    'exitRuleUr',
+    'newsAnalysisEn',
+    'newsAnalysisUr',
   ],
 };
 
@@ -277,6 +303,7 @@ function getGeminiClient(): GoogleGenAI | null {
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
+    apiVersion: 'v1beta',
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -400,7 +427,8 @@ export async function analyzeChartWithGemini(
     ``,
     technicalSummary ? `LIVE TECHNICAL TELEMETRY: ${technicalSummary}` : '',
     mtfMatrix
-      ? `MULTI-TIMEFRAME 1D/1H/5M/2M/1M MATRIX: ${JSON.stringify({
+      ? `TOP-DOWN 1M MACRO CYCLE + MULTI-TIMEFRAME MATRIX: ${JSON.stringify({
+          macro1mCycle: mtfMatrix.macroCycle1mEn,
           alignedDirection: mtfMatrix.alignedDirection,
           alignmentScore: mtfMatrix.alignmentScore,
           macroBias: mtfMatrix.macroBias,
@@ -420,35 +448,42 @@ export async function analyzeChartWithGemini(
           sources: marketIntelligence.sources.map((s) => `${s.source}:${s.bias}(${s.metricText})`),
         })}`
       : '',
-    recentCandles.length > 0 ? `LAST 15 OHLCV CANDLES: ${JSON.stringify(recentCandles)}` : '',
+    recentCandles.length > 0 ? `LAST 15 OHLCV CANDLES: ${JSON.stringify(recentCandles.slice(-15))}` : '',
   ]
     .filter(Boolean)
     .join('\n');
 
   try {
-    const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
-    if (imageBase64) {
-      parts.push({
-        inlineData: {
-          mimeType: imageMimeType,
-          data: imageBase64,
-        },
-      });
-    }
-    parts.push({ text: promptText });
+    const interactionInput = imageBase64
+      ? [
+          {
+            type: 'image' as const,
+            mime_type: imageMimeType,
+            data: imageBase64,
+          },
+          {
+            type: 'text' as const,
+            text: promptText,
+          },
+        ]
+      : promptText;
 
-    const response = await ai.models.generateContent({
+    const interaction = await ai.interactions.create({
       model: 'gemini-4-hydrogen',
-      contents: { parts },
-      config: {
-        systemInstruction: MASTER_TRADER_BRAIN,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema: SIGNAL_SCHEMA,
+      input: interactionInput,
+      system_instruction: MASTER_TRADER_BRAIN,
+      generation_config: {
+        thinking_level: 'low',
       },
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: SIGNAL_SCHEMA,
+      },
+      store: false,
     });
 
-    const rawText = (response.text ?? '').trim();
+    const rawText = (interaction.output_text ?? '').trim();
     if (!rawText) {
       return { status: 502, payload: { error: 'AI returned an empty analysis response.' } };
     }
@@ -535,6 +570,30 @@ export async function analyzeChartWithGemini(
             : typeof fallbackPayload?.exitRuleUr === 'string'
               ? fallbackPayload.exitRuleUr
               : undefined,
+        newsAnalysisEn:
+          typeof parsed.newsAnalysisEn === 'string' && parsed.newsAnalysisEn.trim()
+            ? parsed.newsAnalysisEn
+            : typeof fallbackPayload?.newsAnalysisEn === 'string'
+              ? fallbackPayload.newsAnalysisEn
+              : undefined,
+        newsAnalysisUr:
+          typeof parsed.newsAnalysisUr === 'string' && parsed.newsAnalysisUr.trim()
+            ? parsed.newsAnalysisUr
+            : typeof fallbackPayload?.newsAnalysisUr === 'string'
+              ? fallbackPayload.newsAnalysisUr
+              : undefined,
+        macroCycle1mEn:
+          typeof fallbackPayload?.macroCycle1mEn === 'string'
+            ? fallbackPayload.macroCycle1mEn
+            : mtfMatrix?.macroCycle1mEn,
+        macroCycle1mUr:
+          typeof fallbackPayload?.macroCycle1mUr === 'string'
+            ? fallbackPayload.macroCycle1mUr
+            : mtfMatrix?.macroCycle1mUr,
+        projectedPktWindow:
+          typeof fallbackPayload?.projectedPktWindow === 'string'
+            ? fallbackPayload.projectedPktWindow
+            : undefined,
         sessionLabel: sessionCtx.sessionNameEn,
         tradeSetup:
           fallbackPayload && typeof fallbackPayload.tradeSetup === 'object'

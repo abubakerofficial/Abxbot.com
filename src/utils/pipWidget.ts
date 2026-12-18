@@ -504,8 +504,8 @@ export function buildVoiceAnnouncement(params: {
     const conf = typeof params.confidence === 'number' ? `, ${params.confidence} percent` : '';
     const dur = spokenDuration || '1 minute';
     return params.lang === 'ur'
-      ? `Ab ${dir} trade lein! ${spokenAsset}, ${dur}${conf}. ${dur} baad trade end karein.`
-      : `Let's take next trade! Take ${dir} on ${spokenAsset} for ${dur}${conf}. End trade after ${dur}.`;
+      ? `Ab ${dir} trade lein! ${spokenAsset}, ${dur}${conf}. ${dur} baad profit par trade end aur close karein.`
+      : `Let's take next trade! Take ${dir} on ${spokenAsset} for ${dur}${conf}. End trade after ${dur} on profit target.`;
   }
 
   // SETTLED

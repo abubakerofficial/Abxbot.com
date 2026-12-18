@@ -261,9 +261,10 @@ export async function fetchKrakenOhlcCandles(
         volume: Number(r[6]) > 0 ? Number(r[6]) : 100,
       }))
       .filter((c) => Number.isFinite(c.close) && c.close > 0);
-    if (parsed.length >= 10) {
-      krakenCache.set(key, { fetchedAt: Date.now(), candles: parsed });
-      const out = interval === '2m' ? aggregateCandlesToInterval(parsed, 120) : parsed;
+    const normalized = sanitizeChronologicalCandles(parsed);
+    if (normalized.length >= 10) {
+      krakenCache.set(key, { fetchedAt: Date.now(), candles: normalized });
+      const out = interval === '2m' ? aggregateCandlesToInterval(normalized, 120) : normalized;
       return out.slice(-limit);
     }
   } catch {
@@ -469,6 +470,16 @@ export function computeLiveCrossRate(
     return null;
   }
   return quotePerUsd / basePerUsd;
+}
+
+export function sanitizeChronologicalCandles(candles: Candle[]): Candle[] {
+  if (candles.length <= 1) return candles;
+  const byTime = new Map<number, Candle>();
+  for (const c of candles) {
+    if (!Number.isFinite(c.time) || !Number.isFinite(c.close) || c.close <= 0) continue;
+    byTime.set(c.time, c);
+  }
+  return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
 }
 
 /**
@@ -779,10 +790,11 @@ export async function fetchYahooChartCandles(
         }
       }
 
-      if (parsed.length >= 10) {
+      const normalized = sanitizeChronologicalCandles(parsed);
+      if (normalized.length >= 10) {
         yahooFailureCooldown.delete(cacheKey);
-        yahooChartCache.set(cacheKey, { fetchedAt: Date.now(), candles: parsed });
-        return parsed.slice(-limit);
+        yahooChartCache.set(cacheKey, { fetchedAt: Date.now(), candles: normalized });
+        return normalized.slice(-limit);
       }
     } catch {
       clearTimeout(timer);
@@ -1082,6 +1094,25 @@ async function fetchMarketCandlesDataUncached(
         ? aggregateCandlesToInterval(rawYahoo, 14400).slice(-limit)
         : rawYahoo;
     if (yahooCandles.length >= 10) {
+      const sessionStatus = getMarketSessionStatus(symbol, Date.now(), getUpstreamQuoteAgeMs(symbol));
+      if (sessionStatus.isOpen && asset.fxBase && asset.fxQuote) {
+        const rates = await fetchLiveUsdFxRates();
+        const liveCross = rates ? computeLiveCrossRate(rates, asset.fxBase, asset.fxQuote) : null;
+        if (liveCross && liveCross > 0) {
+          recordLiveTickForPair(symbol, liveCross);
+          return {
+            source: 'live',
+            candles: foldLiveSpotAndBuffer(
+              yahooCandles,
+              symbol,
+              liveCross,
+              interval,
+              asset.decimals,
+              true
+            ).slice(-limit),
+          };
+        }
+      }
       return { source: 'live', candles: yahooCandles };
     }
   }
@@ -1212,7 +1243,9 @@ export async function fetchMarketCandlesData(
   return pending;
 }
 
-export type MultiTimeframeCandleBundle = Record<'1d' | '1h' | '5m' | '2m' | '1m', Candle[]>;
+export type MultiTimeframeCandleBundle = Record<'1d' | '1h' | '5m' | '2m' | '1m', Candle[]> & {
+  '4h'?: Candle[];
+};
 
 const mtfBundleCache = new Map<string, { fetchedAt: number; bundle: MultiTimeframeCandleBundle }>();
 const mtfBundleInFlight = new Map<string, Promise<MultiTimeframeCandleBundle>>();
@@ -1231,7 +1264,7 @@ export async function fetchServerMultiTimeframeBundle(
     pending = (async () => {
       const [d1, h1, m5, m1] = await Promise.all([
         fetchMarketCandlesData(symbol, '1d', 60),
-        fetchMarketCandlesData(symbol, '1h', 60),
+        fetchMarketCandlesData(symbol, '1h', 120),
         fetchMarketCandlesData(symbol, '5m', 60),
         fetchMarketCandlesData(symbol, '1m', 140),
       ]);
@@ -1241,10 +1274,15 @@ export async function fetchServerMultiTimeframeBundle(
         m1.candles.length >= 24
           ? aggregateCandlesToInterval(m1.candles, 120).slice(-65)
           : (await fetchMarketCandlesData(symbol, '2m', 60)).candles;
+      const candles4h =
+        h1.candles.length >= 24
+          ? aggregateCandlesToInterval(h1.candles, 14400).slice(-45)
+          : (await fetchMarketCandlesData(symbol, '4h', 45)).candles;
 
       const bundle: MultiTimeframeCandleBundle = {
         '1d': d1.candles,
-        '1h': h1.candles,
+        '4h': candles4h,
+        '1h': h1.candles.slice(-60),
         '5m': m5.candles,
         '2m': candles2m,
         '1m': candles1m,

@@ -730,7 +730,61 @@ test('evaluateLivePattern populates recommendedMinutes, targetWindowEn/Ur, exitR
   assert.match(res.exitRuleEn ?? '', /TAKE UP/i);
   assert.match(res.exitRuleEn ?? '', /END trade/i);
   assert.equal(res.sessionContext?.sessionId, 'LONDON_NY_OVERLAP');
+  assert.ok(res.projectedPktWindow && /PKT/.test(res.projectedPktWindow));
+  assert.ok(res.projectedMoveEn && /\+/.test(res.projectedMoveEn));
+  assert.match(res.targetWindowEn ?? '', /PKT/);
 });
+
+test('evaluateLivePattern blocks UP signal when last two closed bars are decisively red (2-bar opposing momentum guard)', () => {
+  const tech = makeTechnical({
+    currentPrice: 1.084,
+    trend: 'UPTREND',
+    structureBias: 'BULLISH',
+    rsi14: 48,
+    macdHistogram: 0.0001,
+    volumeRatio: 1.25,
+    patterns: [
+      {
+        name: 'Bullish Engulfing',
+        nameUr: 'بلش اینگلفنگ',
+        bias: 'BULLISH',
+        bookReference: 'Steve Nison',
+        strength: 85,
+      },
+    ],
+  });
+
+  const twoRedClosedCandles = Array.from({ length: 12 }, (_, i) => {
+    const base = 1.085 - i * 0.0002;
+    return {
+      time: 1_700_000_000 + i * 60,
+      open: base,
+      high: base + 0.0001,
+      low: base - 0.0004,
+      close: base - 0.0003,
+      volume: 150,
+    };
+  });
+
+  const res = evaluateLivePattern(
+    tech,
+    'EUR/USD',
+    '1m',
+    [],
+    60,
+    [],
+    twoRedClosedCandles,
+    'UPTREND',
+    null,
+    null,
+    Date.UTC(2026, 2, 18, 13, 15, 0)
+  );
+  assert.ok(res);
+  assert.equal(res.direction, 'SKIP');
+  assert.equal(res.confirmed, false);
+  assert.match(res.reasonEn, /last 2 closed candles/i);
+});
+
 
 
 

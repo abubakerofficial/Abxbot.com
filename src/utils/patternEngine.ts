@@ -55,6 +55,11 @@ export interface LivePatternReadout {
   targetWindowUr?: string;
   exitRuleEn?: string;
   exitRuleUr?: string;
+  macroCycle1mEn?: string;
+  macroCycle1mUr?: string;
+  projectedMoveEn?: string;
+  projectedMoveUr?: string;
+  projectedPktWindow?: string;
   sessionContext?: GlobalSessionContext;
   preAlert?: {
     direction: 'UP' | 'DOWN';
@@ -128,6 +133,15 @@ function inferPriceDecimals(price: number): number {
   if (price >= 50) return 3;
   if (price >= 5) return 4;
   return 5;
+}
+
+export function formatPktClockTime(epochMs: number): string {
+  const shifted = new Date(epochMs + 5 * 3600 * 1000);
+  const h24 = shifted.getUTCHours();
+  const mins = String(shifted.getUTCMinutes()).padStart(2, '0');
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${mins} ${ampm} PKT`;
 }
 
 export function evaluateLivePattern(
@@ -652,9 +666,10 @@ export function evaluateLivePattern(
   );
 
   const hasVerifiedReversal = Boolean(
-    bookBrain?.srFlip !== 'NONE' ||
-      bookBrain?.turtleSoupBias !== 'NONE' ||
-      bookBrain?.divergence !== 'NONE'
+    bookBrain &&
+      (bookBrain.srFlip !== 'NONE' ||
+        bookBrain.turtleSoupBias !== 'NONE' ||
+        bookBrain.divergence !== 'NONE')
   );
   const closedBarOpposesCandidate = Boolean(
     !isScalpHorizon &&
@@ -664,11 +679,33 @@ export function evaluateLivePattern(
       ((isCandidateUp && clvBias === 'BEAR' && closedCandle.close < closedCandle.open) ||
         (!isCandidateUp && clvBias === 'BULL' && closedCandle.close > closedCandle.open))
   );
+  const twoClosedBarsOpposeCandidate = Boolean(
+    !isScalpHorizon &&
+      recentCandles.length >= 4 &&
+      closedCandle &&
+      priorClosedCandle &&
+      !hasVerifiedReversal &&
+      ((isCandidateUp &&
+        closedCandle.close < closedCandle.open &&
+        priorClosedCandle.close < priorClosedCandle.open &&
+        closedCandle.close < priorClosedCandle.close) ||
+        (!isCandidateUp &&
+          closedCandle.close > closedCandle.open &&
+          priorClosedCandle.close > priorClosedCandle.open &&
+          closedCandle.close > priorClosedCandle.close))
+  );
   const counterPrimaryTrendGuard = Boolean(
     !isScalpHorizon &&
       !hasVerifiedReversal &&
       ((isCandidateUp && technical.trend === 'DOWNTREND' && rawEdge < 24) ||
         (!isCandidateUp && technical.trend === 'UPTREND' && rawEdge < 24))
+  );
+  const counter1mMacroGuard = Boolean(
+    !isScalpHorizon &&
+      mtfMatrix?.macro1mBias &&
+      !hasVerifiedReversal &&
+      ((isCandidateUp && mtfMatrix.macro1mBias === 'DOWNTREND' && rawEdge < 24) ||
+        (!isCandidateUp && mtfMatrix.macro1mBias === 'UPTREND' && rawEdge < 24))
   );
 
   const blockedByTrap =
@@ -676,7 +713,9 @@ export function evaluateLivePattern(
     buyingIntoOverboughtTrap ||
     counterHtfConflict ||
     counterPrimaryTrendGuard ||
+    counter1mMacroGuard ||
     closedBarOpposesCandidate ||
+    twoClosedBarsOpposeCandidate ||
     blockedByMtfConflict ||
     blockedByIntelligenceConflict ||
     blockedByNewsShock ||
@@ -768,11 +807,15 @@ export function evaluateLivePattern(
                   ? `Anti-trap filter blocked SELL on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is oversold near Support — waiting for clean setup.`
                   : buyingIntoOverboughtTrap
                     ? `Anti-trap filter blocked BUY on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is overbought near Resistance — waiting for pullback.`
-                    : counterHtfConflict
-                      ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
-                      : consecutiveLosses >= 2
-                        ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
-                        : `Full graph & candle scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
+                    : twoClosedBarsOpposeCandidate || closedBarOpposesCandidate
+                      ? `Candle Momentum Guard: last 2 closed candles oppose ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for bullish/bearish reclaim.`
+                      : counter1mMacroGuard
+                        ? `1-Month Macro Cycle Guard: 30-day macro trend opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for alignment.`
+                        : counterHtfConflict || counterPrimaryTrendGuard
+                          ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
+                          : consecutiveLosses >= 2
+                            ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
+                            : `Full graph & candle scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
 
     const trapReasonUr = bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonUr
@@ -790,11 +833,15 @@ export function evaluateLivePattern(
                   ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) سپورٹ کے قریب اوور سولڈ ہے، یہاں ڈاؤن لگانا خطرناک ہے — انتظار کریں۔`
                   : buyingIntoOverboughtTrap
                     ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) ریزسٹنس پر اوور باٹ ہے، یہاں اپ لگانا خطرناک ہے — انتظار کریں۔`
-                    : counterHtfConflict
-                      ? `${assetName} پر 1 گھنٹے کا ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
-                      : consecutiveLosses >= 2
-                        ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
-                        : `${assetName} کا پورا گراف اور کینڈل سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
+                    : twoClosedBarsOpposeCandidate || closedBarOpposesCandidate
+                      ? `کینڈل مومینٹم گارڈ: آخری بند کینڈلز ${assetName} پر ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف چل رہی ہیں — غلط ٹریڈ روک دی گئی۔`
+                      : counter1mMacroGuard
+                        ? `1 ماہ کا میکرو گارڈ: 30 دن کا بڑا ٹرینڈ ${assetName} پر ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف ہے — انتظار کریں۔`
+                        : counterHtfConflict || counterPrimaryTrendGuard
+                          ? `${assetName} پر ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
+                          : consecutiveLosses >= 2
+                            ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
+                            : `${assetName} کا پورا گراف اور کینڈل سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
 
     const preAlertConf = Math.min(73, Math.max(58, 54 + Math.round(rawEdge * 0.45)));
     const canEarlyWarn =
@@ -843,6 +890,8 @@ export function evaluateLivePattern(
       targetWindowUr: `کوئی ٹارگٹ نہیں — صاف ${expiryLabelUr} کنفرمیشن تک انتظار`,
       exitRuleEn: 'WAIT — DO NOT TAKE TRADE',
       exitRuleUr: 'انتظار کریں — ابھی ٹریڈ نہ لیں',
+      macroCycle1mEn: mtfMatrix?.macroCycle1mEn,
+      macroCycle1mUr: mtfMatrix?.macroCycle1mUr,
       sessionContext,
       preAlert: canEarlyWarn
         ? {
@@ -921,15 +970,22 @@ export function evaluateLivePattern(
 
   const priceDec = inferPriceDecimals(entryPrice);
   const tp1Str = formatPrice(takeProfit1, priceDec);
+  const tpDelta = Math.abs(takeProfit1 - entryPrice);
+  const tpPct = (tpDelta / Math.max(entryPrice, 1e-9)) * 100;
+  const moveSign = isUp ? '+' : '-';
+  const moveDeltaStr = `${moveSign}${tpDelta.toFixed(priceDec)} (${moveSign}${tpPct.toFixed(2)}%)`;
+  const projectedPktWindow = formatPktClockTime(nowMs + expirySeconds * 1000);
   const barWindow = expirySeconds >= 3600 ? '1–2 bars' : '1–3 bars';
   const targetWindowEn = isUp
-    ? `Target ↑ ${tp1Str} (${barWindow} · ${durationWordsEn})`
-    : `Target ↓ ${tp1Str} (${barWindow} · ${durationWordsEn})`;
+    ? `Target ↑ ${tp1Str} (${moveDeltaStr} · ${barWindow} · ${durationWordsEn} · by ${projectedPktWindow})`
+    : `Target ↓ ${tp1Str} (${moveDeltaStr} · ${barWindow} · ${durationWordsEn} · by ${projectedPktWindow})`;
   const targetWindowUr = isUp
-    ? `ٹارگٹ اوپر ${tp1Str} (${expiryLabelUr} میں متوقع)`
-    : `ٹارگٹ نیچے ${tp1Str} (${expiryLabelUr} میں متوقع)`;
-  const exitRuleEn = `TAKE ${isUp ? 'UP' : 'DOWN'} · Hold ${durationWordsEn} — END trade at timer or TP`;
-  const exitRuleUr = `${isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ لیں · ${expiryLabelUr} بعد یا ٹارگٹ ${tp1Str} پر بند کریں`;
+    ? `ٹارگٹ اوپر ${tp1Str} (${moveDeltaStr} · ${expiryLabelUr} میں، ${projectedPktWindow} تک)`
+    : `ٹارگٹ نیچے ${tp1Str} (${moveDeltaStr} · ${expiryLabelUr} میں، ${projectedPktWindow} تک)`;
+  const projectedMoveEn = `${isUp ? 'Expected UP Move' : 'Expected DOWN Move'}: ${moveDeltaStr} in ${durationWordsEn} (${projectedPktWindow})`;
+  const projectedMoveUr = `${isUp ? 'متوقع اوپر موو' : 'متوقع نیچے موو'}: ${moveDeltaStr} · ${expiryLabelUr} میں (${projectedPktWindow})`;
+  const exitRuleEn = `TAKE ${isUp ? 'UP' : 'DOWN'} · Target ${moveDeltaStr} in ${durationWordsEn} — END trade by ${projectedPktWindow} or TP1`;
+  const exitRuleUr = `${isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ لیں · ${moveDeltaStr} پرافٹ (${expiryLabelUr} / ${projectedPktWindow}) پر بند کریں`;
 
   const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 10 : 15;
   const dirLabelUr = isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)';
@@ -987,6 +1043,11 @@ export function evaluateLivePattern(
       targetWindowUr,
       exitRuleEn,
       exitRuleUr,
+      macroCycle1mEn: mtfMatrix?.macroCycle1mEn,
+      macroCycle1mUr: mtfMatrix?.macroCycle1mUr,
+      projectedMoveEn,
+      projectedMoveUr,
+      projectedPktWindow,
       sessionContext,
       preAlert: preAlertObj,
       tradeSetup,
@@ -1034,6 +1095,11 @@ export function evaluateLivePattern(
     targetWindowUr,
     exitRuleEn,
     exitRuleUr,
+    macroCycle1mEn: mtfMatrix?.macroCycle1mEn,
+    macroCycle1mUr: mtfMatrix?.macroCycle1mUr,
+    projectedMoveEn,
+    projectedMoveUr,
+    projectedPktWindow,
     sessionContext,
     preAlert: preAlertObj,
     tradeSetup,

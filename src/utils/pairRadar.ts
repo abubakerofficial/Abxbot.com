@@ -3,7 +3,7 @@ import type { Candle, MarketSessionStatus, Timeframe, TradeRecord } from '../typ
 import { computeTechnicalSummary } from './indicators.ts';
 import { fetchMarketCandlesData, getUpstreamQuoteAgeMs } from './marketFeed.ts';
 import { getMarketSessionStatus } from './marketHours.ts';
-import { evaluateLivePattern } from './patternEngine.ts';
+import { evaluateLivePattern, timeframeToSeconds } from './patternEngine.ts';
 
 export type MarketFilterMode = 'all' | 'otc' | 'forex';
 
@@ -455,12 +455,12 @@ export function startBackgroundOtcRadarWorker(): void {
   // Warm 1m OTC + Forex scan immediately on server boot
   void getBackendOtcRadarSnapshot('1m', 60, 'all');
 
-  const cycleOrder: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '1d'];
+  const cycleOrder: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '4h', '1d'];
   let idx = 0;
   workerTimer = setInterval(() => {
     const tfPool = Array.from(activeTimeframes);
     const tf = tfPool.length > 0 ? tfPool[idx % tfPool.length] : cycleOrder[idx % cycleOrder.length];
     idx++;
-    void getBackendOtcRadarSnapshot(tf, 60, 'all');
+    void getBackendOtcRadarSnapshot(tf, timeframeToSeconds(tf), 'all');
   }, 4500);
 }

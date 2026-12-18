@@ -453,3 +453,61 @@ test('single-focus lock suppresses secondary PRE_ALERT/GET_READY while external 
   assert.equal(unInterrupted.pending?.direction, 'UP');
 });
 
+test('tradeCycle in forex mode honors 1m (60s) and 5m (300s) durations without clamping to 15m', () => {
+  const t0 = 1_700_000_000_000;
+  let state1m = createInitialTradeCycle('BTC/USD', 60, t0, 'forex');
+  const pat1m = makeConfirmedPattern('UP', 60);
+
+  state1m = advanceTradeCycle({
+    state: state1m,
+    asset: 'BTC/USD',
+    expirySeconds: 60,
+    mode: 'forex',
+    currentPrice: 94000,
+    latestCandleTime: 1000,
+    livePattern: pat1m,
+    nowMs: t0 + 3000,
+  }).nextState;
+  assert.equal(state1m.phase, 'GET_READY');
+  assert.equal(state1m.expirySeconds, 60);
+
+  state1m = advanceTradeCycle({
+    state: state1m,
+    asset: 'BTC/USD',
+    expirySeconds: 60,
+    mode: 'forex',
+    currentPrice: 94010,
+    latestCandleTime: 1000,
+    livePattern: pat1m,
+    nowMs: t0 + 5200,
+  }).nextState;
+  assert.equal(state1m.phase, 'LOCKED');
+  assert.equal(state1m.locked?.expirySeconds, 60);
+
+  let state5m = createInitialTradeCycle('XAU/USD (Gold)', 300, t0, 'forex');
+  const pat5m = makeConfirmedPattern('DOWN', 300);
+  state5m = advanceTradeCycle({
+    state: state5m,
+    asset: 'XAU/USD (Gold)',
+    expirySeconds: 300,
+    mode: 'forex',
+    currentPrice: 3010,
+    latestCandleTime: 1000,
+    livePattern: pat5m,
+    nowMs: t0 + 3000,
+  }).nextState;
+  state5m = advanceTradeCycle({
+    state: state5m,
+    asset: 'XAU/USD (Gold)',
+    expirySeconds: 300,
+    mode: 'forex',
+    currentPrice: 3010,
+    latestCandleTime: 1000,
+    livePattern: pat5m,
+    nowMs: t0 + 5200,
+  }).nextState;
+  assert.equal(state5m.phase, 'LOCKED');
+  assert.equal(state5m.locked?.expirySeconds, 300);
+});
+
+

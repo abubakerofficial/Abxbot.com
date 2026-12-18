@@ -160,7 +160,7 @@ async function startServer() {
     const rawTf = String(req.query.timeframe ?? '1m').toLowerCase();
     const tf: Timeframe = ALLOWED_INTERVALS.has(rawTf) ? (rawTf as Timeframe) : '1m';
     const rawExpiry = Number(req.query.expiry ?? 60);
-    const expiry = Number.isFinite(rawExpiry) ? Math.min(300, Math.max(5, Math.floor(rawExpiry))) : 60;
+    const expiry = Number.isFinite(rawExpiry) ? Math.min(86400, Math.max(5, Math.floor(rawExpiry))) : 60;
     const rawFilter = String(req.query.marketFilter ?? '').toLowerCase();
     const otcOnly = String(req.query.otcOnly ?? '0') === '1';
     const marketFilter =

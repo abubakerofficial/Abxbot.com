@@ -398,8 +398,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
 
     // Passed double-check verification -> LOCK THE CONFIRMED TRADE!
     const lp = livePattern!;
-    const effectiveHorizonSec =
-      activeMode === 'forex' ? Math.max(expirySeconds, 900) : expirySeconds;
+    const effectiveHorizonSec = expirySeconds;
     const lockedCall: LockedTradeCall = {
       id: `cyc-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
       asset,

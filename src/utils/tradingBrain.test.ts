@@ -464,3 +464,67 @@ test('Calm Voice Queue never cuts off active voice for lower-priority chatter an
   assert.equal(done.nextToSpeak, null);
   assert.equal(done.nextState.isSpeaking, false);
 });
+
+test('analyzeMultiTimeframeMatrix computes 1M macro cycle and optional 4h alignment without breaking 5-TF mode', async () => {
+  const { analyzeMultiTimeframeMatrix, computeOneMonthMacroCycle } = await import('./tradingBrain');
+  const up30 = makeTrendingCandles(32, 'UP');
+  const down30 = makeTrendingCandles(32, 'DOWN');
+
+  const macroUp = computeOneMonthMacroCycle(up30);
+  assert.equal(macroUp.macro1mBias, 'UPTREND');
+  assert.ok(macroUp.macro1mRangePct >= 75);
+  assert.match(macroUp.macroCycle1mEn, /1M Macro Cycle: BULLISH/i);
+
+  const matrixWith4h = analyzeMultiTimeframeMatrix({
+    '1d': up30,
+    '4h': up30,
+    '1h': up30,
+    '5m': up30,
+    '2m': up30,
+    '1m': up30,
+  });
+  assert.equal(matrixWith4h.snapshots.length, 6);
+  assert.equal(matrixWith4h.alignedDirection, 'UP');
+  assert.equal(matrixWith4h.macro1mBias, 'UPTREND');
+  assert.ok(matrixWith4h.macroCycle1mEn && matrixWith4h.macroCycle1mUr);
+
+  const macroConflict = analyzeMultiTimeframeMatrix({
+    '1d': down30,
+    '4h': down30,
+    '1h': up30,
+    '5m': up30,
+    '2m': up30,
+    '1m': up30,
+  });
+  assert.equal(macroConflict.alignedDirection, 'CONFLICT');
+});
+
+test('analyzeChartWithGemini fallback handles 4h Forex timeframe and populates newsAnalysis, macroCycle1m, and projectedPktWindow', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevApiKey = process.env.API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.API_KEY;
+  try {
+    const { analyzeChartWithGemini } = await import('./aiBrain');
+    const candles = makeTrendingCandles(40, 'UP');
+    const tech = computeTechnicalSummary(candles);
+    const res = await analyzeChartWithGemini({
+      asset: 'BTC/USD',
+      timeframe: '4h',
+      selectedExpiry: '4h',
+      htfTrend: 'UPTREND',
+      sourceMode: 'live-chart',
+      technicalSummary: tech,
+      recentCandles: candles,
+      recentTrades: [],
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.payload.timeframe, '4h');
+    assert.ok(typeof res.payload.newsAnalysisEn === 'string' && res.payload.newsAnalysisEn.length > 0);
+    assert.ok(typeof res.payload.newsAnalysisUr === 'string' && res.payload.newsAnalysisUr.length > 0);
+  } finally {
+    if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    if (prevApiKey !== undefined) process.env.API_KEY = prevApiKey;
+  }
+});
+

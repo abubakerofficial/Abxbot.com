@@ -57,6 +57,7 @@ const EXPIRY_HORIZONS = [
 ];
 
 const FOREX_TOP_TIMEFRAMES: ReadonlyArray<{ tf: Timeframe; label: string }> = [
+  { tf: '1m', label: '1m' },
   { tf: '5m', label: '5m' },
   { tf: '15m', label: '15m' },
   { tf: '1h', label: '1H' },
@@ -899,6 +900,34 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               </div>
             )}
           </div>
+          {(signal.macroCycle1mEn || mtfMatrix?.macroCycle1mEn) && (
+            <p
+              data-testid="top-macro-1m-line"
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+              className={`text-[11px] text-cyan-200/90 font-mono ${lang === 'ur' ? 'urdu-text font-sans' : ''}`}
+            >
+              {lang === 'ur'
+                ? signal.macroCycle1mUr ?? mtfMatrix?.macroCycle1mUr ?? signal.macroCycle1mEn
+                : signal.macroCycle1mEn ?? mtfMatrix?.macroCycle1mEn}
+            </p>
+          )}
+          {(signal.newsAnalysisEn || marketIntelligence?.analystVerdictEn) && (
+            <p
+              data-testid="top-news-brain-line"
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+              className={`text-[11px] text-amber-200/90 ${lang === 'ur' ? 'urdu-text' : ''}`}
+            >
+              <span className="font-bold text-amber-300 mr-1.5">
+                {lang === 'ur' ? 'نیوز برین:' : 'News Brain:'}
+              </span>
+              {lang === 'ur'
+                ? signal.newsAnalysisUr ??
+                  marketIntelligence?.analystVerdictUr ??
+                  signal.newsAnalysisEn ??
+                  marketIntelligence?.analystVerdictEn
+                : signal.newsAnalysisEn ?? marketIntelligence?.analystVerdictEn}
+            </p>
+          )}
           {!isMarketClosed && (activeTargetWindow || activeExitRule) && (
             <div
               data-testid="target-exit-forecast"
@@ -926,6 +955,43 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   <span className="text-emerald-300 font-semibold">{activeExitRule}</span>
                 </>
               )}
+            </div>
+          )}
+          {mtfMatrix && mtfMatrix.snapshots.length > 0 && (
+            <div
+              data-testid="top-mtf-strip"
+              className="pt-1.5 border-t border-slate-800/70 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums"
+            >
+              <span className="text-slate-400 font-semibold">
+                {lang === 'ur' ? 'ملٹی TF سکین:' : 'MTF Scan:'}
+              </span>
+              {mtfMatrix.snapshots.map((snap) => (
+                <span
+                  key={snap.timeframe}
+                  className={
+                    snap.bias === 'UP'
+                      ? 'text-emerald-400 font-semibold'
+                      : snap.bias === 'DOWN'
+                        ? 'text-red-400 font-semibold'
+                        : 'text-slate-400'
+                  }
+                >
+                  {snap.label} {snap.bias === 'UP' ? '▲' : snap.bias === 'DOWN' ? '▼' : '—'}
+                </span>
+              ))}
+              <span
+                className={
+                  mtfMatrix.alignedDirection === 'UP'
+                    ? 'text-emerald-300 font-bold'
+                    : mtfMatrix.alignedDirection === 'DOWN'
+                      ? 'text-red-300 font-bold'
+                      : 'text-amber-300 font-semibold'
+                }
+              >
+                {mtfMatrix.alignedDirection === 'CONFLICT'
+                  ? `CONFLICT (${mtfMatrix.alignmentScore}%)`
+                  : `${mtfMatrix.alignedDirection} ${mtfMatrix.alignmentScore}%`}
+              </span>
             </div>
           )}
         </div>
@@ -1060,6 +1126,18 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                       : livePattern?.experienceNoteEn}
               </span>
             </div>
+
+            {(mtfMatrix?.macroCycle1mEn ?? livePattern?.macroCycle1mEn) && (
+              <p
+                data-testid="top-macro-1m-line"
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`text-[11px] text-cyan-200/90 font-mono ${lang === 'ur' ? 'urdu-text font-sans' : ''}`}
+              >
+                {lang === 'ur'
+                  ? mtfMatrix?.macroCycle1mUr ?? livePattern?.macroCycle1mUr ?? mtfMatrix?.macroCycle1mEn
+                  : mtfMatrix?.macroCycle1mEn ?? livePattern?.macroCycle1mEn}
+              </p>
+            )}
 
             {(marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictEn && (
               <p

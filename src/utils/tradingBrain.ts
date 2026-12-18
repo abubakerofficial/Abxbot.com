@@ -9,7 +9,7 @@ import type { GlobalSessionContext } from './marketSessions';
 
 export type MarketRegime = 'STRONG_TREND' | 'TRENDING' | 'CHOPPY';
 export type DivergenceKind = 'BULLISH' | 'BEARISH' | 'NONE';
-export type ScanTimeframeKey = '1d' | '1h' | '5m' | '2m' | '1m';
+export type ScanTimeframeKey = '1d' | '4h' | '1h' | '5m' | '2m' | '1m';
 export type BookPlaybookId =
   | 'SR_FLIP_RETEST'
   | 'TURTLE_SOUP_SWEEP'
@@ -73,6 +73,10 @@ export interface TimeframeBiasSnapshot {
 export interface MultiTimeframeMatrix {
   snapshots: TimeframeBiasSnapshot[];
   macroBias: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  macro1mBias?: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  macro1mRangePct?: number;
+  macroCycle1mEn?: string;
+  macroCycle1mUr?: string;
   intradayBias: 'UP' | 'DOWN' | 'NEUTRAL';
   bullishCount: number;
   bearishCount: number;
@@ -871,11 +875,57 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
  */
 const MTF_ORDER: Array<{ key: ScanTimeframeKey; label: string; weight: number }> = [
   { key: '1d', label: '1D', weight: 3.0 },
+  { key: '4h', label: '4H', weight: 2.3 },
   { key: '1h', label: '1H', weight: 2.5 },
   { key: '5m', label: '5M', weight: 2.0 },
   { key: '2m', label: '2M', weight: 1.5 },
   { key: '1m', label: '1M', weight: 1.5 },
 ];
+
+export function computeOneMonthMacroCycle(dailyCandles: Candle[] | undefined): {
+  macro1mBias: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  macro1mRangePct: number;
+  macroCycle1mEn: string;
+  macroCycle1mUr: string;
+} {
+  if (!dailyCandles || dailyCandles.length < 15) {
+    return {
+      macro1mBias: 'SIDEWAYS',
+      macro1mRangePct: 50,
+      macroCycle1mEn: '1M Cycle: Collecting 30-day macro range',
+      macroCycle1mUr: '1 ماہ کا میکرو سائیکل: 30 دن کا ڈیٹا جمع ہو رہا ہے',
+    };
+  }
+
+  const monthSlice = dailyCandles.slice(-30);
+  const firstClose = monthSlice[0].close;
+  const lastClose = monthSlice[monthSlice.length - 1].close;
+  const high30 = Math.max(...monthSlice.map((c) => c.high));
+  const low30 = Math.min(...monthSlice.map((c) => c.low));
+  const span30 = Math.max(high30 - low30, 1e-9);
+  const posPct = Math.max(0, Math.min(100, Math.round(((lastClose - low30) / span30) * 100)));
+  const netReturnPct = ((lastClose - firstClose) / Math.max(firstClose, 1e-9)) * 100;
+
+  const tech1m = computeTechnicalSummary(monthSlice);
+  let macro1mBias: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' = tech1m.trend;
+  if (macro1mBias === 'SIDEWAYS') {
+    if (netReturnPct >= 1.2 && posPct >= 58) macro1mBias = 'UPTREND';
+    else if (netReturnPct <= -1.2 && posPct <= 42) macro1mBias = 'DOWNTREND';
+  }
+
+  const dirLabelEn =
+    macro1mBias === 'UPTREND' ? 'BULLISH' : macro1mBias === 'DOWNTREND' ? 'BEARISH' : 'RANGE';
+  const dirLabelUr =
+    macro1mBias === 'UPTREND' ? 'اوپر (BULLISH)' : macro1mBias === 'DOWNTREND' ? 'نیچے (BEARISH)' : 'سائیڈ ویز';
+  const sign = netReturnPct >= 0 ? '+' : '';
+
+  return {
+    macro1mBias,
+    macro1mRangePct: posPct,
+    macroCycle1mEn: `1M Macro Cycle: ${dirLabelEn} (${sign}${netReturnPct.toFixed(2)}% · ${posPct}% of 30d range)`,
+    macroCycle1mUr: `1 ماہ کا میکرو سائیکل: ${dirLabelUr} (${sign}${netReturnPct.toFixed(2)}% · 30 دن کی رینج میں ${posPct}%)`,
+  };
+}
 
 export function analyzeMultiTimeframeMatrix(
   bundle: Partial<Record<ScanTimeframeKey, Candle[]>>
@@ -945,21 +995,38 @@ export function analyzeMultiTimeframeMatrix(
     });
   }
 
+  const macro1m = computeOneMonthMacroCycle(bundle['1d']);
   const snap1d = snapshots.find((s) => s.timeframe === '1d');
+  const snap4h = snapshots.find((s) => s.timeframe === '4h');
   const snap1h = snapshots.find((s) => s.timeframe === '1h');
   const snap5m = snapshots.find((s) => s.timeframe === '5m');
   const snap2m = snapshots.find((s) => s.timeframe === '2m');
   const snap1m = snapshots.find((s) => s.timeframe === '1m');
 
   let macroBias: MultiTimeframeMatrix['macroBias'] = 'SIDEWAYS';
-  if (
-    (snap1d?.bias === 'UP' && snap1h?.bias !== 'DOWN') ||
-    (snap1h?.bias === 'UP' && snap1d?.bias !== 'DOWN')
+  const htfUpVotes = [
+    snap1d?.bias === 'UP',
+    snap4h?.bias === 'UP',
+    snap1h?.bias === 'UP',
+  ].filter(Boolean).length;
+  const htfDownVotes = [
+    snap1d?.bias === 'DOWN',
+    snap4h?.bias === 'DOWN',
+    snap1h?.bias === 'DOWN',
+  ].filter(Boolean).length;
+
+  if (htfUpVotes > 0 && htfDownVotes === 0 && macro1m.macro1mBias !== 'DOWNTREND') {
+    macroBias = 'UPTREND';
+  } else if (htfDownVotes > 0 && htfUpVotes === 0 && macro1m.macro1mBias !== 'UPTREND') {
+    macroBias = 'DOWNTREND';
+  } else if (
+    (snap1d?.bias === 'UP' && snap1h?.bias !== 'DOWN' && snap4h?.bias !== 'DOWN') ||
+    (snap1h?.bias === 'UP' && snap1d?.bias !== 'DOWN' && snap4h?.bias !== 'DOWN')
   ) {
     macroBias = 'UPTREND';
   } else if (
-    (snap1d?.bias === 'DOWN' && snap1h?.bias !== 'UP') ||
-    (snap1h?.bias === 'DOWN' && snap1d?.bias !== 'UP')
+    (snap1d?.bias === 'DOWN' && snap1h?.bias !== 'UP' && snap4h?.bias !== 'UP') ||
+    (snap1h?.bias === 'DOWN' && snap1d?.bias !== 'UP' && snap4h?.bias !== 'UP')
   ) {
     macroBias = 'DOWNTREND';
   }
@@ -979,14 +1046,16 @@ export function analyzeMultiTimeframeMatrix(
     bullWeight > bearWeight &&
     bullishCount >= 3 &&
     macroBias !== 'DOWNTREND' &&
-    intradayBias !== 'DOWN'
+    intradayBias !== 'DOWN' &&
+    !(snap1d?.bias === 'DOWN' && snap4h?.bias === 'DOWN')
   ) {
     alignedDirection = 'UP';
   } else if (
     bearWeight > bullWeight &&
     bearishCount >= 3 &&
     macroBias !== 'UPTREND' &&
-    intradayBias !== 'UP'
+    intradayBias !== 'UP' &&
+    !(snap1d?.bias === 'UP' && snap4h?.bias === 'UP')
   ) {
     alignedDirection = 'DOWN';
   }
@@ -1001,17 +1070,21 @@ export function analyzeMultiTimeframeMatrix(
     const upLabels = snapshots.filter((s) => s.bias === 'UP').map((s) => s.label).join('/');
     const downLabels = snapshots.filter((s) => s.bias === 'DOWN').map((s) => s.label).join('/');
     if (upLabels && downLabels) {
-      conflictReasonEn = `5-TF Conflict (${upLabels} UP vs ${downLabels} DOWN) — waiting for 1D–1M alignment.`;
-      conflictReasonUr = `ملٹی ٹائم فریم اختلاف (${upLabels} اوپر جبکہ ${downLabels} نیچے) — 1D سے 1m کی مکمل مطابقت تک انتظار کریں۔`;
+      conflictReasonEn = `1M–1m Macro Conflict (${upLabels} UP vs ${downLabels} DOWN) — waiting for alignment.`;
+      conflictReasonUr = `میکرو ٹائم فریم اختلاف (${upLabels} اوپر جبکہ ${downLabels} نیچے) — 1D سے 1m کی مکمل مطابقت تک انتظار کریں۔`;
     } else {
-      conflictReasonEn = `5-TF Matrix lacks 3/5 consensus across 1D/1H/5m/2m/1m — holding safely on WAIT.`;
-      conflictReasonUr = `1D، 1H، 5m، 2m اور 1m میں کم از کم 3/5 ٹائم فریم متفق نہیں — غلط ٹریڈ روک دی گئی۔`;
+      conflictReasonEn = `MTF Matrix lacks clean consensus (${macro1m.macroCycle1mEn}) — holding safely on WAIT.`;
+      conflictReasonUr = `ملٹی ٹائم فریم میٹرکس ابھی متفق نہیں (${macro1m.macroCycle1mUr}) — غلط ٹریڈ روک دی گئی۔`;
     }
   }
 
   return {
     snapshots,
     macroBias,
+    macro1mBias: macro1m.macro1mBias,
+    macro1mRangePct: macro1m.macro1mRangePct,
+    macroCycle1mEn: macro1m.macroCycle1mEn,
+    macroCycle1mUr: macro1m.macroCycle1mUr,
     intradayBias,
     bullishCount,
     bearishCount,

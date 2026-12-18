@@ -156,6 +156,11 @@ export interface AISignal {
   targetWindowUr?: string;
   exitRuleEn?: string;
   exitRuleUr?: string;
+  newsAnalysisEn?: string;
+  newsAnalysisUr?: string;
+  macroCycle1mEn?: string;
+  macroCycle1mUr?: string;
+  projectedPktWindow?: string;
   sessionLabel?: string;
   tradeSetup?: {
     entryPrice: number;

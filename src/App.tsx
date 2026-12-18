@@ -505,7 +505,7 @@ export default function App() {
       const next: MarketFilterMode = prev === 'forex' ? 'all' : 'forex';
       if (next === 'forex') {
         setSelectedSymbol((curr) => resolveForexPairSymbol(curr));
-        setTimeframe((tf) => (tf === '1m' || tf === '2m' ? '15m' : tf));
+        setTimeframe((tf) => (tf === '2m' ? '5m' : tf));
       } else {
         setTimeframe((tf) => (tf === '4h' ? '1h' : tf));
       }
@@ -1720,6 +1720,11 @@ export default function App() {
         targetWindowUr: livePattern.targetWindowUr,
         exitRuleEn: livePattern.exitRuleEn,
         exitRuleUr: livePattern.exitRuleUr,
+        newsAnalysisEn: marketIntelligence?.analystVerdictEn ?? marketIntelligence?.summaryEn,
+        newsAnalysisUr: marketIntelligence?.analystVerdictUr ?? marketIntelligence?.summaryUr,
+        macroCycle1mEn: livePattern.macroCycle1mEn,
+        macroCycle1mUr: livePattern.macroCycle1mUr,
+        projectedPktWindow: livePattern.projectedPktWindow,
         sessionLabel: livePattern.sessionContext?.sessionNameEn,
         tradeSetup: livePattern.tradeSetup,
       };
@@ -1828,6 +1833,36 @@ export default function App() {
     pipActive,
     lang,
     marketStatus.isOpen,
+  ]);
+
+  // Automatic throttled Gemini AI + News Brain scan in Forex mode (no panic on rapid switches)
+  const autoAiScanLastKeyRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
+  useEffect(() => {
+    if (!forexOnlyMode || !autoScan || activeView !== 'desk') return;
+    if (!marketStatus.isOpen || candles.length < 20 || isScanningLive) return;
+    const scanKey = `${selectedSymbol}:${timeframe}`;
+    const now = Date.now();
+    if (
+      autoAiScanLastKeyRef.current.key === scanKey &&
+      now - autoAiScanLastKeyRef.current.at < 25_000
+    ) {
+      return;
+    }
+    autoAiScanLastKeyRef.current = { key: scanKey, at: now };
+    const tId = window.setTimeout(() => {
+      void handleScanLiveChart();
+    }, 900);
+    return () => window.clearTimeout(tId);
+  }, [
+    forexOnlyMode,
+    autoScan,
+    activeView,
+    marketStatus.isOpen,
+    candles.length,
+    isScanningLive,
+    selectedSymbol,
+    timeframe,
+    handleScanLiveChart,
   ]);
 
   const handleAnalyzeVisionImage = useCallback(
