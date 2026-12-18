@@ -128,9 +128,15 @@ test('filterRadarItemsByMode in forex mode separates Gold (PAXGUSDT) & BTC/USD c
   );
 });
 
-test('ALL_FOREX_SYMBOLS includes Bitcoin (BTCUSDT) and Gold (PAXGUSDT) for live Forex radar scans', async () => {
+test('ALL_FOREX_SYMBOLS includes Bitcoin (BTCUSDT, BTCUSDT_LIVE) and Gold (PAXGUSDT) for live Forex radar scans', async () => {
   const { ALL_FOREX_SYMBOLS } = await import('./pairRadar');
+  const { getAssetBySymbol } = await import('../data/assets');
+  const { isOtcOrCrypto24x7 } = await import('./marketHours');
   assert.ok(ALL_FOREX_SYMBOLS.includes('BTCUSDT'));
+  assert.ok(ALL_FOREX_SYMBOLS.includes('BTCUSDT_LIVE'));
+  assert.equal(getAssetBySymbol('BTCUSDT_LIVE').displayName, 'BTC/USDT');
+  assert.equal(getAssetBySymbol('BTCUSDT_LIVE').binanceSymbol, 'BTCUSDT');
+  assert.equal(isOtcOrCrypto24x7('BTCUSDT_LIVE'), true);
   assert.ok(ALL_FOREX_SYMBOLS.includes('PAXGUSDT'));
   assert.ok(ALL_FOREX_SYMBOLS.includes('EURUSDT'));
 });

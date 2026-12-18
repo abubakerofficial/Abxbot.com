@@ -300,8 +300,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
           const effectiveNowMs = Math.max(propNowMs, Date.now());
 
-          // Clear dark canvas
-          ctx.fillStyle = '#0D131F';
+          // Clear canvas so subtle globe glow blends cleanly behind crisp candles
+          ctx.clearRect(0, 0, width, height);
+          ctx.fillStyle = 'rgba(4, 4, 8, 0.86)';
           ctx.fillRect(0, 0, width, height);
 
           const padLeft = width < 480 ? 6 : 14;

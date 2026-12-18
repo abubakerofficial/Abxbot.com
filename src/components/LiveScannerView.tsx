@@ -95,6 +95,7 @@ const STAKE_PRESETS = [10, 25, 50, 100];
 const FOREX_LOT_PRESETS = [0.01, 0.05, 0.1, 0.5, 1.0];
 const FOREX_FEATURED_QUICK_MARKETS = [
   { symbol: 'PAXGUSDT', label: 'XAU/USD Gold' },
+  { symbol: 'BTCUSDT_LIVE', label: 'BTC/USDT' },
   { symbol: 'BTCUSDT', label: 'BTC/USD' },
   { symbol: 'XAGUSD', label: 'XAG/USD Silver' },
   { symbol: 'EURUSDT', label: 'EUR/USD' },
@@ -125,6 +126,7 @@ const FOREX_GOLD_BTC_SYMBOLS = new Set([
   'XAGUSD',
   'USCRUDE',
   'UKBRENT',
+  'BTCUSDT_LIVE',
   'BTCUSDT',
   'ETHUSDT',
   'SOLUSDT',
@@ -348,12 +350,12 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                     : effectiveFilter === 'forex'
                       ? lang === 'ur'
                         ? 'گولڈ، بی ٹی سی، فوریکس...'
-                        : 'Search Gold, BTC, EUR...'
+                        : 'Search BTC/USDT, Gold...'
                       : lang === 'ur'
                         ? 'پیئر تلاش کریں...'
-                        : 'Search Gold, NZD, BTC...'
+                        : 'Search BTC/USDT, Gold...'
                 }
-                className="h-8 sm:h-9 w-full sm:w-44 pl-7 sm:pl-8 pr-2 sm:pr-2.5 bg-[#111827] border border-slate-700/80 rounded-md sm:rounded-lg text-[11px] sm:text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="h-8 sm:h-9 w-full sm:w-52 pl-7 sm:pl-8 pr-2 sm:pr-2.5 bg-[#111827] border border-slate-700/80 rounded-md sm:rounded-lg text-[11px] sm:text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
 
@@ -1123,7 +1125,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                     </span>
                     {lang === 'ur'
                       ? livePattern.strategyConsensus.summaryUr
-                      : livePattern.strategyConsensus.summaryEn}
+                      : livePattern.strategyConsensus.summaryEn.replace(/^Strategies:\s*/i, '')}
                   </div>
                   <span
                     className={`shrink-0 font-bold tabular-nums ${

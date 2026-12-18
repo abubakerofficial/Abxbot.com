@@ -3,16 +3,41 @@
 
 @layer base {
   :root {
-    --font-display: 'Plus Jakarta Sans', 'Noto Sans Arabic', system-ui, sans-serif;
-    --font-body: 'DM Sans', 'Noto Sans Arabic', system-ui, sans-serif;
+    --ink: #ffffff;
+    --ink-muted: #ededed;
+    --panel: #181818;
+    --white-btn: #fdfdfd;
+    --btn-ink: #050505;
+    --glass-fill: rgba(0, 0, 0, 0.72);
+    --glass-fill-deep: rgba(0, 0, 0, 0.8);
+    --glass-line: rgba(255, 255, 255, 0.09);
+    --glass-line-strong: rgba(255, 255, 255, 0.14);
+    --accent-violet: #a78bfa;
+
+    --font-display: 'Plus Jakarta Sans', 'Noto Sans Arabic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-body: 'Plus Jakarta Sans', 'Noto Sans Arabic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
   html {
     font-family: var(--font-body);
     color-scheme: dark;
-    background-color: #0B0F17;
-    color: #F1F5F9;
+    background-color: #000000;
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: geometricPrecision;
+    overflow-x: hidden;
+  }
+
+  body {
+    background-color: #000000;
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: geometricPrecision;
+    overflow-x: hidden;
+    min-height: 100vh;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -29,6 +54,117 @@
     font-family: 'Noto Sans Arabic', var(--font-body);
     line-height: 1.85;
   }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-violet);
+    outline-offset: 2px;
+  }
+}
+
+/* ─── Full-viewport looping violet dot-matrix globe background ─── */
+.sellix-bg-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background-color: #000000;
+}
+
+.sellix-bg-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 51% 8%;
+  opacity: 0;
+  transition: opacity 0.9s linear;
+  pointer-events: none;
+  filter: saturate(1.06) contrast(1.04);
+}
+
+.sellix-bg-video.is-active {
+  opacity: 0.78;
+}
+
+.sellix-bg-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 85% 70% at 52% 28%, rgba(167, 139, 250, 0.05) 0%, rgba(0, 0, 0, 0.34) 55%, rgba(0, 0, 0, 0.78) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.28) 0%, rgba(0, 0, 0, 0.18) 38%, rgba(0, 0, 0, 0.62) 100%);
+}
+
+/* ─── Seamless dark frosted-glass theme across existing AB Bot surfaces ─── */
+.sellix-app-shell .bg-\[\#0B0F17\],
+.sellix-app-shell .bg-\[\#0B0F17\]\/95,
+.sellix-app-shell .bg-\[\#0D121D\],
+.sellix-app-shell .bg-\[\#0D121D\]\/95 {
+  background-color: var(--glass-fill) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(125%);
+  backdrop-filter: blur(18px) saturate(125%);
+}
+
+.sellix-app-shell .bg-\[\#0A101B\],
+.sellix-app-shell .bg-\[\#0A0F1A\],
+.sellix-app-shell .bg-\[\#0C121E\],
+.sellix-app-shell .bg-\[\#0E1525\],
+.sellix-app-shell .bg-\[\#0F172A\] {
+  background-color: var(--glass-fill-deep) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(120%);
+  backdrop-filter: blur(16px) saturate(120%);
+}
+
+.sellix-app-shell .bg-\[\#111827\],
+.sellix-app-shell .bg-\[\#101726\],
+.sellix-app-shell .bg-\[\#0D131F\] {
+  background-color: rgba(12, 12, 16, 0.72) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
+  backdrop-filter: blur(14px) saturate(120%);
+}
+
+.sellix-app-shell .border-slate-800,
+.sellix-app-shell .border-slate-800\/90,
+.sellix-app-shell .border-slate-800\/80,
+.sellix-app-shell .border-slate-700\/80,
+.sellix-app-shell .border-slate-700\/70 {
+  border-color: var(--glass-line) !important;
+}
+
+.sellix-app-shell .border-slate-700 {
+  border-color: var(--glass-line-strong) !important;
+}
+
+/* Keep native select menus opaque so options stay razor-sharp */
+.sellix-app-shell select,
+.sellix-app-shell select option,
+.sellix-app-shell select optgroup {
+  background-color: #101014 !important;
+  color: #ffffff !important;
+}
+
+/* Crisp glass header & nav tint */
+.sellix-app-shell header {
+  background-color: rgba(0, 0, 0, 0.66) !important;
+  border-bottom-color: var(--glass-line) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(135%);
+  backdrop-filter: blur(20px) saturate(135%);
+}
+
+.sellix-app-shell aside {
+  background-color: rgba(0, 0, 0, 0.68) !important;
+  border-right-color: var(--glass-line) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(135%);
+  backdrop-filter: blur(20px) saturate(135%);
+}
+
+.sellix-app-shell nav[aria-label="Mobile navigation"] {
+  background-color: rgba(0, 0, 0, 0.8) !important;
+  border-top-color: var(--glass-line) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(135%);
+  backdrop-filter: blur(20px) saturate(135%);
 }
 
 /* Subtle dark scrollbars */
@@ -38,19 +174,22 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #0B0F17;
+  background: #050507;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1E293B;
+  background: rgba(255, 255, 255, 0.16);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: rgba(167, 139, 250, 0.45);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sellix-bg-video {
+    transition: none !important;
+  }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;

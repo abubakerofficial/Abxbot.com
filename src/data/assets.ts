@@ -95,6 +95,7 @@ export const QUOTEX_ASSETS: AssetPair[] = [
 
   // ─── CRYPTO LIVE 24/7 PAIRS ───────────────────────────────────────────────
   { id: 'btc-usd', symbol: 'BTCUSDT', displayName: 'BTC/USD', category: 'Crypto', payout: 0.91, decimals: 2, basePrice: 94250.0, binanceSymbol: 'BTCUSDT', yahooSymbol: 'BTC-USD', coinbasePair: 'BTC-USD', bybitSymbol: 'BTCUSDT', okxInstId: 'BTC-USDT' },
+  { id: 'btc-usdt', symbol: 'BTCUSDT_LIVE', displayName: 'BTC/USDT', category: 'Crypto', payout: 0.91, decimals: 2, basePrice: 94250.0, binanceSymbol: 'BTCUSDT', yahooSymbol: 'BTC-USD', coinbasePair: 'BTC-USD', bybitSymbol: 'BTCUSDT', okxInstId: 'BTC-USDT' },
   { id: 'eth-usd', symbol: 'ETHUSDT', displayName: 'ETH/USD', category: 'Crypto', payout: 0.89, decimals: 2, basePrice: 3420.5, binanceSymbol: 'ETHUSDT', yahooSymbol: 'ETH-USD', coinbasePair: 'ETH-USD', bybitSymbol: 'ETHUSDT', okxInstId: 'ETH-USDT' },
   { id: 'usdc-usdt', symbol: 'USDCUSDT', displayName: 'USDC/USDT', category: 'Crypto', payout: 0.85, decimals: 4, basePrice: 1.0, binanceSymbol: 'USDCUSDT', bybitSymbol: 'USDCUSDT', okxInstId: 'USDC-USDT' },
   { id: 'sol-usd', symbol: 'SOLUSDT', displayName: 'SOL/USD', category: 'Crypto', payout: 0.88, decimals: 2, basePrice: 214.8, binanceSymbol: 'SOLUSDT', yahooSymbol: 'SOL-USD', coinbasePair: 'SOL-USD', bybitSymbol: 'SOLUSDT', okxInstId: 'SOL-USDT' },
@@ -138,6 +139,7 @@ export const ASSET_CATEGORIES: AssetPair['category'][] = [
 
 export const FEATURED_FOREX_SYMBOLS: string[] = [
   'PAXGUSDT',
+  'BTCUSDT_LIVE',
   'BTCUSDT',
   'XAGUSD',
   'EURUSDT',

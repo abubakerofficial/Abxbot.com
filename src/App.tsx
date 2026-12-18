@@ -6,6 +6,7 @@ import {
   MonitorUp,
 } from 'lucide-react';
 import { FloatingOverlayHUD } from './components/FloatingOverlayHUD';
+import { GlobeVideoBackground } from './components/GlobeVideoBackground';
 import type { LiveQuoteSnapshot } from './components/CandlestickChart';
 import { LiveScannerView, type PlaceTradeOrderOptions } from './components/LiveScannerView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -2541,9 +2542,11 @@ export default function App() {
     navItems.find((n) => n.id === activeView)?.label ?? t(lang, 'navDesk');
 
   return (
-    <div className="min-h-screen bg-[#0B0F17] text-slate-100 flex flex-col lg:flex-row">
+    <div className="relative min-h-screen bg-black text-white">
+      <GlobeVideoBackground />
+      <div className="sellix-app-shell relative z-10 min-h-screen flex flex-col lg:flex-row">
       {/* Desktop Sidebar Navigation (240px, strictly 3 focused items — no Book Library tab) */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-[240px] shrink-0 border-r border-slate-800/90 bg-[#0D121D]">
+      <aside className="hidden lg:flex lg:flex-col lg:w-[240px] shrink-0 border-r border-white/10 bg-black/70">
         <div className="h-14 px-5 flex items-center border-b border-slate-800/90">
           <button
             type="button"
@@ -2870,6 +2873,7 @@ export default function App() {
         aria-hidden="true"
         className="fixed -left-[9999px] top-0 w-px h-px pointer-events-none opacity-0"
       />
+      </div>
     </div>
   );
 }

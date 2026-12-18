@@ -120,15 +120,16 @@ export function filterRadarItemsByMode(
 
 const FEATURED_FOREX_PRIORITY = new Map<string, number>([
   ['PAXGUSDT', 0],
-  ['BTCUSDT', 1],
-  ['XAGUSD', 2],
-  ['EURUSDT', 3],
-  ['GBPUSDT', 4],
-  ['USDJPY', 5],
-  ['AUDUSDT', 6],
-  ['EURJPY', 7],
-  ['USCRUDE', 8],
-  ['ETHUSDT', 9],
+  ['BTCUSDT_LIVE', 1],
+  ['BTCUSDT', 2],
+  ['XAGUSD', 3],
+  ['EURUSDT', 4],
+  ['GBPUSDT', 5],
+  ['USDJPY', 6],
+  ['AUDUSDT', 7],
+  ['EURJPY', 8],
+  ['USCRUDE', 9],
+  ['ETHUSDT', 10],
 ]);
 
 export function sortRadarItemsForexPriority(items: PairRadarItem[]): PairRadarItem[] {
@@ -149,6 +150,7 @@ export function sortRadarItemsForexPriority(items: PairRadarItem[]): PairRadarIt
 
 export const LIVE_CRYPTO_COMMODITY_SYMBOLS: string[] = [
   'PAXGUSDT',
+  'BTCUSDT_LIVE',
   'BTCUSDT',
   'XAGUSD',
   'USCRUDE',
