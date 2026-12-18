@@ -25,6 +25,7 @@ import type {
 } from '../types/trading';
 import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
+import { computeSmartForexPipPlan } from '../utils/forexRiskEngine';
 import { computeDynamicForexLotSize } from '../utils/institutionalEngine';
 import {
   filterRadarItemsByMode,
@@ -169,7 +170,39 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   const [showBollinger, setShowBollinger] = useState(true);
   const [stake, setStake] = useState<number>(50);
   const [lotSize, setLotSize] = useState<number>(0.1);
+  const [accountBalanceUsd, setAccountBalanceUsd] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('ab_bot_fx_balance_usd'));
+      return Number.isFinite(saved) && saved >= 50 ? saved : 1000;
+    } catch {
+      return 1000;
+    }
+  });
+  const [maxRiskPct, setMaxRiskPct] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('ab_bot_fx_risk_pct'));
+      return Number.isFinite(saved) && saved >= 0.25 && saved <= 3 ? saved : 1.0;
+    } catch {
+      return 1.0;
+    }
+  });
   const [pairSearch, setPairSearch] = useState('');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ab_bot_fx_balance_usd', String(accountBalanceUsd));
+    } catch {
+      // ignore storage errors
+    }
+  }, [accountBalanceUsd]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ab_bot_fx_risk_pct', String(maxRiskPct));
+    } catch {
+      // ignore storage errors
+    }
+  }, [maxRiskPct]);
   const [radarFilter, setRadarFilter] = useState<
     'all' | 'otc' | 'crypto-otc' | 'forex' | 'forex-gold-btc' | 'forex-majors' | 'forex-crosses'
   >('otc');
@@ -1399,30 +1432,118 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           </div>
 
           {(() => {
-            const atrUnit =
-              technical.atr14 && technical.atr14 > 0
-                ? technical.atr14
-                : Math.max(livePrice * 0.0012, Math.pow(10, -asset.decimals) * 15);
-            const slDistance = Number((atrUnit * 1.4).toFixed(asset.decimals));
-            const tp1Distance = Number((atrUnit * 2.1).toFixed(asset.decimals));
-            const tp2Distance = Number((atrUnit * 3.2).toFixed(asset.decimals));
-            const buySl = Number((livePrice - slDistance).toFixed(asset.decimals));
-            const buyTp1 = Number((livePrice + tp1Distance).toFixed(asset.decimals));
-            const sellSl = Number((livePrice + slDistance).toFixed(asset.decimals));
-            const sellTp1 = Number((livePrice - tp1Distance).toFixed(asset.decimals));
+            const bullVotes = livePattern?.strategyConsensus?.bullVotes ?? 0;
+            const bearVotes = livePattern?.strategyConsensus?.bearVotes ?? 0;
+            const buyPlan = computeSmartForexPipPlan({
+              symbol: asset.symbol,
+              decimals: asset.decimals,
+              timeframe,
+              entryPrice: livePrice,
+              direction: 'UP',
+              atr14: technical.atr14,
+              supportLevel: technical.supportLevel,
+              resistanceLevel: technical.resistanceLevel,
+              confidence: livePattern?.confidence,
+              adx: livePattern?.bookBrain?.adx,
+              strategyVotesFor: bullVotes,
+              strategyVotesAgainst: bearVotes,
+              mtfAligned: livePattern?.mtfMatrix?.alignedDirection === 'UP',
+              orderflowAligned: livePattern?.orderflow?.orderflowBias === 'UP',
+              accountBalanceUsd,
+              maxRiskPct,
+              selectedLotSize: lotSize,
+            });
+            const sellPlan = computeSmartForexPipPlan({
+              symbol: asset.symbol,
+              decimals: asset.decimals,
+              timeframe,
+              entryPrice: livePrice,
+              direction: 'DOWN',
+              atr14: technical.atr14,
+              supportLevel: technical.supportLevel,
+              resistanceLevel: technical.resistanceLevel,
+              confidence: livePattern?.confidence,
+              adx: livePattern?.bookBrain?.adx,
+              strategyVotesFor: bearVotes,
+              strategyVotesAgainst: bullVotes,
+              mtfAligned: livePattern?.mtfMatrix?.alignedDirection === 'DOWN',
+              orderflowAligned: livePattern?.orderflow?.orderflowBias === 'DOWN',
+              accountBalanceUsd,
+              maxRiskPct,
+              selectedLotSize: lotSize,
+            });
             const isUpSignal =
               livePattern?.direction === 'UP' ||
               (livePattern?.direction !== 'DOWN' && technical.trend !== 'DOWNTREND');
-            const previewSl = isUpSignal ? buySl : sellSl;
-            const previewTp1 = isUpSignal ? buyTp1 : sellTp1;
-            const previewTp2 = isUpSignal
-              ? Number((livePrice + tp2Distance).toFixed(asset.decimals))
-              : Number((livePrice - tp2Distance).toFixed(asset.decimals));
+            const previewPlan = isUpSignal ? buyPlan : sellPlan;
+            const buySl = buyPlan.slPrice;
+            const buyTp2 = buyPlan.tp2Price;
+            const sellSl = sellPlan.slPrice;
+            const sellTp2 = sellPlan.tp2Price;
+            const tierBadgeClass =
+              previewPlan.runnerTier === 'A_PLUS_RUNNER'
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                : previewPlan.runnerTier === 'STRONG'
+                  ? 'bg-sky-500/20 text-sky-300 border-sky-400/50'
+                  : 'bg-slate-700/40 text-slate-300 border-slate-600/50';
 
             return (
               <>
                 {isForexMode ? (
                   <>
+                    {/* Account Balance & Max Risk Guard */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-400">
+                        <span>{lang === 'ur' ? 'اکاؤنٹ بیلنس ($)' : 'Account Balance ($)'}</span>
+                        <div className="flex items-center gap-1">
+                          {[0.5, 1, 2].map((pct) => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() => setMaxRiskPct(pct)}
+                              className={`px-1.5 py-0.5 text-[10px] font-mono rounded border cursor-pointer transition-colors ${
+                                maxRiskPct === pct
+                                  ? 'bg-sky-600/25 border-sky-400/70 text-sky-200'
+                                  : 'bg-[#0B0F17] border-slate-800 text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {pct}%
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={50}
+                          max={1000000}
+                          step={50}
+                          value={accountBalanceUsd}
+                          onChange={(e) =>
+                            setAccountBalanceUsd(Math.max(50, Number(e.target.value) || 50))
+                          }
+                          aria-label="Account balance in USD"
+                          className="w-24 h-8 px-2 bg-[#0B0F17] border border-slate-700/80 rounded-md text-xs font-mono font-semibold text-slate-100 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                        />
+                        <div className="grid grid-cols-3 gap-1 flex-1">
+                          {[100, 500, 1000].map((bal) => (
+                            <button
+                              key={bal}
+                              type="button"
+                              onClick={() => setAccountBalanceUsd(bal)}
+                              className={`h-8 text-[10px] font-mono rounded-md border cursor-pointer transition-colors ${
+                                accountBalanceUsd === bal
+                                  ? 'bg-slate-800 border-slate-500 text-slate-100'
+                                  : 'bg-[#0B0F17] border-slate-800 text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              ${bal}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Lot Size Selector */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
@@ -1466,39 +1587,135 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                       )}
                     </div>
 
-                    {/* Forex Auto Stop-Loss & Take-Profit Preview */}
+                    {/* Forex Smart Pip Coverage + Anti-Account-Wash SL/TP Card */}
                     <div
                       data-testid="forex-order-sl-tp"
-                      className="p-2.5 rounded-lg bg-[#0B0F17] border border-slate-800/80 space-y-1.5 text-xs font-mono tabular-nums"
+                      className="p-2.5 rounded-lg bg-[#0B0F17] border border-slate-800/80 space-y-2 text-xs font-mono tabular-nums"
                     >
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-slate-400 font-sans">
-                          {lang === 'ur' ? 'انٹری / رسک ریشو' : 'Auto SL / TP Levels'}
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-sans font-bold ${tierBadgeClass}`}
+                        >
+                          {lang === 'ur'
+                            ? previewPlan.runnerTierLabelUr
+                            : previewPlan.runnerTierLabelEn}
                         </span>
-                        <span className="text-sky-300 font-semibold">R:R 1:2.3</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-red-400">Stop Loss</span>
-                        <span className="text-red-300 font-semibold">
-                          {formatPrice(previewSl, asset.decimals)}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-emerald-400">Take Profit 1</span>
-                        <span className="text-emerald-300 font-semibold">
-                          {formatPrice(previewTp1, asset.decimals)}
+                        <span className="text-sky-300 font-semibold whitespace-nowrap">
+                          {isUpSignal ? 'BUY' : 'SELL'} · R:R {previewPlan.riskRewardTp3}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-emerald-400">Take Profit 2</span>
-                        <span className="text-emerald-300 font-semibold">
-                          {formatPrice(previewTp2, asset.decimals)}
+
+                      {/* Stop Loss with Anti-Wash Cap */}
+                      <div className="flex items-center justify-between gap-1 pt-0.5">
+                        <span className="text-red-400 flex items-center gap-1 font-sans font-medium">
+                          <span>SL</span>
+                          {previewPlan.wasSlCapped && (
+                            <span
+                              data-testid="sl-capped-badge"
+                              className="px-1 py-px rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[9px] font-bold"
+                            >
+                              {lang === 'ur' ? 'سیف کیپ' : 'SAFE CAP'}
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-red-300 font-semibold text-right">
+                          {formatPrice(previewPlan.slPrice, asset.decimals)}{' '}
+                          <span className="text-red-400/90 text-[10px]">
+                            (-{previewPlan.slPips}p · -${previewPlan.slUsd.toFixed(0)})
+                          </span>
                         </span>
                       </div>
+
+                      {/* 3-Tier Profit Targets */}
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-emerald-400 font-sans">
+                          TP1 <span className="text-[10px] text-slate-400">({previewPlan.riskRewardTp1})</span>
+                        </span>
+                        <span className="text-emerald-300 font-semibold text-right">
+                          {formatPrice(previewPlan.tp1Price, asset.decimals)}{' '}
+                          <span className="text-emerald-400/90 text-[10px]">
+                            (+{previewPlan.tp1Pips}p · +${previewPlan.tp1Usd.toFixed(0)})
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-emerald-400 font-sans">
+                          TP2 <span className="text-[10px] text-slate-400">({previewPlan.riskRewardTp2})</span>
+                        </span>
+                        <span className="text-emerald-300 font-semibold text-right">
+                          {formatPrice(previewPlan.tp2Price, asset.decimals)}{' '}
+                          <span className="text-emerald-400/90 text-[10px]">
+                            (+{previewPlan.tp2Pips}p · +${previewPlan.tp2Usd.toFixed(0)})
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-cyan-300 font-sans font-semibold">
+                          TP3{' '}
+                          <span className="text-[10px] text-cyan-400/80">
+                            {lang === 'ur' ? 'رنر' : 'Run'} ({previewPlan.riskRewardTp3})
+                          </span>
+                        </span>
+                        <span className="text-cyan-200 font-semibold text-right">
+                          {formatPrice(previewPlan.tp3Price, asset.decimals)}{' '}
+                          <span className="text-cyan-300/90 text-[10px]">
+                            (+{previewPlan.tp3Pips}p · +${previewPlan.tp3Usd.toFixed(0)})
+                          </span>
+                        </span>
+                      </div>
+
+                      {/* Safe Lot Guard / Anti-Wash Warning */}
+                      <div
+                        data-testid="safe-lot-guard"
+                        className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded border text-[10px] font-sans ${
+                          previewPlan.isSelectedLotOverRisk
+                            ? 'bg-red-950/45 border-red-500/60 text-red-200'
+                            : 'bg-emerald-950/25 border-emerald-500/35 text-emerald-200'
+                        }`}
+                      >
+                        <div className="leading-tight">
+                          {previewPlan.isSelectedLotOverRisk ? (
+                            <span className="font-semibold">
+                              {lang === 'ur'
+                                ? `واش خطرہ! ${previewPlan.riskPctAtSelectedLot}% رسک · سیف لاٹ: ${previewPlan.recommendedLotSize.toFixed(2)}`
+                                : `Wash Risk! ${previewPlan.riskPctAtSelectedLot}% at risk · Safe: ${previewPlan.recommendedLotSize.toFixed(2)} Lot`}
+                            </span>
+                          ) : (
+                            <span>
+                              {lang === 'ur'
+                                ? `سیف رسک: ${previewPlan.riskPctAtSelectedLot}% ($${previewPlan.slUsd.toFixed(0)}) · تجویز کردہ: ${previewPlan.recommendedLotSize.toFixed(2)}`
+                                : `Safe Risk: ${previewPlan.riskPctAtSelectedLot}% ($${previewPlan.slUsd.toFixed(0)}) · Rec: ${previewPlan.recommendedLotSize.toFixed(2)} Lot`}
+                            </span>
+                          )}
+                        </div>
+                        {previewPlan.isSelectedLotOverRisk && (
+                          <button
+                            type="button"
+                            data-testid="apply-safe-lot-btn"
+                            onClick={() => setLotSize(previewPlan.recommendedLotSize)}
+                            className="px-2 py-0.5 rounded bg-red-500/30 hover:bg-red-500/50 border border-red-400/60 text-white font-mono font-bold cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            {lang === 'ur'
+                              ? `سیف ${previewPlan.recommendedLotSize.toFixed(2)}`
+                              : `Use ${previewPlan.recommendedLotSize.toFixed(2)}`}
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Break-Even Rule */}
+                      <div
+                        dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                        className={`pt-1.5 border-t border-slate-800/80 text-[10px] leading-snug text-amber-200/90 font-sans ${
+                          lang === 'ur' ? 'urdu-text' : ''
+                        }`}
+                      >
+                        {lang === 'ur' ? previewPlan.breakEvenRuleUr : previewPlan.breakEvenRuleEn}
+                      </div>
+
                       {livePattern?.projectedMoveEn && (
                         <div
                           dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                          className={`pt-1.5 border-t border-slate-800/80 text-[11px] text-sky-300 font-sans ${
+                          className={`pt-1 border-t border-slate-800/60 text-[10px] text-sky-300 font-sans ${
                             lang === 'ur' ? 'urdu-text' : ''
                           }`}
                         >
@@ -1667,7 +1884,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                               {
                                 tradeMode: 'forex',
                                 stopLoss: buySl,
-                                takeProfit: buyTp1,
+                                takeProfit: buyTp2,
                                 lotSize,
                               }
                             )
@@ -1700,7 +1917,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                               {
                                 tradeMode: 'forex',
                                 stopLoss: sellSl,
-                                takeProfit: sellTp1,
+                                takeProfit: sellTp2,
                                 lotSize,
                               }
                             )

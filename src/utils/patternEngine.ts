@@ -1192,16 +1192,21 @@ export function evaluateLivePattern(
 
   const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 10 : 15;
   const dirLabelUr = isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)';
+  const isOtcPairName = /\bOTC\b|\(OTC\)/i.test(assetName);
   const preAlertObj = {
     direction: (isUp ? 'UP' : 'DOWN') as 'UP' | 'DOWN',
     leadSeconds,
     confidence,
     headlineEn: isConfirmed
-      ? `READY NOW: ${assetName} ${isUp ? 'UP' : 'DOWN'} (${confidence}%)`
-      : `INCOMING IN ~${leadSeconds}s: ${assetName} preparing ${isUp ? 'UP' : 'DOWN'} (${confidence}%) — Open on Quotex`,
+      ? `READY NOW: ${assetName} ${isUp ? (isOtcPairName ? 'UP' : 'BUY') : isOtcPairName ? 'DOWN' : 'SELL'} (${confidence}%)`
+      : isOtcPairName
+        ? `INCOMING IN ~${leadSeconds}s: ${assetName} preparing ${isUp ? 'UP' : 'DOWN'} (${confidence}%) — Open on Quotex`
+        : `INCOMING IN ~${leadSeconds}s: ${assetName} preparing ${isUp ? 'BUY' : 'SELL'} (${confidence}%) — Open Forex pair`,
     headlineUr: isConfirmed
-      ? `ابھی تیار: ${assetName} ${dirLabelUr} (${confidence}%)`
-      : `~${leadSeconds} سیکنڈ میں ${assetName} پر ${dirLabelUr} ٹریڈ آنے والی ہے — کوٹیکس پر پیئر کھول لیں!`,
+      ? `ابھی تیار: ${assetName} ${isOtcPairName ? dirLabelUr : isUp ? 'بائے (BUY)' : 'سیل (SELL)'} (${confidence}%)`
+      : isOtcPairName
+        ? `~${leadSeconds} سیکنڈ میں ${assetName} پر ${dirLabelUr} ٹریڈ آنے والی ہے — کوٹیکس پر پیئر کھول لیں!`
+        : `~${leadSeconds} سیکنڈ میں ${assetName} پر ${isUp ? 'بائے (BUY)' : 'سیل (SELL)'} سیٹ اپ آنے والا ہے — فوریکس پیئر کھول لیں!`,
   };
 
   if (isUp) {

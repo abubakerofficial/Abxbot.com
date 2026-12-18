@@ -653,6 +653,7 @@ export function buildVoiceAnnouncement(params: {
   leadSeconds?: number;
   trend?: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
   marketMode?: VoiceMarketMode;
+  pipSummary?: string;
   lang: Language;
 }): string {
   const spokenAsset = formatSpokenAssetName(params.assetName);
@@ -738,9 +739,10 @@ export function buildVoiceAnnouncement(params: {
     const conf = typeof params.confidence === 'number' ? `, ${params.confidence} percent` : '';
     const dur = spokenDuration || '1 minute';
     if (params.marketMode === 'forex') {
+      const pipNote = params.pipSummary ? ` ${params.pipSummary}` : '';
       return params.lang === 'ur'
-        ? `Forex entry confirm! Ab ${spokenAsset} par ${forexDir} trade lein, ${dur}${conf}. Stop loss aur take profit set karein, ${dur} baad profit par close karein.`
-        : `Forex trade confirmed! Take ${forexDir} on ${spokenAsset} for ${dur}${conf}. Set stop loss and take profit, close on target after ${dur}.`;
+        ? `Forex entry confirm! Ab ${spokenAsset} par ${forexDir} trade lein, ${dur}${conf}.${pipNote}`
+        : `Forex trade confirmed! Take ${forexDir} on ${spokenAsset} for ${dur}${conf}.${pipNote}`;
     }
     return params.lang === 'ur'
       ? `Ab ${dir} trade lein! ${spokenAsset}, ${dur}${conf}. ${dur} baad profit par trade end aur close karein.`
@@ -1241,7 +1243,8 @@ export function playConfirmedEntryAlert(
   soundEnabled: boolean,
   speakVoice: boolean,
   expiryLabel?: string,
-  marketMode?: VoiceMarketMode
+  marketMode?: VoiceMarketMode,
+  pipSummary?: string
 ): void {
   if (soundEnabled && shouldPlayChime('ENTRY')) {
     triggerMobileVibration([220, 80, 260]);
@@ -1269,6 +1272,7 @@ export function playConfirmedEntryAlert(
       confidence,
       expiryLabel,
       marketMode,
+      pipSummary,
       lang,
     }),
     lang,

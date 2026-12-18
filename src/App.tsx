@@ -27,6 +27,7 @@ import type {
   TradeDirection,
   TradeRecord,
 } from './types/trading';
+import { computeSmartForexPipPlan } from './utils/forexRiskEngine';
 import { t } from './utils/i18n';
 import {
   computeJournalStats,
@@ -967,6 +968,46 @@ export default function App() {
             lastLockedCycleIdRef.current !== nextCycle.locked.id
           ) {
             lastLockedCycleIdRef.current = nextCycle.locked.id;
+            let forexPipVoice: string | undefined;
+            if (voiceMarketMode === 'forex' && technical.currentPrice > 0) {
+              let fxBal = 1000;
+              let fxRisk = 1.0;
+              try {
+                const sb = Number(localStorage.getItem('ab_bot_fx_balance_usd'));
+                const sr = Number(localStorage.getItem('ab_bot_fx_risk_pct'));
+                if (Number.isFinite(sb) && sb >= 50) fxBal = sb;
+                if (Number.isFinite(sr) && sr >= 0.25 && sr <= 3) fxRisk = sr;
+              } catch {
+                // ignore storage errors
+              }
+              const dir = nextCycle.locked.direction;
+              const plan = computeSmartForexPipPlan({
+                symbol: asset.symbol,
+                decimals: asset.decimals,
+                timeframe,
+                entryPrice: technical.currentPrice,
+                direction: dir,
+                atr14: technical.atr14,
+                supportLevel: technical.supportLevel,
+                resistanceLevel: technical.resistanceLevel,
+                confidence: nextCycle.locked.confidence,
+                adx: livePattern?.bookBrain?.adx,
+                strategyVotesFor:
+                  dir === 'UP'
+                    ? livePattern?.strategyConsensus?.bullVotes
+                    : livePattern?.strategyConsensus?.bearVotes,
+                strategyVotesAgainst:
+                  dir === 'UP'
+                    ? livePattern?.strategyConsensus?.bearVotes
+                    : livePattern?.strategyConsensus?.bullVotes,
+                mtfAligned: livePattern?.mtfMatrix?.alignedDirection === dir,
+                orderflowAligned: livePattern?.orderflow?.orderflowBias === dir,
+                accountBalanceUsd: fxBal,
+                maxRiskPct: fxRisk,
+                selectedLotSize: 0.1,
+              });
+              forexPipVoice = lang === 'ur' ? plan.voiceSummaryUr : plan.voiceSummaryEn;
+            }
             playConfirmedEntryAlert(
               nextCycle.locked.direction,
               nextCycle.locked.asset,
@@ -975,7 +1016,8 @@ export default function App() {
               soundAlerts || pipActive,
               voiceAlerts,
               formatExpiryLabel(nextCycle.locked.expirySeconds),
-              voiceMarketMode
+              voiceMarketMode,
+              forexPipVoice
             );
           }
 
@@ -2003,6 +2045,46 @@ export default function App() {
         lastLockedCycleIdRef.current !== lockedState.locked.id;
       if (triggeredNewLock && lockedState.locked) {
         lastLockedCycleIdRef.current = lockedState.locked.id;
+        let forexPipVoice: string | undefined;
+        if (voiceMarketMode === 'forex' && technical.currentPrice > 0) {
+          let fxBal = 1000;
+          let fxRisk = 1.0;
+          try {
+            const sb = Number(localStorage.getItem('ab_bot_fx_balance_usd'));
+            const sr = Number(localStorage.getItem('ab_bot_fx_risk_pct'));
+            if (Number.isFinite(sb) && sb >= 50) fxBal = sb;
+            if (Number.isFinite(sr) && sr >= 0.25 && sr <= 3) fxRisk = sr;
+          } catch {
+            // ignore storage errors
+          }
+          const dir = lockedState.locked.direction;
+          const plan = computeSmartForexPipPlan({
+            symbol: asset.symbol,
+            decimals: asset.decimals,
+            timeframe,
+            entryPrice: technical.currentPrice,
+            direction: dir,
+            atr14: technical.atr14,
+            supportLevel: technical.supportLevel,
+            resistanceLevel: technical.resistanceLevel,
+            confidence: lockedState.locked.confidence,
+            adx: livePattern?.bookBrain?.adx,
+            strategyVotesFor:
+              dir === 'UP'
+                ? livePattern?.strategyConsensus?.bullVotes
+                : livePattern?.strategyConsensus?.bearVotes,
+            strategyVotesAgainst:
+              dir === 'UP'
+                ? livePattern?.strategyConsensus?.bearVotes
+                : livePattern?.strategyConsensus?.bullVotes,
+            mtfAligned: livePattern?.mtfMatrix?.alignedDirection === dir,
+            orderflowAligned: livePattern?.orderflow?.orderflowBias === dir,
+            accountBalanceUsd: fxBal,
+            maxRiskPct: fxRisk,
+            selectedLotSize: 0.1,
+          });
+          forexPipVoice = lang === 'ur' ? plan.voiceSummaryUr : plan.voiceSummaryEn;
+        }
         playConfirmedEntryAlert(
           lockedState.locked.direction,
           lockedState.locked.asset,
@@ -2011,7 +2093,8 @@ export default function App() {
           soundAlerts || pipActive,
           voiceAlerts,
           formatExpiryLabel(lockedState.locked.expirySeconds),
-          voiceMarketMode
+          voiceMarketMode,
+          forexPipVoice
         );
       } else if ((voiceAlerts || pipActive) && (!isAuto || nextSignal.signal === 'SKIP')) {
         playSignalSoundAndVoice(nextSignal, lang, voiceAlerts, {
