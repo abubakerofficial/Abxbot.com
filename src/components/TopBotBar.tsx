@@ -20,14 +20,26 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { AISignal, Language, Timeframe, TradeRecord } from '../types/trading';
+import type {
+  AISignal,
+  Language,
+  MarketIntelligenceReport,
+  MarketSessionStatus,
+  Timeframe,
+  TradeRecord,
+} from '../types/trading';
 import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
 import {
+  formatDurationWordsEn,
   formatExpiryLabel,
   formatExpiryLabelUr,
   type LivePatternReadout,
 } from '../utils/patternEngine';
+import {
+  getGlobalMarketSession,
+  type GlobalSessionContext,
+} from '../utils/marketSessions';
 import {
   formatCycleHeadline,
   getCycleRemainingSeconds,
@@ -87,6 +99,10 @@ interface TopBotBarProps {
   onToggleForexOnly?: () => void;
   pcWindowMode?: boolean;
   onTogglePcWindow?: () => void;
+  marketStatus?: MarketSessionStatus;
+  marketIntelligence?: MarketIntelligenceReport | null;
+  sessionContext?: GlobalSessionContext;
+  hasActiveUserTrade?: boolean;
   lang: Language;
 }
 
@@ -125,6 +141,10 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   onToggleForexOnly,
   pcWindowMode = true,
   onTogglePcWindow,
+  marketStatus,
+  marketIntelligence,
+  sessionContext,
+  hasActiveUserTrade = false,
   lang,
 }) => {
   const [mobileDetailsOpen, setMobileDetailsOpen] = React.useState(false);
@@ -161,10 +181,16 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   );
   const mtfMatrix = livePattern?.mtfMatrix;
 
-  const verdictLabel = formatCycleHeadline(tradeCycle, lang, nowMs);
+  const isMarketClosed = Boolean(marketStatus && !marketStatus.isOpen);
+  const verdictLabel = isMarketClosed
+    ? lang === 'ur'
+      ? `مارکیٹ بند ہے (Market is Closed) · ${assetName}`
+      : `MARKET IS CLOSED · ${assetName}`
+    : formatCycleHeadline(tradeCycle, lang, nowMs);
 
-  const verdictClass =
-    cyclePhase === 'PRE_ALERT'
+  const verdictClass = isMarketClosed
+    ? 'text-amber-300'
+    : cyclePhase === 'PRE_ALERT'
       ? 'text-sky-300'
       : cyclePhase === 'GET_READY'
         ? 'text-sky-400'
@@ -178,19 +204,66 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               : 'text-blue-400'
             : 'text-amber-400';
 
+  const hasOpenTradeLock = Boolean(activeTrade || hasActiveUserTrade);
   const hasActiveCycleFocus =
-    cyclePhase === 'PRE_ALERT' ||
-    cyclePhase === 'GET_READY' ||
-    cyclePhase === 'LOCKED';
+    !isMarketClosed &&
+    (cyclePhase === 'PRE_ALERT' ||
+      cyclePhase === 'GET_READY' ||
+      cyclePhase === 'LOCKED' ||
+      hasOpenTradeLock);
 
-  const spotlightPair: PairRadarItem | null = hasActiveCycleFocus
-    ? null
-    : recommendedPair ??
-      otherPairAlerts?.find((p) => p.confirmed && p.direction !== 'SKIP') ??
-      otherPairAlerts?.[0] ??
-      null;
+  const spotlightPair: PairRadarItem | null =
+    hasActiveCycleFocus || hasOpenTradeLock
+      ? null
+      : recommendedPair ??
+        otherPairAlerts?.find((p) => p.confirmed && p.direction !== 'SKIP') ??
+        otherPairAlerts?.[0] ??
+        null;
 
-  const showSpotlight = Boolean(hasActiveCycleFocus || spotlightPair);
+  const showSpotlight = Boolean(
+    (!isMarketClosed &&
+      (cyclePhase === 'PRE_ALERT' ||
+        cyclePhase === 'GET_READY' ||
+        cyclePhase === 'LOCKED')) ||
+      spotlightPair
+  );
+
+  const effectiveSession = sessionContext ?? getGlobalMarketSession(nowMs, assetName);
+
+  const activeDurationLabel =
+    cyclePhase === 'LOCKED' && lockedCall
+      ? formatDurationWordsEn(lockedCall.expirySeconds)
+      : signal?.recommendedMinutes
+        ? `${signal.recommendedMinutes} ${signal.recommendedMinutes === 1 ? 'minute' : 'minutes'}`
+        : livePattern?.recommendedDurationEn ?? formatDurationWordsEn(expirySeconds);
+  const activeDurationLabelUr =
+    cyclePhase === 'LOCKED' && lockedCall
+      ? formatExpiryLabelUr(lockedCall.expirySeconds)
+      : livePattern?.recommendedDurationUr ?? expiryLabelUr;
+  const activeTargetWindow =
+    cyclePhase === 'LOCKED' && lockedCall
+      ? lang === 'ur'
+        ? lockedCall.targetWindowUr ?? lockedCall.targetWindowEn
+        : lockedCall.targetWindowEn ?? lockedCall.targetWindowUr
+      : signal && !scanError
+        ? lang === 'ur'
+          ? signal.targetWindowUr ?? signal.targetWindowEn
+          : signal.targetWindowEn ?? signal.targetWindowUr
+        : lang === 'ur'
+          ? livePattern?.targetWindowUr ?? livePattern?.targetWindowEn
+          : livePattern?.targetWindowEn ?? livePattern?.targetWindowUr;
+  const activeExitRule =
+    cyclePhase === 'LOCKED' && lockedCall
+      ? lang === 'ur'
+        ? lockedCall.exitRuleUr ?? lockedCall.exitRuleEn
+        : lockedCall.exitRuleEn ?? lockedCall.exitRuleUr
+      : signal && !scanError
+        ? lang === 'ur'
+          ? signal.exitRuleUr ?? signal.exitRuleEn
+          : signal.exitRuleEn ?? signal.exitRuleUr
+        : lang === 'ur'
+          ? livePattern?.exitRuleUr ?? livePattern?.exitRuleEn
+          : livePattern?.exitRuleEn ?? livePattern?.exitRuleUr;
 
   const activeWrongRiskPct =
     signal && !scanError
@@ -203,6 +276,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         (signal.signal === 'SKIP' ? 'WRONG_TRADE' : 'TAKE_TRADE')
       : livePattern?.tradeVerdictStatus;
   const showWrongTradeBanner =
+    !isMarketClosed &&
     cyclePhase !== 'LOCKED' &&
     cyclePhase !== 'GET_READY' &&
     typeof activeWrongRiskPct === 'number' &&
@@ -244,6 +318,43 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               : 'border-slate-700/90'
       }`}
     >
+      {/* Institutional Global Market Sessions & Live Pakistan Time (PKT) Bar */}
+      <div
+        data-testid="global-session-bar"
+        dir={lang === 'ur' ? 'rtl' : 'ltr'}
+        className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 sm:px-4 py-1.5 border-b border-slate-800/80 bg-[#080C14] text-[11px] font-mono tabular-nums text-slate-300 ${
+          lang === 'ur' ? 'urdu-text' : ''
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+          <span className="text-sky-300 font-bold whitespace-nowrap">
+            {effectiveSession.pktDayHourLabel}
+          </span>
+          <span className="text-slate-600" aria-hidden="true">
+            ·
+          </span>
+          <span className="text-slate-200 font-semibold truncate">
+            {lang === 'ur' ? effectiveSession.sessionNameUr : effectiveSession.sessionNameEn}
+          </span>
+          <span className="hidden sm:inline text-slate-600" aria-hidden="true">
+            ·
+          </span>
+          <span className="hidden sm:inline text-slate-400 truncate">
+            {effectiveSession.activeHubs.join(' / ')}
+          </span>
+        </div>
+        <div className="flex items-center gap-x-2 text-slate-400 shrink-0 min-w-0">
+          <span className="text-amber-300/95 font-semibold truncate">
+            {lang === 'ur' ? effectiveSession.regimeLabelUr : effectiveSession.regimeLabelEn}
+          </span>
+          <span className="hidden lg:inline text-slate-600" aria-hidden="true">
+            ·
+          </span>
+          <span className="hidden lg:inline text-slate-400 whitespace-nowrap">
+            {effectiveSession.bestPairsHint}
+          </span>
+        </div>
+      </div>
       {/* Prominent Big Top Incoming / Active Trade Banner (compact on mobile so chart stays above the fold) */}
       {showSpotlight && (
         <div
@@ -444,7 +555,14 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
 
           {/* Crisp 1-line Cycle Status & Experience Context (wide screens only; full rationale always shows below) */}
           <div className="hidden 2xl:block min-w-0 flex-1">
-            {cyclePhase === 'GET_READY' && tradeCycle.pending ? (
+            {isMarketClosed && marketStatus ? (
+              <p
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`text-xs text-amber-200 font-medium truncate ${lang === 'ur' ? 'urdu-text' : ''}`}
+              >
+                {lang === 'ur' ? marketStatus.reasonUr : marketStatus.reasonEn}
+              </p>
+            ) : cyclePhase === 'GET_READY' && tradeCycle.pending ? (
               <p
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
                 className={`text-xs text-sky-200 font-medium truncate ${lang === 'ur' ? 'urdu-text' : ''}`}
@@ -781,6 +899,35 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               </div>
             )}
           </div>
+          {!isMarketClosed && (activeTargetWindow || activeExitRule) && (
+            <div
+              data-testid="target-exit-forecast"
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+              className={`pt-1.5 border-t border-slate-800/70 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-slate-300 ${
+                lang === 'ur' ? 'urdu-text' : ''
+              }`}
+            >
+              <span className="text-slate-200 font-semibold">
+                {lang === 'ur' ? `دورانیہ: ${activeDurationLabelUr}` : `Duration: ${activeDurationLabel}`}
+              </span>
+              {activeTargetWindow && (
+                <>
+                  <span className="text-slate-600" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-sky-300">{activeTargetWindow}</span>
+                </>
+              )}
+              {activeExitRule && (
+                <>
+                  <span className="text-slate-600" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-emerald-300 font-semibold">{activeExitRule}</span>
+                </>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -914,6 +1061,52 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               </span>
             </div>
 
+            {(marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictEn && (
+              <p
+                data-testid="top-news-brain-line"
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`text-[11px] text-amber-200/90 ${lang === 'ur' ? 'urdu-text' : ''}`}
+              >
+                <span className="font-bold text-amber-300 mr-1.5">
+                  {lang === 'ur' ? 'نیوز برین:' : 'News Brain:'}
+                </span>
+                {lang === 'ur'
+                  ? (marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictUr ??
+                    (marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictEn
+                  : (marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictEn}
+              </p>
+            )}
+
+            {!isMarketClosed && (activeTargetWindow || activeExitRule) && (
+              <div
+                data-testid="target-exit-forecast"
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`pt-1.5 border-t border-slate-800/70 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-slate-300 ${
+                  lang === 'ur' ? 'urdu-text' : ''
+                }`}
+              >
+                <span className="text-slate-200 font-semibold">
+                  {lang === 'ur' ? `دورانیہ: ${activeDurationLabelUr}` : `Duration: ${activeDurationLabel}`}
+                </span>
+                {activeTargetWindow && (
+                  <>
+                    <span className="text-slate-600" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-sky-300">{activeTargetWindow}</span>
+                  </>
+                )}
+                {activeExitRule && (
+                  <>
+                    <span className="text-slate-600" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-emerald-300 font-semibold">{activeExitRule}</span>
+                  </>
+                )}
+              </div>
+            )}
+
             {mtfMatrix && mtfMatrix.snapshots.length > 0 && (
               <div
                 data-testid="top-mtf-strip"
@@ -955,8 +1148,8 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         </div>
       )}
 
-      {/* Below-Signal Strip: Calm single-row queue visible in PC Window mode on mobile & wrapped on sm+ */}
-      {otherPairAlerts && otherPairAlerts.length > 0 && onSelectRecommendedPair && !scanError && (
+      {/* Below-Signal Strip: Calm single-row queue hidden during single-focus trade lock */}
+      {!hasActiveCycleFocus && !hasOpenTradeLock && otherPairAlerts && otherPairAlerts.length > 0 && onSelectRecommendedPair && !scanError && (
         <div
           data-testid="other-pairs-alert-strip"
           dir={lang === 'ur' ? 'rtl' : 'ltr'}

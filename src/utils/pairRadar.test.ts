@@ -96,7 +96,7 @@ test('sortRadarItemsOtcFirst and filterOtcOnlyRadarItems keep OTC markets strict
   assert.equal(otcOnly.some((item) => item.symbol === 'BTCUSDT'), false);
 });
 
-test('filterRadarItemsByMode in forex mode pins XAU/USD Gold, BTC/USD, and BTC/Gold first cleanly', () => {
+test('filterRadarItemsByMode in forex mode separates Gold (PAXGUSDT) & BTC/USD cleanly and excludes combined BTCXAU', () => {
   const mkItem = (symbol: string, displayName: string, confidence = 65): PairRadarItem => ({
     symbol,
     displayName,
@@ -124,7 +124,8 @@ test('filterRadarItemsByMode in forex mode pins XAU/USD Gold, BTC/USD, and BTC/G
   );
   assert.deepEqual(
     forexRanked.map((i) => i.symbol),
-    ['PAXGUSDT', 'BTCUSDT', 'BTCXAU', 'USDJPY']
+    ['PAXGUSDT', 'BTCUSDT', 'USDJPY']
   );
 });
+
 

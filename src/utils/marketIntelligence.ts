@@ -1,6 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
 import { getAssetBySymbol } from '../data/assets.ts';
-import type { MarketIntelligenceReport, MarketIntelligenceSource } from '../types/trading.ts';
+import type {
+  MarketIntelligenceReport,
+  MarketIntelligenceSource,
+  NewsCatalystEvent,
+} from '../types/trading.ts';
+import { fetchSwissquoteQuote } from './marketFeed.ts';
 
 interface IntelligenceCacheEntry {
   fetchedAt: number;
@@ -19,6 +24,167 @@ const searchSentimentCache = new Map<string, SearchSentimentCacheEntry>();
 const INTELLIGENCE_TTL_MS = 10_000;
 const SEARCH_TTL_MS = 60_000;
 
+export interface RssHeadlineItem {
+  title: string;
+  url: string;
+  publisher: string;
+  publishedAt?: string;
+}
+
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .trim();
+}
+
+export function parseRssHeadlines(xml: string): RssHeadlineItem[] {
+  if (!xml || !xml.includes('<item')) return [];
+  const items: RssHeadlineItem[] = [];
+  const itemMatches = xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi);
+  for (const m of itemMatches) {
+    const block = m[1] ?? '';
+    const titleRaw = block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '';
+    const linkRaw = block.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i)?.[1] ?? '';
+    const pubDateRaw = block.match(/<pubDate\b[^>]*>([\s\S]*?)<\/pubDate>/i)?.[1] ?? '';
+    const sourceRaw = block.match(/<source\b[^>]*>([\s\S]*?)<\/source>/i)?.[1] ?? '';
+
+    let title = decodeXmlEntities(titleRaw);
+    let publisher = decodeXmlEntities(sourceRaw);
+    const url = decodeXmlEntities(linkRaw);
+    const publishedAt = decodeXmlEntities(pubDateRaw);
+
+    if (!publisher && title.includes(' - ')) {
+      const idx = title.lastIndexOf(' - ');
+      const candidatePub = title.slice(idx + 3).trim();
+      if (candidatePub.length >= 2 && candidatePub.length <= 42) {
+        publisher = candidatePub;
+        title = title.slice(0, idx).trim();
+      }
+    }
+    if (!title || !url) continue;
+    items.push({
+      title,
+      url,
+      publisher: publisher || 'Market Wire',
+      publishedAt: publishedAt || undefined,
+    });
+    if (items.length >= 12) break;
+  }
+  return items;
+}
+
+const TIER1_PUBLISHERS = /(reuters|bloomberg|fxstreet|forex\.com|kitco|coindesk|cnbc|wall street journal|wsj|financial times|marketwatch)/i;
+const TIER2_PUBLISHERS = /(yahoo|investing\.com|dailyfx|stonex|the block|cointelegraph|benzinga|barrons|tradingeconomics)/i;
+const HIGH_IMPACT_TERMS = /(fed|fomc|cpi|inflation|nfp|nonfarm|payroll|powell|ecb|boe|boj|rate cut|rate hike|interest rate|tariff|geopolitical|war|sanction|etf|central bank|gdp|recession|treasury yields)/i;
+
+export function analyzeNewsCatalysts(
+  headlines: RssHeadlineItem[],
+  symbol: string,
+  displayName: string
+): {
+  bias: 'UP' | 'DOWN' | 'NEUTRAL';
+  events: NewsCatalystEvent[];
+  analystVerdictEn: string;
+  analystVerdictUr: string;
+} {
+  const cleanName = displayName.replace(/\s*\(OTC\)\s*/i, '').trim();
+  const isGoldOrSilver = /XAU|PAXG|XAG|GOLD|SILVER/i.test(`${symbol} ${cleanName}`);
+  const pairParts = cleanName.split('/');
+  const baseCurr = (pairParts[0] ?? '').replace(/[^A-Z]/gi, '').toUpperCase();
+  const quoteCurr = (pairParts[1] ?? '').replace(/[^A-Z]/gi, '').toUpperCase();
+  const isUsdQuote = isGoldOrSilver || (quoteCurr === 'USD' && baseCurr !== 'USD');
+  const isUsdBase = baseCurr === 'USD' && quoteCurr !== 'USD' && !isGoldOrSilver;
+
+  const events: NewsCatalystEvent[] = [];
+  let weightedSum = 0;
+
+  for (const h of headlines.slice(0, 8)) {
+    const t = h.title.toLowerCase();
+    let score = 0;
+
+    // Direct asset direction cues
+    if (/(surge|rally|soar|breakout|jumps|climbs|bullish|gains|etf inflow|safe-haven demand|record high|rebounds|hits fresh high|extends gains|tops )/.test(t)) {
+      score += 1;
+    }
+    if (/(plunge|crash|drops|tumbles|slump|bearish|selloff|losses|retreats|under pressure|breaks lower|slides|falls below|weakens)/.test(t)) {
+      score -= 1;
+    }
+
+    // Macro / Fed USD-inverse vs USD-base catalyst intelligence
+    const strongUsdCue = /(stronger dollar|dollar surges|dollar rallies|fed hawkish|hawkish fed|rate hike|hot cpi|hot inflation|nfp beats|jobs beat|yields surge|powell hawkish|hold rates higher)/.test(t);
+    const weakUsdCue = /(weaker dollar|dollar slides|dollar drops|fed rate cut|rate cut bets|dovish fed|cool cpi|cooling inflation|weak jobs|miss forecasts|yields fall)/.test(t);
+    if (strongUsdCue) {
+      if (isUsdQuote) score -= 1.25;
+      else if (isUsdBase) score += 1.25;
+    }
+    if (weakUsdCue) {
+      if (isUsdQuote) score += 1.25;
+      else if (isUsdBase) score -= 1.25;
+    }
+
+    const authorityWeight = TIER1_PUBLISHERS.test(h.publisher)
+      ? 1.6
+      : TIER2_PUBLISHERS.test(h.publisher)
+        ? 1.25
+        : 1.0;
+
+    const itemBias: NewsCatalystEvent['bias'] =
+      score > 0.2 ? 'UP' : score < -0.2 ? 'DOWN' : 'NEUTRAL';
+    const impact: NewsCatalystEvent['impact'] = HIGH_IMPACT_TERMS.test(h.title)
+      ? 'HIGH'
+      : Math.abs(score) >= 0.8
+        ? 'MEDIUM'
+        : 'LOW';
+
+    weightedSum += (itemBias === 'UP' ? 1 : itemBias === 'DOWN' ? -1 : 0) * authorityWeight * (impact === 'HIGH' ? 1.3 : 1);
+
+    events.push({
+      title: h.title,
+      publisher: h.publisher,
+      impact,
+      bias: itemBias,
+      url: h.url,
+      publishedAt: h.publishedAt,
+    });
+  }
+
+  const ranked = [...events].sort((a, b) => {
+    const aTier = TIER1_PUBLISHERS.test(a.publisher) ? 0 : TIER2_PUBLISHERS.test(a.publisher) ? 1 : 2;
+    const bTier = TIER1_PUBLISHERS.test(b.publisher) ? 0 : TIER2_PUBLISHERS.test(b.publisher) ? 1 : 2;
+    if (aTier !== bTier) return aTier - bTier;
+    const aImp = a.impact === 'HIGH' ? 0 : a.impact === 'MEDIUM' ? 1 : 2;
+    const bImp = b.impact === 'HIGH' ? 0 : b.impact === 'MEDIUM' ? 1 : 2;
+    return aImp - bImp;
+  });
+
+  const bias: 'UP' | 'DOWN' | 'NEUTRAL' =
+    weightedSum >= 1.1 ? 'UP' : weightedSum <= -1.1 ? 'DOWN' : 'NEUTRAL';
+
+  const top = ranked[0];
+  const highCount = ranked.filter((e) => e.impact === 'HIGH').length;
+  const analystVerdictEn = top
+    ? `${top.publisher}: "${top.title}" -> Analyst News Brain favors ${bias}${highCount > 0 ? ` (${highCount} high-impact macro catalyst)` : ''}.`
+    : `No breaking macro shock on ${cleanName} — technical price action leads.`;
+  const analystVerdictUr = top
+    ? `${top.publisher} نیوز: "${top.title}" — ماہرین کی خبریں ابھی ${
+        bias === 'UP' ? 'اوپر (UP)' : bias === 'DOWN' ? 'نیچے (DOWN)' : 'نیوٹرل'
+      } کا اشارہ دے رہی ہیں${highCount > 0 ? ' (اہم ہائی امپیکٹ نیوز شامل)' : ''}۔`
+    : `${cleanName} پر ابھی کوئی بڑی بریکنگ نیوز نہیں — چارٹ اور بک برین کی تائید جاری ہے۔`;
+
+  return {
+    bias,
+    events: ranked.slice(0, 4),
+    analystVerdictEn,
+    analystVerdictUr,
+  };
+}
+
 export interface ConsensusInput {
   symbol: string;
   displayName: string;
@@ -27,6 +193,9 @@ export interface ConsensusInput {
   sentimentValue: number | null;
   sentimentLabel: string;
   newsBias: 'UP' | 'DOWN' | 'NEUTRAL';
+  newsEvents?: NewsCatalystEvent[];
+  analystVerdictEn?: string;
+  analystVerdictUr?: string;
   citations: Array<{ title: string; url: string }>;
   updatedAt?: number;
 }
@@ -115,6 +284,9 @@ export function computeMultiSourceConsensus(input: ConsensusInput): MarketIntell
     sentimentLabel: input.sentimentLabel,
     sentimentValue: input.sentimentValue,
     newsBias: input.newsBias,
+    newsEvents: input.newsEvents,
+    analystVerdictEn: input.analystVerdictEn,
+    analystVerdictUr: input.analystVerdictUr,
     summaryEn,
     summaryUr,
     citations: input.citations,
@@ -519,9 +691,98 @@ async function fetchGeminiWebSearchSentiment(
   return Promise.race([pending, timedOut]);
 }
 
+async function fetchTextWithTimeout(url: string, timeoutMs = 2400): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/rss+xml, application/xml, text/xml, */*',
+        'User-Agent': 'Mozilla/5.0 (compatible; ABBotIntelligence/1.0)',
+      },
+    });
+    clearTimeout(timer);
+    if (!resp.ok) return null;
+    return await resp.text();
+  } catch {
+    clearTimeout(timer);
+    return null;
+  }
+}
+
+function buildAssetNewsQuery(symbol: string, displayName: string): string {
+  const clean = displayName.replace(/\s*\(OTC\)\s*/i, '').trim();
+  if (/XAU|PAXG/i.test(symbol)) {
+    return 'gold price XAU USD Fed Reuters FXStreet';
+  }
+  if (/XAG/i.test(symbol)) {
+    return 'silver price XAG USD Reuters FXStreet';
+  }
+  if (/USCRUDE|UKBRENT/i.test(symbol)) {
+    return 'crude oil WTI Brent price news Reuters';
+  }
+  if (/BTC/i.test(symbol)) {
+    return 'Bitcoin BTC USD price news Reuters CoinDesk ETF';
+  }
+  if (/ETH|SOL|BNB|XRP|DOGE|LTC|ADA|TON/i.test(symbol)) {
+    return `${clean.split('/')[0]} crypto price news Reuters CoinDesk`;
+  }
+  return `${clean.replace('/', ' ')} forex forecast news FXStreet Reuters`;
+}
+
+async function fetchUniversalNewsHeadlines(
+  symbol: string,
+  displayName: string,
+  yahooSymbol?: string
+): Promise<RssHeadlineItem[]> {
+  if (typeof window !== 'undefined') return [];
+  const q = buildAssetNewsQuery(symbol, displayName);
+  const googleRssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`;
+  const yahooRssUrl = yahooSymbol
+    ? `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(yahooSymbol)}&region=US&lang=en-US`
+    : null;
+
+  const [googleXml, yahooXml] = await Promise.all([
+    fetchTextWithTimeout(googleRssUrl, 2300),
+    yahooRssUrl ? fetchTextWithTimeout(yahooRssUrl, 2000) : Promise.resolve(null),
+  ]);
+
+  const combined = [
+    ...(googleXml ? parseRssHeadlines(googleXml) : []),
+    ...(yahooXml ? parseRssHeadlines(yahooXml) : []),
+  ];
+
+  const deduped: RssHeadlineItem[] = [];
+  const seen = new Set<string>();
+  for (const item of combined) {
+    const k = item.title.toLowerCase().slice(0, 60);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    deduped.push(item);
+    if (deduped.length >= 10) break;
+  }
+  return deduped;
+}
+
+async function fetchSwissquoteIntelSource(pair: string): Promise<MarketIntelligenceSource | null> {
+  const sq = await fetchSwissquoteQuote(pair);
+  if (!sq || sq.bid <= 0 || sq.ask <= 0) return null;
+  const spreadPips = sq.ask - sq.bid;
+  const decimals = sq.mid > 100 ? 2 : 5;
+  return {
+    source: 'Swissquote Interbank',
+    category: 'exchange',
+    status: 'live',
+    bias: 'NEUTRAL',
+    metricText: `Bid ${sq.bid.toFixed(decimals)} · Spr ${spreadPips.toFixed(decimals)}`,
+    url: 'https://www.swissquote.com/',
+  };
+}
+
 /**
- * Queries multiple real market exchanges, orderbook depth, macro sentiment, and live web search
- * in parallel to eliminate single-source blind spots before confirming trades.
+ * Queries multiple real market exchanges, Swissquote BBO, orderbook depth, macro sentiment,
+ * Reuters/FXStreet/Yahoo breaking news RSS, and live web search across ALL asset classes.
  */
 export async function fetchLiveMarketIntelligence(
   symbol: string
@@ -537,25 +798,36 @@ export async function fetchLiveMarketIntelligence(
 
   const [
     binanceData,
+    swissquoteSrc,
     coinbaseSrc,
     bybitSrc,
     okxSrc,
     yahooSrc,
     fngData,
-    newsWireData,
+    cryptoNewsData,
+    rssHeadlines,
     geminiSearch,
   ] = await Promise.all([
-    binanceTarget ? fetchBinanceDepthAnd24h(binanceTarget) : Promise.resolve({ depthSource: null, tickerSource: null, orderbookBuyPct: null }),
+    binanceTarget
+      ? fetchBinanceDepthAnd24h(binanceTarget)
+      : Promise.resolve({ depthSource: null, tickerSource: null, orderbookBuyPct: null }),
+    asset.swissquotePair ? fetchSwissquoteIntelSource(asset.swissquotePair) : Promise.resolve(null),
     asset.coinbasePair ? fetchCoinbaseFeed(asset.coinbasePair) : Promise.resolve(null),
     asset.bybitSymbol ? fetchBybitFeed(asset.bybitSymbol) : Promise.resolve(null),
     asset.okxInstId ? fetchOkxFeed(asset.okxInstId) : Promise.resolve(null),
     asset.yahooSymbol ? fetchYahooMacroPulse(asset.yahooSymbol) : Promise.resolve(null),
-    isCryptoRelated ? fetchFearAndGreedIndex() : Promise.resolve({ value: null, label: '', source: null }),
-    isCryptoRelated ? fetchCryptoCompareNewsBias(asset.displayName) : Promise.resolve({ bias: 'NEUTRAL' as const, citations: [], source: null }),
+    isCryptoRelated
+      ? fetchFearAndGreedIndex()
+      : Promise.resolve({ value: null, label: '', source: null }),
+    isCryptoRelated
+      ? fetchCryptoCompareNewsBias(asset.displayName)
+      : Promise.resolve({ bias: 'NEUTRAL' as const, citations: [], source: null }),
+    fetchUniversalNewsHeadlines(symbol, asset.displayName, asset.yahooSymbol),
     fetchGeminiWebSearchSentiment(symbol, asset.displayName),
   ]);
 
   const sources: MarketIntelligenceSource[] = [];
+  if (swissquoteSrc) sources.push(swissquoteSrc);
   if (binanceData.depthSource) sources.push(binanceData.depthSource);
   if (binanceData.tickerSource) sources.push(binanceData.tickerSource);
   if (coinbaseSrc) sources.push(coinbaseSrc);
@@ -564,11 +836,38 @@ export async function fetchLiveMarketIntelligence(
   if (yahooSrc) sources.push(yahooSrc);
   if (fngData.source) sources.push(fngData.source);
 
+  const mergedHeadlines: RssHeadlineItem[] = [
+    ...rssHeadlines,
+    ...cryptoNewsData.citations.map((c) => ({
+      title: c.title,
+      url: c.url,
+      publisher: 'CryptoCompare Wire',
+    })),
+  ];
+  const catalystReport = analyzeNewsCatalysts(mergedHeadlines, asset.symbol, asset.displayName);
+
   const citations: Array<{ title: string; url: string }> = [];
-  let newsBias: 'UP' | 'DOWN' | 'NEUTRAL' = newsWireData.bias;
+  let newsBias: 'UP' | 'DOWN' | 'NEUTRAL' = catalystReport.bias !== 'NEUTRAL' ? catalystReport.bias : cryptoNewsData.bias;
+
+  if (catalystReport.events.length > 0) {
+    const topEvent = catalystReport.events[0];
+    sources.push({
+      source: 'Reuters / FXStreet News',
+      category: 'search',
+      status: 'live',
+      bias: catalystReport.bias,
+      metricText: `${topEvent.publisher}: ${catalystReport.events.length} Headlines (${catalystReport.bias})`,
+      url: topEvent.url,
+    });
+    for (const ev of catalystReport.events) {
+      if (ev.url && !citations.some((x) => x.url === ev.url)) {
+        citations.push({ title: `${ev.publisher}: ${ev.title}`, url: ev.url });
+      }
+    }
+  }
 
   if (geminiSearch) {
-    newsBias = geminiSearch.bias;
+    if (newsBias === 'NEUTRAL') newsBias = geminiSearch.bias;
     sources.push({
       source: 'Google Web Search',
       category: 'search',
@@ -580,11 +879,11 @@ export async function fetchLiveMarketIntelligence(
     for (const c of geminiSearch.citations) {
       if (!citations.some((x) => x.url === c.url)) citations.push(c);
     }
-  } else if (newsWireData.source) {
-    sources.push(newsWireData.source);
+  } else if (cryptoNewsData.source && catalystReport.events.length === 0) {
+    sources.push(cryptoNewsData.source);
   }
 
-  for (const c of newsWireData.citations) {
+  for (const c of cryptoNewsData.citations) {
     if (!citations.some((x) => x.url === c.url)) citations.push(c);
   }
 
@@ -596,6 +895,9 @@ export async function fetchLiveMarketIntelligence(
     sentimentValue: fngData.value,
     sentimentLabel: fngData.label,
     newsBias,
+    newsEvents: catalystReport.events,
+    analystVerdictEn: catalystReport.analystVerdictEn,
+    analystVerdictUr: catalystReport.analystVerdictUr,
     citations: citations.slice(0, 4),
   });
 

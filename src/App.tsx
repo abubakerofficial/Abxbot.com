@@ -19,6 +19,7 @@ import type {
   Candle,
   Language,
   MarketIntelligenceReport,
+  MarketSessionStatus,
   Timeframe,
   TradeDirection,
   TradeRecord,
@@ -39,6 +40,7 @@ import {
   playPreAlertChimeAndVoice,
   playSignalSoundAndVoice,
   renderPipWidgetCanvas,
+  setVoiceActiveTradeLock,
   unlockAlertAudio,
 } from './utils/pipWidget';
 import { startBackgroundTicker } from './utils/backgroundWorker';
@@ -57,8 +59,8 @@ import {
 } from './utils/tradeCycle';
 import { parseSafeJsonText } from './utils/imagePrep';
 import {
+  fetchLiveBinanceFapiSpotPrice,
   fetchLiveBinanceSpotPrice,
-  fetchLiveGoldApiSpot,
   fetchMarketCandlesData,
   fetchMultiTimeframeBundle,
   type MultiTimeframeCandleBundle,
@@ -68,6 +70,7 @@ import {
   ALL_FOREX_SYMBOLS,
   ALL_OTC_SYMBOLS,
   filterRadarItemsByMode,
+  isOtcSymbol,
   resolveForexPairSymbol,
   resolveOtcPairSymbol,
   scanQuotexWatchlist,
@@ -75,6 +78,8 @@ import {
   type MarketFilterMode,
   type PairRadarItem,
 } from './utils/pairRadar';
+import { getMarketSessionStatus } from './utils/marketHours';
+import { getGlobalMarketSession } from './utils/marketSessions';
 import {
   analyzeMultiTimeframeMatrix,
   type MultiTimeframeMatrix,
@@ -225,6 +230,10 @@ export default function App() {
   const [mtfBundle, setMtfBundle] = useState<MultiTimeframeCandleBundle | null>(null);
   const [syncMtfMatrix, setSyncMtfMatrix] = useState<MultiTimeframeMatrix | null>(null);
   const [marketIntelligence, setMarketIntelligence] = useState<MarketIntelligenceReport | null>(null);
+  const [serverMarketStatus, setServerMarketStatus] = useState<{
+    symbol: string;
+    status: MarketSessionStatus;
+  } | null>(null);
   const [radarItems, setRadarItems] = useState<PairRadarItem[]>([]);
   const [priceTicks, setPriceTicks] = useState<PriceTick[]>([]);
   const [feedSource, setFeedSource] = useState<'live' | 'simulated'>('live');
@@ -291,6 +300,7 @@ export default function App() {
   const lastSettledCycleIdRef = useRef<string>('');
   const serverOffsetMsRef = useRef<number>(0);
   const lastSyncOkAtRef = useRef<number>(0);
+  const syncReqSeqRef = useRef<number>(0);
   const tradeCycleRef = useRef<TradeCycleState>(tradeCycle);
 
   useEffect(() => {
@@ -351,22 +361,40 @@ export default function App() {
     () => [...trades, ...cycleExperience].slice(0, 30),
     [trades, cycleExperience]
   );
+  const marketStatus = useMemo(
+    () =>
+      serverMarketStatus?.symbol === selectedSymbol
+        ? serverMarketStatus.status
+        : getMarketSessionStatus(selectedSymbol, nowMs),
+    [serverMarketStatus, selectedSymbol, nowMs]
+  );
+
+  const sessionContext = useMemo(
+    () => getGlobalMarketSession(nowMs, selectedSymbol),
+    [nowMs, selectedSymbol]
+  );
+
   const effectiveExpirySeconds = forexOnlyMode ? timeframeToSeconds(timeframe) : expirySeconds;
   const livePattern = useMemo(
     () =>
-      evaluateLivePattern(
-        technical,
-        asset.displayName,
-        timeframe,
-        experienceTrades,
-        effectiveExpirySeconds,
-        priceTicks,
-        candles,
-        htfTrend,
-        mtfMatrix,
-        marketIntelligence
-      ),
+      marketStatus.isOpen
+        ? evaluateLivePattern(
+            technical,
+            asset.displayName,
+            timeframe,
+            experienceTrades,
+            effectiveExpirySeconds,
+            priceTicks,
+            candles,
+            htfTrend,
+            mtfMatrix,
+            marketIntelligence,
+            nowMs,
+            sessionContext
+          )
+        : null,
     [
+      marketStatus.isOpen,
       technical,
       asset.displayName,
       timeframe,
@@ -377,6 +405,8 @@ export default function App() {
       htfTrend,
       mtfMatrix,
       marketIntelligence,
+      nowMs,
+      sessionContext,
     ]
   );
 
@@ -384,6 +414,21 @@ export default function App() {
     () => trades.find((tr) => tr.outcome === 'ACTIVE' && tr.symbol === selectedSymbol) ?? null,
     [trades, selectedSymbol]
   );
+
+  const anyActiveUserTrade = useMemo(
+    () => trades.find((tr) => tr.outcome === 'ACTIVE') ?? null,
+    [trades]
+  );
+
+  useEffect(() => {
+    setVoiceActiveTradeLock(
+      Boolean(
+        anyActiveUserTrade ||
+          tradeCycle.phase === 'GET_READY' ||
+          tradeCycle.phase === 'LOCKED'
+      )
+    );
+  }, [anyActiveUserTrade, tradeCycle.phase]);
 
   const lastSettledTrade = useMemo(() => {
     const onSymbol = trades.find(
@@ -398,24 +443,37 @@ export default function App() {
     [radarItems, marketFilter]
   );
 
+  const singleFocusTradeLocked = Boolean(
+    anyActiveUserTrade || tradeCycle.phase === 'LOCKED' || tradeCycle.phase === 'GET_READY'
+  );
+
   const recommendedRadarItem = useMemo(
     () =>
-      effectiveRadarItems.find(
-        (item) => item.confirmed && item.symbol !== selectedSymbol && item.direction !== 'SKIP'
-      ) ?? null,
-    [effectiveRadarItems, selectedSymbol]
+      singleFocusTradeLocked
+        ? null
+        : effectiveRadarItems.find(
+            (item) =>
+              !item.isClosed &&
+              item.confirmed &&
+              item.symbol !== selectedSymbol &&
+              item.direction !== 'SKIP'
+          ) ?? null,
+    [effectiveRadarItems, selectedSymbol, singleFocusTradeLocked]
   );
 
   const otherPairAlerts = useMemo(
     () =>
-      effectiveRadarItems
-        .filter(
-          (item) =>
-            item.symbol !== selectedSymbol &&
-            ((item.confirmed && item.direction !== 'SKIP') || item.upcomingStatus === 'INCOMING')
-        )
-        .slice(0, 5),
-    [effectiveRadarItems, selectedSymbol]
+      singleFocusTradeLocked
+        ? []
+        : effectiveRadarItems
+            .filter(
+              (item) =>
+                !item.isClosed &&
+                item.symbol !== selectedSymbol &&
+                ((item.confirmed && item.direction !== 'SKIP') || item.upcomingStatus === 'INCOMING')
+            )
+            .slice(0, 5),
+    [effectiveRadarItems, selectedSymbol, singleFocusTradeLocked]
   );
 
   const handleSelectAsset = useCallback(
@@ -629,6 +687,7 @@ export default function App() {
     setMtfBundle(null);
     setSyncMtfMatrix(null);
     setMarketIntelligence(null);
+    setServerMarketStatus(null);
     candlesRef.current = [];
     setCandles([]);
     setIsLoadingCandles(true);
@@ -644,6 +703,7 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     const pullSync = async () => {
+      const seq = ++syncReqSeqRef.current;
       try {
         const reqStartedAt = Date.now();
         const resp = await fetch(
@@ -653,7 +713,7 @@ export default function App() {
         if (!resp.ok) return;
         const parsed = parseSafeJsonText<CanonicalSyncSnapshot>(await resp.text(), resp.status);
         const reqFinishedAt = Date.now();
-        if (!parsed.ok || cancelled) return;
+        if (!parsed.ok || cancelled || seq !== syncReqSeqRef.current) return;
 
         const snap = parsed.data;
         if (snap.symbol !== selectedSymbol || snap.timeframe !== timeframe) return;
@@ -668,10 +728,21 @@ export default function App() {
           setNowMs(Date.now() + serverOffsetMsRef.current);
         }
 
+        if (snap.marketStatus) {
+          setServerMarketStatus({ symbol: snap.symbol, status: snap.marketStatus });
+        }
+
+        const snapIsOpen = snap.marketStatus ? snap.marketStatus.isOpen : true;
+
         if (Array.isArray(snap.candles) && snap.candles.length > 0) {
           const currentQuote = liveQuoteRef.current;
+          const hasRealtimeTransport =
+            Boolean(asset.binanceSymbol) ||
+            Boolean(asset.binanceFapiSymbol) ||
+            !isOtcSymbol(selectedSymbol);
           const hasFresherWsQuote =
-            Boolean(asset.binanceSymbol) &&
+            snapIsOpen &&
+            hasRealtimeTransport &&
             Boolean(currentQuote) &&
             currentQuote!.symbol === selectedSymbol &&
             Date.now() - currentQuote!.timeMs < 1500;
@@ -706,9 +777,21 @@ export default function App() {
         if (snap.tradeCycle) {
           const prevCycle = tradeCycleRef.current;
           const nextCycle = snap.tradeCycle;
+          const hasAnyExternalTrade = Boolean(tradesRef.current.find((tr) => tr.outcome === 'ACTIVE'));
           setTradeCycle(nextCycle);
 
+          if (!snapIsOpen) {
+            return;
+          }
+
+          setVoiceActiveTradeLock(
+            hasAnyExternalTrade ||
+              nextCycle.phase === 'GET_READY' ||
+              nextCycle.phase === 'LOCKED'
+          );
+
           if (
+            !hasAnyExternalTrade &&
             nextCycle.phase === 'PRE_ALERT' &&
             nextCycle.preAlert &&
             lastPreAlertAtRef.current !== nextCycle.preAlert.startedAt
@@ -720,11 +803,13 @@ export default function App() {
               nextCycle.preAlert.leadSeconds,
               lang,
               soundAlerts || pipActive,
-              voiceAlerts
+              voiceAlerts,
+              formatExpiryLabel(effectiveExpirySeconds)
             );
           }
 
           if (
+            !hasAnyExternalTrade &&
             nextCycle.phase === 'GET_READY' &&
             nextCycle.pending &&
             lastReadyAtRef.current !== nextCycle.pending.startedAt
@@ -824,6 +909,7 @@ export default function App() {
     hasOpenPositionOnPair,
     activeView,
     asset.binanceSymbol,
+    asset.binanceFapiSymbol,
     asset.displayName,
     asset.symbol,
     asset.payout,
@@ -839,89 +925,134 @@ export default function App() {
   useEffect(() => {
     setPriceTicks([]);
     fetchCandles(selectedSymbol, timeframe, true);
-    const syncMs = asset.binanceSymbol || asset.spotBinanceSymbol ? 15000 : 25000;
+    const syncMs = asset.binanceSymbol || asset.binanceFapiSymbol || asset.spotBinanceSymbol ? 15000 : 25000;
     const intervalId = window.setInterval(() => {
       if (Date.now() - lastSyncOkAtRef.current < 5000) return;
+      if (!marketStatus.isOpen) return;
       if (autoScan || hasOpenPositionOnPair) {
-        if (asset.binanceSymbol || asset.spotBinanceSymbol || asset.yahooSymbol) {
+        if (
+          asset.binanceSymbol ||
+          asset.binanceFapiSymbol ||
+          asset.spotBinanceSymbol ||
+          asset.yahooSymbol ||
+          asset.swissquotePair
+        ) {
           fetchCandles(selectedSymbol, timeframe, false);
         }
       }
     }, syncMs);
     return () => window.clearInterval(intervalId);
-  }, [selectedSymbol, timeframe, autoScan, hasOpenPositionOnPair, asset.binanceSymbol, asset.spotBinanceSymbol, asset.yahooSymbol, fetchCandles]);
+  }, [
+    selectedSymbol,
+    timeframe,
+    autoScan,
+    hasOpenPositionOnPair,
+    marketStatus.isOpen,
+    asset.binanceSymbol,
+    asset.binanceFapiSymbol,
+    asset.spotBinanceSymbol,
+    asset.yahooSymbol,
+    asset.swissquotePair,
+    fetchCandles,
+  ]);
 
-  // Zero-Delay Live Tick Engine:
-  // 1) Real-time Binance WebSocket (@trade) for live Crypto/EUR/GBP/AUD/Gold pairs (with 450ms REST fallback)
-  // 2) Smooth 85ms sub-second Quotex micro-tick engine for all 24/7 OTC & FX pairs
+  // Zero-Delay Exness-Matched Live Tick Engine:
+  // 1) Gold & Silver (`binanceFapiSymbol`): direct Binance Futures WS + SSE Swissquote session guard (freezes cleanly on rollover/weekend close)
+  // 2) Live Crypto (`binanceSymbol`): direct Binance Spot WS (@trade) with REST fallback
+  // 3) Real Forex & Commodities (`!isOtcSymbol`): zero-lag SSE `/api/market/stream` Swissquote/Exchange BBO (NEVER synthetic OTC noise!)
+  // 4) Quotex Private `_OTC` Pairs: smooth 100ms sub-second micro-tick engine
   useEffect(() => {
     let cancelled = false;
     let ws: WebSocket | null = null;
     let wsConnected = false;
+    let sse: EventSource | null = null;
     let fallbackPollId: number | null = null;
     let flushId: number | null = null;
     let otcTickId: number | null = null;
+    const decimals = asset.decimals;
 
-    if (asset.binanceSymbol) {
-      const binanceSym = asset.binanceSymbol;
-      const lowerSym = binanceSym.toLowerCase();
-      const decimals = asset.decimals;
-      const isXauGoldBasis = asset.goldApiSymbol === 'XAU';
-      let goldScaleRatio = 1;
-      let goldRatioResolved = !isXauGoldBasis;
-      let goldRatioIntervalId: number | null = null;
+    // 1. Live Metals (Gold XAUUSDT / Silver XAGUSDT) & Spot Crypto via Binance WebSocket
+    if (asset.binanceFapiSymbol || asset.binanceSymbol) {
+      const isFapi = Boolean(asset.binanceFapiSymbol);
+      const streamSym = (asset.binanceFapiSymbol || asset.binanceSymbol)!;
+      const lowerSym = streamSym.toLowerCase();
       let lastFlushedPrice = 0;
 
-      const refreshGoldScaleRatio = async () => {
-        if (!isXauGoldBasis || cancelled) return;
-        const [xauSpot, paxgSpot] = await Promise.all([
-          fetchLiveGoldApiSpot('XAU'),
-          fetchLiveBinanceSpotPrice(binanceSym),
-        ]);
-        if (!cancelled && xauSpot && paxgSpot && xauSpot > 0 && paxgSpot > 0) {
-          const nextRatio = xauSpot / paxgSpot;
-          if (nextRatio > 0.75 && nextRatio < 1.35) {
-            goldScaleRatio = nextRatio;
-            goldRatioResolved = true;
-          }
+      // Subscribe to SSE stream on Metals to track live NY rollover / Swissquote status
+      if (isFapi && typeof EventSource !== 'undefined') {
+        try {
+          sse = new EventSource(`/api/market/stream?symbol=${encodeURIComponent(selectedSymbol)}`);
+          sse.onmessage = (ev) => {
+            if (cancelled) return;
+            try {
+              const payload = JSON.parse(String(ev.data)) as {
+                price?: number;
+                timeMs?: number;
+                marketStatus?: MarketSessionStatus;
+              };
+              if (payload.marketStatus) {
+                setServerMarketStatus({ symbol: selectedSymbol, status: payload.marketStatus });
+              }
+              if (
+                payload.marketStatus?.isOpen &&
+                !wsConnected &&
+                typeof payload.price === 'number' &&
+                payload.price > 0
+              ) {
+                liveQuoteRef.current = {
+                  symbol: selectedSymbol,
+                  price: payload.price,
+                  timeMs: payload.timeMs || Date.now(),
+                };
+              }
+            } catch {
+              // ignore malformed SSE event
+            }
+          };
+        } catch {
+          // ignore EventSource errors
         }
-      };
-      if (isXauGoldBasis) {
-        void refreshGoldScaleRatio();
-        goldRatioIntervalId = window.setInterval(() => {
-          void refreshGoldScaleRatio();
-        }, 5000);
       }
 
-      const normalizeIncomingPrice = (rawPrice: number): number => {
-        if (!isXauGoldBasis) return rawPrice;
-        if (!goldRatioResolved) {
-          const seedClose = candlesRef.current[candlesRef.current.length - 1]?.close ?? 0;
-          if (seedClose > 0 && Math.abs(seedClose - rawPrice) / rawPrice > 0.002) {
-            const inferred = seedClose / rawPrice;
-            if (inferred > 0.75 && inferred < 1.35) {
-              goldScaleRatio = inferred;
-              goldRatioResolved = true;
-            }
-          }
-        }
-        return Number((rawPrice * goldScaleRatio).toFixed(decimals));
-      };
+      if (!marketStatus.isOpen) {
+        return () => {
+          cancelled = true;
+          sse?.close();
+        };
+      }
 
-      const wsEndpoints = [
-        `wss://data-stream.binance.vision/ws/${lowerSym}@trade`,
-      ];
+      const wsEndpoints = isFapi
+        ? [`wss://fstream.binance.com/ws/${lowerSym}@trade`]
+        : [`wss://data-stream.binance.vision/ws/${lowerSym}@trade`];
       let endpointIdx = 0;
 
       const startRestFallback = () => {
         if (fallbackPollId !== null || cancelled) return;
         const pollSpot = async () => {
           if (cancelled || wsConnected) return;
-          const spot = await fetchLiveBinanceSpotPrice(binanceSym);
+          let spot = isFapi
+            ? await fetchLiveBinanceFapiSpotPrice(streamSym)
+            : await fetchLiveBinanceSpotPrice(streamSym);
+          if ((!spot || spot <= 0) && !cancelled) {
+            try {
+              const tickResp = await fetch(
+                `/api/market/tick?symbol=${encodeURIComponent(selectedSymbol)}`,
+                { credentials: 'same-origin' }
+              );
+              if (tickResp.ok) {
+                const tickJson = (await tickResp.json()) as { price?: number };
+                if (typeof tickJson.price === 'number' && tickJson.price > 0) {
+                  spot = tickJson.price;
+                }
+              }
+            } catch {
+              // ignore server tick fallback network hiccup
+            }
+          }
           if (!cancelled && spot && spot > 0) {
             liveQuoteRef.current = {
               symbol: selectedSymbol,
-              price: normalizeIncomingPrice(spot),
+              price: Number(spot.toFixed(decimals)),
               timeMs: Date.now(),
             };
           }
@@ -929,7 +1060,7 @@ export default function App() {
         void pollSpot();
         fallbackPollId = window.setInterval(() => {
           void pollSpot();
-        }, hasOpenPositionOnPair ? 300 : 500);
+        }, hasOpenPositionOnPair ? 300 : 450);
       };
 
       const connectWs = () => {
@@ -952,8 +1083,11 @@ export default function App() {
               const payload = JSON.parse(String(event.data)) as { p?: string };
               const rawPrice = Number(payload?.p);
               if (Number.isFinite(rawPrice) && rawPrice > 0) {
-                const scaled = normalizeIncomingPrice(rawPrice);
-                liveQuoteRef.current = { symbol: selectedSymbol, price: scaled, timeMs: Date.now() };
+                liveQuoteRef.current = {
+                  symbol: selectedSymbol,
+                  price: Number(rawPrice.toFixed(decimals)),
+                  timeMs: Date.now(),
+                };
               }
             } catch {
               // ignore malformed frame
@@ -981,7 +1115,6 @@ export default function App() {
 
       connectWs();
 
-      // Zero-lag 100ms WebSocket flush into live price, candles & pattern scanner
       flushId = window.setInterval(() => {
         if (cancelled) return;
         if (typeof document !== 'undefined' && document.hidden) return;
@@ -1000,7 +1133,7 @@ export default function App() {
 
       return () => {
         cancelled = true;
-        if (goldRatioIntervalId !== null) window.clearInterval(goldRatioIntervalId);
+        sse?.close();
         if (ws) {
           const closingWs = ws;
           closingWs.onclose = null;
@@ -1017,7 +1150,99 @@ export default function App() {
       };
     }
 
-    // OTC / Non-Binance FX: crisp 100ms micro-tick engine feeding throttled canvas + 140ms React state
+    // 2. Real Forex / Commodities (!isOtcSymbol): Authentic sub-second SSE stream — ZERO synthetic OTC ticks
+    if (!isOtcSymbol(selectedSymbol)) {
+      const startTickRestFallback = () => {
+        if (fallbackPollId !== null || cancelled) return;
+        const pollTick = async () => {
+          if (cancelled) return;
+          try {
+            const resp = await fetch(
+              `/api/market/tick?symbol=${encodeURIComponent(selectedSymbol)}`,
+              { credentials: 'same-origin' }
+            );
+            if (!resp.ok || cancelled) return;
+            const parsed = parseSafeJsonText<{
+              price: number | null;
+              timeMs: number;
+              marketStatus: MarketSessionStatus;
+            }>(await resp.text(), resp.status);
+            if (!parsed.ok || cancelled) return;
+            if (parsed.data.marketStatus) {
+              setServerMarketStatus({ symbol: selectedSymbol, status: parsed.data.marketStatus });
+            }
+            if (
+              parsed.data.marketStatus?.isOpen &&
+              typeof parsed.data.price === 'number' &&
+              parsed.data.price > 0
+            ) {
+              const price = Number(parsed.data.price.toFixed(decimals));
+              const now = Date.now();
+              liveQuoteRef.current = { symbol: selectedSymbol, price, timeMs: now };
+              setLiveTickQuote({ symbol: selectedSymbol, price });
+              setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));
+              setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price }]);
+            }
+          } catch {
+            // keep existing chart if offline
+          }
+        };
+        void pollTick();
+        fallbackPollId = window.setInterval(() => {
+          void pollTick();
+        }, hasOpenPositionOnPair ? 350 : 500);
+      };
+
+      if (typeof EventSource !== 'undefined') {
+        try {
+          sse = new EventSource(`/api/market/stream?symbol=${encodeURIComponent(selectedSymbol)}`);
+          sse.onmessage = (ev) => {
+            if (cancelled) return;
+            try {
+              const payload = JSON.parse(String(ev.data)) as {
+                price?: number | null;
+                timeMs?: number;
+                marketStatus?: MarketSessionStatus;
+              };
+              if (payload.marketStatus) {
+                setServerMarketStatus({ symbol: selectedSymbol, status: payload.marketStatus });
+              }
+              if (
+                payload.marketStatus?.isOpen &&
+                typeof payload.price === 'number' &&
+                payload.price > 0
+              ) {
+                const price = Number(payload.price.toFixed(decimals));
+                const now = Date.now();
+                liveQuoteRef.current = { symbol: selectedSymbol, price, timeMs: now };
+                setLiveTickQuote({ symbol: selectedSymbol, price });
+                setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));
+                setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price }]);
+              }
+            } catch {
+              // ignore malformed SSE packet
+            }
+          };
+          sse.onerror = () => {
+            sse?.close();
+            sse = null;
+            startTickRestFallback();
+          };
+        } catch {
+          startTickRestFallback();
+        }
+      } else {
+        startTickRestFallback();
+      }
+
+      return () => {
+        cancelled = true;
+        sse?.close();
+        if (fallbackPollId !== null) window.clearInterval(fallbackPollId);
+      };
+    }
+
+    // 3. Strictly Quotex Private `_OTC` Pairs: 24/7 crisp 100ms sub-second micro-tick engine
     const expectedKey = `${selectedSymbol}:${timeframe}`;
     let lastTickEmit = 0;
     let lastSeedVersion = -1;
@@ -1057,9 +1282,10 @@ export default function App() {
     selectedSymbol,
     timeframe,
     asset.binanceSymbol,
-    asset.goldApiSymbol,
+    asset.binanceFapiSymbol,
     asset.decimals,
     hasOpenPositionOnPair,
+    marketStatus.isOpen,
   ]);
 
   // Full 5-Timeframe Top-Down Matrix (1D -> 1H -> 5m -> 2m -> 1m) background scan for active pair
@@ -1313,7 +1539,9 @@ export default function App() {
   // Local Trade Cycle Progression (active only when offline or /api/market/sync is unavailable)
   useEffect(() => {
     if (Date.now() - lastSyncOkAtRef.current < 4500) return;
+    if (!marketStatus.isOpen) return;
     const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
+    const hasAnyExternalTrade = Boolean(anyActiveUserTrade);
     const result = advanceTradeCycle({
       state: tradeCycle,
       asset: asset.displayName,
@@ -1323,13 +1551,24 @@ export default function App() {
       latestCandleTime,
       livePattern,
       nowMs,
+      hasExternalActiveTrade: hasAnyExternalTrade,
     });
 
     if (result.nextState !== tradeCycle) {
       setTradeCycle(result.nextState);
     }
 
-    if (result.enteredPreAlert && lastPreAlertAtRef.current !== result.enteredPreAlert.startedAt) {
+    setVoiceActiveTradeLock(
+      hasAnyExternalTrade ||
+        result.nextState.phase === 'GET_READY' ||
+        result.nextState.phase === 'LOCKED'
+    );
+
+    if (
+      !hasAnyExternalTrade &&
+      result.enteredPreAlert &&
+      lastPreAlertAtRef.current !== result.enteredPreAlert.startedAt
+    ) {
       lastPreAlertAtRef.current = result.enteredPreAlert.startedAt;
       playPreAlertChimeAndVoice(
         result.enteredPreAlert.direction,
@@ -1337,11 +1576,16 @@ export default function App() {
         result.enteredPreAlert.leadSeconds,
         lang,
         soundAlerts || pipActive,
-        voiceAlerts
+        voiceAlerts,
+        formatExpiryLabel(effectiveExpirySeconds)
       );
     }
 
-    if (result.enteredGetReady && lastReadyAtRef.current !== result.enteredGetReady.startedAt) {
+    if (
+      !hasAnyExternalTrade &&
+      result.enteredGetReady &&
+      lastReadyAtRef.current !== result.enteredGetReady.startedAt
+    ) {
       lastReadyAtRef.current = result.enteredGetReady.startedAt;
       playGetReadyHornAlert(
         result.enteredGetReady.direction,
@@ -1417,6 +1661,8 @@ export default function App() {
     voiceAlerts,
     pipActive,
     lang,
+    marketStatus.isOpen,
+    anyActiveUserTrade,
   ]);
 
   const handleStartNewTradeCycle = useCallback(() => {
@@ -1424,7 +1670,7 @@ export default function App() {
   }, []);
 
   const handleScanLiveChart = useCallback(async () => {
-    if (candles.length === 0) return;
+    if (candles.length === 0 || !marketStatus.isOpen) return;
     setIsScanningLive(true);
     setLiveScanError(null);
     const buildClientBrainSignal = (): AISignal | null => {
@@ -1469,6 +1715,12 @@ export default function App() {
         tradeVerdictStatus: verdictStatus,
         nextCandleForecastEn: livePattern.nextCandleForecastEn,
         nextCandleForecastUr: livePattern.nextCandleForecastUr,
+        recommendedMinutes: livePattern.recommendedMinutes,
+        targetWindowEn: livePattern.targetWindowEn,
+        targetWindowUr: livePattern.targetWindowUr,
+        exitRuleEn: livePattern.exitRuleEn,
+        exitRuleUr: livePattern.exitRuleUr,
+        sessionLabel: livePattern.sessionContext?.sessionNameEn,
         tradeSetup: livePattern.tradeSetup,
       };
     };
@@ -1575,6 +1827,7 @@ export default function App() {
     voiceAlerts,
     pipActive,
     lang,
+    marketStatus.isOpen,
   ]);
 
   const handleAnalyzeVisionImage = useCallback(
@@ -1634,6 +1887,7 @@ export default function App() {
       expirySec: number,
       options?: PlaceTradeOrderOptions
     ) => {
+      if (!marketStatus.isOpen) return;
       const liveEntry = getLatestLivePrice();
       if (liveEntry <= 0) return;
       const now = Date.now();
@@ -1675,6 +1929,7 @@ export default function App() {
       asset,
       timeframe,
       forexOnlyMode,
+      marketStatus.isOpen,
     ]
   );
 
@@ -2227,6 +2482,10 @@ export default function App() {
               onToggleForexOnly={handleToggleForexOnly}
               pcWindowMode={pcWindowMode}
               onTogglePcWindow={() => setPcWindowMode((v) => !v)}
+              marketStatus={marketStatus}
+              marketIntelligence={marketIntelligence}
+              sessionContext={sessionContext}
+              hasActiveUserTrade={Boolean(anyActiveUserTrade)}
               lang={lang}
             />
           )}
@@ -2244,6 +2503,7 @@ export default function App() {
               radarItems={effectiveRadarItems}
               livePattern={livePattern}
               marketIntelligence={marketIntelligence}
+              marketStatus={marketStatus}
               feedSource={feedSource}
               isLoadingCandles={isLoadingCandles}
               technical={technical}

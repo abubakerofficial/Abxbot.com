@@ -390,3 +390,66 @@ test('tradeCycle in forex mode uses BUY/SELL SL/TP headlines and auto-settles on
   });
   assert.equal(slHit.newlySettled?.outcome, 'LOSS');
 });
+
+test('single-focus lock suppresses secondary PRE_ALERT/GET_READY while external trade is active and lockGeminiSignalCycle never interrupts GET_READY/LOCKED', async () => {
+  const { lockGeminiSignalCycle } = await import('./tradeCycle');
+  const t0 = 1_700_000_000_000;
+  const init = createInitialTradeCycle('XAU/USD (Gold)', 60, t0);
+
+  // With hasExternalActiveTrade = true, WAITING must NOT fire PRE_ALERT or GET_READY
+  const blocked = advanceTradeCycle({
+    state: init,
+    asset: 'XAU/USD (Gold)',
+    expirySeconds: 60,
+    currentPrice: 3020,
+    latestCandleTime: 1000,
+    livePattern: makeConfirmedPattern('UP', 60),
+    nowMs: t0 + 4000,
+    hasExternalActiveTrade: true,
+  });
+  assert.equal(blocked.nextState.phase, 'WAITING');
+  assert.equal(blocked.enteredGetReady, null);
+  assert.equal(blocked.enteredPreAlert, null);
+
+  // Enter GET_READY first when clear
+  const ready = advanceTradeCycle({
+    state: init,
+    asset: 'XAU/USD (Gold)',
+    expirySeconds: 60,
+    currentPrice: 3020,
+    latestCandleTime: 1000,
+    livePattern: makeConfirmedPattern('UP', 60),
+    nowMs: t0 + 4000,
+  }).nextState;
+  assert.equal(ready.phase, 'GET_READY');
+
+  // Calling lockGeminiSignalCycle while already in GET_READY must preserve GET_READY without panicking
+  const unInterrupted = lockGeminiSignalCycle(
+    ready,
+    {
+      id: 'sig-lock-test',
+      timestamp: t0 + 4200,
+      asset: 'BTC/USD',
+      timeframe: '1m',
+      sourceMode: 'live-chart',
+      signal: 'DOWN',
+      shouldTrade: true,
+      confidence: 90,
+      suggestedExpiry: '1m',
+      patternDetected: 'Bearish Engulfing',
+      shortVerdictEn: 'Take DOWN',
+      shortVerdictUr: 'DOWN لیں',
+      summaryEn: 'reason',
+      summaryUr: 'وجہ',
+      experienceNote: 'exp',
+      riskWarning: 'none',
+    },
+    95000,
+    60,
+    1000,
+    t0 + 4200
+  );
+  assert.equal(unInterrupted.phase, 'GET_READY');
+  assert.equal(unInterrupted.pending?.direction, 'UP');
+});
+

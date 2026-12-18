@@ -5,6 +5,7 @@ import {
   calculateRSI,
   computeTechnicalSummary,
 } from './indicators';
+import type { GlobalSessionContext } from './marketSessions';
 
 export type MarketRegime = 'STRONG_TREND' | 'TRENDING' | 'CHOPPY';
 export type DivergenceKind = 'BULLISH' | 'BEARISH' | 'NONE';
@@ -114,6 +115,7 @@ export interface BookBrainVerdict {
   majorResistance: number;
   backtest: BacktestSnapshot;
   candleScan?: CandleScanVerdict;
+  session?: GlobalSessionContext;
   signals: string[];
   summaryEn: string;
   summaryUr: string;
@@ -1096,7 +1098,8 @@ export function runLiveChartBacktest(
 export function evaluateTradingBookBrain(
   candles: Candle[],
   technical: TechnicalSummary,
-  htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' = 'SIDEWAYS'
+  htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' = 'SIDEWAYS',
+  sessionContext?: GlobalSessionContext
 ): BookBrainVerdict {
   const atr = technical.atr14 && technical.atr14 > 0 ? technical.atr14 : calculateATR(candles, 14);
   const adxData = calculateADX(candles, 14);
@@ -1454,6 +1457,16 @@ export function evaluateTradingBookBrain(
     ? vetoReasonUr
     : `${playbookNameUr} · ${candleScan.reasonUr} · ADX ${adxData.adx}${btTextUr}`;
 
+  if (sessionContext && sessionContext.regime === 'OVERLAP_BREAKOUT' && bias !== 'NEUTRAL') {
+    scoreDelta += 3;
+    signals.push(sessionContext.sessionNameEn);
+  } else if (sessionContext && sessionContext.regime === 'LOW_LIQUIDITY' && signals.length < 2 && !veto) {
+    veto = true;
+    vetoDirection = 'BOTH';
+    vetoReasonEn = `${sessionContext.sessionNameEn}: thin rollover liquidity — waiting for London/NY/OTC volume or A+ confluence.`;
+    vetoReasonUr = `${sessionContext.sessionNameUr}: کم لیکویڈیٹی والا وقت — لندن/نیویارک یا OTC صاف سیٹ اپ کا انتظار کریں۔`;
+  }
+
   return {
     bias,
     scoreDelta,
@@ -1486,6 +1499,7 @@ export function evaluateTradingBookBrain(
     majorResistance: zones.majorResistance,
     backtest,
     candleScan,
+    session: sessionContext,
     signals: signals.slice(0, 4),
     summaryEn,
     summaryUr,

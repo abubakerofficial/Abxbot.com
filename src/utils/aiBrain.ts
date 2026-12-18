@@ -8,6 +8,7 @@ import type {
   TradeRecord,
 } from '../types/trading.ts';
 import { computeTechnicalSummary } from './indicators.ts';
+import { getGlobalMarketSession } from './marketSessions.ts';
 import { evaluateLivePattern } from './patternEngine.ts';
 import type { MultiTimeframeMatrix } from './tradingBrain.ts';
 
@@ -129,6 +130,7 @@ function buildBookBrainSignalPayload(params: {
     shouldTrade,
     confidence: readout.confidence,
     suggestedExpiry: readout.suggestedExpiry,
+    recommendedMinutes: readout.recommendedMinutes,
     patternDetected: readout.patternName,
     shortVerdictEn:
       signal === 'UP'
@@ -155,6 +157,11 @@ function buildBookBrainSignalPayload(params: {
     tradeVerdictStatus: verdictStatus,
     nextCandleForecastEn: readout.nextCandleForecastEn,
     nextCandleForecastUr: readout.nextCandleForecastUr,
+    targetWindowEn: readout.targetWindowEn,
+    targetWindowUr: readout.targetWindowUr,
+    exitRuleEn: readout.exitRuleEn,
+    exitRuleUr: readout.exitRuleUr,
+    sessionLabel: readout.sessionContext?.sessionNameEn,
     tradeSetup: readout.tradeSetup,
   };
 }
@@ -168,7 +175,8 @@ export const MASTER_TRADER_BRAIN = [
   `3. FAKEOUT & CHOPPY MARKET FILTER: If the market is sideways/ranging in mid-range chop, dead-zone micro-bars (<0.42x ATR), or wicks are erratic with no clear structure, strictly output SKIP ("NO TRADE / WAIT") to protect capital. Never force a trade.`,
   `4. HEADROOM & OVEREXTENSION GUARD: Never buy directly underneath a major Resistance ceiling or psychological round number (.00/.50), never sell directly onto Support, and never chase price stretched >2.45x ATR from EMA9.`,
   `5. ICT ORDER BLOCK & 2ND ENTRY: Prioritize retests of bullish/bearish Order Blocks and Al Brooks 2nd-entry pullbacks to EMA21 after strong displacement.`,
-  `6. STRICT RISK MANAGEMENT & SINGLE-FOCUS DISCIPLINE: Maintain minimum 1:2 Risk-to-Reward with logical Swing/ATR invalidation, and stay locked on ONE active high-probability setup at a time without panicking over simultaneous pairs.`,
+  `6. GLOBAL SESSION CALIBRATION (London / Europe / New York / Tokyo / PKT): Adapt to breakout flow during London-NY Overlap (5–9 PM PKT), range sweeps in Tokyo, and strict selectivity during thin NY rollover.`,
+  `7. DURATION, TARGET & SINGLE-FOCUS DISCIPLINE: State exact holding duration in minutes/seconds, expected target zone, and explicit TAKE vs END/EXIT command. Stay focused on ONE high-probability trade at a time.`,
   ``,
   `BOOK REFERENCE SYNTHESIS:`,
   ...TRADING_BOOKS.map(
@@ -176,9 +184,9 @@ export const MASTER_TRADER_BRAIN = [
   ),
   ``,
   `OUTPUT MANDATE:`,
-  `- Tell Abubakar clearly whether to TAKE A TRADE (UP/BUY or DOWN/SELL) or SKIP (NO TRADE / WAIT).`,
+  `- Tell Abubakar clearly whether to TAKE A TRADE (UP/BUY or DOWN/SELL) or SKIP (NO TRADE / WAIT), exact duration in minutes, target price expectation, and when to END/EXIT.`,
   `- Keep shortVerdictEn (max 8 words) and shortVerdictUr (max 10 Urdu words) instantly scannable on the top overlay bar.`,
-  `- Write natural, clear Urdu/Roman Urdu explanations covering Market Structure, Candlestick Psychology, and Risk Warning.`,
+  `- Write natural, clear Urdu/Roman Urdu explanations covering Market Structure, Candlestick Psychology, Session Timing, and Risk Warning.`,
 ].join('\n');
 
 export const SIGNAL_SCHEMA = {
@@ -198,7 +206,11 @@ export const SIGNAL_SCHEMA = {
     },
     suggestedExpiry: {
       type: Type.STRING,
-      description: 'Recommended expiry such as 1m, 2m, or 5m.',
+      description: 'Recommended expiry such as 1m, 2m, 5m, or 15m.',
+    },
+    recommendedMinutes: {
+      type: Type.NUMBER,
+      description: 'Recommended trade duration in minutes (e.g. 1, 2, 5, 15, or 0.25 for 15s).',
     },
     patternDetected: {
       type: Type.STRING,
@@ -227,6 +239,22 @@ export const SIGNAL_SCHEMA = {
     riskWarning: {
       type: Type.STRING,
       description: 'Brief invalidation level or discipline note.',
+    },
+    targetWindowEn: {
+      type: Type.STRING,
+      description: 'Expected target level and bar/minute horizon in English.',
+    },
+    targetWindowUr: {
+      type: Type.STRING,
+      description: 'Expected target level and minute horizon in Urdu.',
+    },
+    exitRuleEn: {
+      type: Type.STRING,
+      description: 'Explicit instruction on whether to TAKE and when to END/close trade.',
+    },
+    exitRuleUr: {
+      type: Type.STRING,
+      description: 'Explicit Urdu instruction on whether to TAKE trade and when to END/close.',
     },
   },
   required: [
@@ -360,8 +388,11 @@ export async function analyzeChartWithGemini(
     };
   }
 
+  const sessionCtx = getGlobalMarketSession(Date.now(), asset);
+
   const promptText = [
     `Scan this ${sourceMode === 'quotex-vision' ? 'live Quotex chart screen capture' : 'live candlestick chart'} for ${asset} (Chart: ${timeframe}, TARGET TRADE EXPIRY: ${selectedExpiry}).`,
+    `GLOBAL SESSION & PKT CLOCK: ${sessionCtx.sessionNameEn} | ${sessionCtx.pktDayHourLabel} | Regime: ${sessionCtx.regimeLabelEn}. Guidance: ${sessionCtx.guidanceEn}`,
     `Predict specifically whether the market will close UP (BUY/CALL) or DOWN (SELL/PUT) over the NEXT ${selectedExpiry}, or SKIP if no clean A+ confirmation exists. Set suggestedExpiry to "${selectedExpiry}".`,
     ``,
     `SESSION WIN/LOSS EXPERIENCE MEMORY:`,
@@ -378,12 +409,14 @@ export async function analyzeChartWithGemini(
         })}`
       : '',
     marketIntelligence
-      ? `LIVE MULTI-EXCHANGE, ORDERBOOK & WEB SENTIMENT (${marketIntelligence.sourcesVisitedCount} SOURCES): ${JSON.stringify({
+      ? `LIVE MULTI-EXCHANGE, ORDERBOOK & ANALYST NEWS BRAIN (${marketIntelligence.sourcesVisitedCount} SOURCES): ${JSON.stringify({
           consensusDirection: marketIntelligence.consensusDirection,
           consensusScore: marketIntelligence.consensusScore,
           orderbookBuyPct: marketIntelligence.orderbookBuyPct,
           sentiment: marketIntelligence.sentimentLabel,
           newsBias: marketIntelligence.newsBias,
+          analystVerdict: marketIntelligence.analystVerdictEn,
+          newsEvents: (marketIntelligence.newsEvents ?? []).slice(0, 3).map((e) => `${e.publisher}(${e.impact}/${e.bias}): ${e.title}`),
           sources: marketIntelligence.sources.map((s) => `${s.source}:${s.bias}(${s.metricText})`),
         })}`
       : '',
@@ -438,6 +471,12 @@ export async function analyzeChartWithGemini(
           ? Math.max(11, 100 - normalizedConfidence)
           : 76;
 
+    const resolvedExpiry = String(parsed.suggestedExpiry ?? selectedExpiry);
+    const parsedMinutes =
+      typeof parsed.recommendedMinutes === 'number' && parsed.recommendedMinutes > 0
+        ? parsed.recommendedMinutes
+        : Number((parseExpiryToSeconds(resolvedExpiry) / 60).toFixed(2));
+
     return {
       status: 200,
       payload: {
@@ -449,7 +488,8 @@ export async function analyzeChartWithGemini(
         signal: normalizedSignal,
         shouldTrade: geminiShouldTrade,
         confidence: normalizedConfidence,
-        suggestedExpiry: String(parsed.suggestedExpiry ?? timeframe),
+        suggestedExpiry: resolvedExpiry,
+        recommendedMinutes: parsedMinutes,
         patternDetected: String(parsed.patternDetected ?? 'Price Action Setup'),
         shortVerdictEn: String(parsed.shortVerdictEn ?? ''),
         shortVerdictUr: String(parsed.shortVerdictUr ?? ''),
@@ -471,6 +511,31 @@ export async function analyzeChartWithGemini(
           typeof fallbackPayload?.nextCandleForecastUr === 'string'
             ? fallbackPayload.nextCandleForecastUr
             : undefined,
+        targetWindowEn:
+          typeof parsed.targetWindowEn === 'string' && parsed.targetWindowEn.trim()
+            ? parsed.targetWindowEn
+            : typeof fallbackPayload?.targetWindowEn === 'string'
+              ? fallbackPayload.targetWindowEn
+              : undefined,
+        targetWindowUr:
+          typeof parsed.targetWindowUr === 'string' && parsed.targetWindowUr.trim()
+            ? parsed.targetWindowUr
+            : typeof fallbackPayload?.targetWindowUr === 'string'
+              ? fallbackPayload.targetWindowUr
+              : undefined,
+        exitRuleEn:
+          typeof parsed.exitRuleEn === 'string' && parsed.exitRuleEn.trim()
+            ? parsed.exitRuleEn
+            : typeof fallbackPayload?.exitRuleEn === 'string'
+              ? fallbackPayload.exitRuleEn
+              : undefined,
+        exitRuleUr:
+          typeof parsed.exitRuleUr === 'string' && parsed.exitRuleUr.trim()
+            ? parsed.exitRuleUr
+            : typeof fallbackPayload?.exitRuleUr === 'string'
+              ? fallbackPayload.exitRuleUr
+              : undefined,
+        sessionLabel: sessionCtx.sessionNameEn,
         tradeSetup:
           fallbackPayload && typeof fallbackPayload.tradeSetup === 'object'
             ? fallbackPayload.tradeSetup

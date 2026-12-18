@@ -54,6 +54,11 @@ export interface LockedTradeCall {
   stopLoss?: number;
   takeProfit?: number;
   takeProfit2?: number;
+  recommendedMinutes?: number;
+  targetWindowEn?: string;
+  targetWindowUr?: string;
+  exitRuleEn?: string;
+  exitRuleUr?: string;
 }
 
 export interface CompletedCycleOutcome {
@@ -140,7 +145,12 @@ export function lockGeminiSignalCycle(
   candleTime: number,
   nowMs = Date.now()
 ): TradeCycleState {
-  if (state.phase === 'LOCKED' || signal.signal === 'SKIP' || !signal.shouldTrade) {
+  if (
+    state.phase === 'LOCKED' ||
+    state.phase === 'GET_READY' ||
+    signal.signal === 'SKIP' ||
+    !signal.shouldTrade
+  ) {
     return state;
   }
   if (entryPrice <= 0) return state;
@@ -171,6 +181,12 @@ export function lockGeminiSignalCycle(
       experienceNoteEn: signal.experienceNote,
       experienceNoteUr: signal.experienceNote,
       source: 'gemini',
+      recommendedMinutes:
+        signal.recommendedMinutes ?? Number((expirySeconds / 60).toFixed(expirySeconds < 60 ? 2 : 0)),
+      targetWindowEn: signal.targetWindowEn,
+      targetWindowUr: signal.targetWindowUr,
+      exitRuleEn: signal.exitRuleEn,
+      exitRuleUr: signal.exitRuleUr,
     },
     nextReadyUntil: 0,
   };
@@ -185,6 +201,7 @@ export interface AdvanceCycleInput {
   livePattern: LivePatternReadout | null;
   nowMs: number;
   mode?: 'binary' | 'forex';
+  hasExternalActiveTrade?: boolean;
 }
 
 export interface AdvanceCycleResult {
@@ -205,7 +222,16 @@ export interface AdvanceCycleResult {
  *   NEXT_READY --(next candle or manual click)--> WAITING
  */
 export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult {
-  const { state, asset, expirySeconds, currentPrice, latestCandleTime, livePattern, nowMs } = input;
+  const {
+    state,
+    asset,
+    expirySeconds,
+    currentPrice,
+    latestCandleTime,
+    livePattern,
+    nowMs,
+    hasExternalActiveTrade = false,
+  } = input;
   const activeMode: 'binary' | 'forex' = input.mode ?? state.mode ?? 'binary';
 
   // Reset cleanly if user switched asset pair, mode, or horizon
@@ -397,6 +423,11 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       stopLoss: lp.tradeSetup?.stopLoss,
       takeProfit: lp.tradeSetup?.takeProfit1,
       takeProfit2: lp.tradeSetup?.takeProfit2,
+      recommendedMinutes: lp.recommendedMinutes,
+      targetWindowEn: lp.targetWindowEn,
+      targetWindowUr: lp.targetWindowUr,
+      exitRuleEn: lp.exitRuleEn,
+      exitRuleUr: lp.exitRuleUr,
     };
 
     return {
@@ -410,6 +441,34 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       enteredPreAlert: null,
       enteredGetReady: null,
       newlyLocked: lockedCall,
+      newlySettled: null,
+      enteredNextReady: false,
+    };
+  }
+
+  // Single-Focus Discipline: do not trigger new GET_READY / PRE_ALERT if an open trade is already running!
+  if (hasExternalActiveTrade) {
+    if (state.phase === 'PRE_ALERT' || state.phase === 'GET_READY') {
+      return {
+        nextState: {
+          ...state,
+          phase: 'WAITING',
+          waitStartedAt: nowMs,
+          preAlert: null,
+          pending: null,
+        },
+        enteredPreAlert: null,
+        enteredGetReady: null,
+        newlyLocked: null,
+        newlySettled: null,
+        enteredNextReady: false,
+      };
+    }
+    return {
+      nextState: state,
+      enteredPreAlert: null,
+      enteredGetReady: null,
+      newlyLocked: null,
       newlySettled: null,
       enteredNextReady: false,
     };
@@ -592,24 +651,26 @@ export function formatCycleHeadline(
         : 'FOREX TRADE ACTIVE: SELL (SHORT) · TP / SL TRACKING';
     }
     const rem = getCycleRemainingSeconds(state, nowMs);
+    const lockedExpEn = formatExpiryLabel(state.locked.expirySeconds).toUpperCase();
+    const lockedExpUr = formatExpiryLabelUr(state.locked.expirySeconds);
     if (state.locked.direction === 'UP') {
       return lang === 'ur'
-        ? `کنفرم ٹریڈ لاک: ابھی اپ (UP) لگائیں · ${rem}s باقی`
-        : `LOCKED ${expEn} TRADE: TAKE UP (BUY) · ${rem}s LEFT`;
+        ? `ٹریڈ لیں (UP) · مدت ${lockedExpUr} · وقت ختم پر بند کریں (${rem}s)`
+        : `TAKE UP (${lockedExpEn}) · END AFTER ${rem}s`;
     }
     return lang === 'ur'
-      ? `کنفرم ٹریڈ لاک: ابھی ڈاؤن (DOWN) لگائیں · ${rem}s باقی`
-      : `LOCKED ${expEn} TRADE: TAKE DOWN (SELL) · ${rem}s LEFT`;
+      ? `ٹریڈ لیں (DOWN) · مدت ${lockedExpUr} · وقت ختم پر بند کریں (${rem}s)`
+      : `TAKE DOWN (${lockedExpEn}) · END AFTER ${rem}s`;
   }
 
   if (state.phase === 'NEXT_READY') {
     const res = state.lastOutcome?.outcome;
     if (lang === 'ur') {
       const tag = res === 'PROFIT' ? 'پرافٹ ✓' : res === 'LOSS' ? 'لاس ✕' : 'برابر';
-      return `${tag} — چلیں نئی ٹریڈ شروع کریں!`;
+      return `ٹریڈ مکمل — بند کریں · ${tag} — چلیں نئی ٹریڈ شروع کریں!`;
     }
     const tag = res === 'PROFIT' ? 'WIN ✓' : res === 'LOSS' ? 'LOSS ✕' : 'TIE';
-    return `${tag} — LET'S START NEW TRADE!`;
+    return `TRADE ENDED — CLOSE · ${tag} — LET'S START NEW TRADE!`;
   }
 
   if (state.mode === 'forex') {

@@ -376,6 +376,18 @@ export function formatSpokenAssetName(assetName: string): string {
     .trim();
 }
 
+export function formatSpokenDuration(expiryLabel?: string): string {
+  if (!expiryLabel) return '';
+  const match = expiryLabel.trim().toLowerCase().match(/^(\d+)\s*(s|m|h|d)?$/);
+  if (!match) return expiryLabel;
+  const n = Number(match[1]);
+  const unit = match[2] ?? 'm';
+  if (unit === 's') return `${n} ${n === 1 ? 'second' : 'seconds'}`;
+  if (unit === 'h') return `${n} ${n === 1 ? 'hour' : 'hours'}`;
+  if (unit === 'd') return `${n} ${n === 1 ? 'day' : 'days'}`;
+  return `${n} ${n === 1 ? 'minute' : 'minutes'}`;
+}
+
 export interface MinimalVoiceInfo {
   name: string;
   lang: string;
@@ -469,13 +481,15 @@ export function buildVoiceAnnouncement(params: {
   lang: Language;
 }): string {
   const spokenAsset = formatSpokenAssetName(params.assetName);
+  const spokenDuration = formatSpokenDuration(params.expiryLabel);
 
   if (params.event === 'PRE_ALERT') {
     const dir = params.direction === 'DOWN' ? 'DOWN' : 'UP';
     const lead = params.leadSeconds ?? 15;
+    const durSuffix = spokenDuration ? ` for ${spokenDuration}` : '';
     return params.lang === 'ur'
-      ? `Tayar ho jayein! ${lead} second mein ${spokenAsset} par ${dir} trade aanay wali hai. Quotex pair khol lein.`
-      : `Heads up! Next ${dir} trade forming on ${spokenAsset} in ${lead} seconds. Open the pair on Quotex now.`;
+      ? `Tayar ho jayein! ${lead} second mein ${spokenAsset} par ${dir} trade${spokenDuration ? `, ${spokenDuration} ke liye` : ''} aanay wali hai. Quotex pair khol lein.`
+      : `Heads up! Next ${dir} trade forming on ${spokenAsset} in ${lead} seconds${durSuffix}. Open the pair on Quotex now.`;
   }
 
   if (params.event === 'GET_READY') {
@@ -488,26 +502,26 @@ export function buildVoiceAnnouncement(params: {
   if (params.event === 'ENTRY') {
     const dir = params.direction === 'DOWN' ? 'DOWN' : 'UP';
     const conf = typeof params.confidence === 'number' ? `, ${params.confidence} percent` : '';
-    const exp = params.expiryLabel ? `, ${params.expiryLabel}` : '';
+    const dur = spokenDuration || '1 minute';
     return params.lang === 'ur'
-      ? `Ab ${dir} laga do! ${spokenAsset}${exp}${conf}.`
-      : `Let's take next trade! Confirmed ${dir} on ${spokenAsset}${exp}${conf}.`;
+      ? `Ab ${dir} trade lein! ${spokenAsset}, ${dur}${conf}. ${dur} baad trade end karein.`
+      : `Let's take next trade! Take ${dir} on ${spokenAsset} for ${dur}${conf}. End trade after ${dur}.`;
   }
 
   // SETTLED
   if (params.outcome === 'PROFIT') {
     return params.lang === 'ur'
-      ? `Win! ${spokenAsset} par profit ho gaya! Let's start next trade!`
-      : `Win! Profit on ${spokenAsset}. Let's start next trade!`;
+      ? `Win! ${spokenAsset} par profit ho gaya! Trade end karein aur close kar dein! Let's start next trade!`
+      : `Win! Profit on ${spokenAsset}. Trade ended — close position! Let's start next trade!`;
   }
   if (params.outcome === 'LOSS') {
     return params.lang === 'ur'
-      ? `Loss on ${spokenAsset}. Filter sakht kar diya. Let's start next trade!`
-      : `Loss on ${spokenAsset}. Adjusting filter. Let's start next trade!`;
+      ? `Loss on ${spokenAsset}. Trade ended — close karein. Filter sakht kar diya. Let's start next trade!`
+      : `Loss on ${spokenAsset}. Trade ended — close trade. Adjusting filter. Let's start next trade!`;
   }
   return params.lang === 'ur'
-    ? `Tie on ${spokenAsset}. Let's start next trade!`
-    : `Tie on ${spokenAsset}. Let's start next trade!`;
+    ? `Tie on ${spokenAsset}. Trade ended — close trade! Let's start next trade!`
+    : `Tie on ${spokenAsset}. Trade ended — close trade! Let's start next trade!`;
 }
 
 export type AlertPriorityEvent = 'ENTRY' | 'SETTLED' | 'GET_READY' | 'PRE_ALERT' | 'SKIP';
@@ -548,11 +562,16 @@ export function enqueueCalmVoiceAlert(
   state: CalmAlertQueueState,
   item: Omit<CalmAlertItem, 'enqueuedAt'>,
   nowMs: number,
-  dedupeWindowMs = 4500
+  dedupeWindowMs = 4500,
+  hasActiveTradeLock = false
 ): {
   nextState: CalmAlertQueueState;
   action: 'SPEAK_NOW' | 'PREEMPT_ENTRY' | 'QUEUED' | 'DROPPED_DUPLICATE' | 'DROPPED_LOWER_PRIORITY';
 } {
+  if (hasActiveTradeLock && item.event !== 'ENTRY' && item.event !== 'SETTLED') {
+    return { nextState: state, action: 'DROPPED_LOWER_PRIORITY' };
+  }
+
   const cleanedKeys: Record<string, number> = {};
   for (const [k, ts] of Object.entries(state.recentKeys)) {
     if (nowMs - ts < 15_000) cleanedKeys[k] = ts;
@@ -644,6 +663,11 @@ let activeAudioEl: HTMLAudioElement | null = null;
 let calmQueueState = createCalmAlertQueueState();
 let safetySpeakTimer: number | null = null;
 let lastChimePlayedAt = 0;
+let voiceActiveTradeLock = false;
+
+export function setVoiceActiveTradeLock(locked: boolean): void {
+  voiceActiveTradeLock = locked;
+}
 
 function shouldPlayChime(priority: AlertPriorityEvent): boolean {
   const now = Date.now();
@@ -802,7 +826,9 @@ export function speakTradeVoice(
   const { nextState, action } = enqueueCalmVoiceAlert(
     calmQueueState,
     { event: priority, text, lang, dedupeKey: resolvedKey },
-    Date.now()
+    Date.now(),
+    4500,
+    voiceActiveTradeLock
   );
   calmQueueState = nextState;
 
@@ -822,8 +848,10 @@ export function playPreAlertChimeAndVoice(
   leadSeconds: number,
   lang: Language,
   soundEnabled: boolean,
-  speakVoice: boolean
+  speakVoice: boolean,
+  expiryLabel?: string
 ): void {
+  if (voiceActiveTradeLock) return;
   if (soundEnabled && shouldPlayChime('PRE_ALERT')) {
     triggerMobileVibration([80, 60, 80]);
     playToneSequence([
@@ -838,6 +866,7 @@ export function playPreAlertChimeAndVoice(
       assetName,
       direction,
       leadSeconds,
+      expiryLabel,
       lang,
     }),
     lang,
@@ -856,6 +885,7 @@ export function playGetReadyHornAlert(
   soundEnabled: boolean,
   speakVoice: boolean
 ): void {
+  if (voiceActiveTradeLock) return;
   if (soundEnabled && shouldPlayChime('GET_READY')) {
     triggerMobileVibration([110, 70, 110]);
     playToneSequence([

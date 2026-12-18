@@ -1,11 +1,347 @@
 import { getAssetBySymbol } from '../data/assets.ts';
-import type { Candle } from '../types/trading.ts';
+import type { Candle, MarketSessionStatus } from '../types/trading.ts';
+import { getMarketSessionStatus } from './marketHours.ts';
 
 export const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '1h', '4h', '1d']);
 
 interface FxRateCache {
   fetchedAt: number;
   rates: Record<string, number>;
+}
+
+export interface SwissquoteBboQuote {
+  bid: number;
+  ask: number;
+  mid: number;
+  ts: number;
+  ageMs: number;
+}
+
+const upstreamAgeCache = new Map<string, { ageMs: number; recordedAt: number }>();
+const swissquoteCache = new Map<string, { fetchedAt: number; quote: SwissquoteBboQuote }>();
+const swissquoteInFlight = new Map<string, Promise<SwissquoteBboQuote | null>>();
+const SWISSQUOTE_TTL_MS = 200;
+
+export function recordUpstreamQuoteAge(symbolOrPair: string, ageMs: number): void {
+  if (!Number.isFinite(ageMs) || ageMs < 0) return;
+  upstreamAgeCache.set(symbolOrPair, { ageMs, recordedAt: Date.now() });
+}
+
+export function getUpstreamQuoteAgeMs(symbol: string): number | null {
+  const asset = getAssetBySymbol(symbol);
+  const direct = upstreamAgeCache.get(symbol);
+  const bySq = asset.swissquotePair ? upstreamAgeCache.get(asset.swissquotePair) : undefined;
+  const hit = direct ?? bySq;
+  if (!hit || Date.now() - hit.recordedAt > 60_000) return null;
+  return hit.ageMs;
+}
+
+export async function fetchSwissquoteQuote(pair: string): Promise<SwissquoteBboQuote | null> {
+  if (typeof window !== 'undefined') return null;
+  const parts = pair.split('/');
+  if (parts.length !== 2) return null;
+  const [base, quote] = parts;
+  const existing = swissquoteCache.get(pair);
+  if (existing && Date.now() - existing.fetchedAt < SWISSQUOTE_TTL_MS) {
+    return {
+      ...existing.quote,
+      ageMs: Math.max(0, Date.now() - existing.quote.ts),
+    };
+  }
+  let pending = swissquoteInFlight.get(pair);
+  if (!pending) {
+    pending = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1600);
+      try {
+        const resp = await fetch(
+          `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${encodeURIComponent(base)}/${encodeURIComponent(quote)}`,
+          {
+            signal: controller.signal,
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'Mozilla/5.0 (compatible; ABBotScanner/1.0)',
+            },
+          }
+        );
+        clearTimeout(timer);
+        if (!resp.ok) return existing?.quote ?? null;
+        const json = (await resp.json()) as Array<{
+          ts?: number;
+          spreadProfilePrices?: Array<{
+            spreadProfile?: string;
+            bid?: number;
+            ask?: number;
+          }>;
+        }>;
+        if (!Array.isArray(json) || json.length === 0) return existing?.quote ?? null;
+        const top = json[0];
+        const prices = Array.isArray(top?.spreadProfilePrices) ? top.spreadProfilePrices : [];
+        const preferred =
+          prices.find((p) => p.spreadProfile === 'standard') ??
+          prices.find((p) => p.spreadProfile === 'prime') ??
+          prices[0];
+        const bid = Number(preferred?.bid);
+        const ask = Number(preferred?.ask);
+        const ts = Number(top?.ts) || Date.now();
+        if (Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && ask > 0) {
+          const mid = (bid + ask) / 2;
+          const ageMs = Math.max(0, Date.now() - ts);
+          const result: SwissquoteBboQuote = { bid, ask, mid, ts, ageMs };
+          swissquoteCache.set(pair, { fetchedAt: Date.now(), quote: result });
+          recordUpstreamQuoteAge(pair, ageMs);
+          return result;
+        }
+      } catch {
+        clearTimeout(timer);
+      }
+      return existing?.quote ?? null;
+    })().finally(() => {
+      swissquoteInFlight.delete(pair);
+    });
+    swissquoteInFlight.set(pair, pending);
+  }
+  return pending;
+}
+
+const fapiSpotCache = new Map<string, { fetchedAt: number; price: number }>();
+const fapiSpotInFlight = new Map<string, Promise<number | null>>();
+
+export async function fetchLiveBinanceFapiSpotPrice(fapiSymbol: string): Promise<number | null> {
+  const existing = fapiSpotCache.get(fapiSymbol);
+  if (existing && Date.now() - existing.fetchedAt < 200) {
+    return existing.price;
+  }
+  let pending = fapiSpotInFlight.get(fapiSymbol);
+  if (!pending) {
+    pending = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1600);
+      try {
+        const resp = await fetch(
+          `https://fapi.binance.com/fapi/v1/ticker/price?symbol=${encodeURIComponent(fapiSymbol)}`,
+          {
+            signal: controller.signal,
+            headers: { Accept: 'application/json' },
+          }
+        );
+        clearTimeout(timer);
+        if (!resp.ok) return existing?.price ?? null;
+        const data = (await resp.json()) as { price?: string };
+        const p = Number(data?.price);
+        if (Number.isFinite(p) && p > 0) {
+          fapiSpotCache.set(fapiSymbol, { fetchedAt: Date.now(), price: p });
+          return p;
+        }
+      } catch {
+        clearTimeout(timer);
+      }
+      return existing?.price ?? null;
+    })().finally(() => {
+      fapiSpotInFlight.delete(fapiSymbol);
+    });
+    fapiSpotInFlight.set(fapiSymbol, pending);
+  }
+  return pending;
+}
+
+const fapiKlineCache = new Map<string, { fetchedAt: number; candles: Candle[] }>();
+
+export async function fetchBinanceFapiKlines(
+  fapiSymbol: string,
+  binanceInterval: string,
+  limit: number
+): Promise<Candle[]> {
+  const key = `${fapiSymbol}:${binanceInterval}:${limit}`;
+  const cached = fapiKlineCache.get(key);
+  if (cached && Date.now() - cached.fetchedAt < 900 && cached.candles.length >= 10) {
+    return cached.candles;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2800);
+  try {
+    const resp = await fetch(
+      `https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(fapiSymbol)}&interval=${encodeURIComponent(binanceInterval)}&limit=${limit}`,
+      {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      }
+    );
+    clearTimeout(timer);
+    if (!resp.ok) return cached?.candles ?? [];
+    const raw = (await resp.json()) as unknown[];
+    if (!Array.isArray(raw) || raw.length === 0) return cached?.candles ?? [];
+    const candles: Candle[] = raw
+      .filter((row): row is unknown[] => Array.isArray(row) && row.length >= 6)
+      .map((row) => ({
+        time: Math.floor(Number(row[0]) / 1000),
+        open: Number(row[1]),
+        high: Number(row[2]),
+        low: Number(row[3]),
+        close: Number(row[4]),
+        volume: Number(row[5]),
+      }))
+      .filter((c) => Number.isFinite(c.close) && c.close > 0);
+    if (candles.length >= 10) {
+      fapiKlineCache.set(key, { fetchedAt: Date.now(), candles });
+      return candles;
+    }
+  } catch {
+    clearTimeout(timer);
+  }
+  return cached?.candles ?? [];
+}
+
+const krakenCache = new Map<string, { fetchedAt: number; candles: Candle[] }>();
+
+function mapIntervalToKrakenMinutes(interval: string): number {
+  switch (interval) {
+    case '1m':
+    case '2m':
+      return 1;
+    case '5m':
+      return 5;
+    case '15m':
+      return 15;
+    case '1h':
+      return 60;
+    case '4h':
+      return 240;
+    case '1d':
+      return 1440;
+    default:
+      return 1;
+  }
+}
+
+export async function fetchKrakenOhlcCandles(
+  krakenPair: string,
+  interval: string,
+  limit: number
+): Promise<Candle[]> {
+  const kMin = mapIntervalToKrakenMinutes(interval);
+  const key = `${krakenPair}:${kMin}`;
+  const cached = krakenCache.get(key);
+  if (cached && Date.now() - cached.fetchedAt < 12_000 && cached.candles.length >= 10) {
+    const out = interval === '2m' ? aggregateCandlesToInterval(cached.candles, 120) : cached.candles;
+    return out.slice(-limit);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2400);
+  try {
+    const resp = await fetch(
+      `https://api.kraken.com/0/public/OHLC?pair=${encodeURIComponent(krakenPair)}&interval=${kMin}`,
+      {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      }
+    );
+    clearTimeout(timer);
+    if (!resp.ok) return (cached?.candles ?? []).slice(-limit);
+    const json = (await resp.json()) as {
+      result?: Record<string, unknown>;
+    };
+    const resObj = json?.result;
+    if (!resObj || typeof resObj !== 'object') return (cached?.candles ?? []).slice(-limit);
+    let rows: unknown[] = [];
+    for (const [k, v] of Object.entries(resObj)) {
+      if (k !== 'last' && Array.isArray(v) && v.length > 0) {
+        rows = v;
+        break;
+      }
+    }
+    const parsed: Candle[] = rows
+      .filter((r): r is unknown[] => Array.isArray(r) && r.length >= 5)
+      .map((r) => ({
+        time: Math.floor(Number(r[0])),
+        open: Number(r[1]),
+        high: Number(r[2]),
+        low: Number(r[3]),
+        close: Number(r[4]),
+        volume: Number(r[6]) > 0 ? Number(r[6]) : 100,
+      }))
+      .filter((c) => Number.isFinite(c.close) && c.close > 0);
+    if (parsed.length >= 10) {
+      krakenCache.set(key, { fetchedAt: Date.now(), candles: parsed });
+      const out = interval === '2m' ? aggregateCandlesToInterval(parsed, 120) : parsed;
+      return out.slice(-limit);
+    }
+  } catch {
+    clearTimeout(timer);
+  }
+  return (cached?.candles ?? []).slice(-limit);
+}
+
+const liveTickBuffer = new Map<string, Array<{ timeMs: number; price: number }>>();
+
+export function recordLiveTickForPair(symbol: string, price: number, timeMs = Date.now()): void {
+  if (!Number.isFinite(price) || price <= 0) return;
+  const arr = liveTickBuffer.get(symbol) ?? [];
+  const prev = arr[arr.length - 1];
+  if (prev && prev.price === price && timeMs - prev.timeMs < 150) return;
+  arr.push({ timeMs, price });
+  if (arr.length > 1800) {
+    arr.splice(0, arr.length - 1800);
+  }
+  liveTickBuffer.set(symbol, arr);
+}
+
+function foldLiveSpotAndBuffer(
+  candles: Candle[],
+  symbol: string,
+  latestSpot: number | null,
+  interval: string,
+  decimals: number,
+  allowExtendBucket: boolean
+): Candle[] {
+  if (candles.length === 0) return candles;
+  const stepSeconds = getIntervalStepSeconds(interval);
+  const working = candles.map((c) => ({ ...c }));
+  const ticks = liveTickBuffer.get(symbol) ?? [];
+
+  for (const tk of ticks) {
+    const rounded = Number(tk.price.toFixed(decimals));
+    const bucket = Math.floor(tk.timeMs / 1000 / stepSeconds) * stepSeconds;
+    const last = working[working.length - 1];
+    if (bucket < last.time) continue;
+    if (bucket > last.time) {
+      if (!allowExtendBucket) continue;
+      working.push({
+        time: bucket,
+        open: last.close,
+        high: Math.max(last.close, rounded),
+        low: Math.min(last.close, rounded),
+        close: rounded,
+        volume: 12,
+      });
+    } else {
+      last.high = Number(Math.max(last.high, rounded).toFixed(decimals));
+      last.low = Number(Math.min(last.low, rounded).toFixed(decimals));
+      last.close = rounded;
+    }
+  }
+
+  if (latestSpot && Number.isFinite(latestSpot) && latestSpot > 0) {
+    const rounded = Number(latestSpot.toFixed(decimals));
+    const last = working[working.length - 1];
+    const nowBucket = Math.floor(Date.now() / 1000 / stepSeconds) * stepSeconds;
+    if (allowExtendBucket && nowBucket > last.time) {
+      working.push({
+        time: nowBucket,
+        open: last.close,
+        high: Number(Math.max(last.close, rounded).toFixed(decimals)),
+        low: Number(Math.min(last.close, rounded).toFixed(decimals)),
+        close: rounded,
+        volume: 12,
+      });
+    } else {
+      last.high = Number(Math.max(last.high, rounded).toFixed(decimals));
+      last.low = Number(Math.min(last.low, rounded).toFixed(decimals));
+      last.close = rounded;
+    }
+  }
+
+  return working.slice(-260);
 }
 
 const goldApiCache = new Map<'XAU' | 'XAG', { fetchedAt: number; price: number }>();
@@ -562,9 +898,60 @@ async function fetchMarketCandlesDataUncached(
     }
   }
 
+  // 0. Real-Time Exness-Matched Metals Perpetual Futures (Binance FAPI XAUUSDT / XAGUSDT) + Swissquote Spot Status
+  if (asset.binanceFapiSymbol) {
+    const sqPromise = asset.swissquotePair
+      ? fetchSwissquoteQuote(asset.swissquotePair)
+      : Promise.resolve(null);
+    const fapiPromise =
+      interval === '2m'
+        ? fetchBinanceFapiKlines(
+            asset.binanceFapiSymbol,
+            '1m',
+            Math.min(500, Math.max(40, limit * 2 + 4))
+          ).then((raw1m) =>
+            raw1m.length >= 20 ? aggregateCandlesToInterval(raw1m, 120).slice(-limit) : []
+          )
+        : fetchBinanceFapiKlines(asset.binanceFapiSymbol, interval, limit);
+
+    const [sq, fapiCandles] = await Promise.all([sqPromise, fapiPromise]);
+    if (sq) {
+      recordUpstreamQuoteAge(symbol, sq.ageMs);
+    }
+    const sessionStatus = getMarketSessionStatus(symbol, Date.now(), sq?.ageMs ?? null);
+
+    if (fapiCandles.length >= 10) {
+      if (!sessionStatus.isOpen) {
+        // Freeze chart cleanly at official closed interbank spot price when Metals rollover/weekend is active
+        const anchorClosed = sq?.mid ?? (asset.goldApiSymbol ? await fetchLiveGoldApiSpot(asset.goldApiSymbol) : null);
+        const closedBars =
+          anchorClosed && anchorClosed > 0
+            ? rescaleCandlesToSpot(fapiCandles, anchorClosed, asset.decimals)
+            : fapiCandles;
+        return { source: 'live', candles: closedBars };
+      }
+
+      if (sq && sq.ageMs < 120_000) {
+        recordLiveTickForPair(symbol, sq.mid);
+        return {
+          source: 'live',
+          candles: foldLiveSpotAndBuffer(
+            rescaleCandlesToSpot(fapiCandles, sq.mid, asset.decimals),
+            symbol,
+            sq.mid,
+            interval,
+            asset.decimals,
+            true
+          ).slice(-limit),
+        };
+      }
+      return { source: 'live', candles: fapiCandles };
+    }
+  }
+
   const binanceTarget = asset.binanceSymbol ?? asset.spotBinanceSymbol;
 
-  // 1. Live Binance OHLCV klines (covers live crypto, Gold basis, and Crypto OTC benchmarks)
+  // 1. Live Binance OHLCV klines (covers live crypto & Crypto OTC benchmarks)
   if (binanceTarget) {
     let direct: Candle[] = [];
     if (interval === '2m') {
@@ -581,16 +968,88 @@ async function fetchMarketCandlesDataUncached(
     }
     if (direct.length >= 10) {
       if (asset.goldApiSymbol === 'XAU') {
-        const xauSpot = await fetchLiveGoldApiSpot('XAU');
+        const sqGold = asset.swissquotePair ? await fetchSwissquoteQuote(asset.swissquotePair) : null;
+        const xauSpot =
+          sqGold && sqGold.mid > 0 ? sqGold.mid : await fetchLiveGoldApiSpot('XAU');
         if (xauSpot && xauSpot > 0) {
-          return { source: 'live', candles: rescaleCandlesToSpot(direct, xauSpot, asset.decimals) };
+          const rescaled = rescaleCandlesToSpot(direct, xauSpot, asset.decimals);
+          const sessionStatus = getMarketSessionStatus(symbol, Date.now(), sqGold?.ageMs ?? null);
+          if (sessionStatus.isOpen) {
+            recordLiveTickForPair(symbol, xauSpot);
+            return {
+              source: 'live',
+              candles: foldLiveSpotAndBuffer(
+                rescaled,
+                symbol,
+                xauSpot,
+                interval,
+                asset.decimals,
+                true
+              ).slice(-limit),
+            };
+          }
+          return { source: 'live', candles: rescaled };
         }
       }
       return { source: 'live', candles: direct };
     }
   }
 
-  // 2. Live Metals Spot API (XAU/USD Gold & XAG/USD Silver) + FX Spot Rate (Coinbase / Open ER)
+  // 2. Real Interbank Forex & Commodities (Swissquote Sub-Second BBO + Kraken FX OHLC + Yahoo Historical)
+  if (asset.swissquotePair || asset.krakenPair) {
+    const [sq, krakenBars] = await Promise.all([
+      asset.swissquotePair ? fetchSwissquoteQuote(asset.swissquotePair) : Promise.resolve(null),
+      asset.krakenPair ? fetchKrakenOhlcCandles(asset.krakenPair, interval, limit) : Promise.resolve([]),
+    ]);
+    if (sq) {
+      recordUpstreamQuoteAge(symbol, sq.ageMs);
+    }
+    const sessionStatus = getMarketSessionStatus(symbol, Date.now(), sq?.ageMs ?? null);
+    if (sq && sessionStatus.isOpen) {
+      recordLiveTickForPair(symbol, sq.mid);
+    }
+
+    let baseBars = krakenBars;
+    if (baseBars.length < 10 && asset.yahooSymbol) {
+      const rawYahoo = await fetchYahooChartCandles(
+        asset.yahooSymbol,
+        interval,
+        interval === '4h' ? Math.min(480, limit * 4 + 8) : limit
+      );
+      baseBars =
+        interval === '4h' && rawYahoo.length >= 8
+          ? aggregateCandlesToInterval(rawYahoo, 14400).slice(-limit)
+          : rawYahoo;
+    }
+
+    if (baseBars.length >= 10) {
+      const merged = foldLiveSpotAndBuffer(
+        baseBars,
+        symbol,
+        sq?.mid ?? null,
+        interval,
+        asset.decimals,
+        sessionStatus.isOpen
+      );
+      return { source: 'live', candles: merged.slice(-limit) };
+    }
+
+    if (sq && sq.mid > 0) {
+      return {
+        source: 'live',
+        candles: foldLiveSpotAndBuffer(
+          generateFallbackCandles(symbol, interval, limit, sq.mid),
+          symbol,
+          sq.mid,
+          interval,
+          asset.decimals,
+          sessionStatus.isOpen
+        ).slice(-limit),
+      };
+    }
+  }
+
+  // 3. Live Metals Spot API (XAU/USD Gold & XAG/USD Silver) + FX Spot Rate (Coinbase / Open ER)
   if (asset.goldApiSymbol) {
     const metalSpot = await fetchLiveGoldApiSpot(asset.goldApiSymbol);
     if (metalSpot && metalSpot > 0) {
@@ -611,20 +1070,7 @@ async function fetchMarketCandlesDataUncached(
     }
   }
 
-  if (asset.fxBase && asset.fxQuote) {
-    const rates = await fetchLiveUsdFxRates();
-    if (rates) {
-      const liveCross = computeLiveCrossRate(rates, asset.fxBase, asset.fxQuote);
-      if (liveCross && liveCross > 0) {
-        return {
-          source: 'live',
-          candles: generateFallbackCandles(symbol, interval, limit, liveCross),
-        };
-      }
-    }
-  }
-
-  // 3. Real Yahoo Finance intraday/swing OHLCV fallback for Commodities/Stocks/Indices
+  // 4. Real Yahoo Finance intraday/swing OHLCV + Open ER-API cross rates
   if (asset.yahooSymbol) {
     const rawYahoo = await fetchYahooChartCandles(
       asset.yahooSymbol,
@@ -640,9 +1086,98 @@ async function fetchMarketCandlesDataUncached(
     }
   }
 
+  if (asset.fxBase && asset.fxQuote) {
+    const rates = await fetchLiveUsdFxRates();
+    if (rates) {
+      const liveCross = computeLiveCrossRate(rates, asset.fxBase, asset.fxQuote);
+      if (liveCross && liveCross > 0) {
+        return {
+          source: 'live',
+          candles: generateFallbackCandles(symbol, interval, limit, liveCross),
+        };
+      }
+    }
+  }
+
   return {
     source: 'simulated',
     candles: generateFallbackCandles(symbol, interval, limit),
+  };
+}
+
+export interface LiveZeroLagQuote {
+  symbol: string;
+  price: number | null;
+  bid: number | null;
+  ask: number | null;
+  timeMs: number;
+  marketStatus: MarketSessionStatus;
+}
+
+/**
+ * Fetches sub-second real institutional spot price + market session status for SSE zero-lag streaming.
+ */
+export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLagQuote> {
+  const asset = getAssetBySymbol(symbol);
+  const nowMs = Date.now();
+  let price: number | null = null;
+  let bid: number | null = null;
+  let ask: number | null = null;
+  let ageMs: number | null = getUpstreamQuoteAgeMs(symbol);
+
+  if (asset.swissquotePair) {
+    const sq = await fetchSwissquoteQuote(asset.swissquotePair);
+    if (sq) {
+      ageMs = sq.ageMs;
+      recordUpstreamQuoteAge(symbol, sq.ageMs);
+      price = Number(sq.mid.toFixed(asset.decimals));
+      bid = Number(sq.bid.toFixed(asset.decimals));
+      ask = Number(sq.ask.toFixed(asset.decimals));
+    }
+  }
+
+  const marketStatus = getMarketSessionStatus(symbol, nowMs, ageMs);
+
+  if (marketStatus.isOpen) {
+    if (asset.binanceFapiSymbol && (!price || (ageMs !== null && ageMs > 15_000))) {
+      const fapiSpot = await fetchLiveBinanceFapiSpotPrice(asset.binanceFapiSymbol);
+      if (fapiSpot && fapiSpot > 0) {
+        price = Number(fapiSpot.toFixed(asset.decimals));
+      }
+    }
+    if (!price && asset.goldApiSymbol) {
+      const metalSpot = await fetchLiveGoldApiSpot(asset.goldApiSymbol);
+      if (metalSpot && metalSpot > 0) {
+        price = Number(metalSpot.toFixed(asset.decimals));
+      }
+    }
+    if (!price && (asset.binanceSymbol ?? asset.spotBinanceSymbol)) {
+      const sym = (asset.binanceSymbol ?? asset.spotBinanceSymbol)!;
+      const spot = await fetchLiveBinanceSpotPrice(sym);
+      if (spot && spot > 0) {
+        price = Number(spot.toFixed(asset.decimals));
+      }
+    }
+    if (!price && asset.fxBase && asset.fxQuote) {
+      const rates = await fetchLiveUsdFxRates();
+      const cross = rates ? computeLiveCrossRate(rates, asset.fxBase, asset.fxQuote) : null;
+      if (cross && cross > 0) {
+        price = Number(cross.toFixed(asset.decimals));
+      }
+    }
+
+    if (price && price > 0) {
+      recordLiveTickForPair(symbol, price, nowMs);
+    }
+  }
+
+  return {
+    symbol,
+    price,
+    bid,
+    ask,
+    timeMs: nowMs,
+    marketStatus,
   };
 }
 

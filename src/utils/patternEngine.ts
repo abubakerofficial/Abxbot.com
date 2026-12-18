@@ -5,6 +5,8 @@ import type {
   Timeframe,
   TradeRecord,
 } from '../types/trading';
+import { formatPrice } from './indicators';
+import { getGlobalMarketSession, type GlobalSessionContext } from './marketSessions';
 import {
   evaluateTradingBookBrain,
   type BookBrainVerdict,
@@ -46,6 +48,14 @@ export interface LivePatternReadout {
   nextCandleForecastEn?: string;
   nextCandleForecastUr?: string;
   bookAccuracyPct?: number;
+  recommendedMinutes?: number;
+  recommendedDurationEn?: string;
+  recommendedDurationUr?: string;
+  targetWindowEn?: string;
+  targetWindowUr?: string;
+  exitRuleEn?: string;
+  exitRuleUr?: string;
+  sessionContext?: GlobalSessionContext;
   preAlert?: {
     direction: 'UP' | 'DOWN';
     leadSeconds: number;
@@ -99,6 +109,27 @@ export function formatExpiryLabelUr(seconds: number): string {
   return `${mins} منٹ`;
 }
 
+export function formatDurationWordsEn(seconds: number): string {
+  if (seconds < 60) return `${seconds} seconds`;
+  if (seconds >= 86400) {
+    const d = Math.round(seconds / 86400);
+    return `${d} ${d === 1 ? 'day' : 'days'}`;
+  }
+  if (seconds >= 3600) {
+    const h = Math.round(seconds / 3600);
+    return `${h} ${h === 1 ? 'hour' : 'hours'}`;
+  }
+  const m = Math.round(seconds / 60);
+  return `${m} ${m === 1 ? 'minute' : 'minutes'}`;
+}
+
+function inferPriceDecimals(price: number): number {
+  if (price >= 1000) return 2;
+  if (price >= 50) return 3;
+  if (price >= 5) return 4;
+  return 5;
+}
+
 export function evaluateLivePattern(
   technical: TechnicalSummary,
   assetName: string,
@@ -109,13 +140,18 @@ export function evaluateLivePattern(
   recentCandles: Candle[] = [],
   htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' = 'SIDEWAYS',
   mtfMatrix: MultiTimeframeMatrix | null = null,
-  marketIntelligence: MarketIntelligenceReport | null = null
+  marketIntelligence: MarketIntelligenceReport | null = null,
+  nowMs = Date.now(),
+  sessionOverride?: GlobalSessionContext
 ): LivePatternReadout | null {
   if (technical.currentPrice <= 0) return null;
 
   const isScalpHorizon = expirySeconds <= 30;
   const expiryLabel = formatExpiryLabel(expirySeconds);
   const expiryLabelUr = formatExpiryLabelUr(expirySeconds);
+  const durationWordsEn = formatDurationWordsEn(expirySeconds);
+  const recommendedMinutes = Number((expirySeconds / 60).toFixed(expirySeconds < 60 ? 2 : 0));
+  const sessionContext = sessionOverride ?? getGlobalMarketSession(nowMs, assetName);
 
   const primary = technical.patterns[0] ?? {
     name: 'Price Action Structure',
@@ -131,11 +167,16 @@ export function evaluateLivePattern(
   let bearChecks = 0;
   const bookBrain =
     recentCandles.length >= 16
-      ? evaluateTradingBookBrain(recentCandles, technical, htfTrend)
+      ? evaluateTradingBookBrain(recentCandles, technical, htfTrend, sessionContext)
       : undefined;
   const hasMtf = Boolean(mtfMatrix && mtfMatrix.snapshots.length >= 3);
   const hasIntel = Boolean(marketIntelligence && marketIntelligence.sourcesVisitedCount >= 2);
-  const totalChecks = (bookBrain ? 7 : 6) + (hasMtf ? 1 : 0) + (hasIntel ? 1 : 0);
+  const hasNewsBias = Boolean(
+    marketIntelligence &&
+      (marketIntelligence.newsBias === 'UP' || marketIntelligence.newsBias === 'DOWN')
+  );
+  const totalChecks =
+    (bookBrain ? 7 : 6) + (hasMtf ? 1 : 0) + (hasIntel || hasNewsBias ? 1 : 0);
   const bullReasons: string[] = [];
   const bearReasons: string[] = [];
 
@@ -256,14 +297,39 @@ export function evaluateLivePattern(
   }
 
   // Check 4: Momentum Confluence (RSI 14 + MACD Histogram + Stochastic %K/%D)
+  // Gate counter-trend oversold/overbought bounces behind actual closed-candle or Book Brain reversal proof
+  // so falling knives never trigger fake UP signals (and surging uptrends never trigger fake DOWN signals).
+  const hasReversalBullConfirm = Boolean(
+    primary.bias === 'BULLISH' ||
+      clvBias === 'BULL' ||
+      bookBrain?.srFlip === 'BULLISH_FLIP' ||
+      bookBrain?.turtleSoupBias === 'BULLISH' ||
+      bookBrain?.divergence === 'BULLISH' ||
+      bookBrain?.candleScan?.nextCandleBias === 'BULLISH'
+  );
+  const hasReversalBearConfirm = Boolean(
+    primary.bias === 'BEARISH' ||
+      clvBias === 'BEAR' ||
+      bookBrain?.srFlip === 'BEARISH_FLIP' ||
+      bookBrain?.turtleSoupBias === 'BEARISH' ||
+      bookBrain?.divergence === 'BEARISH' ||
+      bookBrain?.candleScan?.nextCandleBias === 'BEARISH'
+  );
+  const inStrongDowntrend = technical.trend === 'DOWNTREND' || htfTrend === 'DOWNTREND';
+  const inStrongUptrend = technical.trend === 'UPTREND' || htfTrend === 'UPTREND';
+
   if (technical.rsi14 <= 34) {
-    bullScore += 18;
-    bullChecks++;
-    bullReasons.push(`RSI Oversold (${technical.rsi14.toFixed(0)})`);
+    if (!inStrongDowntrend || hasReversalBullConfirm) {
+      bullScore += hasReversalBullConfirm ? 18 : 8;
+      bullChecks++;
+      bullReasons.push(`RSI Oversold (${technical.rsi14.toFixed(0)})`);
+    }
   } else if (technical.rsi14 >= 66) {
-    bearScore += 18;
-    bearChecks++;
-    bearReasons.push(`RSI Overbought (${technical.rsi14.toFixed(0)})`);
+    if (!inStrongUptrend || hasReversalBearConfirm) {
+      bearScore += hasReversalBearConfirm ? 18 : 8;
+      bearChecks++;
+      bearReasons.push(`RSI Overbought (${technical.rsi14.toFixed(0)})`);
+    }
   } else if (technical.rsi14 > 52 && technical.macdHistogram > 0) {
     bullScore += 12;
     bullChecks++;
@@ -275,11 +341,15 @@ export function evaluateLivePattern(
   }
 
   if (technical.stochasticK <= 28 && technical.stochasticK >= technical.stochasticD) {
-    bullScore += 10;
-    bullReasons.push('Stochastic Bull Snap');
+    if (!inStrongDowntrend || hasReversalBullConfirm) {
+      bullScore += 10;
+      bullReasons.push('Stochastic Bull Snap');
+    }
   } else if (technical.stochasticK >= 72 && technical.stochasticK <= technical.stochasticD) {
-    bearScore += 10;
-    bearReasons.push('Stochastic Bear Snap');
+    if (!inStrongUptrend || hasReversalBearConfirm) {
+      bearScore += 10;
+      bearReasons.push('Stochastic Bear Snap');
+    }
   }
 
   // Check 5: Bollinger Bands & Key Support / Resistance Value Zone (John Bollinger / Wyckoff)
@@ -289,16 +359,20 @@ export function evaluateLivePattern(
     posInRange <= 0.25 ||
     (technical.bollingerLower > 0 && technical.currentPrice <= technical.bollingerLower * 1.0006)
   ) {
-    bullScore += 16;
-    bullChecks++;
-    bullReasons.push('Support / Lower Band Bounce');
+    if (!inStrongDowntrend || hasReversalBullConfirm) {
+      bullScore += 16;
+      bullChecks++;
+      bullReasons.push('Support / Lower Band Bounce');
+    }
   } else if (
     posInRange >= 0.75 ||
     (technical.bollingerUpper > 0 && technical.currentPrice >= technical.bollingerUpper * 0.9994)
   ) {
-    bearScore += 16;
-    bearChecks++;
-    bearReasons.push('Resistance / Upper Band Rejection');
+    if (!inStrongUptrend || hasReversalBearConfirm) {
+      bearScore += 16;
+      bearChecks++;
+      bearReasons.push('Resistance / Upper Band Rejection');
+    }
   }
 
   // Check 6: Volume Price Analysis Confirmation (Anna Coulling VPA)
@@ -323,7 +397,7 @@ export function evaluateLivePattern(
 
   // Check 7: Institutional Trading Book Mastery Brain (Futures/Spot VWAP, ADX, S/R Flip, RSI Divergence, FVG/Fib, Self-Backtest)
   if (bookBrain) {
-    const cappedDelta = Math.min(18, bookBrain.scoreDelta);
+    const cappedDelta = Math.min(28, bookBrain.scoreDelta);
     if (bookBrain.bias === 'BULLISH') {
       bullScore += cappedDelta;
       bullChecks++;
@@ -355,8 +429,11 @@ export function evaluateLivePattern(
     }
   }
 
-  // Check 9: Live Multi-Exchange, Orderbook Depth & Web News/Search Consensus
-  if (hasIntel && marketIntelligence) {
+  // Check 9: Live Multi-Exchange, Orderbook Depth & Top-Analyst Breaking News Brain
+  if ((hasIntel || hasNewsBias) && marketIntelligence) {
+    const highImpactCount = (marketIntelligence.newsEvents ?? []).filter(
+      (e) => e.impact === 'HIGH'
+    ).length;
     if (marketIntelligence.consensusDirection === 'UP') {
       bullScore += 12;
       bullChecks++;
@@ -377,6 +454,16 @@ export function evaluateLivePattern(
             : ''
         }`
       );
+    }
+
+    if (marketIntelligence.newsBias === 'UP') {
+      bullScore += highImpactCount > 0 ? 13 : 9;
+      if (marketIntelligence.consensusDirection !== 'UP') bullChecks++;
+      bullReasons.unshift(`News Brain UP${highImpactCount > 0 ? ' (High-Impact)' : ''}`);
+    } else if (marketIntelligence.newsBias === 'DOWN') {
+      bearScore += highImpactCount > 0 ? 13 : 9;
+      if (marketIntelligence.consensusDirection !== 'DOWN') bearChecks++;
+      bearReasons.unshift(`News Brain DOWN${highImpactCount > 0 ? ' (High-Impact)' : ''}`);
     }
   }
 
@@ -437,7 +524,18 @@ export function evaluateLivePattern(
     experienceNoteUr = `${assetName} پر حالیہ ${assetLosses} لاس کی وجہ سے ${expiryLabelUr} فلٹر سخت کر دیا گیا ہے۔`;
   }
 
-  const requiredEdge = consecutiveLosses >= 2 ? 32 : experienceBoost < 0 ? 25 : isScalpHorizon ? 15 : 18;
+  if (sessionContext.scoreModifier > 0) {
+    if (bullScore > bearScore) {
+      bullScore += sessionContext.scoreModifier;
+      bullReasons.push(sessionContext.sessionNameEn);
+    } else if (bearScore > bullScore) {
+      bearScore += sessionContext.scoreModifier;
+      bearReasons.push(sessionContext.sessionNameEn);
+    }
+  }
+
+  const baseRequiredEdge = consecutiveLosses >= 2 ? 32 : experienceBoost < 0 ? 25 : isScalpHorizon ? 15 : 18;
+  const requiredEdge = Math.max(14, baseRequiredEdge + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
@@ -542,12 +640,46 @@ export function evaluateLivePattern(
   );
   const blockedByIntelligenceConflict = intelOpposesUp || intelOpposesDown;
 
+  const hasHighImpactNews = Boolean(
+    marketIntelligence?.newsEvents?.some((ev) => ev.impact === 'HIGH')
+  );
+  const blockedByNewsShock = Boolean(
+    !isScalpHorizon &&
+      hasHighImpactNews &&
+      marketIntelligence &&
+      ((isCandidateUp && marketIntelligence.newsBias === 'DOWN') ||
+        (!isCandidateUp && marketIntelligence.newsBias === 'UP'))
+  );
+
+  const hasVerifiedReversal = Boolean(
+    bookBrain?.srFlip !== 'NONE' ||
+      bookBrain?.turtleSoupBias !== 'NONE' ||
+      bookBrain?.divergence !== 'NONE'
+  );
+  const closedBarOpposesCandidate = Boolean(
+    !isScalpHorizon &&
+      recentCandles.length >= 4 &&
+      closedCandle &&
+      !hasVerifiedReversal &&
+      ((isCandidateUp && clvBias === 'BEAR' && closedCandle.close < closedCandle.open) ||
+        (!isCandidateUp && clvBias === 'BULL' && closedCandle.close > closedCandle.open))
+  );
+  const counterPrimaryTrendGuard = Boolean(
+    !isScalpHorizon &&
+      !hasVerifiedReversal &&
+      ((isCandidateUp && technical.trend === 'DOWNTREND' && rawEdge < 24) ||
+        (!isCandidateUp && technical.trend === 'UPTREND' && rawEdge < 24))
+  );
+
   const blockedByTrap =
     sellingIntoOversoldTrap ||
     buyingIntoOverboughtTrap ||
     counterHtfConflict ||
+    counterPrimaryTrendGuard ||
+    closedBarOpposesCandidate ||
     blockedByMtfConflict ||
     blockedByIntelligenceConflict ||
+    blockedByNewsShock ||
     candleOpposes ||
     candleNeutralUnconfirmed ||
     bookVetoTriggered ||
@@ -609,25 +741,38 @@ export function evaluateLivePattern(
         ? `گلوبل آرڈر فلو گارڈ: ${marketIntelligence.summaryUr}`
         : null;
 
+    const newsShockEn =
+      blockedByNewsShock && marketIntelligence
+        ? marketIntelligence.analystVerdictEn ??
+          `Breaking High-Impact News opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} (${marketIntelligence.newsBias}) — waiting for dust to settle.`
+        : null;
+    const newsShockUr =
+      blockedByNewsShock && marketIntelligence
+        ? marketIntelligence.analystVerdictUr ??
+          `اہم بریکنگ نیوز ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف ہے — غلط ٹریڈ سے بچنے کے لیے انتظار کریں۔`
+        : null;
+
     const trapReasonEn = bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonEn
       : mtfConflictEn
         ? mtfConflictEn
         : intelConflictEn
           ? intelConflictEn
-          : (candleOpposes || candleNeutralUnconfirmed) && candleScan
-            ? `${candleScan.reasonEn} (${assetName} blocked — candle anatomy does not confirm ${isCandidateUp ? 'UP' : 'DOWN'}).`
-            : bookStrongOpposition && bookBrain
-              ? `Book Brain opposes ${isCandidateUp ? 'UP' : 'DOWN'} (${bookBrain.playbookNameEn}: ${bookBrain.signals.slice(0, 2).join(', ')}) — waiting for alignment.`
-              : sellingIntoOversoldTrap
-                ? `Anti-trap filter blocked SELL on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is oversold near Support — waiting for clean setup.`
-                : buyingIntoOverboughtTrap
-                  ? `Anti-trap filter blocked BUY on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is overbought near Resistance — waiting for pullback.`
-                  : counterHtfConflict
-                    ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
-                    : consecutiveLosses >= 2
-                      ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
-                      : `Full graph & candle scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
+          : newsShockEn
+            ? newsShockEn
+            : (candleOpposes || candleNeutralUnconfirmed) && candleScan
+              ? `${candleScan.reasonEn} (${assetName} blocked — candle anatomy does not confirm ${isCandidateUp ? 'UP' : 'DOWN'}).`
+              : bookStrongOpposition && bookBrain
+                ? `Book Brain opposes ${isCandidateUp ? 'UP' : 'DOWN'} (${bookBrain.playbookNameEn}: ${bookBrain.signals.slice(0, 2).join(', ')}) — waiting for alignment.`
+                : sellingIntoOversoldTrap
+                  ? `Anti-trap filter blocked SELL on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is oversold near Support — waiting for clean setup.`
+                  : buyingIntoOverboughtTrap
+                    ? `Anti-trap filter blocked BUY on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is overbought near Resistance — waiting for pullback.`
+                    : counterHtfConflict
+                      ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
+                      : consecutiveLosses >= 2
+                        ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
+                        : `Full graph & candle scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
 
     const trapReasonUr = bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonUr
@@ -635,19 +780,21 @@ export function evaluateLivePattern(
         ? mtfConflictUr
         : intelConflictUr
           ? intelConflictUr
-          : (candleOpposes || candleNeutralUnconfirmed) && candleScan
-            ? `${candleScan.reasonUr} (${assetName} پر کینڈلز ${isCandidateUp ? 'اپ UP' : 'ڈاؤن DOWN'} کی تائید نہیں کر رہیں)۔`
-            : bookStrongOpposition && bookBrain
-              ? `بک برین فلٹر: ${bookBrain.playbookNameUr} مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
-              : sellingIntoOversoldTrap
-                ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) سپورٹ کے قریب اوور سولڈ ہے، یہاں ڈاؤن لگانا خطرناک ہے — انتظار کریں۔`
-                : buyingIntoOverboughtTrap
-                  ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) ریزسٹنس پر اوور باٹ ہے، یہاں اپ لگانا خطرناک ہے — انتظار کریں۔`
-                  : counterHtfConflict
-                    ? `${assetName} پر 1 گھنٹے کا ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
-                    : consecutiveLosses >= 2
-                      ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
-                      : `${assetName} کا پورا گراف اور کینڈل سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
+          : newsShockUr
+            ? newsShockUr
+            : (candleOpposes || candleNeutralUnconfirmed) && candleScan
+              ? `${candleScan.reasonUr} (${assetName} پر کینڈلز ${isCandidateUp ? 'اپ UP' : 'ڈاؤن DOWN'} کی تائید نہیں کر رہیں)۔`
+              : bookStrongOpposition && bookBrain
+                ? `بک برین فلٹر: ${bookBrain.playbookNameUr} مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
+                : sellingIntoOversoldTrap
+                  ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) سپورٹ کے قریب اوور سولڈ ہے، یہاں ڈاؤن لگانا خطرناک ہے — انتظار کریں۔`
+                  : buyingIntoOverboughtTrap
+                    ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) ریزسٹنس پر اوور باٹ ہے، یہاں اپ لگانا خطرناک ہے — انتظار کریں۔`
+                    : counterHtfConflict
+                      ? `${assetName} پر 1 گھنٹے کا ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
+                      : consecutiveLosses >= 2
+                        ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
+                        : `${assetName} کا پورا گراف اور کینڈل سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
 
     const preAlertConf = Math.min(73, Math.max(58, 54 + Math.round(rawEdge * 0.45)));
     const canEarlyWarn =
@@ -689,6 +836,14 @@ export function evaluateLivePattern(
       nextCandleForecastEn,
       nextCandleForecastUr,
       bookAccuracyPct: primary.bookAccuracyPct,
+      recommendedMinutes,
+      recommendedDurationEn: durationWordsEn,
+      recommendedDurationUr: expiryLabelUr,
+      targetWindowEn: `No target — WAIT (${durationWordsEn} scan)`,
+      targetWindowUr: `کوئی ٹارگٹ نہیں — صاف ${expiryLabelUr} کنفرمیشن تک انتظار`,
+      exitRuleEn: 'WAIT — DO NOT TAKE TRADE',
+      exitRuleUr: 'انتظار کریں — ابھی ٹریڈ نہ لیں',
+      sessionContext,
       preAlert: canEarlyWarn
         ? {
             direction: earlyDir,
@@ -764,6 +919,18 @@ export function evaluateLivePattern(
     riskRewardRatio: '1:2.3',
   };
 
+  const priceDec = inferPriceDecimals(entryPrice);
+  const tp1Str = formatPrice(takeProfit1, priceDec);
+  const barWindow = expirySeconds >= 3600 ? '1–2 bars' : '1–3 bars';
+  const targetWindowEn = isUp
+    ? `Target ↑ ${tp1Str} (${barWindow} · ${durationWordsEn})`
+    : `Target ↓ ${tp1Str} (${barWindow} · ${durationWordsEn})`;
+  const targetWindowUr = isUp
+    ? `ٹارگٹ اوپر ${tp1Str} (${expiryLabelUr} میں متوقع)`
+    : `ٹارگٹ نیچے ${tp1Str} (${expiryLabelUr} میں متوقع)`;
+  const exitRuleEn = `TAKE ${isUp ? 'UP' : 'DOWN'} · Hold ${durationWordsEn} — END trade at timer or TP`;
+  const exitRuleUr = `${isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ لیں · ${expiryLabelUr} بعد یا ٹارگٹ ${tp1Str} پر بند کریں`;
+
   const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 10 : 15;
   const dirLabelUr = isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)';
   const preAlertObj = {
@@ -813,6 +980,14 @@ export function evaluateLivePattern(
       nextCandleForecastEn,
       nextCandleForecastUr,
       bookAccuracyPct: primary.bookAccuracyPct,
+      recommendedMinutes,
+      recommendedDurationEn: durationWordsEn,
+      recommendedDurationUr: expiryLabelUr,
+      targetWindowEn,
+      targetWindowUr,
+      exitRuleEn,
+      exitRuleUr,
+      sessionContext,
       preAlert: preAlertObj,
       tradeSetup,
     };
@@ -852,6 +1027,14 @@ export function evaluateLivePattern(
     nextCandleForecastEn,
     nextCandleForecastUr,
     bookAccuracyPct: primary.bookAccuracyPct,
+    recommendedMinutes,
+    recommendedDurationEn: durationWordsEn,
+    recommendedDurationUr: expiryLabelUr,
+    targetWindowEn,
+    targetWindowUr,
+    exitRuleEn,
+    exitRuleUr,
+    sessionContext,
     preAlert: preAlertObj,
     tradeSetup,
   };

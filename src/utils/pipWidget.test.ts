@@ -321,4 +321,58 @@ test('buildPipWidgetModel formats PRE_ALERT phase clearly with sky-blue highligh
   assert.equal(model.confidenceText, 'IN ~14s');
 });
 
+test('voice announcements specify exact duration and TAKE/END instructions and suppress rival alerts during active trade lock', async () => {
+  const {
+    buildVoiceAnnouncement,
+    createCalmAlertQueueState,
+    enqueueCalmVoiceAlert,
+  } = await import('./pipWidget');
 
+  const fiveMinEntry = buildVoiceAnnouncement({
+    event: 'ENTRY',
+    assetName: 'XAU/USD (Gold)',
+    direction: 'UP',
+    confidence: 89,
+    expiryLabel: '5m',
+    lang: 'en',
+  });
+  assert.match(fiveMinEntry, /5 minutes/i);
+  assert.match(fiveMinEntry, /End trade after 5 minutes/i);
+
+  const settledClose = buildVoiceAnnouncement({
+    event: 'SETTLED',
+    assetName: 'XAU/USD (Gold)',
+    outcome: 'PROFIT',
+    lang: 'en',
+  });
+  assert.match(settledClose, /Trade ended — close/i);
+
+  const q0 = createCalmAlertQueueState();
+  const dropped = enqueueCalmVoiceAlert(
+    q0,
+    {
+      event: 'PRE_ALERT',
+      text: 'Incoming BTC UP',
+      lang: 'en',
+      dedupeKey: 'PRE_ALERT:BTC:UP',
+    },
+    10_000,
+    4500,
+    true
+  );
+  assert.equal(dropped.action, 'DROPPED_LOWER_PRIORITY');
+
+  const allowedSettled = enqueueCalmVoiceAlert(
+    q0,
+    {
+      event: 'SETTLED',
+      text: 'Win! Trade ended — close position!',
+      lang: 'en',
+      dedupeKey: 'SETTLED:GOLD:PROFIT',
+    },
+    10_500,
+    4500,
+    true
+  );
+  assert.equal(allowedSettled.action, 'SPEAK_NOW');
+});

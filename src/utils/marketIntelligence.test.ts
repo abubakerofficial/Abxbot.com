@@ -147,11 +147,48 @@ test('evaluateLivePattern adds Check 9 when multi-source aligns UP and vetoes WR
   assert.match(blocked.reasonEn, /Orderflow Guard/i);
 });
 
-test('QUOTEX_ASSETS catalog wires multi-exchange & Yahoo symbols for FX, Crypto OTC, Commodities, and Stocks', () => {
+test('QUOTEX_ASSETS catalog wires multi-exchange, Binance Futures Gold/Silver, Swissquote, and Yahoo symbols cleanly', () => {
   const bySym = new Map(QUOTEX_ASSETS.map((a) => [a.symbol, a]));
   assert.equal(bySym.get('NZDUSD')?.yahooSymbol, 'NZDUSD=X');
+  assert.equal(bySym.get('PAXGUSDT')?.binanceFapiSymbol, 'XAUUSDT');
+  assert.equal(bySym.get('XAGUSD')?.binanceFapiSymbol, 'XAGUSDT');
+  assert.equal(bySym.get('EURUSDT')?.swissquotePair, 'EUR/USD');
   assert.equal(bySym.get('BTCUSD_OTC')?.spotBinanceSymbol, 'BTCUSDT');
   assert.equal(bySym.get('BTCUSD_OTC')?.coinbasePair, 'BTC-USD');
   assert.equal(bySym.get('USCRUDE_OTC')?.yahooSymbol, 'CL=F');
   assert.equal(bySym.get('NASDAQ_OTC')?.yahooSymbol, '^NDX');
 });
+
+test('parseRssHeadlines and analyzeNewsCatalysts score macro Fed/Dollar news accurately for Gold, USD/JPY, and BTC', async () => {
+  const { parseRssHeadlines, analyzeNewsCatalysts } = await import('./marketIntelligence');
+  const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>Gold tumbles as hotter CPI and hawkish Fed lift US dollar - Reuters</title>
+        <link>https://www.reuters.com/markets/gold-cpi</link>
+        <pubDate>Thu, 15 Jan 2026 14:30:00 GMT</pubDate>
+        <source url="https://www.reuters.com">Reuters</source>
+      </item>
+      <item>
+        <title>Treasury yields surge after strong NFP payrolls report - Bloomberg</title>
+        <link>https://www.bloomberg.com/markets/yields</link>
+        <pubDate>Thu, 15 Jan 2026 13:30:00 GMT</pubDate>
+        <source url="https://www.bloomberg.com">Bloomberg</source>
+      </item>
+    </channel></rss>`;
+
+  const parsed = parseRssHeadlines(rssXml);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].publisher, 'Reuters');
+
+  // Strong USD + hawkish Fed hurts USD-quoted Gold
+  const goldNews = analyzeNewsCatalysts(parsed, 'PAXGUSDT', 'XAU/USD (Gold)');
+  assert.equal(goldNews.bias, 'DOWN');
+  assert.equal(goldNews.events[0].impact, 'HIGH');
+  assert.match(goldNews.analystVerdictEn, /Analyst News Brain favors DOWN/i);
+
+  // Strong USD + hawkish Fed lifts USD-base pair USD/JPY
+  const usdJpyNews = analyzeNewsCatalysts(parsed, 'USDJPY', 'USD/JPY');
+  assert.equal(usdJpyNews.bias, 'UP');
+});
+

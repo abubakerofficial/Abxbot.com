@@ -25,12 +25,33 @@ export interface AssetPair {
   fxBase?: string;
   fxQuote?: string;
   binanceSymbol?: string;
+  binanceFapiSymbol?: string;
   spotBinanceSymbol?: string;
   goldApiSymbol?: 'XAU' | 'XAG';
+  swissquotePair?: string;
+  krakenPair?: string;
   yahooSymbol?: string;
   coinbasePair?: string;
   bybitSymbol?: string;
   okxInstId?: string;
+}
+
+export interface MarketSessionStatus {
+  isOpen: boolean;
+  marketType: '24/7' | 'forex' | 'metals' | 'equities';
+  statusLabelEn: string;
+  statusLabelUr: string;
+  reasonEn: string;
+  reasonUr: string;
+}
+
+export interface NewsCatalystEvent {
+  title: string;
+  publisher: string;
+  impact: 'HIGH' | 'MEDIUM' | 'LOW';
+  bias: 'UP' | 'DOWN' | 'NEUTRAL';
+  url?: string;
+  publishedAt?: string;
 }
 
 export interface MarketIntelligenceSource {
@@ -54,6 +75,9 @@ export interface MarketIntelligenceReport {
   sentimentLabel: string;
   sentimentValue: number | null;
   newsBias: 'UP' | 'DOWN' | 'NEUTRAL';
+  newsEvents?: NewsCatalystEvent[];
+  analystVerdictEn?: string;
+  analystVerdictUr?: string;
   summaryEn: string;
   summaryUr: string;
   citations: Array<{ title: string; url: string }>;
@@ -116,6 +140,7 @@ export interface AISignal {
   shouldTrade: boolean;
   confidence: number;
   suggestedExpiry: string;
+  recommendedMinutes?: number;
   patternDetected: string;
   shortVerdictEn: string;
   shortVerdictUr: string;
@@ -127,6 +152,11 @@ export interface AISignal {
   tradeVerdictStatus?: 'TAKE_TRADE' | 'WRONG_TRADE' | 'WAIT_SETUP';
   nextCandleForecastEn?: string;
   nextCandleForecastUr?: string;
+  targetWindowEn?: string;
+  targetWindowUr?: string;
+  exitRuleEn?: string;
+  exitRuleUr?: string;
+  sessionLabel?: string;
   tradeSetup?: {
     entryPrice: number;
     stopLoss: number;

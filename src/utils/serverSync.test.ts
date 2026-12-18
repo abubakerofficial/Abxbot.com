@@ -58,8 +58,9 @@ test('getCanonicalSyncSnapshot supports strict forex mode with full live Forex r
   assert.ok(snapForex.currentPrice > 2500, `expected live XAU/USD Gold spot (>2500), got ${snapForex.currentPrice}`);
   assert.ok(snapForex.radarItems.length >= 20, `expected broad Forex universe, got ${snapForex.radarItems.length}`);
   const forexSyms = new Set(snapForex.radarItems.map((item) => item.symbol));
+  assert.ok(snapForex.marketStatus, 'expected authoritative marketStatus on canonical sync snapshot');
   assert.ok(forexSyms.has('PAXGUSDT'), 'expected Gold (PAXGUSDT) inside Forex radar');
-  assert.ok(forexSyms.has('BTCXAU'), 'expected BTC/Gold (BTCXAU) inside Forex radar');
+  assert.ok(!forexSyms.has('BTCXAU'), 'expected combined BTC/Gold (BTCXAU) excluded from Forex radar');
   assert.ok(forexSyms.has('BTCUSDT'), 'expected BTC/USD inside Forex radar');
   for (const item of snapForex.radarItems) {
     assert.ok(item.isForex, `expected strictly live Forex item, got ${item.symbol}`);

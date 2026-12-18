@@ -9,6 +9,7 @@ import type { Timeframe } from './src/types/trading.ts';
 import { analyzeChartWithGemini } from './src/utils/aiBrain.ts';
 import {
   ALLOWED_INTERVALS,
+  fetchLiveZeroLagQuote,
   fetchMarketCandlesData,
   fetchServerMultiTimeframeBundle,
 } from './src/utils/marketFeed.ts';
@@ -92,6 +93,66 @@ async function startServer() {
       interval: rawInterval,
       source: data.source,
       candles: data.candles,
+    });
+  });
+
+  app.get('/api/market/tick', async (req, res) => {
+    const rawSymbol = String(req.query.symbol ?? 'EURUSDT').toUpperCase();
+    if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
+      res.status(400).json({ error: 'Unsupported market symbol.' });
+      return;
+    }
+    const tick = await fetchLiveZeroLagQuote(rawSymbol);
+    res.json(tick);
+  });
+
+  app.get('/api/market/stream', (req, res) => {
+    const rawSymbol = String(req.query.symbol ?? 'EURUSDT').toUpperCase();
+    if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
+      res.status(400).json({ error: 'Unsupported market symbol.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+
+    let closed = false;
+    let inFlight = false;
+    let lastClosedSentAt = 0;
+
+    const pushTick = async () => {
+      if (closed || inFlight) return;
+      inFlight = true;
+      try {
+        const quote = await fetchLiveZeroLagQuote(rawSymbol);
+        if (closed) return;
+        if (!quote.marketStatus.isOpen) {
+          const now = Date.now();
+          if (now - lastClosedSentAt < 1800) return;
+          lastClosedSentAt = now;
+        }
+        res.write(`data: ${JSON.stringify(quote)}\n\n`);
+      } catch {
+        // ignore transient upstream hiccup
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void pushTick();
+    const timer = setInterval(() => {
+      void pushTick();
+    }, 250);
+
+    req.on('close', () => {
+      closed = true;
+      clearInterval(timer);
+      res.end();
     });
   });
 

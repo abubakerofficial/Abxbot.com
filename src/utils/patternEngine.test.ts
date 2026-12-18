@@ -548,6 +548,191 @@ test('evaluateLivePattern confirms fast 5s/15s scalps and neutral 1D/1H MTF matr
   assert.equal(stdResult.confirmed, true);
 });
 
+test('evaluateLivePattern integrates Check 9 News Brain bias and blocks counter-news trades on HIGH impact macro catalysts', async () => {
+  const { computeMultiSourceConsensus } = await import('./marketIntelligence');
+  const tech = makeTechnical({
+    currentPrice: 3720,
+    trend: 'UPTREND',
+    structureBias: 'BULLISH',
+    rsi14: 44,
+    macdHistogram: 0.4,
+    volumeRatio: 1.3,
+    patterns: [
+      {
+        name: 'Bullish Engulfing',
+        nameUr: 'بلش اینگلفنگ',
+        bias: 'BULLISH',
+        bookReference: 'Steve Nison',
+        strength: 86,
+      },
+    ],
+  });
+
+  const hawkishGoldBlock = computeMultiSourceConsensus({
+    symbol: 'PAXGUSDT',
+    displayName: 'XAU/USD (Gold)',
+    sources: [
+      { source: 'Binance Futures', category: 'exchange', status: 'live', bias: 'DOWN', metricText: '-0.8%' },
+    ],
+    orderbookBuyPct: 45,
+    sentimentValue: 38,
+    sentimentLabel: 'Fear (38)',
+    newsBias: 'DOWN',
+    newsEvents: [
+      {
+        title: 'Gold slides after hotter US CPI and hawkish Fed rate outlook',
+        publisher: 'Reuters',
+        impact: 'HIGH',
+        bias: 'DOWN',
+      },
+    ],
+    analystVerdictEn: 'News Brain: Bearish News Catalyst (-2.4) for XAU/USD (Gold).',
+    analystVerdictUr: 'نیوز برین: منفی خبریں موجود ہیں (DOWN)۔',
+    citations: [],
+  });
+
+  const blocked = evaluateLivePattern(
+    tech,
+    'XAU/USD (Gold)',
+    '1m',
+    [],
+    60,
+    [],
+    [],
+    'UPTREND',
+    null,
+    hawkishGoldBlock
+  );
+  assert.ok(blocked);
+  assert.equal(blocked.direction, 'SKIP');
+  assert.equal(blocked.confirmed, false);
+  assert.equal(blocked.tradeVerdictStatus, 'WRONG_TRADE');
+  assert.match(blocked.reasonEn, /News Brain/i);
+
+  const bullishGoldConfirm = computeMultiSourceConsensus({
+    symbol: 'PAXGUSDT',
+    displayName: 'XAU/USD (Gold)',
+    sources: [
+      { source: 'Binance Futures', category: 'exchange', status: 'live', bias: 'UP', metricText: '+0.9%' },
+    ],
+    orderbookBuyPct: 62,
+    sentimentValue: 64,
+    sentimentLabel: 'Greed (64)',
+    newsBias: 'UP',
+    newsEvents: [
+      {
+        title: 'Gold surges on Fed rate cut bets and weaker dollar',
+        publisher: 'Bloomberg',
+        impact: 'HIGH',
+        bias: 'UP',
+      },
+    ],
+    citations: [],
+  });
+
+  const allowed = evaluateLivePattern(
+    tech,
+    'XAU/USD (Gold)',
+    '1m',
+    [],
+    60,
+    [],
+    [],
+    'UPTREND',
+    null,
+    bullishGoldConfirm
+  );
+  assert.ok(allowed);
+  assert.equal(allowed.direction, 'UP');
+  assert.equal(allowed.confirmed, true);
+  assert.ok(allowed.factorsAligned.some((f) => /News Brain UP/i.test(f)));
+});
+
+test('evaluateLivePattern refuses to invert falling downtrend into UP signal merely on low RSI without bullish confirmation', () => {
+  const fallingTech = makeTechnical({
+    currentPrice: 1.0821,
+    supportLevel: 1.082,
+    resistanceLevel: 1.087,
+    bollingerLower: 1.0822,
+    bollingerUpper: 1.0868,
+    trend: 'DOWNTREND',
+    structureBias: 'BEARISH',
+    rsi14: 30,
+    stochasticK: 18,
+    stochasticD: 22,
+    macdHistogram: -0.0003,
+    patterns: [
+      {
+        name: 'Consolidation Bar',
+        nameUr: 'کنسولیڈیشن بار',
+        bias: 'NEUTRAL',
+        bookReference: 'Al Brooks',
+        strength: 55,
+      },
+    ],
+  });
+
+  const res = evaluateLivePattern(
+    fallingTech,
+    'EUR/USD',
+    '1m',
+    [],
+    60,
+    [],
+    [],
+    'DOWNTREND',
+    null,
+    null,
+    Date.UTC(2026, 2, 18, 13, 0, 0)
+  );
+  assert.ok(res);
+  assert.notEqual(res.direction, 'UP');
+  assert.equal(res.confirmed, false);
+});
+
+test('evaluateLivePattern populates recommendedMinutes, targetWindowEn/Ur, exitRuleEn/Ur, and sessionContext', () => {
+  const bullTech = makeTechnical({
+    currentPrice: 3015.5,
+    trend: 'UPTREND',
+    structureBias: 'BULLISH',
+    rsi14: 58,
+    macdHistogram: 0.35,
+    volumeRatio: 1.35,
+    patterns: [
+      {
+        name: 'Bullish Engulfing',
+        nameUr: 'بلش اینگلفنگ',
+        bias: 'BULLISH',
+        bookReference: 'Steve Nison',
+        strength: 86,
+      },
+    ],
+  });
+
+  const res = evaluateLivePattern(
+    bullTech,
+    'XAU/USD (Gold)',
+    '5m',
+    [],
+    300,
+    [],
+    [],
+    'UPTREND',
+    null,
+    null,
+    Date.UTC(2026, 2, 18, 13, 15, 0)
+  );
+  assert.ok(res);
+  assert.equal(res.direction, 'UP');
+  assert.equal(res.recommendedMinutes, 5);
+  assert.equal(res.recommendedDurationEn, '5 minutes');
+  assert.match(res.targetWindowEn ?? '', /Target ↑/);
+  assert.match(res.exitRuleEn ?? '', /TAKE UP/i);
+  assert.match(res.exitRuleEn ?? '', /END trade/i);
+  assert.equal(res.sessionContext?.sessionId, 'LONDON_NY_OVERLAP');
+});
+
+
 
 
 

@@ -1,8 +1,9 @@
-import { QUOTEX_ASSETS, getAssetBySymbol } from '../data/assets';
-import type { Candle, Timeframe, TradeRecord } from '../types/trading';
-import { computeTechnicalSummary } from './indicators';
-import { fetchMarketCandlesData } from './marketFeed';
-import { evaluateLivePattern } from './patternEngine';
+import { QUOTEX_ASSETS, getAssetBySymbol } from '../data/assets.ts';
+import type { Candle, MarketSessionStatus, Timeframe, TradeRecord } from '../types/trading.ts';
+import { computeTechnicalSummary } from './indicators.ts';
+import { fetchMarketCandlesData, getUpstreamQuoteAgeMs } from './marketFeed.ts';
+import { getMarketSessionStatus } from './marketHours.ts';
+import { evaluateLivePattern } from './patternEngine.ts';
 
 export type MarketFilterMode = 'all' | 'otc' | 'forex';
 
@@ -22,6 +23,8 @@ export interface PairRadarItem {
   price: number;
   decimals: number;
   upcomingStatus?: 'READY' | 'INCOMING' | 'WAIT';
+  isClosed?: boolean;
+  marketStatus?: MarketSessionStatus;
 }
 
 export function isOtcSymbol(symbol: string): boolean {
@@ -36,7 +39,7 @@ export function isCryptoOtcSymbol(symbol: string): boolean {
 }
 
 export function isForexSymbol(symbol: string): boolean {
-  if (isOtcSymbol(symbol)) return false;
+  if (symbol === 'BTCXAU' || isOtcSymbol(symbol)) return false;
   const asset = getAssetBySymbol(symbol);
   return (
     asset.symbol === symbol &&
@@ -45,7 +48,7 @@ export function isForexSymbol(symbol: string): boolean {
 }
 
 export const ALL_OTC_SYMBOLS: string[] = QUOTEX_ASSETS.filter((a) =>
-  isOtcSymbol(a.symbol)
+  isOtcSymbol(a.symbol) && a.symbol !== 'BTCXAU_OTC'
 ).map((a) => a.symbol);
 
 export const ALL_FOREX_SYMBOLS: string[] = QUOTEX_ASSETS.filter((a) =>
@@ -92,11 +95,18 @@ export function resolveForexPairSymbol(symbol: string): string {
 }
 
 export function filterOtcOnlyRadarItems(items: PairRadarItem[]): PairRadarItem[] {
-  return items.filter((item) => item.isOtc || isOtcSymbol(item.symbol));
+  return items.filter(
+    (item) => item.symbol !== 'BTCXAU_OTC' && (item.isOtc || isOtcSymbol(item.symbol))
+  );
 }
 
 export function filterForexOnlyRadarItems(items: PairRadarItem[]): PairRadarItem[] {
-  return items.filter((item) => item.isForex || isForexSymbol(item.symbol));
+  return items.filter(
+    (item) =>
+      item.symbol !== 'BTCXAU' &&
+      item.symbol !== 'BTCXAU_OTC' &&
+      (item.isForex || isForexSymbol(item.symbol))
+  );
 }
 
 export function filterRadarItemsByMode(
@@ -105,24 +115,27 @@ export function filterRadarItemsByMode(
 ): PairRadarItem[] {
   if (mode === 'otc') return filterOtcOnlyRadarItems(items);
   if (mode === 'forex') return sortRadarItemsForexPriority(filterForexOnlyRadarItems(items));
-  return items;
+  return items.filter((item) => item.symbol !== 'BTCXAU' && item.symbol !== 'BTCXAU_OTC');
 }
 
 const FEATURED_FOREX_PRIORITY = new Map<string, number>([
   ['PAXGUSDT', 0],
   ['BTCUSDT', 1],
-  ['BTCXAU', 2],
-  ['XAGUSD', 3],
-  ['EURUSDT', 4],
-  ['GBPUSDT', 5],
-  ['USDJPY', 6],
-  ['AUDUSDT', 7],
+  ['XAGUSD', 2],
+  ['EURUSDT', 3],
+  ['GBPUSDT', 4],
+  ['USDJPY', 5],
+  ['AUDUSDT', 6],
+  ['EURJPY', 7],
   ['USCRUDE', 8],
   ['ETHUSDT', 9],
 ]);
 
 export function sortRadarItemsForexPriority(items: PairRadarItem[]): PairRadarItem[] {
   return [...items].sort((a, b) => {
+    const aClosed = a.isClosed ? 1 : 0;
+    const bClosed = b.isClosed ? 1 : 0;
+    if (aClosed !== bClosed) return aClosed - bClosed;
     const aReady = a.confirmed && a.direction !== 'SKIP' ? 0 : a.upcomingStatus === 'INCOMING' ? 1 : 2;
     const bReady = b.confirmed && b.direction !== 'SKIP' ? 0 : b.upcomingStatus === 'INCOMING' ? 1 : 2;
     if (aReady !== bReady) return aReady - bReady;
@@ -137,7 +150,6 @@ export function sortRadarItemsForexPriority(items: PairRadarItem[]): PairRadarIt
 export const LIVE_CRYPTO_COMMODITY_SYMBOLS: string[] = [
   'PAXGUSDT',
   'BTCUSDT',
-  'BTCXAU',
   'XAGUSD',
   'USCRUDE',
   'UKBRENT',
@@ -152,6 +164,18 @@ export const LIVE_REAL_MARKET_SYMBOLS: string[] = ALL_FOREX_SYMBOLS;
 export const RADAR_WATCHLIST_SYMBOLS: string[] = Array.from(
   new Set([...ALL_OTC_SYMBOLS, ...ALL_FOREX_SYMBOLS])
 );
+
+const FEATURED_OTC_PRIORITY = new Map<string, number>([
+  ['XAUUSD_OTC', 0],
+  ['BTCUSD_OTC', 1],
+  ['EURUSD_OTC', 2],
+  ['GBPUSD_OTC', 3],
+  ['USDJPY_OTC', 4],
+  ['USDPKR_OTC', 5],
+  ['XAGUSD_OTC', 6],
+  ['ETHUSD_OTC', 7],
+  ['SOLUSD_OTC', 8],
+]);
 
 /**
  * Ranks scanned pairs with OTC markets (Crypto OTC + Forex OTC) prioritized first at every confirmation tier:
@@ -174,6 +198,9 @@ export function sortRadarItemsOtcFirst(items: PairRadarItem[]): PairRadarItem[] 
     const rankDiff = tierRank(a) - tierRank(b);
     if (rankDiff !== 0) return rankDiff;
     if (b.confidence !== a.confidence) return b.confidence - a.confidence;
+    const aOtcFeat = FEATURED_OTC_PRIORITY.get(a.symbol) ?? 99;
+    const bOtcFeat = FEATURED_OTC_PRIORITY.get(b.symbol) ?? 99;
+    if (aOtcFeat !== bOtcFeat) return aOtcFeat - bOtcFeat;
     if (b.payout !== a.payout) return b.payout - a.payout;
     return a.symbol.localeCompare(b.symbol);
   });
@@ -251,6 +278,34 @@ export async function scanQuotexWatchlist(
       const otc = isOtcSymbol(asset.symbol);
       const forex = isForexSymbol(asset.symbol);
       const cryptoOtc = isCryptoOtcSymbol(asset.symbol);
+      const marketStatus = getMarketSessionStatus(
+        asset.symbol,
+        Date.now(),
+        getUpstreamQuoteAgeMs(asset.symbol)
+      );
+
+      if (!marketStatus.isOpen) {
+        return {
+          symbol: asset.symbol,
+          displayName: asset.displayName,
+          payout: asset.payout,
+          isOtc: otc,
+          isForex: forex,
+          isCryptoOtc: cryptoOtc,
+          direction: 'SKIP',
+          confirmed: false,
+          confidence: 0,
+          checksPassed: 0,
+          totalChecks: quickReadout.totalChecks,
+          htfTrend: tech.trend,
+          price: tech.currentPrice,
+          decimals: asset.decimals,
+          upcomingStatus: 'WAIT',
+          isClosed: true,
+          marketStatus,
+        };
+      }
+
       // Only check 1H higher-timeframe confirmation when primary timeframe already shows an active directional/near-ready edge
       if (timeframe === '1h' || quickReadout.direction === 'SKIP') {
         return {
@@ -275,6 +330,8 @@ export async function scanQuotexWatchlist(
                   (quickReadout.checksPassed >= 3 && quickReadout.confidence >= 60)
                 ? 'INCOMING'
                 : 'WAIT',
+          isClosed: false,
+          marketStatus,
         };
       }
 
@@ -313,6 +370,8 @@ export async function scanQuotexWatchlist(
                 (verified.checksPassed >= 3 && verified.confidence >= 60)
               ? 'INCOMING'
               : 'WAIT',
+        isClosed: false,
+        marketStatus,
       };
     })
   );

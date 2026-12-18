@@ -2,6 +2,7 @@ import { getAssetBySymbol } from '../data/assets.ts';
 import type {
   Candle,
   MarketIntelligenceReport,
+  MarketSessionStatus,
   Timeframe,
 } from '../types/trading.ts';
 import { computeTechnicalSummary } from './indicators.ts';
@@ -9,11 +10,13 @@ import { generateSubSecondOtcTick } from './liveTickEngine.ts';
 import {
   fetchMarketCandlesData,
   fetchServerMultiTimeframeBundle,
+  getUpstreamQuoteAgeMs,
 } from './marketFeed.ts';
+import { getMarketSessionStatus } from './marketHours.ts';
 import { fetchLiveMarketIntelligence } from './marketIntelligence.ts';
+import { getGlobalMarketSession, type GlobalSessionContext } from './marketSessions.ts';
 import {
   getBackendOtcRadarSnapshot,
-  isForexSymbol,
   isOtcSymbol,
   type MarketFilterMode,
   type PairRadarItem,
@@ -37,6 +40,8 @@ export interface CanonicalSyncSnapshot {
   marketFilter: MarketFilterMode;
   otcOnly: boolean;
   source: 'live' | 'simulated';
+  marketStatus: MarketSessionStatus;
+  session: GlobalSessionContext;
   currentPrice: number;
   candles: Candle[];
   mtfMatrix: MultiTimeframeMatrix | null;
@@ -167,11 +172,14 @@ export async function getCanonicalSyncSnapshot(
         })),
       ]);
 
+      const marketStatus = getMarketSessionStatus(
+        symbol,
+        serverNowMs,
+        getUpstreamQuoteAgeMs(symbol)
+      );
+
       let candles = candlesRes.candles;
-      if (
-        (isOtcSymbol(symbol) || (isForexSymbol(symbol) && !asset.binanceSymbol)) &&
-        candles.length > 0
-      ) {
+      if (marketStatus.isOpen && isOtcSymbol(symbol) && candles.length > 0) {
         candles = generateSubSecondOtcTick(candles, symbol, serverNowMs, timeframe).candles;
       }
 
@@ -187,32 +195,39 @@ export async function getCanonicalSyncSnapshot(
       const cycleMode: 'binary' | 'forex' = marketFilter === 'forex' ? 'forex' : 'binary';
       const effectiveHorizonSec =
         cycleMode === 'forex' ? timeframeToSeconds(timeframe) : expirySeconds;
+      const session = getGlobalMarketSession(serverNowMs, symbol);
 
-      const livePattern = evaluateLivePattern(
-        tech,
-        asset.displayName,
-        timeframe,
-        [],
-        effectiveHorizonSec,
-        [],
-        candles,
-        htfTrend,
-        mtfMatrix,
-        marketIntelligence
-      );
+      const livePattern = marketStatus.isOpen
+        ? evaluateLivePattern(
+            tech,
+            asset.displayName,
+            timeframe,
+            [],
+            effectiveHorizonSec,
+            [],
+            candles,
+            htfTrend,
+            mtfMatrix,
+            marketIntelligence,
+            serverNowMs,
+            session
+          )
+        : null;
 
       const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
       const cycleKey = `${symbol}:${timeframe}:${effectiveHorizonSec}:${cycleMode}`;
-      const tradeCycle = getOrAdvanceCanonicalCycle({
-        key: cycleKey,
-        assetName: asset.displayName,
-        expirySeconds: effectiveHorizonSec,
-        mode: cycleMode,
-        currentPrice: tech.currentPrice,
-        latestCandleTime,
-        livePattern,
-        nowMs: serverNowMs,
-      });
+      const tradeCycle = marketStatus.isOpen
+        ? getOrAdvanceCanonicalCycle({
+            key: cycleKey,
+            assetName: asset.displayName,
+            expirySeconds: effectiveHorizonSec,
+            mode: cycleMode,
+            currentPrice: tech.currentPrice,
+            latestCandleTime,
+            livePattern,
+            nowMs: serverNowMs,
+          })
+        : createInitialTradeCycle(asset.displayName, effectiveHorizonSec, serverNowMs, cycleMode);
 
       const snapshot: CanonicalSyncSnapshot = {
         serverNowMs,
@@ -222,6 +237,8 @@ export async function getCanonicalSyncSnapshot(
         marketFilter,
         otcOnly: marketFilter === 'otc',
         source: candlesRes.source,
+        marketStatus,
+        session,
         currentPrice: tech.currentPrice,
         candles,
         mtfMatrix,

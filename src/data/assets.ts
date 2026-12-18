@@ -2,15 +2,15 @@ import type { AssetPair } from '../types/trading';
 
 export const QUOTEX_ASSETS: AssetPair[] = [
   // ─── FOREX LIVE PAIRS (COMPLETE MAJORS, CROSSES, EXOTICS & SPOT METALS) ──
-  { id: 'eur-usd', symbol: 'EURUSDT', displayName: 'EUR/USD', category: 'Forex', payout: 0.89, decimals: 5, basePrice: 1.0728, fxBase: 'EUR', fxQuote: 'USD', coinbasePair: 'EUR-USD', yahooSymbol: 'EURUSD=X' },
-  { id: 'gbp-usd', symbol: 'GBPUSDT', displayName: 'GBP/USD', category: 'Forex', payout: 0.87, decimals: 5, basePrice: 1.2797, fxBase: 'GBP', fxQuote: 'USD', coinbasePair: 'GBP-USD', yahooSymbol: 'GBPUSD=X' },
-  { id: 'aud-usd', symbol: 'AUDUSDT', displayName: 'AUD/USD', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 0.6584, fxBase: 'AUD', fxQuote: 'USD', yahooSymbol: 'AUDUSD=X' },
-  { id: 'nzd-usd', symbol: 'NZDUSD', displayName: 'NZD/USD', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 0.5945, fxBase: 'NZD', fxQuote: 'USD', yahooSymbol: 'NZDUSD=X' },
-  { id: 'usd-jpy', symbol: 'USDJPY', displayName: 'USD/JPY', category: 'Forex', payout: 0.87, decimals: 3, basePrice: 153.2, fxBase: 'USD', fxQuote: 'JPY', yahooSymbol: 'USDJPY=X' },
-  { id: 'usd-cad', symbol: 'USDCAD', displayName: 'USD/CAD', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 1.3925, fxBase: 'USD', fxQuote: 'CAD', yahooSymbol: 'USDCAD=X' },
-  { id: 'usd-chf', symbol: 'USDCHF', displayName: 'USD/CHF', category: 'Forex', payout: 0.85, decimals: 5, basePrice: 0.8815, fxBase: 'USD', fxQuote: 'CHF', yahooSymbol: 'USDCHF=X' },
-  { id: 'eur-gbp', symbol: 'EURGBP', displayName: 'EUR/GBP', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 0.8525, fxBase: 'EUR', fxQuote: 'GBP', yahooSymbol: 'EURGBP=X' },
-  { id: 'eur-jpy', symbol: 'EURJPY', displayName: 'EUR/JPY', category: 'Forex', payout: 0.87, decimals: 3, basePrice: 165.8, fxBase: 'EUR', fxQuote: 'JPY', yahooSymbol: 'EURJPY=X' },
+  { id: 'eur-usd', symbol: 'EURUSDT', displayName: 'EUR/USD', category: 'Forex', payout: 0.89, decimals: 5, basePrice: 1.0728, fxBase: 'EUR', fxQuote: 'USD', swissquotePair: 'EUR/USD', krakenPair: 'EURUSD', coinbasePair: 'EUR-USD', yahooSymbol: 'EURUSD=X' },
+  { id: 'gbp-usd', symbol: 'GBPUSDT', displayName: 'GBP/USD', category: 'Forex', payout: 0.87, decimals: 5, basePrice: 1.2797, fxBase: 'GBP', fxQuote: 'USD', swissquotePair: 'GBP/USD', krakenPair: 'GBPUSD', coinbasePair: 'GBP-USD', yahooSymbol: 'GBPUSD=X' },
+  { id: 'aud-usd', symbol: 'AUDUSDT', displayName: 'AUD/USD', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 0.6447, fxBase: 'AUD', fxQuote: 'USD', swissquotePair: 'AUD/USD', krakenPair: 'AUDUSD', yahooSymbol: 'AUDUSD=X' },
+  { id: 'nzd-usd', symbol: 'NZDUSD', displayName: 'NZD/USD', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 0.5345, fxBase: 'NZD', fxQuote: 'USD', swissquotePair: 'NZD/USD', yahooSymbol: 'NZDUSD=X' },
+  { id: 'usd-jpy', symbol: 'USDJPY', displayName: 'USD/JPY', category: 'Forex', payout: 0.87, decimals: 3, basePrice: 161.54, fxBase: 'USD', fxQuote: 'JPY', swissquotePair: 'USD/JPY', krakenPair: 'USDJPY', yahooSymbol: 'USDJPY=X' },
+  { id: 'usd-cad', symbol: 'USDCAD', displayName: 'USD/CAD', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 1.4435, fxBase: 'USD', fxQuote: 'CAD', swissquotePair: 'USD/CAD', krakenPair: 'USDCAD', yahooSymbol: 'USDCAD=X' },
+  { id: 'usd-chf', symbol: 'USDCHF', displayName: 'USD/CHF', category: 'Forex', payout: 0.85, decimals: 5, basePrice: 0.8675, fxBase: 'USD', fxQuote: 'CHF', swissquotePair: 'USD/CHF', krakenPair: 'USDCHF', yahooSymbol: 'USDCHF=X' },
+  { id: 'eur-gbp', symbol: 'EURGBP', displayName: 'EUR/GBP', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 0.8388, fxBase: 'EUR', fxQuote: 'GBP', swissquotePair: 'EUR/GBP', krakenPair: 'EURGBP', yahooSymbol: 'EURGBP=X' },
+  { id: 'eur-jpy', symbol: 'EURJPY', displayName: 'EUR/JPY', category: 'Forex', payout: 0.87, decimals: 3, basePrice: 173.28, fxBase: 'EUR', fxQuote: 'JPY', swissquotePair: 'EUR/JPY', krakenPair: 'EURJPY', yahooSymbol: 'EURJPY=X' },
   { id: 'eur-chf', symbol: 'EURCHF', displayName: 'EUR/CHF', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 0.9555, fxBase: 'EUR', fxQuote: 'CHF', yahooSymbol: 'EURCHF=X' },
   { id: 'eur-cad', symbol: 'EURCAD', displayName: 'EUR/CAD', category: 'Forex', payout: 0.86, decimals: 5, basePrice: 1.5095, fxBase: 'EUR', fxQuote: 'CAD', yahooSymbol: 'EURCAD=X' },
   { id: 'eur-aud', symbol: 'EURAUD', displayName: 'EUR/AUD', category: 'Forex', payout: 0.87, decimals: 5, basePrice: 1.6465, fxBase: 'EUR', fxQuote: 'AUD', yahooSymbol: 'EURAUD=X' },
@@ -106,14 +106,14 @@ export const QUOTEX_ASSETS: AssetPair[] = [
   { id: 'trx-usd', symbol: 'TRXUSDT', displayName: 'TRX/USD', category: 'Crypto', payout: 0.85, decimals: 5, basePrice: 0.245, binanceSymbol: 'TRXUSDT', yahooSymbol: 'TRX-USD', bybitSymbol: 'TRXUSDT', okxInstId: 'TRX-USDT' },
   { id: 'ton-usd', symbol: 'TONUSDT', displayName: 'TON/USD', category: 'Crypto', payout: 0.87, decimals: 3, basePrice: 5.65, binanceSymbol: 'TONUSDT', yahooSymbol: 'TON11419-USD', bybitSymbol: 'TONUSDT', okxInstId: 'TON-USDT' },
 
-  // ─── COMMODITIES & METALS (LIVE + QUOTEX OTC) ─────────────────────────────
-  { id: 'xau-usd', symbol: 'PAXGUSDT', displayName: 'XAU/USD (Gold)', category: 'Commodities', payout: 0.89, decimals: 2, basePrice: 3711.5, binanceSymbol: 'PAXGUSDT', goldApiSymbol: 'XAU', yahooSymbol: 'GC=F', bybitSymbol: 'PAXGUSDT' },
-  { id: 'btc-xau', symbol: 'BTCXAU', displayName: 'BTC/Gold (BTC/XAU)', category: 'Commodities', payout: 0.90, decimals: 3, basePrice: 12.45, yahooSymbol: 'BTC-USD' },
-  { id: 'xag-usd', symbol: 'XAGUSD', displayName: 'XAG/USD (Silver)', category: 'Commodities', payout: 0.88, decimals: 3, basePrice: 43.65, goldApiSymbol: 'XAG', yahooSymbol: 'SI=F' },
+  // ─── COMMODITIES & METALS (LIVE EXNESS-MATCHED + QUOTEX OTC) ─────────────
+  { id: 'xau-usd', symbol: 'PAXGUSDT', displayName: 'XAU/USD (Gold)', category: 'Commodities', payout: 0.89, decimals: 2, basePrice: 3701.7, binanceFapiSymbol: 'XAUUSDT', spotBinanceSymbol: 'PAXGUSDT', goldApiSymbol: 'XAU', swissquotePair: 'XAU/USD', yahooSymbol: 'GC=F', bybitSymbol: 'PAXGUSDT' },
+  { id: 'xag-usd', symbol: 'XAGUSD', displayName: 'XAG/USD (Silver)', category: 'Commodities', payout: 0.88, decimals: 3, basePrice: 43.49, binanceFapiSymbol: 'XAGUSDT', goldApiSymbol: 'XAG', swissquotePair: 'XAG/USD', yahooSymbol: 'SI=F' },
   { id: 'uscrude', symbol: 'USCRUDE', displayName: 'USCrude Oil (WTI)', category: 'Commodities', payout: 0.87, decimals: 2, basePrice: 70.4, yahooSymbol: 'CL=F' },
   { id: 'ukbrent', symbol: 'UKBRENT', displayName: 'UKBrent Oil', category: 'Commodities', payout: 0.87, decimals: 2, basePrice: 74.1, yahooSymbol: 'BZ=F' },
-  { id: 'xau-usd-otc', symbol: 'XAUUSD_OTC', displayName: 'XAU/USD Gold (OTC)', category: 'Commodities', payout: 0.91, decimals: 2, basePrice: 3711.5, spotBinanceSymbol: 'PAXGUSDT', goldApiSymbol: 'XAU', yahooSymbol: 'GC=F', bybitSymbol: 'PAXGUSDT' },
-  { id: 'xag-usd-otc', symbol: 'XAGUSD_OTC', displayName: 'XAG/USD Silver (OTC)', category: 'Commodities', payout: 0.89, decimals: 3, basePrice: 43.65, goldApiSymbol: 'XAG', yahooSymbol: 'SI=F' },
+  { id: 'btc-xau', symbol: 'BTCXAU', displayName: 'BTC/Gold (BTC/XAU)', category: 'Commodities', payout: 0.90, decimals: 3, basePrice: 12.45, yahooSymbol: 'BTC-USD' },
+  { id: 'xau-usd-otc', symbol: 'XAUUSD_OTC', displayName: 'XAU/USD Gold (OTC)', category: 'Commodities', payout: 0.91, decimals: 2, basePrice: 3701.7, spotBinanceSymbol: 'PAXGUSDT', goldApiSymbol: 'XAU', swissquotePair: 'XAU/USD', yahooSymbol: 'GC=F', bybitSymbol: 'PAXGUSDT' },
+  { id: 'xag-usd-otc', symbol: 'XAGUSD_OTC', displayName: 'XAG/USD Silver (OTC)', category: 'Commodities', payout: 0.89, decimals: 3, basePrice: 43.49, goldApiSymbol: 'XAG', swissquotePair: 'XAG/USD', yahooSymbol: 'SI=F' },
   { id: 'uscrude-otc', symbol: 'USCRUDE_OTC', displayName: 'USCrude Oil (OTC)', category: 'Commodities', payout: 0.88, decimals: 2, basePrice: 70.4, yahooSymbol: 'CL=F' },
   { id: 'ukbrent-otc', symbol: 'UKBRENT_OTC', displayName: 'UKBrent Oil (OTC)', category: 'Commodities', payout: 0.88, decimals: 2, basePrice: 74.1, yahooSymbol: 'BZ=F' },
 
@@ -139,13 +139,25 @@ export const ASSET_CATEGORIES: AssetPair['category'][] = [
 export const FEATURED_FOREX_SYMBOLS: string[] = [
   'PAXGUSDT',
   'BTCUSDT',
-  'BTCXAU',
   'XAGUSD',
   'EURUSDT',
   'GBPUSDT',
   'USDJPY',
   'AUDUSDT',
+  'EURJPY',
   'USCRUDE',
+];
+
+export const FEATURED_OTC_SYMBOLS: string[] = [
+  'XAUUSD_OTC',
+  'BTCUSD_OTC',
+  'EURUSD_OTC',
+  'GBPUSD_OTC',
+  'USDJPY_OTC',
+  'USDPKR_OTC',
+  'XAGUSD_OTC',
+  'ETHUSD_OTC',
+  'SOLUSD_OTC',
 ];
 
 export const ALLOWED_SYMBOLS = new Set(QUOTEX_ASSETS.map((a) => a.symbol));

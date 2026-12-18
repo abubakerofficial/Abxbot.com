@@ -15,6 +15,7 @@ import type {
   Candle,
   Language,
   MarketIntelligenceReport,
+  MarketSessionStatus,
   TechnicalSummary,
   Timeframe,
   TradeDirection,
@@ -51,6 +52,7 @@ interface LiveScannerViewProps {
   radarItems: PairRadarItem[];
   livePattern: LivePatternReadout | null;
   marketIntelligence?: MarketIntelligenceReport | null;
+  marketStatus?: MarketSessionStatus;
   feedSource: 'live' | 'simulated';
   isLoadingCandles: boolean;
   technical: TechnicalSummary;
@@ -88,11 +90,20 @@ const FOREX_LOT_PRESETS = [0.01, 0.05, 0.1, 0.5, 1.0];
 const FOREX_FEATURED_QUICK_MARKETS = [
   { symbol: 'PAXGUSDT', label: 'XAU/USD Gold' },
   { symbol: 'BTCUSDT', label: 'BTC/USD' },
-  { symbol: 'BTCXAU', label: 'BTC/Gold' },
   { symbol: 'XAGUSD', label: 'XAG/USD Silver' },
   { symbol: 'EURUSDT', label: 'EUR/USD' },
   { symbol: 'GBPUSDT', label: 'GBP/USD' },
   { symbol: 'USDJPY', label: 'USD/JPY' },
+];
+const OTC_FEATURED_QUICK_MARKETS = [
+  { symbol: 'XAUUSD_OTC', label: 'XAU/USD Gold (OTC)' },
+  { symbol: 'BTCUSD_OTC', label: 'BTC/USD (OTC)' },
+  { symbol: 'EURUSD_OTC', label: 'EUR/USD (OTC)' },
+  { symbol: 'GBPUSD_OTC', label: 'GBP/USD (OTC)' },
+  { symbol: 'USDJPY_OTC', label: 'USD/JPY (OTC)' },
+  { symbol: 'USDPKR_OTC', label: 'USD/PKR (OTC)' },
+  { symbol: 'XAGUSD_OTC', label: 'XAG/USD Silver (OTC)' },
+  { symbol: 'SOLUSD_OTC', label: 'SOL/USD (OTC)' },
 ];
 const FOREX_MAJOR_SYMBOLS = new Set([
   'EURUSDT',
@@ -105,7 +116,6 @@ const FOREX_MAJOR_SYMBOLS = new Set([
 ]);
 const FOREX_GOLD_BTC_SYMBOLS = new Set([
   'PAXGUSDT',
-  'BTCXAU',
   'XAGUSD',
   'USCRUDE',
   'UKBRENT',
@@ -128,6 +138,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   radarItems,
   livePattern,
   marketIntelligence,
+  marketStatus,
   feedSource,
   isLoadingCandles,
   technical,
@@ -191,14 +202,19 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           : 'otc'
         : radarFilter;
 
+  const isMarketClosed = Boolean(marketStatus && !marketStatus.isOpen);
+
   const baseAssets = useMemo(() => {
+    const clean = QUOTEX_ASSETS.filter(
+      (item) => item.symbol !== 'BTCXAU' && item.symbol !== 'BTCXAU_OTC'
+    );
     if (effectiveFilter === 'otc') {
-      return QUOTEX_ASSETS.filter((item) => isOtcSymbol(item.symbol));
+      return clean.filter((item) => isOtcSymbol(item.symbol));
     }
     if (effectiveFilter === 'forex') {
-      return QUOTEX_ASSETS.filter((item) => isForexSymbol(item.symbol));
+      return clean.filter((item) => isForexSymbol(item.symbol));
     }
-    return QUOTEX_ASSETS;
+    return clean;
   }, [effectiveFilter]);
 
   const poolRadar = useMemo(
@@ -212,7 +228,6 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         ? poolRadar.filter(
             (item) =>
               item.isCryptoOtc ||
-              item.symbol === 'BTCXAU_OTC' ||
               (item.symbol.includes('USD_OTC') &&
                 /(BTC|ETH|SOL|TON|XRP|DOGE|LTC|BNB|ADA|PEPE)/.test(item.symbol))
           )
@@ -453,8 +468,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         </div>
       </div>
 
-      {/* Always-available Quick Gold, BTC/USD & Major Forex Strip when in Forex Mode */}
-      {isForexMode && (
+      {/* Always-available Quick Gold, BTC/USD & Major Forex/OTC Strip */}
+      {isForexMode ? (
         <div
           data-testid="forex-featured-strip"
           aria-label="Featured Live Gold BTC and Forex Markets"
@@ -464,6 +479,34 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             {lang === 'ur' ? 'لائیو مارکیٹس:' : 'Live Markets:'}
           </span>
           {FOREX_FEATURED_QUICK_MARKETS.map((mkt) => {
+            const isActive = asset.symbol === mkt.symbol;
+            return (
+              <button
+                key={mkt.symbol}
+                type="button"
+                data-testid={`quick-market-${mkt.symbol}`}
+                onClick={() => onSelectAsset(mkt.symbol)}
+                className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'bg-amber-500/20 border-amber-400/75 text-amber-200'
+                    : 'bg-[#101726] border-slate-700/80 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                {mkt.label}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div
+          data-testid="otc-featured-strip"
+          aria-label="Featured Quotex OTC Gold and Currency Markets"
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+        >
+          <span className="text-[11px] font-mono font-semibold text-amber-300 uppercase tracking-wider shrink-0">
+            {lang === 'ur' ? 'کوٹیکس OTC:' : 'Quotex OTC:'}
+          </span>
+          {OTC_FEATURED_QUICK_MARKETS.map((mkt) => {
             const isActive = asset.symbol === mkt.symbol;
             return (
               <button
@@ -557,9 +600,10 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           </div>
           {visibleRadarItems.map((item) => {
             const selected = item.symbol === asset.symbol;
-            const isUp = item.direction === 'UP';
-            const isDown = item.direction === 'DOWN';
-            const isIncoming = !item.confirmed && item.upcomingStatus === 'INCOMING';
+            const isClosed = Boolean(item.isClosed || (item.marketStatus && !item.marketStatus.isOpen));
+            const isUp = !isClosed && item.direction === 'UP';
+            const isDown = !isClosed && item.direction === 'DOWN';
+            const isIncoming = !isClosed && !item.confirmed && item.upcomingStatus === 'INCOMING';
             return (
               <button
                 key={item.symbol}
@@ -568,40 +612,73 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   selected
                     ? 'bg-blue-600/20 border-blue-500/70 text-slate-100'
-                    : item.confirmed
-                      ? isUp
-                        ? 'bg-emerald-950/35 border-emerald-500/50 text-emerald-200 hover:bg-emerald-950/55'
-                        : 'bg-red-950/35 border-red-500/50 text-red-200 hover:bg-red-950/55'
-                      : isIncoming
-                        ? 'bg-sky-950/30 border-sky-500/45 text-sky-200 hover:bg-sky-950/50'
-                        : 'bg-[#101726] border-slate-800 text-slate-400 hover:text-slate-200'
+                    : isClosed
+                      ? 'bg-[#0F1522] border-amber-500/30 text-slate-400 hover:text-slate-200'
+                      : item.confirmed
+                        ? isUp
+                          ? 'bg-emerald-950/35 border-emerald-500/50 text-emerald-200 hover:bg-emerald-950/55'
+                          : 'bg-red-950/35 border-red-500/50 text-red-200 hover:bg-red-950/55'
+                        : isIncoming
+                          ? 'bg-sky-950/30 border-sky-500/45 text-sky-200 hover:bg-sky-950/50'
+                          : 'bg-[#101726] border-slate-800 text-slate-400 hover:text-slate-200'
                 }`}
               >
                 <span className="font-semibold">{item.displayName}</span>
                 <span
                   className={`font-bold ${
-                    isUp
-                      ? 'text-emerald-400'
-                      : isDown
-                        ? 'text-red-400'
-                        : isIncoming
-                          ? 'text-sky-300'
-                          : 'text-amber-400'
+                    isClosed
+                      ? 'text-amber-300'
+                      : isUp
+                        ? 'text-emerald-400'
+                        : isDown
+                          ? 'text-red-400'
+                          : isIncoming
+                            ? 'text-sky-300'
+                            : 'text-amber-400'
                   }`}
                 >
-                  {isUp
-                    ? `▲ UP ${item.confidence}%`
-                    : isDown
-                      ? `▼ DOWN ${item.confidence}%`
-                      : isIncoming
-                        ? lang === 'ur'
-                          ? `تیار ہو رہی (${item.checksPassed}/${item.totalChecks})`
-                          : `SOON (${item.checksPassed}/${item.totalChecks})`
-                        : 'WAIT'}
+                  {isClosed
+                    ? lang === 'ur'
+                      ? 'بند'
+                      : 'CLOSED'
+                    : isUp
+                      ? `▲ UP ${item.confidence}%`
+                      : isDown
+                        ? `▼ DOWN ${item.confidence}%`
+                        : isIncoming
+                          ? lang === 'ur'
+                            ? `تیار ہو رہی (${item.checksPassed}/${item.totalChecks})`
+                            : `SOON (${item.checksPassed}/${item.totalChecks})`
+                          : 'WAIT'}
                 </span>
               </button>
             );
           })}
+        </div>
+      )}
+
+      {/* Automatic Market Is Closed Banner (when exchange/session is closed or rolling over) */}
+      {isMarketClosed && marketStatus && (
+        <div
+          data-testid="market-closed-banner"
+          dir={lang === 'ur' ? 'rtl' : 'ltr'}
+          className={`px-3.5 py-2.5 rounded-lg border border-amber-500/45 bg-amber-950/35 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200 ${
+            lang === 'ur' ? 'urdu-text' : ''
+          }`}
+        >
+          <div className="flex items-center gap-2 font-bold">
+            <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-mono uppercase">
+              {lang === 'ur' ? 'مارکیٹ بند ہے' : 'Market is Closed'}
+            </span>
+            <span className="text-slate-100">
+              {asset.displayName} · {lang === 'ur' ? marketStatus.reasonUr : marketStatus.reasonEn}
+            </span>
+          </div>
+          <span className="text-[11px] font-mono text-amber-300/90 uppercase">
+            {lang === 'ur'
+              ? `${marketStatus.marketType} سیشن بند`
+              : `${marketStatus.marketType} session paused`}
+          </span>
         </div>
       )}
 
@@ -639,6 +716,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               showBollinger={showBollinger}
               nowMs={nowMs}
               liveQuoteRef={liveQuoteRef}
+              marketStatus={marketStatus}
             />
           )}
 
@@ -815,47 +893,115 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             </div>
           )}
 
-          {/* Multi-Source Exchange Consensus, Orderbook Depth & Web Citations Strip */}
-          {marketIntelligence && marketIntelligence.sourcesVisitedCount > 0 && (
+          {/* Multi-Source Exchange Consensus, Top Analyst News Brain & Web Citations Strip */}
+          {marketIntelligence &&
+            (marketIntelligence.sourcesVisitedCount > 0 ||
+              (marketIntelligence.newsEvents && marketIntelligence.newsEvents.length > 0)) && (
             <div
               data-testid="market-intelligence-strip"
-              className="px-3.5 py-2 border-t border-slate-800/90 bg-[#0A101B] space-y-1.5 text-[11px] font-mono"
+              className="px-3.5 py-2 border-t border-slate-800/90 bg-[#0A101B] space-y-2 text-[11px] font-mono"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-bold text-cyan-400 uppercase tracking-wider">
-                    {lang === 'ur' ? 'عالمی ذرائع:' : 'Live Sources:'}
-                  </span>
-                  {marketIntelligence.sources.map((src) => (
-                    <span
-                      key={src.source}
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
-                        src.bias === 'UP'
-                          ? 'border-emerald-500/35 bg-emerald-950/25 text-emerald-300'
-                          : src.bias === 'DOWN'
-                            ? 'border-red-500/35 bg-red-950/25 text-red-300'
-                            : 'border-slate-700 bg-slate-900/70 text-slate-300'
+              {marketIntelligence.sources.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-cyan-400 uppercase tracking-wider">
+                      {lang === 'ur' ? 'عالمی ذرائع:' : 'Live Sources:'}
+                    </span>
+                    {marketIntelligence.sources.map((src) => (
+                      <span
+                        key={src.source}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                          src.bias === 'UP'
+                            ? 'border-emerald-500/35 bg-emerald-950/25 text-emerald-300'
+                            : src.bias === 'DOWN'
+                              ? 'border-red-500/35 bg-red-950/25 text-red-300'
+                              : 'border-slate-700 bg-slate-900/70 text-slate-300'
+                        }`}
+                      >
+                        <span className="font-semibold">{src.source}</span>
+                        <span className="text-slate-400">{src.metricText}</span>
+                      </span>
+                    ))}
+                  </div>
+                  <div
+                    className={`font-bold tabular-nums ${
+                      marketIntelligence.consensusDirection === 'UP'
+                        ? 'text-emerald-400'
+                        : marketIntelligence.consensusDirection === 'DOWN'
+                          ? 'text-red-400'
+                          : marketIntelligence.consensusDirection === 'CONFLICT'
+                            ? 'text-amber-400'
+                            : 'text-slate-300'
+                    }`}
+                  >
+                    {marketIntelligence.consensusDirection} ({marketIntelligence.sourcesVisitedCount} Feeds)
+                  </div>
+                </div>
+              )}
+
+              {/* News & Top Analyst Catalyst Pulse */}
+              {(marketIntelligence.analystVerdictEn ||
+                (marketIntelligence.newsEvents && marketIntelligence.newsEvents.length > 0)) && (
+                <div
+                  data-testid="news-analyst-strip"
+                  className="pt-1.5 border-t border-slate-800/70 space-y-1.5"
+                >
+                  {marketIntelligence.analystVerdictEn && (
+                    <div
+                      dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                      className={`text-cyan-200 font-semibold ${
+                        lang === 'ur' ? 'urdu-text font-sans' : 'font-sans'
                       }`}
                     >
-                      <span className="font-semibold">{src.source}</span>
-                      <span className="text-slate-400">{src.metricText}</span>
-                    </span>
-                  ))}
+                      {lang === 'ur'
+                        ? marketIntelligence.analystVerdictUr || marketIntelligence.analystVerdictEn
+                        : marketIntelligence.analystVerdictEn}
+                    </div>
+                  )}
+                  {marketIntelligence.newsEvents && marketIntelligence.newsEvents.length > 0 && (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-1.5 font-sans">
+                      {marketIntelligence.newsEvents.slice(0, 3).map((ev, idx) => (
+                        <a
+                          key={`${ev.publisher}-${idx}-${ev.url ?? ev.title}`}
+                          href={ev.url || '#'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-start justify-between gap-2 px-2.5 py-1.5 rounded border border-slate-800 bg-[#0F1726] hover:border-slate-700 text-[11px] transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-[10px] font-mono">
+                              <span className="font-bold text-slate-300 truncate">{ev.publisher}</span>
+                              <span
+                                className={
+                                  ev.impact === 'HIGH'
+                                    ? 'text-amber-300 font-bold'
+                                    : ev.impact === 'MEDIUM'
+                                      ? 'text-sky-300'
+                                      : 'text-slate-500'
+                                }
+                              >
+                                {ev.impact}
+                              </span>
+                            </div>
+                            <div className="text-slate-300 line-clamp-1 mt-0.5">{ev.title}</div>
+                          </div>
+                          <span
+                            className={`shrink-0 font-mono font-bold ${
+                              ev.bias === 'UP'
+                                ? 'text-emerald-400'
+                                : ev.bias === 'DOWN'
+                                  ? 'text-red-400'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            {ev.bias === 'UP' ? '▲ UP' : ev.bias === 'DOWN' ? '▼ DN' : '—'}
+                          </span>
+                        </a>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <div
-                  className={`font-bold tabular-nums ${
-                    marketIntelligence.consensusDirection === 'UP'
-                      ? 'text-emerald-400'
-                      : marketIntelligence.consensusDirection === 'DOWN'
-                        ? 'text-red-400'
-                        : marketIntelligence.consensusDirection === 'CONFLICT'
-                          ? 'text-amber-400'
-                          : 'text-slate-300'
-                  }`}
-                >
-                  {marketIntelligence.consensusDirection} ({marketIntelligence.sourcesVisitedCount} Feeds)
-                </div>
-              </div>
+              )}
 
               {marketIntelligence.citations.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-sans text-slate-400">
@@ -1151,6 +1297,13 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 xl:grid-cols-1 gap-2.5 pt-1">
+                    {isMarketClosed && (
+                      <div className="col-span-2 xl:col-span-1 px-2.5 py-1.5 rounded border border-amber-500/40 bg-amber-950/30 text-[11px] text-amber-200 text-center font-semibold">
+                        {lang === 'ur'
+                          ? 'مارکیٹ بند ہے — آرڈر لاک ہیں'
+                          : 'Market is Closed — Orders Halted'}
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
@@ -1163,16 +1316,20 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                             })
                           : onPlaceTrade('UP', stake, expirySeconds)
                       }
-                      disabled={technical.currentPrice <= 0}
-                      className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 px-4 text-sm font-extrabold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      disabled={technical.currentPrice <= 0 || isMarketClosed}
+                      className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 px-4 text-sm font-extrabold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <ArrowUpRight className="w-5 h-5" />
                       <span>
-                        {isForexMode
+                        {isMarketClosed
                           ? lang === 'ur'
-                            ? 'BUY (خریدیں)'
-                            : 'BUY (LONG)'
-                          : t(lang, 'upBtn')}
+                            ? 'مارکیٹ بند ہے'
+                            : 'MARKET CLOSED'
+                          : isForexMode
+                            ? lang === 'ur'
+                              ? 'BUY (خریدیں)'
+                              : 'BUY (LONG)'
+                            : t(lang, 'upBtn')}
                       </span>
                     </button>
                     <button
@@ -1187,16 +1344,20 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                             })
                           : onPlaceTrade('DOWN', stake, expirySeconds)
                       }
-                      disabled={technical.currentPrice <= 0}
-                      className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 px-4 text-sm font-extrabold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      disabled={technical.currentPrice <= 0 || isMarketClosed}
+                      className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 px-4 text-sm font-extrabold bg-red-600 hover:bg-red-500 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <ArrowDownRight className="w-5 h-5" />
                       <span>
-                        {isForexMode
+                        {isMarketClosed
                           ? lang === 'ur'
-                            ? 'SELL (بیچیں)'
-                            : 'SELL (SHORT)'
-                          : t(lang, 'downBtn')}
+                            ? 'مارکیٹ بند ہے'
+                            : 'MARKET CLOSED'
+                          : isForexMode
+                            ? lang === 'ur'
+                              ? 'SELL (بیچیں)'
+                              : 'SELL (SHORT)'
+                            : t(lang, 'downBtn')}
                       </span>
                     </button>
                   </div>

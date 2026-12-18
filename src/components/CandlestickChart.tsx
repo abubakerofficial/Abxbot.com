@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
-import type { AssetPair, Candle, Timeframe, TradeRecord } from '../types/trading';
+import type { AssetPair, Candle, MarketSessionStatus, Timeframe, TradeRecord } from '../types/trading';
 import {
   computeChartSliceRange,
   DEFAULT_VISIBLE_BARS,
@@ -28,6 +28,7 @@ interface CandlestickChartProps {
   showBollinger: boolean;
   nowMs: number;
   liveQuoteRef?: React.RefObject<LiveQuoteSnapshot | null>;
+  marketStatus?: MarketSessionStatus;
 }
 
 export const CandlestickChart: React.FC<CandlestickChartProps> = ({
@@ -40,6 +41,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   showBollinger,
   nowMs,
   liveQuoteRef,
+  marketStatus,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -114,6 +116,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     nowMs,
     indicatorCache,
     sliceRange,
+    marketStatus,
   });
   latestPropsRef.current = {
     candles,
@@ -127,6 +130,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     nowMs,
     indicatorCache,
     sliceRange,
+    marketStatus,
   };
 
   const smoothedPriceRef = useRef<{ symbol: string; price: number }>({
@@ -247,6 +251,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         nowMs: propNowMs,
         indicatorCache: cachedInd,
         sliceRange: currSlice,
+        marketStatus: currMarketStatus,
       } = latestPropsRef.current;
 
       const canvas = canvasRef.current;
@@ -511,7 +516,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             ctx.stroke();
             ctx.setLineDash([]);
 
-            if (currSlice.isAtLiveEdge) {
+            if (currSlice.isAtLiveEdge && (!currMarketStatus || currMarketStatus.isOpen)) {
               const lastX = indexToX(visibleCandles.length - 1);
               const pulsePhase = (effectiveNowMs % 1000) / 1000;
               ctx.beginPath();
@@ -529,8 +534,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             }
           }
 
-          // Right-axis live price tag + zero-delay wall-clock candle countdown
-          ctx.fillStyle = lastColor;
+          // Right-axis live price tag + zero-delay wall-clock candle countdown (or CLOSED tag)
+          ctx.fillStyle = currMarketStatus && !currMarketStatus.isOpen ? '#64748B' : lastColor;
           ctx.fillRect(width - padRight + 2, clampedLiveY - 10, padRight - 6, 20);
           ctx.fillStyle = '#0B0F17';
           ctx.font = '600 11px "JetBrains Mono", monospace';
@@ -541,20 +546,22 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             clampedLiveY + 4
           );
 
+          const isClosedMarket = Boolean(currMarketStatus && !currMarketStatus.isOpen);
           const stepSecTf = getIntervalStepSeconds(currTf);
           const nowExactSec = Math.floor(Date.now() / 1000);
           const remCandleSec = Math.max(0, stepSecTf - (nowExactSec % stepSecTf));
-          const cdText =
-            remCandleSec >= 3600
+          const cdText = isClosedMarket
+            ? 'CLOSED'
+            : remCandleSec >= 3600
               ? `${Math.floor(remCandleSec / 3600)}h:${String(Math.floor((remCandleSec % 3600) / 60)).padStart(2, '0')}`
               : `${String(Math.floor(remCandleSec / 60)).padStart(2, '0')}:${String(remCandleSec % 60).padStart(2, '0')}`;
           const cdY = Math.min(padTop + priceAreaH - 6, clampedLiveY + 11);
-          ctx.fillStyle = '#0F172A';
+          ctx.fillStyle = isClosedMarket ? '#451A03' : '#0F172A';
           ctx.fillRect(width - padRight + 2, cdY, padRight - 6, 15);
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+          ctx.strokeStyle = isClosedMarket ? 'rgba(245, 158, 11, 0.55)' : 'rgba(148, 163, 184, 0.35)';
           ctx.lineWidth = 0.8;
           ctx.strokeRect(width - padRight + 2, cdY, padRight - 6, 15);
-          ctx.fillStyle = '#94A3B8';
+          ctx.fillStyle = isClosedMarket ? '#FBBF24' : '#94A3B8';
           ctx.font = '600 10px "JetBrains Mono", monospace';
           ctx.fillText(cdText, width - padRight + 6, cdY + 11);
 
@@ -854,6 +861,14 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           <span className="px-1.5 py-0.5 rounded bg-slate-800/80 text-sky-300 font-semibold">
             {timeframe} · {visibleSpan}
           </span>
+          {marketStatus && !marketStatus.isOpen && (
+            <span
+              data-testid="chart-market-closed-tag"
+              className="px-1.5 py-0.5 rounded bg-amber-950/90 border border-amber-500/60 text-amber-300 font-bold uppercase"
+            >
+              Market Closed
+            </span>
+          )}
           <span>O {formatPrice(inspected.open, asset.decimals)}</span>
           <span className="hidden sm:inline">H {formatPrice(inspected.high, asset.decimals)}</span>
           <span className="hidden sm:inline">L {formatPrice(inspected.low, asset.decimals)}</span>
