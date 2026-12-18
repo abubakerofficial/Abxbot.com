@@ -13,9 +13,11 @@ import { ASSET_CATEGORIES, QUOTEX_ASSETS } from '../data/assets';
 import type {
   AssetPair,
   Candle,
+  CurrencyStrengthSnapshot,
   Language,
   MarketIntelligenceReport,
   MarketSessionStatus,
+  SpreadGuardStatus,
   TechnicalSummary,
   Timeframe,
   TradeDirection,
@@ -23,6 +25,7 @@ import type {
 } from '../types/trading';
 import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
+import { computeDynamicForexLotSize } from '../utils/institutionalEngine';
 import {
   filterRadarItemsByMode,
   isForexSymbol,
@@ -53,6 +56,8 @@ interface LiveScannerViewProps {
   radarItems: PairRadarItem[];
   livePattern: LivePatternReadout | null;
   marketIntelligence?: MarketIntelligenceReport | null;
+  spreadGuard?: SpreadGuardStatus | null;
+  csmSmt?: CurrencyStrengthSnapshot | null;
   marketStatus?: MarketSessionStatus;
   feedSource: 'live' | 'simulated';
   isLoadingCandles: boolean;
@@ -139,6 +144,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   radarItems,
   livePattern,
   marketIntelligence,
+  spreadGuard,
+  csmSmt,
   marketStatus,
   feedSource,
   isLoadingCandles,
@@ -898,8 +905,134 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             </div>
           )}
 
-          {/* Multi-Source Exchange Consensus, Top Analyst News Brain & Web Citations Strip */}
-          {marketIntelligence &&
+          {/* Forex Real-Market Institutional Strip: Currency Strength Meter (CSM), ICT SMT Divergence & Live Spread Guard */}
+          {isForexMode && !isOtcSymbol(asset.symbol) && (csmSmt || livePattern?.csmSmt || spreadGuard || livePattern?.spreadGuard) && (() => {
+            const activeCsm = csmSmt ?? livePattern?.csmSmt ?? null;
+            const activeSpread = spreadGuard ?? livePattern?.spreadGuard ?? null;
+            return (
+              <div
+                data-testid="forex-csm-smt-strip"
+                className="px-3.5 py-2 border-t border-emerald-800/40 bg-[#0A131C] space-y-2 text-[11px] font-mono tabular-nums"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-emerald-400 uppercase tracking-wider">
+                      {lang === 'ur' ? 'کرنسی سٹرینتھ (CSM):' : 'CSM Strength:'}
+                    </span>
+                    {activeCsm?.scores.map((item) => (
+                      <span
+                        key={item.currency}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                          item.score >= 60
+                            ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
+                            : item.score <= 40
+                              ? 'border-red-500/40 bg-red-950/30 text-red-300'
+                              : 'border-slate-700 bg-slate-900/70 text-slate-300'
+                        }`}
+                      >
+                        <span className="font-bold">{item.currency}</span>
+                        <span>{item.score}</span>
+                      </span>
+                    ))}
+                  </div>
+                  {activeSpread && (
+                    <span
+                      data-testid="forex-spread-guard-pill"
+                      className={`font-bold ${
+                        activeSpread.blocked ? 'text-red-400' : 'text-emerald-300'
+                      }`}
+                    >
+                      {lang === 'ur'
+                        ? activeSpread.reasonUr
+                        : activeSpread.reasonEn}
+                    </span>
+                  )}
+                </div>
+                {activeCsm && (
+                  <div
+                    dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                    className={`flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+                      lang === 'ur' ? 'urdu-text font-sans' : 'font-sans'
+                    }`}
+                  >
+                    <span
+                      className={
+                        activeCsm.smtDivergence === 'BULLISH_SMT'
+                          ? 'text-emerald-300 font-semibold'
+                          : activeCsm.smtDivergence === 'BEARISH_SMT'
+                            ? 'text-red-300 font-semibold'
+                            : 'text-slate-400'
+                      }
+                    >
+                      {lang === 'ur' ? activeCsm.smtDetailUr : activeCsm.smtDetailEn}
+                    </span>
+                    <span className="font-mono text-slate-400">
+                      Strong: <strong className="text-emerald-300">{activeCsm.strongest}</strong> · Weak:{' '}
+                      <strong className="text-red-300">{activeCsm.weakest}</strong>
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Quotex OTC Isolated Strip: News/Orderbook AUTO-OFF + 3-4s Candle Close Entry Timer Sync + 100-Candle Shield */}
+          {(effectiveFilter === 'otc' || isOtcSymbol(asset.symbol)) && (
+            <div
+              data-testid="otc-isolation-panel"
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+              className={`px-3.5 py-2 border-t border-amber-500/35 bg-amber-950/15 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums ${
+                lang === 'ur' ? 'urdu-text' : ''
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-2 text-amber-200">
+                <span className="font-bold uppercase text-amber-300">
+                  {lang === 'ur'
+                    ? 'کوٹیکس OTC آئسولیٹڈ'
+                    : 'QUOTEX OTC ISOLATED'}
+                </span>
+                <span className="text-slate-500" aria-hidden="true">·</span>
+                <span className="text-slate-300">
+                  {lang === 'ur'
+                    ? 'نیوز اور آرڈر بک: AUTO-OFF'
+                    : 'News/Orderbook: AUTO-OFF'}
+                </span>
+                {livePattern?.bookBrain?.backtest && livePattern.bookBrain.backtest.total > 0 && (
+                  <>
+                    <span className="text-slate-500" aria-hidden="true">·</span>
+                    <span
+                      className={
+                        livePattern.bookBrain.backtest.winRate < 48
+                          ? 'text-red-300 font-bold'
+                          : 'text-emerald-300'
+                      }
+                    >
+                      100-Bar Shield: {livePattern.bookBrain.backtest.winRate}%
+                    </span>
+                  </>
+                )}
+              </div>
+              {livePattern?.otcCandleSync && (
+                <div
+                  data-testid="otc-candle-sync-bar"
+                  className={`font-bold ${
+                    livePattern.otcCandleSync.isEntrySyncWindow
+                      ? 'text-sky-300'
+                      : 'text-slate-300'
+                  }`}
+                >
+                  {lang === 'ur'
+                    ? livePattern.otcCandleSync.labelUr
+                    : livePattern.otcCandleSync.labelEn}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Multi-Source Exchange Consensus, Top Analyst News Brain & Web Citations Strip (STRICTLY HIDDEN IN OTC MODE) */}
+          {effectiveFilter !== 'otc' &&
+            !isOtcSymbol(asset.symbol) &&
+            marketIntelligence &&
             (marketIntelligence.sourcesVisitedCount > 0 ||
               (marketIntelligence.newsEvents && marketIntelligence.newsEvents.length > 0)) && (
             <div
@@ -1127,6 +1260,25 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                           </button>
                         ))}
                       </div>
+                      {livePattern?.weightedConsensus?.tier === 'B' && (
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-sky-500/40 bg-sky-950/30 text-[11px]">
+                          <span className="text-sky-200 font-medium">
+                            {lang === 'ur'
+                              ? 'B سیٹ اپ (آدھا رسک 0.5x لاٹ)'
+                              : 'B Setup: 50% Half-Risk'}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="apply-half-risk-lot-btn"
+                            onClick={() =>
+                              setLotSize((curr) => computeDynamicForexLotSize(curr, 0.5))
+                            }
+                            className="px-2 py-0.5 rounded bg-sky-600/30 hover:bg-sky-600/50 text-sky-100 font-mono font-bold cursor-pointer whitespace-nowrap"
+                          >
+                            {computeDynamicForexLotSize(lotSize, 0.5).toFixed(2)} Lot
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {/* Forex Auto Stop-Loss & Take-Profit Preview */}

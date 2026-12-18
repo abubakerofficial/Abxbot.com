@@ -82,8 +82,8 @@ test('evaluateLivePattern adds Check 9 when multi-source aligns UP and vetoes WR
   const tech = makeBullTech();
 
   const bullIntel = computeMultiSourceConsensus({
-    symbol: 'BTCUSD_OTC',
-    displayName: 'BTC/USD (OTC)',
+    symbol: 'BTCUSDT',
+    displayName: 'BTC/USD',
     sources: [
       { source: 'Binance Orderbook', category: 'orderbook', status: 'live', bias: 'UP', metricText: '65% Bid Depth' },
       { source: 'Coinbase Pro', category: 'exchange', status: 'live', bias: 'UP', metricText: '+1.2%' },
@@ -98,7 +98,7 @@ test('evaluateLivePattern adds Check 9 when multi-source aligns UP and vetoes WR
 
   const confirmed = evaluateLivePattern(
     tech,
-    'BTC/USD (OTC)',
+    'BTC/USD',
     '1m',
     [],
     60,
@@ -114,8 +114,8 @@ test('evaluateLivePattern adds Check 9 when multi-source aligns UP and vetoes WR
   assert.ok(confirmed.factorsAligned.some((f) => /Source Consensus UP/i.test(f)));
 
   const bearTrapIntel = computeMultiSourceConsensus({
-    symbol: 'BTCUSD_OTC',
-    displayName: 'BTC/USD (OTC)',
+    symbol: 'BTCUSDT',
+    displayName: 'BTC/USD',
     sources: [
       { source: 'Binance Orderbook', category: 'orderbook', status: 'live', bias: 'DOWN', metricText: '28% Bid Depth' },
       { source: 'Coinbase Pro', category: 'exchange', status: 'live', bias: 'DOWN', metricText: '-1.5%' },
@@ -130,7 +130,7 @@ test('evaluateLivePattern adds Check 9 when multi-source aligns UP and vetoes WR
 
   const blocked = evaluateLivePattern(
     tech,
-    'BTC/USD (OTC)',
+    'BTC/USD',
     '1m',
     [],
     60,

@@ -356,11 +356,12 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     };
   }
 
-  // Stage 2: GET_READY — 2-second horn/vibration pre-alert + double-check verification!
+  // Stage 2: GET_READY — 2-second horn/vibration pre-alert + double-check verification (with OTC 3-4s candle-close sync!)
   if (state.phase === 'GET_READY' && state.pending) {
     const stillValid = Boolean(
       currentPrice > 0 &&
         livePattern &&
+        !livePattern.cooldownStatus?.active &&
         livePattern.direction === state.pending.direction &&
         livePattern.confirmed &&
         !livePattern.bookBrain?.veto &&
@@ -385,7 +386,19 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       };
     }
 
-    if (nowMs < state.pending.verifyUntil) {
+    const syncWindowReady = Boolean(
+      livePattern?.otcCandleSync?.isEntrySyncWindow && expirySeconds >= 15
+    );
+    const shouldHoldForOtcCandleClose = Boolean(
+      activeMode === 'binary' &&
+        livePattern?.operatingMode === 'otc' &&
+        expirySeconds >= 15 &&
+        !syncWindowReady &&
+        (livePattern.otcCandleSync?.secondsToClose ?? 99) <= 9 &&
+        nowMs < state.pending.verifyUntil + 5500
+    );
+
+    if (nowMs < state.pending.verifyUntil || shouldHoldForOtcCandleClose) {
       return {
         nextState: state,
         enteredPreAlert: null,
@@ -477,6 +490,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
   if (
     currentPrice > 0 &&
     livePattern &&
+    !livePattern.cooldownStatus?.active &&
     livePattern.direction !== 'SKIP' &&
     livePattern.confirmed &&
     livePattern.checksPassed >= 3 &&

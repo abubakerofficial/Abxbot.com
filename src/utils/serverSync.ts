@@ -1,15 +1,22 @@
 import { getAssetBySymbol } from '../data/assets.ts';
 import type {
   Candle,
+  CurrencyStrengthSnapshot,
   MarketIntelligenceReport,
   MarketSessionStatus,
+  SpreadGuardStatus,
   Timeframe,
 } from '../types/trading.ts';
 import { computeTechnicalSummary } from './indicators.ts';
+import {
+  computeCurrencyStrengthAndSmt,
+  evaluateSpreadGuard,
+} from './institutionalEngine.ts';
 import { generateSubSecondOtcTick } from './liveTickEngine.ts';
 import {
   fetchMarketCandlesData,
   fetchServerMultiTimeframeBundle,
+  getLatestSwissquoteQuote,
   getUpstreamQuoteAgeMs,
 } from './marketFeed.ts';
 import { getMarketSessionStatus } from './marketHours.ts';
@@ -46,6 +53,8 @@ export interface CanonicalSyncSnapshot {
   candles: Candle[];
   mtfMatrix: MultiTimeframeMatrix | null;
   marketIntelligence: MarketIntelligenceReport | null;
+  spreadGuard: SpreadGuardStatus | null;
+  csmSmt: CurrencyStrengthSnapshot | null;
   livePattern: LivePatternReadout | null;
   tradeCycle: TradeCycleState;
   radarItems: PairRadarItem[];
@@ -158,11 +167,22 @@ export async function getCanonicalSyncSnapshot(
     pending = (async (): Promise<CanonicalSyncSnapshot> => {
       const serverNowMs = Date.now();
       const asset = getAssetBySymbol(symbol);
+      const isOtcIsolated = marketFilter === 'otc' || isOtcSymbol(symbol);
 
-      const [candlesRes, mtfBundle, marketIntelligence, radarSnapshot] = await Promise.all([
+      const [
+        candlesRes,
+        mtfBundle,
+        marketIntelligence,
+        radarSnapshot,
+        eurC,
+        gbpC,
+        jpyC,
+        xauC,
+        btcC,
+      ] = await Promise.all([
         fetchMarketCandlesData(symbol, timeframe, 220),
         fetchServerMultiTimeframeBundle(symbol).catch(() => null),
-        getFastCachedIntelligence(symbol),
+        isOtcIsolated ? Promise.resolve(null) : getFastCachedIntelligence(symbol),
         getBackendOtcRadarSnapshot(timeframe, expirySeconds, marketFilter).catch(() => ({
           updatedAt: serverNowMs,
           otcCount: 0,
@@ -170,6 +190,11 @@ export async function getCanonicalSyncSnapshot(
           totalScanned: 0,
           items: [] as PairRadarItem[],
         })),
+        isOtcIsolated ? Promise.resolve(null) : fetchMarketCandlesData('EURUSDT', '15m', 28).catch(() => null),
+        isOtcIsolated ? Promise.resolve(null) : fetchMarketCandlesData('GBPUSDT', '15m', 28).catch(() => null),
+        isOtcIsolated ? Promise.resolve(null) : fetchMarketCandlesData('USDJPY', '15m', 28).catch(() => null),
+        isOtcIsolated ? Promise.resolve(null) : fetchMarketCandlesData('PAXGUSDT', '15m', 28).catch(() => null),
+        isOtcIsolated ? Promise.resolve(null) : fetchMarketCandlesData('BTCUSDT', '15m', 28).catch(() => null),
       ]);
 
       const marketStatus = getMarketSessionStatus(
@@ -197,6 +222,26 @@ export async function getCanonicalSyncSnapshot(
         cycleMode === 'forex' ? timeframeToSeconds(timeframe) : expirySeconds;
       const session = getGlobalMarketSession(serverNowMs, symbol);
 
+      const hasHighImpactNews = Boolean(
+        marketIntelligence?.newsEvents?.some((ev) => ev.impact === 'HIGH')
+      );
+      const sqQuote = !isOtcIsolated ? getLatestSwissquoteQuote(symbol) : null;
+      const spreadGuard = !isOtcIsolated
+        ? evaluateSpreadGuard(symbol, sqQuote?.bid ?? null, sqQuote?.ask ?? null, hasHighImpactNews)
+        : null;
+      const csmSmt = !isOtcIsolated
+        ? computeCurrencyStrengthAndSmt({
+            candlesBySymbol: {
+              EURUSDT: eurC?.candles ?? [],
+              GBPUSDT: gbpC?.candles ?? [],
+              USDJPY: jpyC?.candles ?? [],
+              PAXGUSDT: xauC?.candles ?? [],
+              BTCUSDT: btcC?.candles ?? [],
+            },
+            nowMs: serverNowMs,
+          })
+        : null;
+
       const livePattern = marketStatus.isOpen
         ? evaluateLivePattern(
             tech,
@@ -210,7 +255,12 @@ export async function getCanonicalSyncSnapshot(
             mtfMatrix,
             marketIntelligence,
             serverNowMs,
-            session
+            session,
+            {
+              operatingMode: isOtcIsolated ? 'otc' : 'forex',
+              spreadGuard,
+              csmSmt,
+            }
           )
         : null;
 
@@ -242,7 +292,9 @@ export async function getCanonicalSyncSnapshot(
         currentPrice: tech.currentPrice,
         candles,
         mtfMatrix,
-        marketIntelligence,
+        marketIntelligence: isOtcIsolated ? null : marketIntelligence,
+        spreadGuard,
+        csmSmt,
         livePattern,
         tradeCycle,
         radarItems: radarSnapshot.items,

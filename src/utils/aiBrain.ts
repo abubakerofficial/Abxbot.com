@@ -2,7 +2,10 @@ import { GoogleGenAI } from '@google/genai';
 import { TRADING_BOOKS } from '../data/tradingBooks.ts';
 import type {
   Candle,
+  CurrencyStrengthSnapshot,
   MarketIntelligenceReport,
+  OperatingMode,
+  SpreadGuardStatus,
   TechnicalSummary,
   Timeframe,
   TradeRecord,
@@ -36,6 +39,9 @@ function buildBookBrainSignalPayload(params: {
   htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
   mtfMatrix?: MultiTimeframeMatrix | null;
   marketIntelligence?: MarketIntelligenceReport | null;
+  operatingMode?: OperatingMode;
+  spreadGuard?: SpreadGuardStatus | null;
+  csmSmt?: CurrencyStrengthSnapshot | null;
 }): Record<string, unknown> | null {
   const candles: Candle[] = params.rawCandles
     .filter(
@@ -97,6 +103,11 @@ function buildBookBrainSignalPayload(params: {
       ? params.timeframe
       : '1m';
 
+  const isOtcIsolated =
+    params.operatingMode === 'otc' || /\bOTC\b|_OTC/i.test(params.asset);
+  const resolvedMode: 'forex' | 'otc' = isOtcIsolated ? 'otc' : 'forex';
+  const effectiveIntel = isOtcIsolated ? null : params.marketIntelligence ?? null;
+
   const readout = evaluateLivePattern(
     technical,
     params.asset,
@@ -107,7 +118,14 @@ function buildBookBrainSignalPayload(params: {
     candles,
     params.htfTrend,
     params.mtfMatrix ?? null,
-    params.marketIntelligence ?? null
+    effectiveIntel,
+    Date.now(),
+    undefined,
+    {
+      operatingMode: resolvedMode,
+      spreadGuard: isOtcIsolated ? null : params.spreadGuard ?? null,
+      csmSmt: isOtcIsolated ? null : params.csmSmt ?? null,
+    }
   );
   if (!readout) return null;
 
@@ -162,19 +180,28 @@ function buildBookBrainSignalPayload(params: {
     targetWindowUr: readout.targetWindowUr,
     exitRuleEn: readout.exitRuleEn,
     exitRuleUr: readout.exitRuleUr,
-    newsAnalysisEn:
-      params.marketIntelligence?.analystVerdictEn ??
-      params.marketIntelligence?.summaryEn ??
-      'News Brain scanning live macro catalysts — follow 1M cycle & MTF confirmation.',
-    newsAnalysisUr:
-      params.marketIntelligence?.analystVerdictUr ??
-      params.marketIntelligence?.summaryUr ??
-      'نیوز برین لائیو خبروں کا جائزہ لے رہا ہے — 1 ماہ کے میکرو سائیکل اور MTF کنفرمیشن کے مطابق چلیں۔',
+    newsAnalysisEn: isOtcIsolated
+      ? 'Quotex OTC Isolated Mode: External News Brain & exchange orderbooks are AUTO-OFF. Signal uses pure price action & 100-candle OTC self-backtest.'
+      : effectiveIntel?.analystVerdictEn ??
+        effectiveIntel?.summaryEn ??
+        'News Brain scanning live macro catalysts — follow 1M cycle & MTF confirmation.',
+    newsAnalysisUr: isOtcIsolated
+      ? 'کوٹیکس OTC آئسولیٹڈ موڈ: بیرونی نیوز برین اور آرڈر بک خودکار طور پر بند (AUTO-OFF) ہیں۔ سگنل صرف پرائس ایکشن اور 100-کینڈل بیک ٹیسٹ پر مبنی ہے۔'
+      : effectiveIntel?.analystVerdictUr ??
+        effectiveIntel?.summaryUr ??
+        'نیوز برین لائیو خبروں کا جائزہ لے رہا ہے — 1 ماہ کے میکرو سائیکل اور MTF کنفرمیشن کے مطابق چلیں۔',
     macroCycle1mEn: readout.macroCycle1mEn,
     macroCycle1mUr: readout.macroCycle1mUr,
     projectedPktWindow: readout.projectedPktWindow,
     sessionLabel: readout.sessionContext?.sessionNameEn,
     tradeSetup: readout.tradeSetup,
+    operatingMode: readout.operatingMode ?? resolvedMode,
+    weightedScore: readout.weightedConsensus?.score,
+    setupTier: readout.weightedConsensus?.tier,
+    riskMultiplier: readout.weightedConsensus?.riskMultiplier,
+    dominantBooks: readout.weightedConsensus?.dominantBooks,
+    spreadGuard: isOtcIsolated ? undefined : readout.spreadGuard ?? undefined,
+    csmSmt: isOtcIsolated ? undefined : readout.csmSmt ?? undefined,
   };
 }
 
@@ -352,11 +379,25 @@ export async function analyzeChartWithGemini(
       ? (body.mtfMatrix as MultiTimeframeMatrix)
       : null;
 
+  const rawMode = String(body.operatingMode ?? '').toLowerCase();
+  const isOtcIsolated = rawMode === 'otc' || /\bOTC\b|_OTC/i.test(asset);
+  const resolvedMode: OperatingMode = isOtcIsolated ? 'otc' : 'forex';
+
   const marketIntelligence =
+    !isOtcIsolated &&
     body.marketIntelligence &&
     typeof body.marketIntelligence === 'object' &&
     Array.isArray((body.marketIntelligence as { sources?: unknown[] }).sources)
       ? (body.marketIntelligence as MarketIntelligenceReport)
+      : null;
+
+  const spreadGuard =
+    !isOtcIsolated && body.spreadGuard && typeof body.spreadGuard === 'object'
+      ? (body.spreadGuard as SpreadGuardStatus)
+      : null;
+  const csmSmt =
+    !isOtcIsolated && body.csmSmt && typeof body.csmSmt === 'object'
+      ? (body.csmSmt as CurrencyStrengthSnapshot)
       : null;
 
   const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
@@ -374,6 +415,9 @@ export async function analyzeChartWithGemini(
         htfTrend,
         mtfMatrix,
         marketIntelligence,
+        operatingMode: resolvedMode,
+        spreadGuard,
+        csmSmt,
       })
     : null;
 
@@ -425,7 +469,23 @@ export async function analyzeChartWithGemini(
     `SESSION WIN/LOSS EXPERIENCE MEMORY:`,
     historyContext,
     ``,
+    `OPERATING MODE: ${
+      isOtcIsolated
+        ? 'QUOTEX OTC MODE (STRICT ISOLATION: External News & Exchange Orderbooks are AUTO-OFF; rely ONLY on pure price action, candle anatomy, Volman micro-structure, Turtle Soup sweeps & 100-candle self-backtest).'
+        : 'FOREX / CRYPTO REAL MARKET MODE (All real-world intelligence active: News Brain, Multi-Exchange Orderbooks, 1M Macro Cycle, MTF Matrix, CSM/SMT Divergence & Spread Guard).'
+    }`,
     technicalSummary ? `LIVE TECHNICAL TELEMETRY: ${technicalSummary}` : '',
+    !isOtcIsolated && csmSmt
+      ? `CURRENCY STRENGTH & ICT SMT: ${JSON.stringify({
+          smtDivergence: csmSmt.smtDivergence,
+          detail: csmSmt.smtDetailEn,
+          strongest: csmSmt.strongest,
+          weakest: csmSmt.weakest,
+        })}`
+      : '',
+    !isOtcIsolated && spreadGuard
+      ? `LIVE SPREAD GUARD: ${spreadGuard.reasonEn}`
+      : '',
     mtfMatrix
       ? `TOP-DOWN 1M MACRO CYCLE + MULTI-TIMEFRAME MATRIX: ${JSON.stringify({
           macro1mCycle: mtfMatrix.macroCycle1mEn,
@@ -436,7 +496,7 @@ export async function analyzeChartWithGemini(
           snapshots: mtfMatrix.snapshots.map((s) => `${s.label}:${s.bias}(RSI ${s.rsi14},ADX ${s.adx})`),
         })}`
       : '',
-    marketIntelligence
+    !isOtcIsolated && marketIntelligence
       ? `LIVE MULTI-EXCHANGE, ORDERBOOK & ANALYST NEWS BRAIN (${marketIntelligence.sourcesVisitedCount} SOURCES): ${JSON.stringify({
           consensusDirection: marketIntelligence.consensusDirection,
           consensusScore: marketIntelligence.consensusScore,
@@ -598,6 +658,30 @@ export async function analyzeChartWithGemini(
         tradeSetup:
           fallbackPayload && typeof fallbackPayload.tradeSetup === 'object'
             ? fallbackPayload.tradeSetup
+            : undefined,
+        operatingMode: isOtcIsolated ? 'otc' : 'forex',
+        weightedScore:
+          typeof fallbackPayload?.weightedScore === 'number'
+            ? fallbackPayload.weightedScore
+            : undefined,
+        setupTier:
+          typeof fallbackPayload?.setupTier === 'string'
+            ? fallbackPayload.setupTier
+            : undefined,
+        riskMultiplier:
+          typeof fallbackPayload?.riskMultiplier === 'number'
+            ? fallbackPayload.riskMultiplier
+            : undefined,
+        dominantBooks: Array.isArray(fallbackPayload?.dominantBooks)
+          ? fallbackPayload.dominantBooks
+          : undefined,
+        spreadGuard:
+          !isOtcIsolated && fallbackPayload && typeof fallbackPayload.spreadGuard === 'object'
+            ? fallbackPayload.spreadGuard
+            : undefined,
+        csmSmt:
+          !isOtcIsolated && fallbackPayload && typeof fallbackPayload.csmSmt === 'object'
+            ? fallbackPayload.csmSmt
             : undefined,
       },
     };

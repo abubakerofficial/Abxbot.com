@@ -36,6 +36,17 @@ export function getUpstreamQuoteAgeMs(symbol: string): number | null {
   return hit.ageMs;
 }
 
+export function getLatestSwissquoteQuote(symbol: string): SwissquoteBboQuote | null {
+  const asset = getAssetBySymbol(symbol);
+  if (!asset.swissquotePair) return null;
+  const hit = swissquoteCache.get(asset.swissquotePair);
+  if (!hit || Date.now() - hit.fetchedAt > 30_000) return null;
+  return {
+    ...hit.quote,
+    ageMs: Math.max(0, Date.now() - hit.quote.ts),
+  };
+}
+
 export async function fetchSwissquoteQuote(pair: string): Promise<SwissquoteBboQuote | null> {
   if (typeof window !== 'undefined') return null;
   const parts = pair.split('/');
@@ -1245,6 +1256,7 @@ export async function fetchMarketCandlesData(
 
 export type MultiTimeframeCandleBundle = Record<'1d' | '1h' | '5m' | '2m' | '1m', Candle[]> & {
   '4h'?: Candle[];
+  '15m'?: Candle[];
 };
 
 const mtfBundleCache = new Map<string, { fetchedAt: number; bundle: MultiTimeframeCandleBundle }>();
@@ -1265,7 +1277,7 @@ export async function fetchServerMultiTimeframeBundle(
       const [d1, h1, m5, m1] = await Promise.all([
         fetchMarketCandlesData(symbol, '1d', 60),
         fetchMarketCandlesData(symbol, '1h', 120),
-        fetchMarketCandlesData(symbol, '5m', 60),
+        fetchMarketCandlesData(symbol, '5m', 120),
         fetchMarketCandlesData(symbol, '1m', 140),
       ]);
 
@@ -1274,6 +1286,10 @@ export async function fetchServerMultiTimeframeBundle(
         m1.candles.length >= 24
           ? aggregateCandlesToInterval(m1.candles, 120).slice(-65)
           : (await fetchMarketCandlesData(symbol, '2m', 60)).candles;
+      const candles15m =
+        m5.candles.length >= 18
+          ? aggregateCandlesToInterval(m5.candles, 900).slice(-45)
+          : (await fetchMarketCandlesData(symbol, '15m', 45)).candles;
       const candles4h =
         h1.candles.length >= 24
           ? aggregateCandlesToInterval(h1.candles, 14400).slice(-45)
@@ -1283,7 +1299,8 @@ export async function fetchServerMultiTimeframeBundle(
         '1d': d1.candles,
         '4h': candles4h,
         '1h': h1.candles.slice(-60),
-        '5m': m5.candles,
+        '15m': candles15m,
+        '5m': m5.candles.slice(-60),
         '2m': candles2m,
         '1m': candles1m,
       };

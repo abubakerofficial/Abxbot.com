@@ -1,11 +1,23 @@
 import type {
   Candle,
+  CooldownStatus,
+  CurrencyStrengthSnapshot,
   MarketIntelligenceReport,
+  OperatingMode,
+  OtcCandleSyncInfo,
+  PairSessionMemoryStat,
+  SpreadGuardStatus,
   TechnicalSummary,
   Timeframe,
   TradeRecord,
+  WeightedConsensusResult,
 } from '../types/trading';
 import { formatPrice } from './indicators';
+import {
+  computeDynamicBookConsensus,
+  computeOtcCandleCloseSync,
+  evaluateKillSwitchAndPairMemory,
+} from './institutionalEngine';
 import { getGlobalMarketSession, type GlobalSessionContext } from './marketSessions';
 import {
   evaluateTradingBookBrain,
@@ -61,6 +73,14 @@ export interface LivePatternReadout {
   projectedMoveUr?: string;
   projectedPktWindow?: string;
   sessionContext?: GlobalSessionContext;
+  operatingMode?: 'forex' | 'otc';
+  otcIntelDisabled?: boolean;
+  weightedConsensus?: WeightedConsensusResult;
+  cooldownStatus?: CooldownStatus;
+  pairMemory?: PairSessionMemoryStat | null;
+  spreadGuard?: SpreadGuardStatus | null;
+  csmSmt?: CurrencyStrengthSnapshot | null;
+  otcCandleSync?: OtcCandleSyncInfo | null;
   preAlert?: {
     direction: 'UP' | 'DOWN';
     leadSeconds: number;
@@ -75,6 +95,14 @@ export interface LivePatternReadout {
     takeProfit2: number;
     riskRewardRatio: string;
   };
+}
+
+export interface EvaluateLivePatternOptions {
+  operatingMode?: OperatingMode;
+  spreadGuard?: SpreadGuardStatus | null;
+  csmSmt?: CurrencyStrengthSnapshot | null;
+  dailyBaselineUsd?: number;
+  cooldownUnlockedAt?: number;
 }
 
 export function timeframeToSeconds(tf: Timeframe): number {
@@ -156,9 +184,24 @@ export function evaluateLivePattern(
   mtfMatrix: MultiTimeframeMatrix | null = null,
   marketIntelligence: MarketIntelligenceReport | null = null,
   nowMs = Date.now(),
-  sessionOverride?: GlobalSessionContext
+  sessionOverride?: GlobalSessionContext,
+  options?: EvaluateLivePatternOptions
 ): LivePatternReadout | null {
   if (technical.currentPrice <= 0) return null;
+
+  const isOtcPair = /\(OTC\)|_OTC/i.test(assetName);
+  const operatingMode: 'forex' | 'otc' =
+    options?.operatingMode === 'otc' || (options?.operatingMode !== 'forex' && isOtcPair)
+      ? 'otc'
+      : 'forex';
+  const isOtcMode = operatingMode === 'otc';
+  // STRICT MODE 2 ISOLATION: Quotex OTC MUST ignore real-world News Brain & external exchange orderbooks!
+  const effectiveIntel: MarketIntelligenceReport | null = isOtcMode ? null : marketIntelligence;
+  const spreadGuard: SpreadGuardStatus | null = isOtcMode ? null : options?.spreadGuard ?? null;
+  const csmSmt: CurrencyStrengthSnapshot | null = isOtcMode ? null : options?.csmSmt ?? null;
+  const otcCandleSync: OtcCandleSyncInfo | null = isOtcMode
+    ? computeOtcCandleCloseSync(nowMs, expirySeconds)
+    : null;
 
   const isScalpHorizon = expirySeconds <= 30;
   const expiryLabel = formatExpiryLabel(expirySeconds);
@@ -181,16 +224,19 @@ export function evaluateLivePattern(
   let bearChecks = 0;
   const bookBrain =
     recentCandles.length >= 16
-      ? evaluateTradingBookBrain(recentCandles, technical, htfTrend, sessionContext)
+      ? evaluateTradingBookBrain(recentCandles, technical, htfTrend, sessionContext, isOtcMode)
       : undefined;
   const hasMtf = Boolean(mtfMatrix && mtfMatrix.snapshots.length >= 3);
-  const hasIntel = Boolean(marketIntelligence && marketIntelligence.sourcesVisitedCount >= 2);
+  const hasIntel = Boolean(effectiveIntel && effectiveIntel.sourcesVisitedCount >= 2);
   const hasNewsBias = Boolean(
-    marketIntelligence &&
-      (marketIntelligence.newsBias === 'UP' || marketIntelligence.newsBias === 'DOWN')
+    effectiveIntel && (effectiveIntel.newsBias === 'UP' || effectiveIntel.newsBias === 'DOWN')
   );
+  const hasSmtCheck = Boolean(!isOtcMode && csmSmt && csmSmt.smtDivergence !== 'NONE');
   const totalChecks =
-    (bookBrain ? 7 : 6) + (hasMtf ? 1 : 0) + (hasIntel || hasNewsBias ? 1 : 0);
+    (bookBrain ? 7 : 6) +
+    (hasMtf ? 1 : 0) +
+    (hasIntel || hasNewsBias ? 1 : 0) +
+    (hasSmtCheck ? 1 : 0);
   const bullReasons: string[] = [];
   const bearReasons: string[] = [];
 
@@ -443,41 +489,54 @@ export function evaluateLivePattern(
     }
   }
 
-  // Check 9: Live Multi-Exchange, Orderbook Depth & Top-Analyst Breaking News Brain
-  if ((hasIntel || hasNewsBias) && marketIntelligence) {
-    const highImpactCount = (marketIntelligence.newsEvents ?? []).filter(
+  // Check 9: Live Multi-Exchange, Orderbook Depth & Top-Analyst Breaking News Brain (STRICTLY Forex Real Market Mode ONLY)
+  if ((hasIntel || hasNewsBias) && effectiveIntel) {
+    const highImpactCount = (effectiveIntel.newsEvents ?? []).filter(
       (e) => e.impact === 'HIGH'
     ).length;
-    if (marketIntelligence.consensusDirection === 'UP') {
+    if (effectiveIntel.consensusDirection === 'UP') {
       bullScore += 12;
       bullChecks++;
       bullReasons.unshift(
-        `${marketIntelligence.sourcesVisitedCount}-Source Consensus UP${
-          marketIntelligence.orderbookBuyPct !== null
-            ? ` (OB ${Math.round(marketIntelligence.orderbookBuyPct)}% Buy)`
+        `${effectiveIntel.sourcesVisitedCount}-Source Consensus UP${
+          effectiveIntel.orderbookBuyPct !== null
+            ? ` (OB ${Math.round(effectiveIntel.orderbookBuyPct)}% Buy)`
             : ''
         }`
       );
-    } else if (marketIntelligence.consensusDirection === 'DOWN') {
+    } else if (effectiveIntel.consensusDirection === 'DOWN') {
       bearScore += 12;
       bearChecks++;
       bearReasons.unshift(
-        `${marketIntelligence.sourcesVisitedCount}-Source Consensus DOWN${
-          marketIntelligence.orderbookBuyPct !== null
-            ? ` (OB ${Math.round(100 - marketIntelligence.orderbookBuyPct)}% Sell)`
+        `${effectiveIntel.sourcesVisitedCount}-Source Consensus DOWN${
+          effectiveIntel.orderbookBuyPct !== null
+            ? ` (OB ${Math.round(100 - effectiveIntel.orderbookBuyPct)}% Sell)`
             : ''
         }`
       );
     }
 
-    if (marketIntelligence.newsBias === 'UP') {
+    if (effectiveIntel.newsBias === 'UP') {
       bullScore += highImpactCount > 0 ? 13 : 9;
-      if (marketIntelligence.consensusDirection !== 'UP') bullChecks++;
+      if (effectiveIntel.consensusDirection !== 'UP') bullChecks++;
       bullReasons.unshift(`News Brain UP${highImpactCount > 0 ? ' (High-Impact)' : ''}`);
-    } else if (marketIntelligence.newsBias === 'DOWN') {
+    } else if (effectiveIntel.newsBias === 'DOWN') {
       bearScore += highImpactCount > 0 ? 13 : 9;
-      if (marketIntelligence.consensusDirection !== 'DOWN') bearChecks++;
+      if (effectiveIntel.consensusDirection !== 'DOWN') bearChecks++;
       bearReasons.unshift(`News Brain DOWN${highImpactCount > 0 ? ' (High-Impact)' : ''}`);
+    }
+  }
+
+  // Check 10 (Forex Real Market): ICT SMT Divergence & Correlation Matrix
+  if (!isOtcMode && csmSmt && csmSmt.smtDivergence !== 'NONE') {
+    if (csmSmt.smtDivergence === 'BULLISH_SMT') {
+      bullScore += 10;
+      bullChecks++;
+      bullReasons.unshift('ICT Bullish SMT Divergence');
+    } else if (csmSmt.smtDivergence === 'BEARISH_SMT') {
+      bearScore += 10;
+      bearChecks++;
+      bearReasons.unshift('ICT Bearish SMT Divergence');
     }
   }
 
@@ -640,29 +699,29 @@ export function evaluateLivePattern(
 
   const intelOpposesUp = Boolean(
     hasIntel &&
-      marketIntelligence &&
+      effectiveIntel &&
       isCandidateUp &&
-      (marketIntelligence.consensusDirection === 'DOWN' ||
-        (marketIntelligence.orderbookBuyPct !== null && marketIntelligence.orderbookBuyPct <= 34))
+      (effectiveIntel.consensusDirection === 'DOWN' ||
+        (effectiveIntel.orderbookBuyPct !== null && effectiveIntel.orderbookBuyPct <= 34))
   );
   const intelOpposesDown = Boolean(
     hasIntel &&
-      marketIntelligence &&
+      effectiveIntel &&
       !isCandidateUp &&
-      (marketIntelligence.consensusDirection === 'UP' ||
-        (marketIntelligence.orderbookBuyPct !== null && marketIntelligence.orderbookBuyPct >= 66))
+      (effectiveIntel.consensusDirection === 'UP' ||
+        (effectiveIntel.orderbookBuyPct !== null && effectiveIntel.orderbookBuyPct >= 66))
   );
   const blockedByIntelligenceConflict = intelOpposesUp || intelOpposesDown;
 
   const hasHighImpactNews = Boolean(
-    marketIntelligence?.newsEvents?.some((ev) => ev.impact === 'HIGH')
+    effectiveIntel?.newsEvents?.some((ev) => ev.impact === 'HIGH')
   );
   const blockedByNewsShock = Boolean(
     !isScalpHorizon &&
       hasHighImpactNews &&
-      marketIntelligence &&
-      ((isCandidateUp && marketIntelligence.newsBias === 'DOWN') ||
-        (!isCandidateUp && marketIntelligence.newsBias === 'UP'))
+      effectiveIntel &&
+      ((isCandidateUp && effectiveIntel.newsBias === 'DOWN') ||
+        (!isCandidateUp && effectiveIntel.newsBias === 'UP'))
   );
 
   const hasVerifiedReversal = Boolean(
@@ -708,6 +767,20 @@ export function evaluateLivePattern(
         (!isCandidateUp && mtfMatrix.macro1mBias === 'UPTREND' && rawEdge < 24))
   );
 
+  const { cooldown: cooldownStatus, pairMemory } = evaluateKillSwitchAndPairMemory({
+    trades: recentTrades,
+    assetName,
+    sessionId: sessionContext.sessionId,
+    patternName: primary.name,
+    nowMs,
+    dailyBaselineUsd: options?.dailyBaselineUsd,
+    cooldownUnlockedAt: options?.cooldownUnlockedAt,
+  });
+
+  const blockedBySpread = Boolean(!isOtcMode && spreadGuard?.blocked);
+  const blockedByCooldown = cooldownStatus.active;
+  const blockedByPairMemory = Boolean(pairMemory?.blocked);
+
   const blockedByTrap =
     sellingIntoOversoldTrap ||
     buyingIntoOverboughtTrap ||
@@ -719,12 +792,37 @@ export function evaluateLivePattern(
     blockedByMtfConflict ||
     blockedByIntelligenceConflict ||
     blockedByNewsShock ||
+    blockedBySpread ||
+    blockedByCooldown ||
+    blockedByPairMemory ||
     candleOpposes ||
     candleNeutralUnconfirmed ||
     bookVetoTriggered ||
     bookStrongOpposition;
 
-  if (adjustedEdge < requiredEdge || blockedByIndecision || blockedByLossShield || blockedByTrap) {
+  const weightedConsensus = computeDynamicBookConsensus({
+    technical,
+    bookBrain,
+    mtfMatrix,
+    bullScore,
+    bearScore,
+    isCandidateUp,
+    operatingMode,
+    csmSmt,
+    hasVeto: blockedByTrap || blockedByIndecision || blockedByLossShield,
+    adjustedEdge,
+  });
+  const blockedByWeightedThreshold = Boolean(
+    recentCandles.length >= 16 && weightedConsensus.score < 70
+  );
+
+  if (
+    adjustedEdge < requiredEdge ||
+    blockedByIndecision ||
+    blockedByLossShield ||
+    blockedByTrap ||
+    blockedByWeightedThreshold
+  ) {
     const isHardWrongTrade =
       blockedByTrap || blockedByIndecision || blockedByLossShield || rawEdge < 12;
     const wrongTradeRiskPct = isHardWrongTrade
@@ -772,26 +870,32 @@ export function evaluateLivePattern(
         : null;
 
     const intelConflictEn =
-      blockedByIntelligenceConflict && marketIntelligence
-        ? `Multi-Source Orderflow Guard: ${marketIntelligence.summaryEn}`
+      blockedByIntelligenceConflict && effectiveIntel
+        ? `Multi-Source Orderflow Guard: ${effectiveIntel.summaryEn}`
         : null;
     const intelConflictUr =
-      blockedByIntelligenceConflict && marketIntelligence
-        ? `گلوبل آرڈر فلو گارڈ: ${marketIntelligence.summaryUr}`
+      blockedByIntelligenceConflict && effectiveIntel
+        ? `گلوبل آرڈر فلو گارڈ: ${effectiveIntel.summaryUr}`
         : null;
 
     const newsShockEn =
-      blockedByNewsShock && marketIntelligence
-        ? marketIntelligence.analystVerdictEn ??
-          `Breaking High-Impact News opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} (${marketIntelligence.newsBias}) — waiting for dust to settle.`
+      blockedByNewsShock && effectiveIntel
+        ? effectiveIntel.analystVerdictEn ??
+          `Breaking High-Impact News opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} (${effectiveIntel.newsBias}) — waiting for dust to settle.`
         : null;
     const newsShockUr =
-      blockedByNewsShock && marketIntelligence
-        ? marketIntelligence.analystVerdictUr ??
+      blockedByNewsShock && effectiveIntel
+        ? effectiveIntel.analystVerdictUr ??
           `اہم بریکنگ نیوز ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف ہے — غلط ٹریڈ سے بچنے کے لیے انتظار کریں۔`
         : null;
 
-    const trapReasonEn = bookVetoTriggered && bookBrain
+    const trapReasonEn = blockedByCooldown && cooldownStatus.reasonEn
+      ? cooldownStatus.reasonEn
+      : blockedByPairMemory && pairMemory
+        ? pairMemory.noteEn
+        : blockedBySpread && spreadGuard
+          ? spreadGuard.reasonEn
+          : bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonEn
       : mtfConflictEn
         ? mtfConflictEn
@@ -813,11 +917,19 @@ export function evaluateLivePattern(
                         ? `1-Month Macro Cycle Guard: 30-day macro trend opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for alignment.`
                         : counterHtfConflict || counterPrimaryTrendGuard
                           ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
+                          : blockedByWeightedThreshold
+                            ? `Weighted Consensus ${weightedConsensus.score}/100 (< 70 threshold) — waiting for high-probability A+/B confluence.`
                           : consecutiveLosses >= 2
                             ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
                             : `Full graph & candle scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
 
-    const trapReasonUr = bookVetoTriggered && bookBrain
+    const trapReasonUr = blockedByCooldown && cooldownStatus.reasonUr
+      ? cooldownStatus.reasonUr
+      : blockedByPairMemory && pairMemory
+        ? pairMemory.noteUr
+        : blockedBySpread && spreadGuard
+          ? spreadGuard.reasonUr
+          : bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonUr
       : mtfConflictUr
         ? mtfConflictUr
@@ -839,6 +951,8 @@ export function evaluateLivePattern(
                         ? `1 ماہ کا میکرو گارڈ: 30 دن کا بڑا ٹرینڈ ${assetName} پر ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف ہے — انتظار کریں۔`
                         : counterHtfConflict || counterPrimaryTrendGuard
                           ? `${assetName} پر ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
+                          : blockedByWeightedThreshold
+                            ? `ویٹڈ کنسنسس اسکور ${weightedConsensus.score}/100 (< 70 حد) — A+/B کنفرمیشن تک انتظار کریں۔`
                           : consecutiveLosses >= 2
                             ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
                             : `${assetName} کا پورا گراف اور کینڈل سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
@@ -876,7 +990,7 @@ export function evaluateLivePattern(
       consecutiveLosses,
       htfTrend,
       mtfMatrix: mtfMatrix ?? undefined,
-      marketIntelligence: marketIntelligence ?? undefined,
+      marketIntelligence: effectiveIntel ?? undefined,
       bookBrain,
       wrongTradeRiskPct,
       tradeVerdictStatus,
@@ -888,12 +1002,20 @@ export function evaluateLivePattern(
       recommendedDurationUr: expiryLabelUr,
       targetWindowEn: `No target — WAIT (${durationWordsEn} scan)`,
       targetWindowUr: `کوئی ٹارگٹ نہیں — صاف ${expiryLabelUr} کنفرمیشن تک انتظار`,
-      exitRuleEn: 'WAIT — DO NOT TAKE TRADE',
-      exitRuleUr: 'انتظار کریں — ابھی ٹریڈ نہ لیں',
+      exitRuleEn: blockedByCooldown ? 'COOLDOWN MODE — CAPITAL PROTECTED' : 'WAIT — DO NOT TAKE TRADE',
+      exitRuleUr: blockedByCooldown ? 'کول ڈاؤن موڈ — ٹریڈنگ لاک ہے' : 'انتظار کریں — ابھی ٹریڈ نہ لیں',
       macroCycle1mEn: mtfMatrix?.macroCycle1mEn,
       macroCycle1mUr: mtfMatrix?.macroCycle1mUr,
       sessionContext,
-      preAlert: canEarlyWarn
+      operatingMode,
+      otcIntelDisabled: isOtcMode,
+      weightedConsensus,
+      cooldownStatus,
+      pairMemory,
+      spreadGuard,
+      csmSmt,
+      otcCandleSync,
+      preAlert: canEarlyWarn && !blockedByCooldown
         ? {
             direction: earlyDir,
             leadSeconds,
@@ -1029,7 +1151,7 @@ export function evaluateLivePattern(
       consecutiveLosses,
       htfTrend,
       mtfMatrix: mtfMatrix ?? undefined,
-      marketIntelligence: marketIntelligence ?? undefined,
+      marketIntelligence: effectiveIntel ?? undefined,
       bookBrain,
       wrongTradeRiskPct,
       tradeVerdictStatus,
@@ -1049,6 +1171,14 @@ export function evaluateLivePattern(
       projectedMoveUr,
       projectedPktWindow,
       sessionContext,
+      operatingMode,
+      otcIntelDisabled: isOtcMode,
+      weightedConsensus,
+      cooldownStatus,
+      pairMemory,
+      spreadGuard,
+      csmSmt,
+      otcCandleSync,
       preAlert: preAlertObj,
       tradeSetup,
     };
@@ -1081,7 +1211,7 @@ export function evaluateLivePattern(
     consecutiveLosses,
     htfTrend,
     mtfMatrix: mtfMatrix ?? undefined,
-    marketIntelligence: marketIntelligence ?? undefined,
+    marketIntelligence: effectiveIntel ?? undefined,
     bookBrain,
     wrongTradeRiskPct,
     tradeVerdictStatus,
@@ -1101,6 +1231,14 @@ export function evaluateLivePattern(
     projectedMoveUr,
     projectedPktWindow,
     sessionContext,
+    operatingMode,
+    otcIntelDisabled: isOtcMode,
+    weightedConsensus,
+    cooldownStatus,
+    pairMemory,
+    spreadGuard,
+    csmSmt,
+    otcCandleSync,
     preAlert: preAlertObj,
     tradeSetup,
   };

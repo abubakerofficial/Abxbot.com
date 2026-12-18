@@ -9,7 +9,7 @@ import type { GlobalSessionContext } from './marketSessions';
 
 export type MarketRegime = 'STRONG_TREND' | 'TRENDING' | 'CHOPPY';
 export type DivergenceKind = 'BULLISH' | 'BEARISH' | 'NONE';
-export type ScanTimeframeKey = '1d' | '4h' | '1h' | '5m' | '2m' | '1m';
+export type ScanTimeframeKey = '1d' | '4h' | '1h' | '15m' | '5m' | '2m' | '1m';
 export type BookPlaybookId =
   | 'SR_FLIP_RETEST'
   | 'TURTLE_SOUP_SWEEP'
@@ -877,6 +877,7 @@ const MTF_ORDER: Array<{ key: ScanTimeframeKey; label: string; weight: number }>
   { key: '1d', label: '1D', weight: 3.0 },
   { key: '4h', label: '4H', weight: 2.3 },
   { key: '1h', label: '1H', weight: 2.5 },
+  { key: '15m', label: '15M', weight: 2.1 },
   { key: '5m', label: '5M', weight: 2.0 },
   { key: '2m', label: '2M', weight: 1.5 },
   { key: '1m', label: '1M', weight: 1.5 },
@@ -1101,7 +1102,8 @@ export function analyzeMultiTimeframeMatrix(
  */
 export function runLiveChartBacktest(
   candles: Candle[],
-  mode: 'TREND' | 'REVERSAL'
+  mode: 'TREND' | 'REVERSAL',
+  lookbackBars = 48
 ): BacktestSnapshot {
   const closed = candles.slice(0, -1);
   if (closed.length < 30) {
@@ -1115,7 +1117,7 @@ export function runLiveChartBacktest(
   let wins = 0;
   let losses = 0;
 
-  const startIdx = Math.max(22, closed.length - 48);
+  const startIdx = Math.max(22, closed.length - Math.max(30, lookbackBars));
   const endIdx = closed.length - 2;
 
   for (let i = startIdx; i <= endIdx; i++) {
@@ -1172,7 +1174,8 @@ export function evaluateTradingBookBrain(
   candles: Candle[],
   technical: TechnicalSummary,
   htfTrend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' = 'SIDEWAYS',
-  sessionContext?: GlobalSessionContext
+  sessionContext?: GlobalSessionContext,
+  otcIsolated = false
 ): BookBrainVerdict {
   const atr = technical.atr14 && technical.atr14 > 0 ? technical.atr14 : calculateATR(candles, 14);
   const adxData = calculateADX(candles, 14);
@@ -1355,11 +1358,12 @@ export function evaluateTradingBookBrain(
     backtestMode = 'TREND';
   }
 
-  const primaryBt = runLiveChartBacktest(candles, backtestMode);
+  const btLookback = otcIsolated ? 100 : 48;
+  const primaryBt = runLiveChartBacktest(candles, backtestMode, btLookback);
   const backtest =
     primaryBt.total >= 3
       ? primaryBt
-      : runLiveChartBacktest(candles, backtestMode === 'TREND' ? 'REVERSAL' : 'TREND');
+      : runLiveChartBacktest(candles, backtestMode === 'TREND' ? 'REVERSAL' : 'TREND', btLookback);
 
   let veto = false;
   let vetoDirection: BookBrainVerdict['vetoDirection'] = null;
@@ -1495,11 +1499,12 @@ export function evaluateTradingBookBrain(
       'Volman Headroom Filter: price is directly above Major Support floor without breakdown volume — blocking DOWN trap.';
     vetoReasonUr =
       'وولمین ہیڈ روم فلٹر: قیمت عین سپورٹ کے اوپر ہے — یہاں DOWN لگانا لاس کا ٹریپ ہے۔';
-  } else if (backtest.total >= 5 && backtest.winRate < 46) {
+  } else if (backtest.total >= 5 && backtest.winRate < (otcIsolated ? 48 : 46)) {
+    const minWinPct = otcIsolated ? 48 : 46;
     veto = true;
     vetoDirection = 'BOTH';
-    vetoReasonEn = `Chart Self-Backtest Shield: ${playbookNameEn} hit only ${backtest.wins}/${backtest.total} (${backtest.winRate}%) on recent bars — skipping low-edge trap (<46%).`;
-    vetoReasonUr = `لائیو چارٹ بیک ٹیسٹ شیلڈ: حالیہ کینڈلز پر اس سیٹ اپ کا رزلٹ کمزور (${backtest.wins}/${backtest.total} · ${backtest.winRate}%) ہے — غلط ٹریڈ روک دی گئی۔`;
+    vetoReasonEn = `${otcIsolated ? 'OTC Pattern Backtest Shield' : 'Chart Self-Backtest Shield'}: ${playbookNameEn} hit only ${backtest.wins}/${backtest.total} (${backtest.winRate}%) on recent bars — skipping low-edge trap (<${minWinPct}%).`;
+    vetoReasonUr = `${otcIsolated ? 'کوٹیکس OTC بیک ٹیسٹ شیلڈ' : 'لائیو چارٹ بیک ٹیسٹ شیلڈ'}: حالیہ کینڈلز پر اس سیٹ اپ کا رزلٹ کمزور (${backtest.wins}/${backtest.total} · ${backtest.winRate}%) ہے — غلط ٹریڈ روک دی گئی۔`;
   } else if (candleScan.candleVetoDirection) {
     veto = true;
     vetoDirection = candleScan.candleVetoDirection;

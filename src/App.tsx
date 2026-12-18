@@ -17,9 +17,11 @@ import type {
   AISignal,
   ActiveView,
   Candle,
+  CurrencyStrengthSnapshot,
   Language,
   MarketIntelligenceReport,
   MarketSessionStatus,
+  SpreadGuardStatus,
   Timeframe,
   TradeDirection,
   TradeRecord,
@@ -91,6 +93,7 @@ const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
 const STORAGE_OTC_ONLY_KEY = 'ab_bot_otc_only_v1';
 const STORAGE_MARKET_FILTER_KEY = 'ab_bot_market_filter_v1';
 const STORAGE_PC_WINDOW_KEY = 'ab_bot_pc_window_v1';
+const STORAGE_COOLDOWN_UNLOCK_KEY = 'ab_bot_cooldown_unlock_v1';
 
 interface DocumentPictureInPictureAPI {
   requestWindow: (options?: { width?: number; height?: number }) => Promise<Window>;
@@ -230,6 +233,16 @@ export default function App() {
   const [mtfBundle, setMtfBundle] = useState<MultiTimeframeCandleBundle | null>(null);
   const [syncMtfMatrix, setSyncMtfMatrix] = useState<MultiTimeframeMatrix | null>(null);
   const [marketIntelligence, setMarketIntelligence] = useState<MarketIntelligenceReport | null>(null);
+  const [syncSpreadGuard, setSyncSpreadGuard] = useState<SpreadGuardStatus | null>(null);
+  const [syncCsmSmt, setSyncCsmSmt] = useState<CurrencyStrengthSnapshot | null>(null);
+  const [cooldownUnlockedAt, setCooldownUnlockedAt] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(STORAGE_COOLDOWN_UNLOCK_KEY) || 0);
+      return Number.isFinite(saved) && saved > 0 ? saved : 0;
+    } catch {
+      return 0;
+    }
+  });
   const [serverMarketStatus, setServerMarketStatus] = useState<{
     symbol: string;
     status: MarketSessionStatus;
@@ -374,6 +387,10 @@ export default function App() {
     [nowMs, selectedSymbol]
   );
 
+  const isStrictOtcActive = marketFilter === 'otc' || isOtcSymbol(selectedSymbol);
+  const effectiveMarketIntelligence = isStrictOtcActive ? null : marketIntelligence;
+  const effectiveSpreadGuard = isStrictOtcActive ? null : syncSpreadGuard;
+  const effectiveCsmSmt = isStrictOtcActive ? null : syncCsmSmt;
   const effectiveExpirySeconds = forexOnlyMode ? timeframeToSeconds(timeframe) : expirySeconds;
   const livePattern = useMemo(
     () =>
@@ -388,9 +405,15 @@ export default function App() {
             candles,
             htfTrend,
             mtfMatrix,
-            marketIntelligence,
+            effectiveMarketIntelligence,
             nowMs,
-            sessionContext
+            sessionContext,
+            {
+              operatingMode: isStrictOtcActive ? 'otc' : 'forex',
+              spreadGuard: effectiveSpreadGuard,
+              csmSmt: effectiveCsmSmt,
+              cooldownUnlockedAt,
+            }
           )
         : null,
     [
@@ -404,9 +427,14 @@ export default function App() {
       candles,
       htfTrend,
       mtfMatrix,
-      marketIntelligence,
+      effectiveMarketIntelligence,
       nowMs,
       sessionContext,
+      isStrictOtcActive,
+      forexOnlyMode,
+      effectiveSpreadGuard,
+      effectiveCsmSmt,
+      cooldownUnlockedAt,
     ]
   );
 
@@ -545,6 +573,18 @@ export default function App() {
       // ignore
     }
   }, [pcWindowMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_COOLDOWN_UNLOCK_KEY, String(cooldownUnlockedAt || 0));
+    } catch {
+      // ignore
+    }
+  }, [cooldownUnlockedAt]);
+
+  const handleResetCooldown = useCallback(() => {
+    setCooldownUnlockedAt(Date.now());
+  }, []);
 
   useEffect(() => {
     try {
@@ -687,6 +727,8 @@ export default function App() {
     setMtfBundle(null);
     setSyncMtfMatrix(null);
     setMarketIntelligence(null);
+    setSyncSpreadGuard(null);
+    setSyncCsmSmt(null);
     setServerMarketStatus(null);
     candlesRef.current = [];
     setCandles([]);
@@ -766,8 +808,16 @@ export default function App() {
         if (snap.mtfMatrix) {
           setSyncMtfMatrix(snap.mtfMatrix);
         }
-        if (snap.marketIntelligence) {
-          setMarketIntelligence(snap.marketIntelligence);
+        if (marketFilter === 'otc' || isOtcSymbol(selectedSymbol)) {
+          setMarketIntelligence(null);
+          setSyncSpreadGuard(null);
+          setSyncCsmSmt(null);
+        } else {
+          if (snap.marketIntelligence) {
+            setMarketIntelligence(snap.marketIntelligence);
+          }
+          setSyncSpreadGuard(snap.spreadGuard ?? null);
+          setSyncCsmSmt(snap.csmSmt ?? null);
         }
         if (Array.isArray(snap.radarItems) && snap.radarItems.length > 0) {
           const sorted = sortRadarItemsOtcFirst(snap.radarItems);
@@ -1312,8 +1362,14 @@ export default function App() {
     };
   }, [selectedSymbol, autoScan]);
 
-  // Live Multi-Source Market Intelligence (fallback when /api/market/sync is offline)
+  // Live Multi-Source Market Intelligence (fallback when /api/market/sync is offline; STRICTLY AUTO-OFF in Quotex OTC mode)
   useEffect(() => {
+    if (isStrictOtcActive) {
+      setMarketIntelligence(null);
+      setSyncSpreadGuard(null);
+      setSyncCsmSmt(null);
+      return;
+    }
     let cancelled = false;
     const loadIntelligence = async () => {
       if (Date.now() - lastSyncOkAtRef.current < 5000) return;
@@ -1342,7 +1398,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [selectedSymbol, autoScan]);
+  }, [selectedSymbol, autoScan, isStrictOtcActive]);
 
   // Continuous Background OTC-First Radar (fallback when /api/market/sync is offline)
   const isWaitingForSetup = tradeCycle.phase === 'WAITING' && !activeTrade;
@@ -1720,13 +1776,24 @@ export default function App() {
         targetWindowUr: livePattern.targetWindowUr,
         exitRuleEn: livePattern.exitRuleEn,
         exitRuleUr: livePattern.exitRuleUr,
-        newsAnalysisEn: marketIntelligence?.analystVerdictEn ?? marketIntelligence?.summaryEn,
-        newsAnalysisUr: marketIntelligence?.analystVerdictUr ?? marketIntelligence?.summaryUr,
+        newsAnalysisEn: isStrictOtcActive
+          ? 'Quotex OTC Isolated Mode: External News Brain & exchange orderbooks are AUTO-OFF.'
+          : effectiveMarketIntelligence?.analystVerdictEn ?? effectiveMarketIntelligence?.summaryEn,
+        newsAnalysisUr: isStrictOtcActive
+          ? 'کوٹیکس OTC آئسولیٹڈ موڈ: بیرونی نیوز برین اور آرڈر بک خودکار طور پر بند (AUTO-OFF) ہیں۔'
+          : effectiveMarketIntelligence?.analystVerdictUr ?? effectiveMarketIntelligence?.summaryUr,
         macroCycle1mEn: livePattern.macroCycle1mEn,
         macroCycle1mUr: livePattern.macroCycle1mUr,
         projectedPktWindow: livePattern.projectedPktWindow,
         sessionLabel: livePattern.sessionContext?.sessionNameEn,
         tradeSetup: livePattern.tradeSetup,
+        operatingMode: livePattern.operatingMode ?? (isStrictOtcActive ? 'otc' : 'forex'),
+        weightedScore: livePattern.weightedConsensus?.score,
+        setupTier: livePattern.weightedConsensus?.tier,
+        riskMultiplier: livePattern.weightedConsensus?.riskMultiplier,
+        dominantBooks: livePattern.weightedConsensus?.dominantBooks,
+        spreadGuard: effectiveSpreadGuard ?? undefined,
+        csmSmt: effectiveCsmSmt ?? undefined,
       };
     };
 
@@ -1741,7 +1808,10 @@ export default function App() {
           selectedExpiry: formatExpiryLabel(effectiveExpirySeconds),
           htfTrend,
           mtfMatrix,
-          marketIntelligence,
+          operatingMode: isStrictOtcActive ? 'otc' : 'forex',
+          marketIntelligence: effectiveMarketIntelligence,
+          spreadGuard: effectiveSpreadGuard,
+          csmSmt: effectiveCsmSmt,
           sourceMode: 'live-chart',
           technicalSummary: technical,
           recentCandles: candles.slice(-65),
@@ -1823,7 +1893,10 @@ export default function App() {
     effectiveExpirySeconds,
     htfTrend,
     mtfMatrix,
-    marketIntelligence,
+    isStrictOtcActive,
+    effectiveMarketIntelligence,
+    effectiveSpreadGuard,
+    effectiveCsmSmt,
     livePattern,
     technical,
     getLatestLivePrice,
@@ -2518,7 +2591,10 @@ export default function App() {
               pcWindowMode={pcWindowMode}
               onTogglePcWindow={() => setPcWindowMode((v) => !v)}
               marketStatus={marketStatus}
-              marketIntelligence={marketIntelligence}
+              marketIntelligence={effectiveMarketIntelligence}
+              spreadGuard={effectiveSpreadGuard}
+              csmSmt={effectiveCsmSmt}
+              onResetCooldown={handleResetCooldown}
               sessionContext={sessionContext}
               hasActiveUserTrade={Boolean(anyActiveUserTrade)}
               lang={lang}
@@ -2537,7 +2613,9 @@ export default function App() {
               htfTrend={htfTrend}
               radarItems={effectiveRadarItems}
               livePattern={livePattern}
-              marketIntelligence={marketIntelligence}
+              marketIntelligence={effectiveMarketIntelligence}
+              spreadGuard={effectiveSpreadGuard}
+              csmSmt={effectiveCsmSmt}
               marketStatus={marketStatus}
               feedSource={feedSource}
               isLoadingCandles={isLoadingCandles}

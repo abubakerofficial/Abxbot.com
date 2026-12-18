@@ -16,15 +16,18 @@ import {
   Power,
   RefreshCw,
   ScanLine,
+  ShieldAlert,
   TrendingUp,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type {
   AISignal,
+  CurrencyStrengthSnapshot,
   Language,
   MarketIntelligenceReport,
   MarketSessionStatus,
+  SpreadGuardStatus,
   Timeframe,
   TradeRecord,
 } from '../types/trading';
@@ -102,6 +105,9 @@ interface TopBotBarProps {
   onTogglePcWindow?: () => void;
   marketStatus?: MarketSessionStatus;
   marketIntelligence?: MarketIntelligenceReport | null;
+  spreadGuard?: SpreadGuardStatus | null;
+  csmSmt?: CurrencyStrengthSnapshot | null;
+  onResetCooldown?: () => void;
   sessionContext?: GlobalSessionContext;
   hasActiveUserTrade?: boolean;
   lang: Language;
@@ -144,6 +150,9 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   onTogglePcWindow,
   marketStatus,
   marketIntelligence,
+  spreadGuard,
+  csmSmt,
+  onResetCooldown,
   sessionContext,
   hasActiveUserTrade = false,
   lang,
@@ -356,6 +365,161 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           </span>
         </div>
       </div>
+
+      {/* Institutional Dual-Mode Isolation & Dynamic 20-Book Weighted Consensus Bar */}
+      {(() => {
+        const isOtcIsolatedMode =
+          otcOnlyMode ||
+          livePattern?.operatingMode === 'otc' ||
+          /\(OTC\)|_OTC/i.test(assetName);
+        const consensus = livePattern?.weightedConsensus;
+        const scoreVal =
+          signal && !scanError && typeof signal.weightedScore === 'number'
+            ? signal.weightedScore
+            : consensus?.score;
+        const tierVal =
+          signal && !scanError && signal.setupTier
+            ? signal.setupTier
+            : consensus?.tier;
+        const domBooks =
+          signal && !scanError && Array.isArray(signal.dominantBooks) && signal.dominantBooks.length > 0
+            ? signal.dominantBooks
+            : consensus?.dominantBooks ?? [];
+        const activeSpread = spreadGuard ?? livePattern?.spreadGuard ?? null;
+        const activeSmt = csmSmt ?? livePattern?.csmSmt ?? null;
+        const cooldown = livePattern?.cooldownStatus;
+        const cooldownMins = cooldown?.untilMs
+          ? Math.max(1, Math.ceil((cooldown.untilMs - nowMs) / 60_000))
+          : 0;
+
+        return (
+          <>
+            <div
+              data-testid="dual-mode-status-strip"
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+              className={`px-3 sm:px-4 py-1.5 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums ${
+                isOtcIsolatedMode ? 'bg-amber-950/20' : 'bg-emerald-950/15'
+              } ${lang === 'ur' ? 'urdu-text' : ''}`}
+            >
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                <span
+                  data-testid="mode-isolation-badge"
+                  className={`font-bold uppercase tracking-wide ${
+                    isOtcIsolatedMode ? 'text-amber-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {isOtcIsolatedMode
+                    ? lang === 'ur'
+                      ? 'OTC آئسولیٹڈ · نیوز/آرڈر بک: AUTO-OFF'
+                      : 'News/Orderbook: AUTO-OFF (OTC Isolated)'
+                    : lang === 'ur'
+                      ? 'فوریکس ریئل · نیوز · OB · CSM · SMT: آن'
+                      : 'FOREX REAL · News · OB · CSM · SMT: ON'}
+                </span>
+                {!isOtcIsolatedMode && activeSpread && (
+                  <>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                    <span
+                      data-testid="top-spread-guard"
+                      className={activeSpread.blocked ? 'text-red-400 font-bold' : 'text-slate-300'}
+                    >
+                      Spread {activeSpread.spreadRatio.toFixed(1)}x {activeSpread.blocked ? 'BLOCKED' : 'OK'}
+                    </span>
+                  </>
+                )}
+                {!isOtcIsolatedMode && activeSmt && activeSmt.smtDivergence !== 'NONE' && (
+                  <>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                    <span className="text-cyan-300 font-bold">
+                      {activeSmt.smtDivergence === 'BULLISH_SMT' ? 'ICT BULLISH SMT ▲' : 'ICT BEARISH SMT ▼'}
+                    </span>
+                  </>
+                )}
+                {isOtcIsolatedMode && livePattern?.otcCandleSync && (
+                  <>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                    <span
+                      data-testid="top-otc-candle-sync"
+                      className={
+                        livePattern.otcCandleSync.isEntrySyncWindow
+                          ? 'text-sky-300 font-bold'
+                          : 'text-slate-300'
+                      }
+                    >
+                      {lang === 'ur'
+                        ? livePattern.otcCandleSync.labelUr
+                        : livePattern.otcCandleSync.labelEn}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {typeof scoreVal === 'number' && (
+                <div
+                  data-testid="weighted-consensus-badge"
+                  className="flex flex-wrap items-center gap-x-2 gap-y-0.5 shrink-0"
+                >
+                  <span className="text-slate-400 font-sans">
+                    {lang === 'ur' ? 'ویٹڈ اسکور:' : 'Score:'}
+                  </span>
+                  <span
+                    className={`font-bold ${
+                      tierVal === 'A+'
+                        ? 'text-emerald-300'
+                        : tierVal === 'B'
+                          ? 'text-sky-300'
+                          : 'text-amber-300'
+                    }`}
+                  >
+                    {scoreVal}/100{' '}
+                    {tierVal === 'A+'
+                      ? '· A+ NORMAL RISK'
+                      : tierVal === 'B'
+                        ? '· B · 50% HALF RISK'
+                        : '· WAIT <70'}
+                  </span>
+                  {domBooks.length > 0 && (
+                    <span className="hidden xl:inline text-slate-400 font-sans">
+                      ({domBooks.slice(0, 2).join(' · ')})
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {cooldown?.active && (
+              <div
+                data-testid="cooldown-mode-banner"
+                role="alert"
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`px-3 sm:px-4 py-2 border-b border-red-500/50 bg-red-950/45 text-red-100 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                  lang === 'ur' ? 'urdu-text' : ''
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <ShieldAlert className="w-4 h-4 text-red-400 shrink-0" />
+                  <span className="font-bold">
+                    {lang === 'ur'
+                      ? cooldown.reasonUr || `کول ڈاؤن موڈ لاک (${cooldownMins} منٹ باقی)`
+                      : cooldown.reasonEn || `COOLDOWN MODE (${cooldownMins}m left)`}
+                  </span>
+                </div>
+                {onResetCooldown && (
+                  <button
+                    type="button"
+                    data-testid="cooldown-override-btn"
+                    onClick={onResetCooldown}
+                    className="px-2.5 py-1 text-[11px] font-bold rounded-md border border-red-400/60 bg-red-900/50 hover:bg-red-800/70 text-red-100 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {lang === 'ur' ? 'لاک ہٹائیں (دوبارہ آن)' : 'Override Lock'}
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        );
+      })()}
+
       {/* Prominent Big Top Incoming / Active Trade Banner (compact on mobile so chart stays above the fold) */}
       {showSpotlight && (
         <div
@@ -618,12 +782,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         </div>
 
         {/* Right: Quotex OTC Only Toggle / Active Trade / Sound / Voice / Auto-Scan / Scan / Float */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           {cyclePhase === 'NEXT_READY' && (
             <button
               type="button"
               onClick={onStartNewTrade}
-              className="inline-flex items-center gap-1.5 px-3 min-h-[38px] text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] text-[11px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               <Play className="w-3.5 h-3.5" />
               <span className={lang === 'ur' ? 'urdu-text' : ''}>
@@ -677,7 +841,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             onClick={onToggleOtcOnly}
             aria-pressed={otcOnlyMode}
             title="Scan and display strictly Quotex OTC markets only"
-            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] text-xs font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-2.5 min-h-[34px] text-[11px] font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
               otcOnlyMode
                 ? 'bg-amber-500/20 border-amber-400/75 text-amber-200'
                 : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
@@ -696,7 +860,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               onClick={onToggleForexOnly}
               aria-pressed={forexOnlyMode}
               title="Scan and display complete live Forex markets only"
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] text-xs font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-2.5 min-h-[34px] text-[11px] font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
                 forexOnlyMode
                   ? 'bg-emerald-500/20 border-emerald-400/75 text-emerald-200'
                   : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
@@ -716,7 +880,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               onClick={onTogglePcWindow}
               aria-pressed={pcWindowMode}
               title="Display full PC Window controls across mobile & desktop"
-              className={`inline-flex items-center gap-1.5 px-2.5 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-2 min-h-[34px] text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
                 pcWindowMode
                   ? 'bg-blue-600/20 border-blue-500/55 text-blue-200'
                   : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
@@ -735,7 +899,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             aria-pressed={soundAlerts}
             aria-label={soundAlerts ? 'Horn and vibration alerts ON' : 'Horn and vibration alerts OFF'}
             title="Sound horn + mobile vibration alert for Get Ready and Confirmed trades"
-            className={`inline-flex items-center justify-center gap-1.5 px-2.5 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-1 px-2 min-h-[34px] text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
               soundAlerts
                 ? 'bg-sky-600/20 border-sky-500/50 text-sky-300'
                 : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
@@ -760,7 +924,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             aria-pressed={voiceAlerts}
             aria-label={voiceAlerts ? 'Trade Voice Announcements ON' : 'Trade Voice Announcements OFF'}
             title="Speak pair name, direction, WIN/LOSS result, and Let's Start Next Trade"
-            className={`inline-flex items-center justify-center gap-1.5 px-2.5 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-1 px-2 min-h-[34px] text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
               voiceAlerts
                 ? 'bg-violet-600/25 border-violet-500/50 text-violet-200'
                 : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
@@ -782,7 +946,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             type="button"
             onClick={onToggleAutoScan}
             aria-pressed={autoScan}
-            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1 px-2 min-h-[34px] text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
               autoScan
                 ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-300'
                 : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
@@ -796,7 +960,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             type="button"
             onClick={onScanNow}
             disabled={isScanning}
-            className="inline-flex items-center gap-1.5 px-3 min-h-[38px] text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2.5 min-h-[34px] text-[11px] font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             {isScanning ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -810,7 +974,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             type="button"
             onClick={onLaunchFloatBar}
             title="Float compact AB Bot bar on top of your Quotex window"
-            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1 px-2.5 min-h-[34px] text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             <PictureInPicture2 className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">{t(lang, 'floatOverQuotex')}</span>
@@ -1191,7 +1355,9 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 className="pt-1.5 border-t border-slate-800/70 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums"
               >
                 <span className="text-slate-400 font-semibold">
-                  {lang === 'ur' ? '5-TF سکین:' : '5-TF Scan:'}
+                  {lang === 'ur'
+                    ? `${mtfMatrix.snapshots.length}-TF سکین:`
+                    : `${mtfMatrix.snapshots.length}-TF Scan:`}
                 </span>
                 {mtfMatrix.snapshots.map((snap) => (
                   <span

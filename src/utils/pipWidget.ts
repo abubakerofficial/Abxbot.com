@@ -91,9 +91,13 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     lang,
   } = input;
 
+  const modeTag =
+    (signal?.operatingMode ?? livePattern?.operatingMode) === 'otc' || /\bOTC\b|_OTC/i.test(assetName)
+      ? 'OTC'
+      : 'FOREX';
   const priceStr = currentPrice > 0 ? formatPrice(currentPrice, decimals) : '---';
   const headerLeft = `AB Bot · ${assetName} (${timeframe})`;
-  const headerRight = `${priceStr} · ${autoScan ? 'AUTO' : 'LIVE'}`;
+  const headerRight = `[${modeTag}] ${priceStr} · ${autoScan ? 'AUTO' : 'LIVE'}`;
 
   let headline = lang === 'ur' ? 'سکین کے لیے تیار' : 'READY TO SCAN';
   let accentColor = '#60A5FA';
@@ -101,11 +105,32 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
   let confidenceText = '';
 
   const effectiveDirection = signal?.signal ?? livePattern?.direction ?? null;
+  const isCooldown = Boolean(livePattern?.cooldownStatus?.active);
+  const score = signal?.weightedScore ?? livePattern?.weightedConsensus?.score;
+  const tier = signal?.setupTier ?? livePattern?.weightedConsensus?.tier;
+  const tierTag =
+    tier === 'A+'
+      ? 'A+'
+      : tier === 'B'
+        ? 'B 50%'
+        : typeof score === 'number'
+          ? `${score}`
+          : '';
 
   if (isScanning) {
     headline = lang === 'ur' ? 'چارٹ سکین ہو رہا ہے...' : 'SCANNING CHART...';
     accentColor = '#60A5FA';
     bgTint = 'rgba(37, 99, 235, 0.18)';
+  } else if (isCooldown && !activeTrade) {
+    const minsLeft = Math.max(
+      1,
+      Math.ceil(Math.max(0, (livePattern?.cooldownStatus?.untilMs ?? 0) - nowMs) / 60_000)
+    );
+    headline =
+      lang === 'ur' ? `🛡 کول ڈاؤن لاک (${minsLeft} منٹ)` : `🛡 COOLDOWN LOCK (${minsLeft}m)`;
+    accentColor = '#F59E0B';
+    bgTint = 'rgba(245, 158, 11, 0.22)';
+    confidenceText = 'PAUSED';
   } else if (tradeCycle) {
     headline = formatCycleHeadline(tradeCycle, lang, nowMs);
     if (tradeCycle.phase === 'PRE_ALERT' && tradeCycle.preAlert) {
@@ -120,7 +145,7 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
       confidenceText = `READY · ${rem}s`;
     } else if (tradeCycle.phase === 'LOCKED' && tradeCycle.locked) {
       const rem = getCycleRemainingSeconds(tradeCycle, nowMs);
-      confidenceText = `${tradeCycle.locked.confidence}% · ${rem}s`;
+      confidenceText = `${tradeCycle.locked.confidence}%${tierTag ? ` ${tierTag}` : ''} · ${rem}s`;
       if (tradeCycle.locked.direction === 'UP') {
         accentColor = '#34D399';
         bgTint = 'rgba(16, 185, 129, 0.22)';
@@ -136,15 +161,20 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     } else {
       accentColor = '#FBBF24';
       bgTint = 'rgba(245, 158, 11, 0.15)';
-      confidenceText = livePattern ? `${livePattern.checksPassed}/${livePattern.totalChecks}` : 'WAIT';
+      confidenceText =
+        typeof score === 'number'
+          ? `${score}/100${tierTag ? ` ${tierTag}` : ''}`
+          : livePattern
+            ? `${livePattern.checksPassed}/${livePattern.totalChecks}`
+            : 'WAIT';
     }
   } else if (effectiveDirection) {
     const expLabel = signal?.suggestedExpiry ?? livePattern?.suggestedExpiry ?? timeframe;
     const expUr = livePattern?.expiryLabelUr ?? expLabel;
     confidenceText = signal
-      ? `${signal.confidence}% · ${expLabel}`
+      ? `${signal.confidence}%${tierTag ? ` ${tierTag}` : ''} · ${expLabel}`
       : livePattern
-        ? `${livePattern.confidence}% · ${livePattern.checksPassed}/${livePattern.totalChecks}`
+        ? `${livePattern.confidence}%${tierTag ? ` ${tierTag}` : ''} · ${livePattern.checksPassed}/${livePattern.totalChecks}`
         : '';
     if (effectiveDirection === 'UP') {
       headline =

@@ -4,6 +4,78 @@ export type TradeOutcome = 'ACTIVE' | 'PROFIT' | 'LOSS' | 'TIE';
 export type Timeframe = '1m' | '2m' | '5m' | '15m' | '1h' | '4h' | '1d';
 export type Language = 'en' | 'ur';
 export type ActiveView = 'desk' | 'quotex' | 'journal';
+export type OperatingMode = 'forex' | 'otc' | 'all';
+export type SetupTier = 'A+' | 'B' | 'WAIT';
+
+export interface CurrencyStrengthItem {
+  currency: 'USD' | 'EUR' | 'GBP' | 'JPY' | 'XAU' | 'BTC';
+  score: number; // 0..100
+  changePct: number;
+}
+
+export interface CurrencyStrengthSnapshot {
+  updatedAt: number;
+  strongest: CurrencyStrengthItem['currency'];
+  weakest: CurrencyStrengthItem['currency'];
+  scores: CurrencyStrengthItem[];
+  smtDivergence: 'BULLISH_SMT' | 'BEARISH_SMT' | 'NONE';
+  smtPairEn?: string;
+  smtDetailEn: string;
+  smtDetailUr: string;
+}
+
+export interface SpreadGuardStatus {
+  bid: number | null;
+  ask: number | null;
+  spread: number | null;
+  normalSpread: number;
+  spreadRatio: number;
+  blocked: boolean;
+  reasonEn: string;
+  reasonUr: string;
+}
+
+export interface WeightedConsensusResult {
+  score: number; // 0..100
+  tier: SetupTier;
+  riskMultiplier: number; // 1.0 (A+), 0.5 (B Half Risk), 0 (WAIT)
+  regimeMode: 'TRENDING_WEIGHTED' | 'RANGING_WEIGHTED' | 'BALANCED';
+  trendWeightPct: number;
+  meanRevWeightPct: number;
+  dominantBooks: string[];
+  noteEn: string;
+  noteUr: string;
+}
+
+export interface CooldownStatus {
+  active: boolean;
+  untilMs: number;
+  consecutiveLosses: number;
+  dailyPnlUsd: number;
+  dailyPnlPct: number;
+  reasonEn?: string;
+  reasonUr?: string;
+}
+
+export interface PairSessionMemoryStat {
+  pair: string;
+  sessionId: string;
+  patternName: string;
+  total: number;
+  wins: number;
+  winRate: number;
+  blocked: boolean;
+  noteEn: string;
+  noteUr: string;
+}
+
+export interface OtcCandleSyncInfo {
+  expirySeconds: number;
+  secondsToClose: number;
+  isEntrySyncWindow: boolean;
+  labelEn: string;
+  labelUr: string;
+}
 
 export interface Candle {
   time: number; // unix timestamp in seconds
@@ -162,6 +234,13 @@ export interface AISignal {
   macroCycle1mUr?: string;
   projectedPktWindow?: string;
   sessionLabel?: string;
+  operatingMode?: OperatingMode;
+  weightedScore?: number;
+  setupTier?: SetupTier;
+  riskMultiplier?: number;
+  dominantBooks?: string[];
+  spreadGuard?: SpreadGuardStatus;
+  csmSmt?: CurrencyStrengthSnapshot;
   tradeSetup?: {
     entryPrice: number;
     stopLoss: number;
