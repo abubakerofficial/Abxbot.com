@@ -25,7 +25,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
   const rawSymbol = String(qSymbol ?? 'EURUSDT').toUpperCase();
   const rawInterval = String(qInterval ?? '1m').toLowerCase();
-  const rawLimit = Number(qLimit ?? 80);
+  const rawLimit = Number(qLimit ?? 220);
 
   if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
     res.status(400).json({ error: 'Unsupported market symbol.' });
@@ -37,8 +37,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   }
 
   const limit = Number.isFinite(rawLimit)
-    ? Math.min(120, Math.max(20, Math.floor(rawLimit)))
-    : 80;
+    ? Math.min(240, Math.max(20, Math.floor(rawLimit)))
+    : 220;
 
   const data = await fetchMarketCandlesData(rawSymbol, rawInterval, limit);
   res.status(200).json({

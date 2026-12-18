@@ -1177,6 +1177,7 @@ export default function App() {
       let lastFlushedPrice = 0;
       let lastSqMid = 0;
       let lastSqAt = 0;
+      let lastSseSqAt = 0;
       let lastHalfSpread = 0;
       let lastFapiRaw = 0;
       let metalBasis = 0;
@@ -1218,6 +1219,7 @@ export default function App() {
                 if (hasInterbankAnchor) {
                   lastSqMid = sqMid;
                   lastSqAt = Date.now();
+                  lastSseSqAt = lastSqAt;
                   if (bidVal !== undefined && askVal !== undefined && askVal >= bidVal) {
                     lastHalfSpread = (askVal - bidVal) / 2;
                   }
@@ -1246,8 +1248,15 @@ export default function App() {
               // ignore malformed SSE event
             }
           };
+          sse.onerror = () => {
+            sse?.close();
+            sse = null;
+            startRestFallback();
+          };
         } catch {
-          // ignore EventSource errors
+          window.setTimeout(() => {
+            if (!cancelled) startRestFallback();
+          }, 0);
         }
       }
 
@@ -1271,7 +1280,7 @@ export default function App() {
         if (fallbackPollId !== null || cancelled) return;
         const pollSpot = async () => {
           if (cancelled) return;
-          if (hasInterbankAnchor && Date.now() - lastSqAt < 1800) return;
+          if (hasInterbankAnchor && Date.now() - lastSseSqAt < 1800) return;
           if (!hasInterbankAnchor && wsConnected && Date.now() - lastWsTickAt < 2500) return;
           let spot: number | null = null;
           let bidVal: number | undefined;
@@ -1283,12 +1292,13 @@ export default function App() {
                 { credentials: 'same-origin' }
               );
               if (tickResp.ok) {
-                const tickJson = (await tickResp.json()) as {
+                const parsedTick = parseSafeJsonText<{
                   price?: number;
                   bid?: number | null;
                   ask?: number | null;
-                };
-                if (typeof tickJson.price === 'number' && tickJson.price > 0) {
+                }>(await tickResp.text(), tickResp.status);
+                const tickJson = parsedTick.ok ? parsedTick.data : null;
+                if (tickJson && typeof tickJson.price === 'number' && tickJson.price > 0) {
                   spot = tickJson.price;
                   if (typeof tickJson.bid === 'number' && tickJson.bid > 0) bidVal = tickJson.bid;
                   if (typeof tickJson.ask === 'number' && tickJson.ask > 0) askVal = tickJson.ask;
@@ -1453,12 +1463,14 @@ export default function App() {
     if (!isOtcSymbol(selectedSymbol)) {
       const startTickRestFallback = () => {
         if (fallbackPollId !== null || cancelled) return;
+        let tickInFlight = false;
         const pollTick = async () => {
-          if (cancelled) return;
+          if (cancelled || tickInFlight) return;
+          tickInFlight = true;
           try {
             const resp = await fetch(
               `/api/market/tick?symbol=${encodeURIComponent(selectedSymbol)}`,
-              { credentials: 'same-origin' }
+              { credentials: 'same-origin', cache: 'no-store' }
             );
             if (!resp.ok || cancelled) return;
             const parsed = parseSafeJsonText<{
@@ -1470,7 +1482,14 @@ export default function App() {
             }>(await resp.text(), resp.status);
             if (!parsed.ok || cancelled) return;
             if (parsed.data.marketStatus) {
-              setServerMarketStatus({ symbol: selectedSymbol, status: parsed.data.marketStatus });
+              setServerMarketStatus((prev) =>
+                prev &&
+                prev.symbol === selectedSymbol &&
+                prev.status.isOpen === parsed.data.marketStatus.isOpen &&
+                prev.status.statusLabelEn === parsed.data.marketStatus.statusLabelEn
+                  ? prev
+                  : { symbol: selectedSymbol, status: parsed.data.marketStatus }
+              );
             }
             if (
               parsed.data.marketStatus?.isOpen &&
@@ -1500,12 +1519,14 @@ export default function App() {
             }
           } catch {
             // keep existing chart if offline
+          } finally {
+            tickInFlight = false;
           }
         };
         void pollTick();
         fallbackPollId = window.setInterval(() => {
           void pollTick();
-        }, hasOpenPositionOnPair ? 300 : 450);
+        }, hasOpenPositionOnPair ? 220 : 320);
       };
 
       let lastSseStateFlush = 0;
