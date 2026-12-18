@@ -15,6 +15,8 @@ import { getIntervalStepSeconds } from '../utils/marketFeed';
 export interface LiveQuoteSnapshot {
   symbol: string;
   price: number;
+  bid?: number;
+  ask?: number;
   timeMs: number;
 }
 
@@ -69,11 +71,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     startVisibleCount: number;
   }>({ active: false, startDist: 0, startVisibleCount: DEFAULT_VISIBLE_BARS });
 
-  // Reset pan back to live edge when switching symbol
+  // Reset pan back to live edge when switching symbol or timeframe
   useEffect(() => {
     setPanOffset(0);
     setVisibleCount(DEFAULT_VISIBLE_BARS);
-  }, [asset.symbol]);
+  }, [asset.symbol, timeframe]);
 
   // Precompute indicator curves across all loaded candles (only when candles array updates, never inside rAF)
   const indicatorCache = useMemo(() => {
@@ -306,7 +308,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           ctx.fillRect(0, 0, width, height);
 
           const padLeft = width < 480 ? 6 : 14;
-          const padRight = width < 480 ? 60 : 76;
+          const padRight = width < 480 ? 68 : 82;
           const padTop = width < 640 ? 52 : 38;
           const padBottom = width < 480 ? 22 : 26;
           const chartW = Math.max(100, width - padLeft - padRight);
@@ -397,7 +399,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           for (let i = 0; i < visibleCandles.length; i += labelEvery) {
             const c = visibleCandles[i];
             const x = indexToX(i);
-            if (x < padLeft + 20 || x > width - padRight - 16) continue;
+            if (x < padLeft + 20 || x > width - padRight - 36) continue;
             const dt = new Date(c.time * 1000);
             const timeStr = showDate
               ? currTf === '1d'
@@ -406,6 +408,21 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               : `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
             ctx.fillStyle = '#64748B';
             ctx.fillText(timeStr, x, height - 7);
+          }
+
+          // Always stamp the exact live forming candle time at the right edge so clock sync is unmistakable
+          if (currSlice.isAtLiveEdge && visibleCandles.length > 0) {
+            const lastBarX = Math.min(width - padRight - 14, indexToX(visibleCandles.length - 1));
+            const liveDt = new Date(effectiveNowMs);
+            const liveClockStr = showDate
+              ? currTf === '1d'
+                ? `${liveDt.getDate()}/${liveDt.getMonth() + 1}`
+                : `${String(liveDt.getHours()).padStart(2, '0')}:${String(liveDt.getMinutes()).padStart(2, '0')}`
+              : `${String(liveDt.getHours()).padStart(2, '0')}:${String(liveDt.getMinutes()).padStart(2, '0')}`;
+            ctx.fillStyle = '#38BDF8';
+            ctx.font = '600 10px "JetBrains Mono", monospace';
+            ctx.fillText(liveClockStr, lastBarX, height - 7);
+            ctx.font = '11px "JetBrains Mono", monospace';
           }
 
           // Bollinger Bands channel
@@ -537,17 +554,15 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             }
           }
 
-          // Right-axis live price tag + zero-delay wall-clock candle countdown (or CLOSED tag)
-          ctx.fillStyle = currMarketStatus && !currMarketStatus.isOpen ? '#64748B' : lastColor;
-          ctx.fillRect(width - padRight + 2, clampedLiveY - 10, padRight - 6, 20);
-          ctx.fillStyle = '#0B0F17';
-          ctx.font = '600 11px "JetBrains Mono", monospace';
-          ctx.textAlign = 'left';
-          ctx.fillText(
-            formatPrice(targetPrice, currAsset.decimals),
-            width - padRight + 6,
-            clampedLiveY + 4
-          );
+          const hasLiveBbo =
+            liveSnap &&
+            liveSnap.symbol === currAsset.symbol &&
+            typeof liveSnap.bid === 'number' &&
+            typeof liveSnap.ask === 'number' &&
+            liveSnap.bid > 0 &&
+            liveSnap.ask > 0 &&
+            liveSnap.ask >= liveSnap.bid &&
+            !(currMarketStatus && !currMarketStatus.isOpen);
 
           const isClosedMarket = Boolean(currMarketStatus && !currMarketStatus.isOpen);
           const stepSecTf = getIntervalStepSeconds(currTf);
@@ -558,15 +573,81 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             : remCandleSec >= 3600
               ? `${Math.floor(remCandleSec / 3600)}h:${String(Math.floor((remCandleSec % 3600) / 60)).padStart(2, '0')}`
               : `${String(Math.floor(remCandleSec / 60)).padStart(2, '0')}:${String(remCandleSec % 60).padStart(2, '0')}`;
-          const cdY = Math.min(padTop + priceAreaH - 6, clampedLiveY + 11);
-          ctx.fillStyle = isClosedMarket ? '#451A03' : '#0F172A';
-          ctx.fillRect(width - padRight + 2, cdY, padRight - 6, 15);
-          ctx.strokeStyle = isClosedMarket ? 'rgba(245, 158, 11, 0.55)' : 'rgba(148, 163, 184, 0.35)';
-          ctx.lineWidth = 0.8;
-          ctx.strokeRect(width - padRight + 2, cdY, padRight - 6, 15);
-          ctx.fillStyle = isClosedMarket ? '#FBBF24' : '#94A3B8';
-          ctx.font = '600 10px "JetBrains Mono", monospace';
-          ctx.fillText(cdText, width - padRight + 6, cdY + 11);
+
+          if (hasLiveBbo && liveSnap.bid && liveSnap.ask) {
+            // MT5 / Exness-style live ASK (blue) and BID (red) dotted lines & right-axis tags
+            const askRawY = priceToY(liveSnap.ask);
+            const bidRawY = priceToY(liveSnap.bid);
+            const askLineY = Math.max(padTop + 10, Math.min(padTop + priceAreaH - 26, askRawY));
+            const bidLineY = Math.max(padTop + 26, Math.min(padTop + priceAreaH - 10, bidRawY));
+            const separatedBidY = bidLineY - askLineY < 20 ? Math.min(padTop + priceAreaH - 8, askLineY + 20) : bidLineY;
+            const bboDecimals =
+              currAsset.symbol === 'PAXGUSDT' ? 3 : currAsset.decimals;
+
+            // Blue Ask line
+            ctx.strokeStyle = 'rgba(14, 165, 233, 0.72)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([2, 3]);
+            ctx.beginPath();
+            ctx.moveTo(padLeft, askRawY >= padTop && askRawY <= padTop + priceAreaH ? askRawY : askLineY);
+            ctx.lineTo(width - padRight, askRawY >= padTop && askRawY <= padTop + priceAreaH ? askRawY : askLineY);
+            ctx.stroke();
+
+            // Red Bid line
+            ctx.strokeStyle = 'rgba(239, 68, 68, 0.78)';
+            ctx.beginPath();
+            ctx.moveTo(padLeft, bidRawY >= padTop && bidRawY <= padTop + priceAreaH ? bidRawY : separatedBidY);
+            ctx.lineTo(width - padRight, bidRawY >= padTop && bidRawY <= padTop + priceAreaH ? bidRawY : separatedBidY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Right-axis ASK blue pill
+            ctx.fillStyle = '#0EA5E9';
+            ctx.fillRect(width - padRight + 2, askLineY - 9, padRight - 4, 18);
+            ctx.fillStyle = '#05080F';
+            ctx.font = '700 10px "JetBrains Mono", monospace';
+            ctx.textAlign = 'left';
+            ctx.fillText(formatPrice(liveSnap.ask, bboDecimals), width - padRight + 5, askLineY + 3.5);
+
+            // Right-axis BID red pill
+            ctx.fillStyle = '#EF4444';
+            ctx.fillRect(width - padRight + 2, separatedBidY - 9, padRight - 4, 18);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillText(formatPrice(liveSnap.bid, bboDecimals), width - padRight + 5, separatedBidY + 3.5);
+
+            // Countdown under Bid tag
+            const cdY = Math.min(padTop + priceAreaH - 2, separatedBidY + 10);
+            ctx.fillStyle = '#0F172A';
+            ctx.fillRect(width - padRight + 2, cdY, padRight - 4, 14);
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+            ctx.lineWidth = 0.8;
+            ctx.strokeRect(width - padRight + 2, cdY, padRight - 4, 14);
+            ctx.fillStyle = '#38BDF8';
+            ctx.font = '600 9.5px "JetBrains Mono", monospace';
+            ctx.fillText(cdText, width - padRight + 5, cdY + 10.5);
+          } else {
+            // Right-axis live price tag + zero-delay wall-clock candle countdown (or CLOSED tag)
+            ctx.fillStyle = isClosedMarket ? '#64748B' : lastColor;
+            ctx.fillRect(width - padRight + 2, clampedLiveY - 10, padRight - 6, 20);
+            ctx.fillStyle = '#0B0F17';
+            ctx.font = '600 11px "JetBrains Mono", monospace';
+            ctx.textAlign = 'left';
+            ctx.fillText(
+              formatPrice(targetPrice, currAsset.decimals),
+              width - padRight + 6,
+              clampedLiveY + 4
+            );
+
+            const cdY = Math.min(padTop + priceAreaH - 6, clampedLiveY + 11);
+            ctx.fillStyle = isClosedMarket ? '#451A03' : '#0F172A';
+            ctx.fillRect(width - padRight + 2, cdY, padRight - 6, 15);
+            ctx.strokeStyle = isClosedMarket ? 'rgba(245, 158, 11, 0.55)' : 'rgba(148, 163, 184, 0.35)';
+            ctx.lineWidth = 0.8;
+            ctx.strokeRect(width - padRight + 2, cdY, padRight - 6, 15);
+            ctx.fillStyle = isClosedMarket ? '#FBBF24' : '#94A3B8';
+            ctx.font = '600 10px "JetBrains Mono", monospace';
+            ctx.fillText(cdText, width - padRight + 6, cdY + 11);
+          }
 
           // Active trade entry horizontal line + optional Forex SL / TP1 lines + live status banner
           for (const trade of activeTrades) {
@@ -843,8 +924,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const dx = e.touches[0].clientX - touchAxisRef.current.startX;
       const dy = e.touches[0].clientY - touchAxisRef.current.startY;
       if (touchAxisRef.current.axis === 'pending') {
-        if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-        touchAxisRef.current.axis = Math.abs(dy) > Math.abs(dx) ? 'y' : 'x';
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        touchAxisRef.current.axis = Math.abs(dy) >= Math.abs(dx) * 0.65 || Math.abs(dx) < 16 ? 'y' : 'x';
         if (touchAxisRef.current.axis === 'y') {
           dragStateRef.current.active = false;
           setIsDragging(false);

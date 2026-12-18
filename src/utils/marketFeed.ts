@@ -20,7 +20,7 @@ export interface SwissquoteBboQuote {
 const upstreamAgeCache = new Map<string, { ageMs: number; recordedAt: number }>();
 const swissquoteCache = new Map<string, { fetchedAt: number; quote: SwissquoteBboQuote }>();
 const swissquoteInFlight = new Map<string, Promise<SwissquoteBboQuote | null>>();
-const SWISSQUOTE_TTL_MS = 200;
+const SWISSQUOTE_TTL_MS = 150;
 
 export function recordUpstreamQuoteAge(symbolOrPair: string, ageMs: number): void {
   if (!Number.isFinite(ageMs) || ageMs < 0) return;
@@ -853,7 +853,7 @@ const marketCandlesInFlight = new Map<
   string,
   Promise<{ source: 'live' | 'simulated'; candles: Candle[] }>
 >();
-const MARKET_CANDLES_TTL_MS = 300;
+const MARKET_CANDLES_TTL_MS = 250;
 
 function rescaleCandlesToSpot(candles: Candle[], spot: number, decimals: number): Candle[] {
   if (candles.length === 0 || !Number.isFinite(spot) || spot <= 0) return candles;
@@ -1153,6 +1153,7 @@ export interface LiveZeroLagQuote {
   bid: number | null;
   ask: number | null;
   timeMs: number;
+  quoteTs?: number | null;
   marketStatus: MarketSessionStatus;
 }
 
@@ -1165,12 +1166,14 @@ export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLag
   let price: number | null = null;
   let bid: number | null = null;
   let ask: number | null = null;
+  let quoteTs: number | null = null;
   let ageMs: number | null = getUpstreamQuoteAgeMs(symbol);
 
   if (asset.swissquotePair) {
     const sq = await fetchSwissquoteQuote(asset.swissquotePair);
     if (sq) {
       ageMs = sq.ageMs;
+      quoteTs = sq.ts;
       recordUpstreamQuoteAge(symbol, sq.ageMs);
       price = Number(sq.mid.toFixed(asset.decimals));
       bid = Number(sq.bid.toFixed(asset.decimals));
@@ -1219,6 +1222,7 @@ export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLag
     bid,
     ask,
     timeMs: nowMs,
+    quoteTs,
     marketStatus,
   };
 }

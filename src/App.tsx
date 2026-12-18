@@ -671,7 +671,7 @@ export default function App() {
 
   const commitSeedCandles = useCallback(
     (sym: string, tf: Timeframe, seeded: Candle[], source: 'live' | 'simulated') => {
-      const now = Date.now();
+      const now = Date.now() + serverOffsetMsRef.current;
       const prevLive = liveQuoteRef.current;
       const keepFresherLive =
         prevLive !== null &&
@@ -880,7 +880,7 @@ export default function App() {
             const patched = applyLiveTickToCandles(
               snap.candles,
               currentQuote!.price,
-              Date.now(),
+              Date.now() + serverOffsetMsRef.current,
               timeframe,
               asset.decimals
             );
@@ -1152,14 +1152,21 @@ export default function App() {
     let otcTickId: number | null = null;
     const decimals = asset.decimals;
 
-    // 1. Live Metals (Gold XAUUSDT / Silver XAGUSDT) & Spot Crypto via Binance WebSocket
+    // 1. Live Metals (Gold XAU/USD, Silver XAG/USD anchored to real Swissquote BBO + fast WS) & Spot Crypto
     if (asset.binanceFapiSymbol || asset.binanceSymbol) {
       const isFapi = Boolean(asset.binanceFapiSymbol);
+      const hasInterbankAnchor = isFapi && Boolean(asset.swissquotePair);
       const streamSym = (asset.binanceFapiSymbol || asset.binanceSymbol)!;
       const lowerSym = streamSym.toLowerCase();
       let lastFlushedPrice = 0;
+      let lastSqMid = 0;
+      let lastSqAt = 0;
+      let lastHalfSpread = 0;
+      let lastFapiRaw = 0;
+      let metalBasis = 0;
+      let hasBasis = false;
 
-      // Subscribe to SSE stream on Metals to track live NY rollover / Swissquote status
+      // For Metals (Gold / Silver), ALWAYS stream authoritative real Swissquote Interbank Bid/Ask/Mid via SSE
       if (isFapi && typeof EventSource !== 'undefined') {
         try {
           sse = new EventSource(`/api/market/stream?symbol=${encodeURIComponent(selectedSymbol)}`);
@@ -1168,6 +1175,8 @@ export default function App() {
             try {
               const payload = JSON.parse(String(ev.data)) as {
                 price?: number;
+                bid?: number | null;
+                ask?: number | null;
                 timeMs?: number;
                 marketStatus?: MarketSessionStatus;
               };
@@ -1176,15 +1185,46 @@ export default function App() {
               }
               if (
                 payload.marketStatus?.isOpen &&
-                !wsConnected &&
                 typeof payload.price === 'number' &&
                 payload.price > 0
               ) {
-                liveQuoteRef.current = {
-                  symbol: selectedSymbol,
-                  price: payload.price,
-                  timeMs: payload.timeMs || Date.now(),
-                };
+                const nowMs = Date.now() + serverOffsetMsRef.current;
+                const bidVal =
+                  typeof payload.bid === 'number' && payload.bid > 0 ? payload.bid : undefined;
+                const askVal =
+                  typeof payload.ask === 'number' && payload.ask > 0 ? payload.ask : undefined;
+                const sqMid =
+                  bidVal !== undefined && askVal !== undefined
+                    ? (bidVal + askVal) / 2
+                    : payload.price;
+
+                // Update authoritative interbank basis so fast WS micro-ticks never drift from broker spot
+                if (hasInterbankAnchor) {
+                  lastSqMid = sqMid;
+                  lastSqAt = Date.now();
+                  if (bidVal !== undefined && askVal !== undefined && askVal >= bidVal) {
+                    lastHalfSpread = (askVal - bidVal) / 2;
+                  }
+                  if (lastFapiRaw > 0) {
+                    metalBasis = sqMid - lastFapiRaw;
+                    hasBasis = true;
+                  }
+                  liveQuoteRef.current = {
+                    symbol: selectedSymbol,
+                    price: Number(sqMid.toFixed(decimals)),
+                    bid: bidVal,
+                    ask: askVal,
+                    timeMs: nowMs,
+                  };
+                } else if (!wsConnected) {
+                  liveQuoteRef.current = {
+                    symbol: selectedSymbol,
+                    price: Number(sqMid.toFixed(decimals)),
+                    bid: bidVal,
+                    ask: askVal,
+                    timeMs: nowMs,
+                  };
+                }
               }
             } catch {
               // ignore malformed SSE event
@@ -1214,31 +1254,58 @@ export default function App() {
       const startRestFallback = () => {
         if (fallbackPollId !== null || cancelled) return;
         const pollSpot = async () => {
-          if (cancelled || (wsConnected && Date.now() - lastWsTickAt < 2500)) return;
-          let spot = isFapi
-            ? await fetchLiveBinanceFapiSpotPrice(streamSym)
-            : await fetchLiveBinanceSpotPrice(streamSym);
-          if ((!spot || spot <= 0) && !cancelled) {
+          if (cancelled) return;
+          if (hasInterbankAnchor && Date.now() - lastSqAt < 1800) return;
+          if (!hasInterbankAnchor && wsConnected && Date.now() - lastWsTickAt < 2500) return;
+          let spot: number | null = null;
+          let bidVal: number | undefined;
+          let askVal: number | undefined;
+          if (hasInterbankAnchor) {
             try {
               const tickResp = await fetch(
                 `/api/market/tick?symbol=${encodeURIComponent(selectedSymbol)}`,
                 { credentials: 'same-origin' }
               );
               if (tickResp.ok) {
-                const tickJson = (await tickResp.json()) as { price?: number };
+                const tickJson = (await tickResp.json()) as {
+                  price?: number;
+                  bid?: number | null;
+                  ask?: number | null;
+                };
                 if (typeof tickJson.price === 'number' && tickJson.price > 0) {
                   spot = tickJson.price;
+                  if (typeof tickJson.bid === 'number' && tickJson.bid > 0) bidVal = tickJson.bid;
+                  if (typeof tickJson.ask === 'number' && tickJson.ask > 0) askVal = tickJson.ask;
+                  lastSqMid = spot;
+                  lastSqAt = Date.now();
+                  if (bidVal !== undefined && askVal !== undefined && askVal >= bidVal) {
+                    lastHalfSpread = (askVal - bidVal) / 2;
+                  }
+                  if (lastFapiRaw > 0) {
+                    metalBasis = spot - lastFapiRaw;
+                    hasBasis = true;
+                  }
                 }
               }
             } catch {
               // ignore server tick fallback network hiccup
             }
           }
+          if ((!spot || spot <= 0) && !cancelled) {
+            spot = isFapi
+              ? await fetchLiveBinanceFapiSpotPrice(streamSym)
+              : await fetchLiveBinanceSpotPrice(streamSym);
+            if (spot && hasInterbankAnchor && hasBasis && Date.now() - lastSqAt < 12000) {
+              spot = spot + metalBasis;
+            }
+          }
           if (!cancelled && spot && spot > 0) {
             liveQuoteRef.current = {
               symbol: selectedSymbol,
               price: Number(spot.toFixed(decimals)),
-              timeMs: Date.now(),
+              bid: bidVal ?? (lastHalfSpread > 0 ? spot - lastHalfSpread : undefined),
+              ask: askVal ?? (lastHalfSpread > 0 ? spot + lastHalfSpread : undefined),
+              timeMs: Date.now() + serverOffsetMsRef.current,
             };
           }
         };
@@ -1269,13 +1336,39 @@ export default function App() {
               const payload = JSON.parse(String(event.data)) as { p?: string };
               const rawPrice = Number(payload?.p);
               if (Number.isFinite(rawPrice) && rawPrice > 0) {
-                const nowMs = Date.now();
-                lastWsTickAt = nowMs;
-                liveQuoteRef.current = {
-                  symbol: selectedSymbol,
-                  price: Number(rawPrice.toFixed(decimals)),
-                  timeMs: nowMs,
-                };
+                const wallNow = Date.now();
+                const syncedNow = wallNow + serverOffsetMsRef.current;
+                lastWsTickAt = wallNow;
+                if (hasInterbankAnchor) {
+                  lastFapiRaw = rawPrice;
+                  if (lastSqMid > 0 && !hasBasis) {
+                    metalBasis = lastSqMid - rawPrice;
+                    hasBasis = true;
+                  }
+                  // Blend sub-second WS ticks strictly anchored to real Swissquote Interbank Spot!
+                  if (hasBasis && wallNow - lastSqAt < 12_000) {
+                    const anchored = rawPrice + metalBasis;
+                    liveQuoteRef.current = {
+                      symbol: selectedSymbol,
+                      price: Number(anchored.toFixed(decimals)),
+                      bid: lastHalfSpread > 0 ? anchored - lastHalfSpread : undefined,
+                      ask: lastHalfSpread > 0 ? anchored + lastHalfSpread : undefined,
+                      timeMs: syncedNow,
+                    };
+                  } else if (wallNow - lastSqAt >= 12_000) {
+                    liveQuoteRef.current = {
+                      symbol: selectedSymbol,
+                      price: Number(rawPrice.toFixed(decimals)),
+                      timeMs: syncedNow,
+                    };
+                  }
+                } else {
+                  liveQuoteRef.current = {
+                    symbol: selectedSymbol,
+                    price: Number(rawPrice.toFixed(decimals)),
+                    timeMs: syncedNow,
+                  };
+                }
               }
             } catch {
               // ignore malformed frame
@@ -1310,7 +1403,7 @@ export default function App() {
         if (typeof document !== 'undefined' && document.hidden) return;
         const quote = liveQuoteRef.current;
         if (!quote || quote.symbol !== selectedSymbol || quote.price <= 0) return;
-        const now = Date.now();
+        const now = Date.now() + serverOffsetMsRef.current;
         if (quote.price !== lastFlushedPrice || Math.floor(now / 1000) % 2 === 0) {
           lastFlushedPrice = quote.price;
           setLiveTickQuote({ symbol: selectedSymbol, price: quote.price });
@@ -1319,7 +1412,7 @@ export default function App() {
           );
           setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: quote.price }]);
         }
-      }, 250);
+      }, 180);
 
       return () => {
         cancelled = true;
@@ -1354,6 +1447,8 @@ export default function App() {
             if (!resp.ok || cancelled) return;
             const parsed = parseSafeJsonText<{
               price: number | null;
+              bid?: number | null;
+              ask?: number | null;
               timeMs: number;
               marketStatus: MarketSessionStatus;
             }>(await resp.text(), resp.status);
@@ -1367,8 +1462,22 @@ export default function App() {
               parsed.data.price > 0
             ) {
               const price = Number(parsed.data.price.toFixed(decimals));
-              const now = Date.now();
-              liveQuoteRef.current = { symbol: selectedSymbol, price, timeMs: now };
+              const bidVal =
+                typeof parsed.data.bid === 'number' && parsed.data.bid > 0
+                  ? parsed.data.bid
+                  : undefined;
+              const askVal =
+                typeof parsed.data.ask === 'number' && parsed.data.ask > 0
+                  ? parsed.data.ask
+                  : undefined;
+              const now = Date.now() + serverOffsetMsRef.current;
+              liveQuoteRef.current = {
+                symbol: selectedSymbol,
+                price,
+                bid: bidVal,
+                ask: askVal,
+                timeMs: now,
+              };
               setLiveTickQuote({ symbol: selectedSymbol, price });
               setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));
               setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price }]);
@@ -1380,7 +1489,7 @@ export default function App() {
         void pollTick();
         fallbackPollId = window.setInterval(() => {
           void pollTick();
-        }, hasOpenPositionOnPair ? 350 : 500);
+        }, hasOpenPositionOnPair ? 300 : 450);
       };
 
       let lastSseStateFlush = 0;
@@ -1392,6 +1501,8 @@ export default function App() {
             try {
               const payload = JSON.parse(String(ev.data)) as {
                 price?: number | null;
+                bid?: number | null;
+                ask?: number | null;
                 timeMs?: number;
                 marketStatus?: MarketSessionStatus;
               };
@@ -1411,11 +1522,21 @@ export default function App() {
                 payload.price > 0
               ) {
                 const price = Number(payload.price.toFixed(decimals));
-                const now = Date.now();
-                // 0ms canvas update via ref
-                liveQuoteRef.current = { symbol: selectedSymbol, price, timeMs: now };
-                // Throttle React state flush to 250ms so scrolling stays silky-smooth
-                if (now - lastSseStateFlush >= 250) {
+                const bidVal =
+                  typeof payload.bid === 'number' && payload.bid > 0 ? payload.bid : undefined;
+                const askVal =
+                  typeof payload.ask === 'number' && payload.ask > 0 ? payload.ask : undefined;
+                const now = Date.now() + serverOffsetMsRef.current;
+                // 0ms canvas update via ref with live broker Bid/Ask
+                liveQuoteRef.current = {
+                  symbol: selectedSymbol,
+                  price,
+                  bid: bidVal,
+                  ask: askVal,
+                  timeMs: now,
+                };
+                // Throttle React state flush to 180ms so scrolling stays silky-smooth
+                if (now - lastSseStateFlush >= 180) {
                   lastSseStateFlush = now;
                   setLiveTickQuote({ symbol: selectedSymbol, price });
                   setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));

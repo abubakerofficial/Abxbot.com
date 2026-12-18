@@ -24,6 +24,20 @@ export function applyLiveTickToCandles(
   const last = candles[candles.length - 1];
 
   if (currentBucket > last.time) {
+    const next = [...candles];
+    const missingSteps = Math.floor((currentBucket - last.time) / stepSeconds);
+    if (missingSteps > 1 && missingSteps <= 5) {
+      for (let step = 1; step < missingSteps; step++) {
+        next.push({
+          time: last.time + step * stepSeconds,
+          open: last.close,
+          high: last.close,
+          low: last.close,
+          close: last.close,
+          volume: 0,
+        });
+      }
+    }
     const newBar: Candle = {
       time: currentBucket,
       open: last.close,
@@ -32,7 +46,7 @@ export function applyLiveTickToCandles(
       close: roundedSpot,
       volume: 12,
     };
-    const next = [...candles, newBar];
+    next.push(newBar);
     return next.length > maxLength ? next.slice(next.length - maxLength) : next;
   }
 
