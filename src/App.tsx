@@ -668,19 +668,31 @@ export default function App() {
 
   const commitSeedCandles = useCallback(
     (sym: string, tf: Timeframe, seeded: Candle[], source: 'live' | 'simulated') => {
+      const now = Date.now();
+      const prevLive = liveQuoteRef.current;
+      const keepFresherLive =
+        prevLive !== null &&
+        prevLive.symbol === sym &&
+        prevLive.price > 0 &&
+        now - prevLive.timeMs < 1500;
       const latestClose = seeded[seeded.length - 1]?.close ?? 0;
-      if (latestClose > 0) {
-        liveQuoteRef.current = { symbol: sym, price: latestClose, timeMs: Date.now() };
+      const decimals = getAssetBySymbol(sym).decimals;
+      const merged =
+        keepFresherLive && prevLive
+          ? applyLiveTickToCandles(seeded, prevLive.price, now, tf, decimals)
+          : seeded;
+      if (!keepFresherLive && latestClose > 0) {
+        liveQuoteRef.current = { symbol: sym, price: latestClose, timeMs: now };
         setLiveTickQuote({ symbol: sym, price: latestClose });
       }
-      candlesRef.current = seeded;
+      candlesRef.current = merged;
       loadedFeedRef.current = {
         key: `${sym}:${tf}`,
         version: loadedFeedRef.current.version + 1,
       };
-      setCandles(seeded);
+      setCandles(merged);
       setFeedSource(source);
-      recordPriceTick(seeded);
+      recordPriceTick(merged);
     },
     [recordPriceTick]
   );
@@ -1044,9 +1056,9 @@ export default function App() {
   useEffect(() => {
     setPriceTicks([]);
     fetchCandles(selectedSymbol, timeframe, true);
-    const syncMs = asset.binanceSymbol || asset.binanceFapiSymbol || asset.spotBinanceSymbol ? 15000 : 25000;
+    const syncMs = asset.binanceSymbol || asset.binanceFapiSymbol || asset.spotBinanceSymbol ? 2500 : 4000;
     const intervalId = window.setInterval(() => {
-      if (Date.now() - lastSyncOkAtRef.current < 5000) return;
+      if (Date.now() - lastSyncOkAtRef.current < 2500) return;
       if (!marketStatus.isOpen) return;
       if (autoScan || hasOpenPositionOnPair) {
         if (
@@ -1142,13 +1154,17 @@ export default function App() {
 
       const wsEndpoints = isFapi
         ? [`wss://fstream.binance.com/ws/${lowerSym}@trade`]
-        : [`wss://data-stream.binance.vision/ws/${lowerSym}@trade`];
+        : [
+            `wss://data-stream.binance.vision/ws/${lowerSym}@trade`,
+            `wss://stream.binance.com:9443/ws/${lowerSym}@trade`,
+          ];
       let endpointIdx = 0;
+      let lastWsTickAt = 0;
 
       const startRestFallback = () => {
         if (fallbackPollId !== null || cancelled) return;
         const pollSpot = async () => {
-          if (cancelled || wsConnected) return;
+          if (cancelled || (wsConnected && Date.now() - lastWsTickAt < 2500)) return;
           let spot = isFapi
             ? await fetchLiveBinanceFapiSpotPrice(streamSym)
             : await fetchLiveBinanceSpotPrice(streamSym);
@@ -1195,6 +1211,7 @@ export default function App() {
               return;
             }
             wsConnected = true;
+            lastWsTickAt = Date.now();
           };
           ws.onmessage = (event) => {
             if (cancelled) return;
@@ -1202,10 +1219,12 @@ export default function App() {
               const payload = JSON.parse(String(event.data)) as { p?: string };
               const rawPrice = Number(payload?.p);
               if (Number.isFinite(rawPrice) && rawPrice > 0) {
+                const nowMs = Date.now();
+                lastWsTickAt = nowMs;
                 liveQuoteRef.current = {
                   symbol: selectedSymbol,
                   price: Number(rawPrice.toFixed(decimals)),
-                  timeMs: Date.now(),
+                  timeMs: nowMs,
                 };
               }
             } catch {
@@ -1233,6 +1252,8 @@ export default function App() {
       };
 
       connectWs();
+      // Start lightweight stall watchdog immediately so if WS is silent >2.5s REST takes over seamlessly
+      startRestFallback();
 
       flushId = window.setInterval(() => {
         if (cancelled) return;
@@ -1248,7 +1269,7 @@ export default function App() {
           );
           setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: quote.price }]);
         }
-      }, 50);
+      }, 250);
 
       return () => {
         cancelled = true;
@@ -1312,6 +1333,7 @@ export default function App() {
         }, hasOpenPositionOnPair ? 350 : 500);
       };
 
+      let lastSseStateFlush = 0;
       if (typeof EventSource !== 'undefined') {
         try {
           sse = new EventSource(`/api/market/stream?symbol=${encodeURIComponent(selectedSymbol)}`);
@@ -1324,7 +1346,14 @@ export default function App() {
                 marketStatus?: MarketSessionStatus;
               };
               if (payload.marketStatus) {
-                setServerMarketStatus({ symbol: selectedSymbol, status: payload.marketStatus });
+                setServerMarketStatus((prev) =>
+                  prev &&
+                  prev.symbol === selectedSymbol &&
+                  prev.status.isOpen === payload.marketStatus?.isOpen &&
+                  prev.status.statusLabelEn === payload.marketStatus?.statusLabelEn
+                    ? prev
+                    : { symbol: selectedSymbol, status: payload.marketStatus! }
+                );
               }
               if (
                 payload.marketStatus?.isOpen &&
@@ -1333,10 +1362,15 @@ export default function App() {
               ) {
                 const price = Number(payload.price.toFixed(decimals));
                 const now = Date.now();
+                // 0ms canvas update via ref
                 liveQuoteRef.current = { symbol: selectedSymbol, price, timeMs: now };
-                setLiveTickQuote({ symbol: selectedSymbol, price });
-                setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));
-                setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price }]);
+                // Throttle React state flush to 250ms so scrolling stays silky-smooth
+                if (now - lastSseStateFlush >= 250) {
+                  lastSseStateFlush = now;
+                  setLiveTickQuote({ symbol: selectedSymbol, price });
+                  setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));
+                  setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price }]);
+                }
               }
             } catch {
               // ignore malformed SSE packet
@@ -1383,7 +1417,7 @@ export default function App() {
         workingCandles = tick.candles;
         liveQuoteRef.current = { symbol: selectedSymbol, price: tick.price, timeMs: Date.now() };
 
-        if (Date.now() - lastTickEmit >= 140) {
+        if (Date.now() - lastTickEmit >= 280) {
           lastTickEmit = Date.now();
           candlesRef.current = workingCandles;
           setLiveTickQuote({ symbol: selectedSymbol, price: tick.price });
@@ -1391,7 +1425,7 @@ export default function App() {
           setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: tick.price }]);
         }
       }
-    }, 100);
+    }, 80);
 
     return () => {
       cancelled = true;

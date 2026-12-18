@@ -5,11 +5,11 @@
   :root {
     --ink: #ffffff;
     --ink-muted: #ededed;
-    --panel: #181818;
+    --panel: #121218;
     --white-btn: #fdfdfd;
     --btn-ink: #050505;
-    --glass-fill: rgba(0, 0, 0, 0.72);
-    --glass-fill-deep: rgba(0, 0, 0, 0.8);
+    --glass-fill: rgba(6, 6, 10, 0.72);
+    --glass-fill-deep: rgba(5, 5, 9, 0.78);
     --glass-line: rgba(255, 255, 255, 0.09);
     --glass-line-strong: rgba(255, 255, 255, 0.14);
     --accent-violet: #a78bfa;
@@ -27,7 +27,8 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: geometricPrecision;
-    overflow-x: hidden;
+    scroll-behavior: smooth;
+    -webkit-overflow-scrolling: touch;
   }
 
   body {
@@ -36,8 +37,27 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: geometricPrecision;
-    overflow-x: hidden;
+    overflow-x: clip;
+    overscroll-behavior-y: auto;
+    touch-action: pan-y;
     min-height: 100vh;
+  }
+
+  /* Snappy, zero-delay touch response on all buttons and interactive controls */
+  button,
+  a,
+  select,
+  input {
+    touch-action: manipulation;
+  }
+
+  button {
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 90ms ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:active:not(:disabled) {
+    transform: scale(0.985);
   }
 
   h1, h2, h3, h4, .font-display {
@@ -61,7 +81,7 @@
   }
 }
 
-/* ─── Full-viewport looping violet dot-matrix globe background ─── */
+/* ─── GPU-isolated full-viewport looping violet dot-matrix globe background ─── */
 .sellix-bg-stage {
   position: fixed;
   inset: 0;
@@ -69,6 +89,8 @@
   overflow: hidden;
   pointer-events: none;
   background-color: #000000;
+  transform: translate3d(0, 0, 0);
+  contain: strict;
 }
 
 .sellix-bg-video {
@@ -81,11 +103,12 @@
   opacity: 0;
   transition: opacity 0.9s linear;
   pointer-events: none;
-  filter: saturate(1.06) contrast(1.04);
+  will-change: opacity;
+  transform: translate3d(0, 0, 0);
 }
 
 .sellix-bg-video.is-active {
-  opacity: 0.78;
+  opacity: 0.72;
 }
 
 .sellix-bg-scrim {
@@ -93,18 +116,17 @@
   inset: 0;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 85% 70% at 52% 28%, rgba(167, 139, 250, 0.05) 0%, rgba(0, 0, 0, 0.34) 55%, rgba(0, 0, 0, 0.78) 100%),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.28) 0%, rgba(0, 0, 0, 0.18) 38%, rgba(0, 0, 0, 0.62) 100%);
+    radial-gradient(ellipse 85% 70% at 52% 28%, rgba(167, 139, 250, 0.04) 0%, rgba(0, 0, 0, 0.36) 56%, rgba(0, 0, 0, 0.8) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.28) 0%, rgba(0, 0, 0, 0.2) 40%, rgba(0, 0, 0, 0.65) 100%);
 }
 
-/* ─── Seamless dark frosted-glass theme across existing AB Bot surfaces ─── */
+/* ─── Lightweight translucent dark-glass theme (NO nested backdrop-filter over video!) ─── */
+/* Removing heavy stacked blurs keeps mobile & desktop touch scrolling locked at 60fps. */
 .sellix-app-shell .bg-\[\#0B0F17\],
 .sellix-app-shell .bg-\[\#0B0F17\]\/95,
 .sellix-app-shell .bg-\[\#0D121D\],
 .sellix-app-shell .bg-\[\#0D121D\]\/95 {
   background-color: var(--glass-fill) !important;
-  -webkit-backdrop-filter: blur(18px) saturate(125%);
-  backdrop-filter: blur(18px) saturate(125%);
 }
 
 .sellix-app-shell .bg-\[\#0A101B\],
@@ -113,16 +135,20 @@
 .sellix-app-shell .bg-\[\#0E1525\],
 .sellix-app-shell .bg-\[\#0F172A\] {
   background-color: var(--glass-fill-deep) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(120%);
-  backdrop-filter: blur(16px) saturate(120%);
 }
 
 .sellix-app-shell .bg-\[\#111827\],
 .sellix-app-shell .bg-\[\#101726\],
 .sellix-app-shell .bg-\[\#0D131F\] {
-  background-color: rgba(12, 12, 16, 0.72) !important;
-  -webkit-backdrop-filter: blur(14px) saturate(120%);
-  backdrop-filter: blur(14px) saturate(120%);
+  background-color: rgba(12, 12, 18, 0.78) !important;
+}
+
+/* Disable heavy Tailwind blur classes inside scrolling workspace cards */
+.sellix-app-shell main .backdrop-blur-sm,
+.sellix-app-shell main .backdrop-blur-md,
+.sellix-app-shell main .backdrop-blur-lg {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 .sellix-app-shell .border-slate-800,
@@ -145,26 +171,30 @@
   color: #ffffff !important;
 }
 
-/* Crisp glass header & nav tint */
+/* Single lightweight chrome surface for sticky header, sidebar & mobile bottom nav */
 .sellix-app-shell header {
-  background-color: rgba(0, 0, 0, 0.66) !important;
+  background-color: rgba(4, 4, 8, 0.88) !important;
   border-bottom-color: var(--glass-line) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(135%);
-  backdrop-filter: blur(20px) saturate(135%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
 .sellix-app-shell aside {
-  background-color: rgba(0, 0, 0, 0.68) !important;
+  background-color: rgba(4, 4, 8, 0.82) !important;
   border-right-color: var(--glass-line) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(135%);
-  backdrop-filter: blur(20px) saturate(135%);
 }
 
 .sellix-app-shell nav[aria-label="Mobile navigation"] {
-  background-color: rgba(0, 0, 0, 0.8) !important;
+  background-color: rgba(4, 4, 8, 0.92) !important;
   border-top-color: var(--glass-line) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(135%);
-  backdrop-filter: blur(20px) saturate(135%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+/* Subtle horizontal touch-scrolling polish for pill/radar strips */
+.overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
 }
 
 /* Subtle dark scrollbars */
@@ -187,6 +217,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   .sellix-bg-video {
     transition: none !important;
   }

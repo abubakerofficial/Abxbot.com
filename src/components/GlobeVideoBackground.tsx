@@ -107,10 +107,25 @@ export const GlobeVideoBackground: React.FC = () => {
       if (active === b) crossfade();
     };
 
+    const handleVisibility = () => {
+      if (disposed) return;
+      if (document.hidden) {
+        try {
+          a.pause();
+          b.pause();
+        } catch {
+          // ignore
+        }
+      } else {
+        safePlay(active);
+      }
+    };
+
     a.addEventListener('timeupdate', handleTimeA);
     b.addEventListener('timeupdate', handleTimeB);
     a.addEventListener('ended', handleEndedA);
     b.addEventListener('ended', handleEndedB);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     a.classList.add('is-active');
     b.classList.remove('is-active');
@@ -123,6 +138,7 @@ export const GlobeVideoBackground: React.FC = () => {
       b.removeEventListener('timeupdate', handleTimeB);
       a.removeEventListener('ended', handleEndedA);
       b.removeEventListener('ended', handleEndedB);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 

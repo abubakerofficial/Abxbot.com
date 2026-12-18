@@ -785,6 +785,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     setIsDragging(false);
   };
 
+  const touchAxisRef = useRef<{ startX: number; startY: number; axis: 'pending' | 'x' | 'y' }>({
+    startX: 0,
+    startY: 0,
+    axis: 'pending',
+  });
+
   const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
     if (e.touches.length === 2) {
       const t0 = e.touches[0];
@@ -796,17 +802,22 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         startVisibleCount: visibleCountRef.current,
       };
       dragStateRef.current.active = false;
+      touchAxisRef.current.axis = 'pending';
       setIsDragging(false);
       return;
     }
     if (e.touches.length === 1) {
       pinchStateRef.current.active = false;
+      touchAxisRef.current = {
+        startX: e.touches[0].clientX,
+        startY: e.touches[0].clientY,
+        axis: 'pending',
+      };
       dragStateRef.current = {
         active: true,
         startX: e.touches[0].clientX,
         startPan: panOffsetRef.current,
       };
-      setIsDragging(true);
     }
   };
 
@@ -829,8 +840,21 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     }
 
     if (e.touches.length === 1 && dragStateRef.current.active && visibleCandles.length > 0) {
+      const dx = e.touches[0].clientX - touchAxisRef.current.startX;
+      const dy = e.touches[0].clientY - touchAxisRef.current.startY;
+      if (touchAxisRef.current.axis === 'pending') {
+        if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+        touchAxisRef.current.axis = Math.abs(dy) > Math.abs(dx) ? 'y' : 'x';
+        if (touchAxisRef.current.axis === 'y') {
+          dragStateRef.current.active = false;
+          setIsDragging(false);
+          return;
+        }
+        setIsDragging(true);
+      }
+      if (touchAxisRef.current.axis !== 'x') return;
+
       const chartW = getChartWidthPx();
-      const dx = e.touches[0].clientX - dragStateRef.current.startX;
       const pxPerBar = chartW / Math.max(1, visibleCandles.length);
       const barsDelta = Math.round(dx / Math.max(2, pxPerBar));
       const maxPan = Math.max(0, candles.length - sliceRange.visibleCount);
@@ -844,6 +868,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     }
     if (e.touches.length === 0) {
       dragStateRef.current.active = false;
+      touchAxisRef.current.axis = 'pending';
       setIsDragging(false);
     }
   };
@@ -985,7 +1010,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchEnd}
-        style={{ touchAction: 'none' }}
+        style={{ touchAction: 'pan-y' }}
         className={`block w-full h-full ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
       />
     </div>

@@ -358,7 +358,7 @@ function foldLiveSpotAndBuffer(
 
 const goldApiCache = new Map<'XAU' | 'XAG', { fetchedAt: number; price: number }>();
 const goldApiInFlight = new Map<'XAU' | 'XAG', Promise<number | null>>();
-const GOLD_API_TTL_MS = 1_500;
+const GOLD_API_TTL_MS = 800;
 
 export async function fetchLiveGoldApiSpot(metal: 'XAU' | 'XAG'): Promise<number | null> {
   const existing = goldApiCache.get(metal);
@@ -425,7 +425,7 @@ async function fetchLiveCoinbaseSpotPrice(pair: string): Promise<number | null> 
 
 let fxCache: FxRateCache | null = null;
 let fxInFlight: Promise<Record<string, number> | null> | null = null;
-const FX_CACHE_TTL_MS = 20_000;
+const FX_CACHE_TTL_MS = 2_000;
 
 async function fetchLiveUsdFxRates(): Promise<Record<string, number> | null> {
   if (fxCache && Date.now() - fxCache.fetchedAt < FX_CACHE_TTL_MS) {
@@ -690,8 +690,8 @@ interface YahooChartCacheEntry {
 
 const yahooChartCache = new Map<string, YahooChartCacheEntry>();
 const yahooFailureCooldown = new Map<string, number>();
-const YAHOO_CHART_TTL_MS = 18_000;
-const YAHOO_FAIL_COOLDOWN_MS = 25_000;
+const YAHOO_CHART_TTL_MS = 2_000;
+const YAHOO_FAIL_COOLDOWN_MS = 8_000;
 
 function mapIntervalToYahoo(interval: string): { yahooInterval: string; range: string } {
   switch (interval) {
@@ -853,7 +853,7 @@ const marketCandlesInFlight = new Map<
   string,
   Promise<{ source: 'live' | 'simulated'; candles: Candle[] }>
 >();
-const MARKET_CANDLES_TTL_MS = 750;
+const MARKET_CANDLES_TTL_MS = 300;
 
 function rescaleCandlesToSpot(candles: Candle[], spot: number, decimals: number): Candle[] {
   if (candles.length === 0 || !Number.isFinite(spot) || spot <= 0) return candles;
@@ -1261,7 +1261,7 @@ export type MultiTimeframeCandleBundle = Record<'1d' | '1h' | '5m' | '2m' | '1m'
 
 const mtfBundleCache = new Map<string, { fetchedAt: number; bundle: MultiTimeframeCandleBundle }>();
 const mtfBundleInFlight = new Map<string, Promise<MultiTimeframeCandleBundle>>();
-const MTF_BUNDLE_TTL_MS = 10_000;
+const MTF_BUNDLE_TTL_MS = 4_000;
 
 export async function fetchServerMultiTimeframeBundle(
   symbol: string
