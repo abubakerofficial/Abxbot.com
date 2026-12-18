@@ -313,13 +313,13 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-1.5 sm:space-y-4">
       {/* Compact Searchable Quotex Asset & Timeframe Strip */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3">
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full lg:w-auto">
-          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 sm:gap-3">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-1.5 sm:gap-2 w-full lg:w-auto">
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
             <div className="relative min-w-0">
-              <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 pointer-events-none absolute left-2 sm:left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="search"
                 value={pairSearch}
@@ -353,7 +353,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                         ? 'پیئر تلاش کریں...'
                         : 'Search Gold, NZD, BTC...'
                 }
-                className="h-10 sm:h-9 w-full sm:w-44 pl-8 pr-2.5 bg-[#111827] border border-slate-700/80 rounded-lg text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="h-8 sm:h-9 w-full sm:w-44 pl-7 sm:pl-8 pr-2 sm:pr-2.5 bg-[#111827] border border-slate-700/80 rounded-md sm:rounded-lg text-[11px] sm:text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
 
@@ -364,7 +364,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               id="asset-select"
               value={asset.symbol}
               onChange={(e) => onSelectAsset(e.target.value)}
-              className="h-10 sm:h-9 w-full sm:w-auto sm:max-w-[230px] px-2.5 sm:px-3 bg-[#111827] border border-slate-700/80 rounded-lg text-xs sm:text-sm font-semibold text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-0"
+              className="h-8 sm:h-9 w-full sm:w-auto sm:max-w-[230px] px-2 sm:px-3 bg-[#111827] border border-slate-700/80 rounded-md sm:rounded-lg text-[11px] sm:text-sm font-semibold text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-0"
             >
               {ASSET_CATEGORIES.map((category) => {
                 const items = filteredAssets.filter((a) => a.category === category);
@@ -389,14 +389,14 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           <div
             role="group"
             aria-label="Chart timeframe"
-            className="grid grid-cols-6 sm:inline-flex items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-lg w-full sm:w-auto"
+            className="grid grid-cols-6 sm:inline-flex items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-md sm:rounded-lg w-full sm:w-auto"
           >
             {displayedTimeframes.map((tf) => (
               <button
                 key={tf}
                 type="button"
                 onClick={() => onSelectTimeframe(tf)}
-                className={`px-2 py-1.5 min-h-[34px] sm:min-h-0 text-xs font-mono font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap text-center ${
+                className={`px-1 sm:px-2 py-0.5 sm:py-1.5 min-h-[24px] sm:min-h-0 text-[10px] sm:text-xs font-mono font-medium rounded sm:rounded-md transition-colors cursor-pointer whitespace-nowrap text-center ${
                   timeframe === tf
                     ? isForexMode
                       ? 'bg-emerald-600 text-white'
@@ -409,43 +409,68 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             ))}
           </div>
 
-          <div className={`${pcWindowMode ? 'flex flex-wrap' : 'hidden sm:flex'} items-center gap-1.5`}>
-            <button
-              type="button"
-              data-testid="ema-toggle-btn"
-              onClick={() => setShowEMA((v) => !v)}
-              aria-pressed={showEMA}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
-                showEMA
-                  ? 'bg-slate-800/80 border-slate-700 text-amber-300'
-                  : 'border-slate-800 text-slate-500 hover:text-slate-300'
-              }`}
-            >
-              EMA 9/21
-            </button>
-            <button
-              type="button"
-              data-testid="bollinger-toggle-btn"
-              onClick={() => setShowBollinger((v) => !v)}
-              aria-pressed={showBollinger}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
-                showBollinger
-                  ? 'bg-slate-800/80 border-slate-700 text-blue-300'
-                  : 'border-slate-800 text-slate-500 hover:text-slate-300'
-              }`}
-            >
-              Bollinger
-            </button>
-            <span className="sm:hidden ml-auto text-[11px] font-mono font-semibold text-emerald-400">
-              {Math.round(asset.payout * 100)}%
-            </span>
+          <div className={`${pcWindowMode ? 'flex items-center justify-between sm:justify-start' : 'hidden sm:flex'} gap-1.5 w-full sm:w-auto`}>
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              <button
+                type="button"
+                data-testid="ema-toggle-btn"
+                onClick={() => setShowEMA((v) => !v)}
+                aria-pressed={showEMA}
+                className={`px-1.5 sm:px-2.5 py-0.5 sm:py-1.5 text-[10px] sm:text-xs font-medium rounded sm:rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                  showEMA
+                    ? 'bg-slate-800/80 border-slate-700 text-amber-300'
+                    : 'border-slate-800 text-slate-500 hover:text-slate-300'
+                }`}
+              >
+                <span className="sm:hidden">EMA</span>
+                <span className="hidden sm:inline">EMA 9/21</span>
+              </button>
+              <button
+                type="button"
+                data-testid="bollinger-toggle-btn"
+                onClick={() => setShowBollinger((v) => !v)}
+                aria-pressed={showBollinger}
+                className={`px-1.5 sm:px-2.5 py-0.5 sm:py-1.5 text-[10px] sm:text-xs font-medium rounded sm:rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                  showBollinger
+                    ? 'bg-slate-800/80 border-slate-700 text-blue-300'
+                    : 'border-slate-800 text-slate-500 hover:text-slate-300'
+                }`}
+              >
+                <span className="sm:hidden">BB</span>
+                <span className="hidden sm:inline">Bollinger</span>
+              </button>
+            </div>
+            {/* Compact inline live price on mobile so it shares this row and saves 28px */}
+            <div className="sm:hidden flex items-center gap-1.5 text-[10.5px] font-mono tabular-nums min-w-0">
+              <span className="font-bold text-slate-100 truncate">
+                {formatPrice(livePrice, asset.decimals)}
+              </span>
+              <span className={technical.priceChangePct >= 0 ? 'text-emerald-400' : 'text-red-400'}>
+                {technical.priceChangePct >= 0 ? '+' : ''}
+                {technical.priceChangePct.toFixed(2)}%
+              </span>
+              <span
+                className={`font-semibold whitespace-nowrap ${
+                  htfTrend === 'UPTREND'
+                    ? 'text-emerald-400'
+                    : htfTrend === 'DOWNTREND'
+                      ? 'text-red-400'
+                      : 'text-slate-400'
+                }`}
+              >
+                {htfTrend === 'UPTREND' ? '▲' : htfTrend === 'DOWNTREND' ? '▼' : '—'}
+              </span>
+              <span className="text-emerald-400 font-semibold">
+                {Math.round(asset.payout * 100)}%
+              </span>
+            </div>
           </div>
         </div>
 
-        {/* Clean Unboxed Price + 1H HTF Trend Telemetry */}
-        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 sm:gap-3 text-xs font-mono tabular-nums">
+        {/* Clean Unboxed Price + 1H HTF Trend Telemetry (desktop & non-PC mobile fallback) */}
+        <div className={`${pcWindowMode ? 'hidden sm:flex' : 'flex'} flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-3 text-xs font-mono tabular-nums`}>
           <div className="flex items-baseline gap-2">
-            <span data-testid="live-price-value" className="text-base font-bold text-slate-100">
+            <span data-testid="live-price-value" className="text-sm sm:text-base font-bold text-slate-100">
               {formatPrice(livePrice, asset.decimals)}
             </span>
             <span
@@ -485,10 +510,10 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         <div
           data-testid="forex-featured-strip"
           aria-label="Featured Live Gold BTC and Forex Markets"
-          className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+          className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto pb-0.5"
         >
-          <span className="text-[11px] font-mono font-semibold text-amber-300 uppercase tracking-wider shrink-0">
-            {lang === 'ur' ? 'لائیو مارکیٹس:' : 'Live Markets:'}
+          <span className="text-[9.5px] sm:text-[11px] font-mono font-semibold text-amber-300 uppercase tracking-wider shrink-0">
+            {lang === 'ur' ? 'مارکیٹس:' : 'Markets:'}
           </span>
           {FOREX_FEATURED_QUICK_MARKETS.map((mkt) => {
             const isActive = asset.symbol === mkt.symbol;
@@ -498,7 +523,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 type="button"
                 data-testid={`quick-market-${mkt.symbol}`}
                 onClick={() => onSelectAsset(mkt.symbol)}
-                className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded sm:rounded-lg border text-[10px] sm:text-xs font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 leading-tight ${
                   isActive
                     ? 'bg-amber-500/20 border-amber-400/75 text-amber-200'
                     : 'bg-[#101726] border-slate-700/80 text-slate-200 hover:bg-slate-800'
@@ -513,10 +538,10 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         <div
           data-testid="otc-featured-strip"
           aria-label="Featured Quotex OTC Gold and Currency Markets"
-          className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+          className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto pb-0.5"
         >
-          <span className="text-[11px] font-mono font-semibold text-amber-300 uppercase tracking-wider shrink-0">
-            {lang === 'ur' ? 'کوٹیکس OTC:' : 'Quotex OTC:'}
+          <span className="text-[9.5px] sm:text-[11px] font-mono font-semibold text-amber-300 uppercase tracking-wider shrink-0">
+            {lang === 'ur' ? 'OTC:' : 'OTC:'}
           </span>
           {OTC_FEATURED_QUICK_MARKETS.map((mkt) => {
             const isActive = asset.symbol === mkt.symbol;
@@ -526,7 +551,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 type="button"
                 data-testid={`quick-market-${mkt.symbol}`}
                 onClick={() => onSelectAsset(mkt.symbol)}
-                className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded sm:rounded-lg border text-[10px] sm:text-xs font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 leading-tight ${
                   isActive
                     ? 'bg-amber-500/20 border-amber-400/75 text-amber-200'
                     : 'bg-[#101726] border-slate-700/80 text-slate-200 hover:bg-slate-800'
@@ -544,20 +569,20 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         <div
           aria-label="Live Quotex Signal Radar"
           data-testid="quotex-signal-radar"
-          className="flex items-center gap-2 overflow-x-auto pb-1"
+          className="flex items-center gap-1 sm:gap-2 overflow-x-auto pb-0.5 sm:pb-1"
         >
-          <span className="text-[11px] font-mono font-semibold text-slate-400 uppercase tracking-wider shrink-0">
+          <span className="text-[9.5px] sm:text-[11px] font-mono font-semibold text-slate-400 uppercase tracking-wider shrink-0">
             {effectiveFilter === 'forex'
               ? lang === 'ur'
-                ? 'فوریکس لائیو:'
-                : 'Forex Live:'
+                ? 'فوریکس:'
+                : 'Forex:'
               : effectiveFilter === 'otc'
                 ? lang === 'ur'
-                  ? 'کوٹیکس OTC صرف:'
-                  : 'OTC Only:'
+                  ? 'OTC:'
+                  : 'OTC:'
                 : lang === 'ur'
-                  ? 'مارکیٹ ریڈار:'
-                  : 'Market Radar:'}
+                  ? 'ریڈار:'
+                  : 'Radar:'}
           </span>
           <div
             role="group"
@@ -600,7 +625,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 data-testid={tab.id === 'otc' ? 'otc-radar-toggle' : `radar-filter-${tab.id}`}
                 onClick={() => setRadarFilter(tab.id)}
                 aria-pressed={effectiveRadarFilter === tab.id}
-                className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-1.5 sm:px-2 py-0.5 rounded text-[9.5px] sm:text-[11px] font-mono font-bold transition-colors cursor-pointer whitespace-nowrap leading-tight ${
                   effectiveRadarFilter === tab.id
                     ? 'bg-blue-600 text-white'
                     : 'text-slate-400 hover:text-slate-200'
@@ -621,7 +646,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 key={item.symbol}
                 type="button"
                 onClick={() => onSelectAsset(item.symbol)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-0.5 sm:py-1.5 rounded sm:rounded-lg border text-[10px] sm:text-xs font-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 leading-tight ${
                   selected
                     ? 'bg-blue-600/20 border-blue-500/70 text-slate-100'
                     : isClosed
@@ -674,19 +699,19 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         <div
           data-testid="market-closed-banner"
           dir={lang === 'ur' ? 'rtl' : 'ltr'}
-          className={`px-3.5 py-2.5 rounded-lg border border-amber-500/45 bg-amber-950/35 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200 ${
+          className={`px-2.5 sm:px-3.5 py-1.5 sm:py-2.5 rounded-lg border border-amber-500/45 bg-amber-950/35 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 text-[10.5px] sm:text-xs text-amber-200 ${
             lang === 'ur' ? 'urdu-text' : ''
           }`}
         >
-          <div className="flex items-center gap-2 font-bold">
-            <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-mono uppercase">
+          <div className="flex items-center gap-1.5 sm:gap-2 font-bold">
+            <span className="px-1.5 sm:px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-mono uppercase">
               {lang === 'ur' ? 'مارکیٹ بند ہے' : 'Market is Closed'}
             </span>
             <span className="text-slate-100">
               {asset.displayName} · {lang === 'ur' ? marketStatus.reasonUr : marketStatus.reasonEn}
             </span>
           </div>
-          <span className="text-[11px] font-mono text-amber-300/90 uppercase">
+          <span className="text-[10px] sm:text-[11px] font-mono text-amber-300/90 uppercase">
             {lang === 'ur'
               ? `${marketStatus.marketType} سیشن بند`
               : `${marketStatus.marketType} session paused`}
@@ -699,7 +724,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         <div
           data-testid="otc-feed-notice"
           dir={lang === 'ur' ? 'rtl' : 'ltr'}
-          className={`px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg border border-amber-500/35 bg-amber-950/25 text-[11px] sm:text-xs text-amber-200 truncate sm:whitespace-normal ${
+          className={`px-2 sm:px-3.5 py-0.5 sm:py-2 rounded-md sm:rounded-lg border border-amber-500/35 bg-amber-950/25 text-[9.5px] sm:text-xs text-amber-200 truncate sm:whitespace-normal leading-tight ${
             lang === 'ur' ? 'urdu-text' : ''
           }`}
         >
@@ -710,11 +735,11 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
       )}
 
       {/* Quotex-Style Trading Viewport Below the Top Bot Bar */}
-      <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-4 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-2.5 sm:gap-4 items-start">
         {/* Left: Live Candlestick Chart + Indicators */}
         <div className="border border-slate-800/90 rounded-xl bg-[#0D131F] overflow-hidden">
           {isLoadingCandles && candles.length === 0 ? (
-            <div className="h-[300px] sm:h-[420px] flex items-center justify-center text-sm text-slate-400">
+            <div className="h-[234px] min-[390px]:h-[290px] sm:h-[420px] flex items-center justify-center text-xs sm:text-sm text-slate-400">
               Loading market candles...
             </div>
           ) : (

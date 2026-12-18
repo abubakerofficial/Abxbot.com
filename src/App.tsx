@@ -2515,8 +2515,8 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean Single-Row Top Header */}
-        <header className="h-14 sticky top-0 z-30 flex items-center justify-between gap-2 px-3 sm:px-6 border-b border-slate-800/90 bg-[#0B0F17]/95 backdrop-blur-sm">
-          <div className="flex items-center gap-1.5 sm:gap-2 text-sm min-w-0">
+        <header className="h-11 sm:h-14 sticky top-0 z-30 flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-6 border-b border-slate-800/90 bg-[#0B0F17]/95 backdrop-blur-sm">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0">
             <span className="font-bold font-display text-slate-100 whitespace-nowrap shrink-0">
               AB Bot<span className="hidden sm:inline"> by Abubakar</span>
             </span>
@@ -2528,14 +2528,14 @@ export default function App() {
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <PWAInstallButton lang={lang} compact />
 
             <button
               type="button"
               onClick={() => setLang((prev) => (prev === 'en' ? 'ur' : 'en'))}
               aria-label="Switch language between English and Urdu"
-              className="lg:hidden px-2 py-1.5 text-[11px] font-semibold text-slate-300 border border-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
+              className="lg:hidden px-1.5 py-1 text-[10px] font-semibold text-slate-300 border border-slate-700 rounded-md cursor-pointer whitespace-nowrap"
             >
               {lang === 'en' ? 'اردو' : 'EN'}
             </button>
@@ -2543,7 +2543,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveView(activeView === 'quotex' ? 'desk' : 'quotex')}
-              className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="px-2 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-md sm:rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               {activeView === 'quotex' ? t(lang, 'navDesk') : t(lang, 'navQuotex')}
             </button>
@@ -2553,7 +2553,7 @@ export default function App() {
         <OfflineIndicator lang={lang} />
 
         {/* Main Workspace: Compact AB Bot Top Bar -> Trading Area Below */}
-        <main className="flex-1 px-3 sm:px-6 py-3 sm:py-4 pb-20 lg:pb-8 max-w-[1440px] w-full mx-auto space-y-3 sm:space-y-4">
+        <main className="flex-1 px-1.5 sm:px-6 py-1.5 sm:py-4 pb-[54px] lg:pb-8 max-w-[1440px] w-full mx-auto space-y-1.5 sm:space-y-4">
           {activeView !== 'journal' && (
             <TopBotBar
               assetName={asset.displayName}
@@ -2694,7 +2694,7 @@ export default function App() {
       {/* Slim 3-Tab Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[52px] grid grid-cols-3 border-t border-slate-800 bg-[#0D121D]/95 backdrop-blur-sm"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[44px] grid grid-cols-3 border-t border-slate-800 bg-[#0D121D]/95 backdrop-blur-sm"
       >
         {navItems.map((item) => {
           const active = activeView === item.id;
@@ -2703,7 +2703,7 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveView(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer ${
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer leading-none ${
                 active ? 'text-blue-400' : 'text-slate-400'
               }`}
             >

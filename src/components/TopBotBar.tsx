@@ -332,11 +332,11 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       <div
         data-testid="global-session-bar"
         dir={lang === 'ur' ? 'rtl' : 'ltr'}
-        className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 sm:px-4 py-1.5 border-b border-slate-800/80 bg-[#080C14] text-[11px] font-mono tabular-nums text-slate-300 ${
-          lang === 'ur' ? 'urdu-text' : ''
+        className={`flex items-center justify-between gap-x-2 sm:gap-x-3 gap-y-0.5 sm:flex-wrap px-2 sm:px-4 py-1 sm:py-1.5 border-b border-slate-800/80 bg-[#080C14] text-[9.5px] sm:text-[11px] font-mono tabular-nums text-slate-300 overflow-x-auto whitespace-nowrap ${
+          lang === 'ur' ? 'urdu-text leading-tight' : 'leading-tight'
         }`}
       >
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+        <div className="flex items-center gap-x-1.5 sm:gap-x-2 shrink-0 sm:min-w-0 sm:flex-wrap">
           <span className="text-sky-300 font-bold whitespace-nowrap">
             {effectiveSession.pktDayHourLabel}
           </span>
@@ -353,7 +353,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             {effectiveSession.activeHubs.join(' / ')}
           </span>
         </div>
-        <div className="flex items-center gap-x-2 text-slate-400 shrink-0 min-w-0">
+        <div className="flex items-center gap-x-1.5 sm:gap-x-2 text-slate-400 shrink-0 min-w-0">
           <span className="text-amber-300/95 font-semibold truncate">
             {lang === 'ur' ? effectiveSession.regimeLabelUr : effectiveSession.regimeLabelEn}
           </span>
@@ -397,24 +397,35 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             <div
               data-testid="dual-mode-status-strip"
               dir={lang === 'ur' ? 'rtl' : 'ltr'}
-              className={`px-3 sm:px-4 py-1.5 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums ${
+              className={`px-2 sm:px-4 py-1 sm:py-1.5 border-b border-slate-800/80 flex flex-nowrap sm:flex-wrap items-center justify-between gap-x-2 sm:gap-x-3 gap-y-0.5 text-[9.5px] sm:text-[11px] font-mono tabular-nums overflow-x-auto whitespace-nowrap ${
                 isOtcIsolatedMode ? 'bg-amber-950/20' : 'bg-emerald-950/15'
-              } ${lang === 'ur' ? 'urdu-text' : ''}`}
+              } ${lang === 'ur' ? 'urdu-text leading-tight' : 'leading-tight'}`}
             >
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              <div className="flex flex-nowrap sm:flex-wrap items-center gap-x-1.5 sm:gap-x-2 shrink-0 sm:min-w-0">
                 <span
                   data-testid="mode-isolation-badge"
                   className={`font-bold uppercase tracking-wide ${
                     isOtcIsolatedMode ? 'text-amber-300' : 'text-emerald-300'
                   }`}
                 >
-                  {isOtcIsolatedMode
-                    ? lang === 'ur'
-                      ? 'OTC آئسولیٹڈ · نیوز/آرڈر بک: AUTO-OFF'
-                      : 'News/Orderbook: AUTO-OFF (OTC Isolated)'
-                    : lang === 'ur'
-                      ? 'فوریکس ریئل · نیوز · OB · CSM · SMT: آن'
-                      : 'FOREX REAL · News · OB · CSM · SMT: ON'}
+                  <span className="sm:hidden">
+                    {isOtcIsolatedMode
+                      ? lang === 'ur'
+                        ? 'OTC: نیوز/OB بند'
+                        : 'OTC · AUTO-OFF'
+                      : lang === 'ur'
+                        ? 'فوریکس · سب آن'
+                        : 'FOREX · ON'}
+                  </span>
+                  <span className="hidden sm:inline">
+                    {isOtcIsolatedMode
+                      ? lang === 'ur'
+                        ? 'OTC آئسولیٹڈ · نیوز/آرڈر بک: AUTO-OFF'
+                        : 'News/Orderbook: AUTO-OFF (OTC Isolated)'
+                      : lang === 'ur'
+                        ? 'فوریکس ریئل · نیوز · OB · CSM · SMT: آن'
+                        : 'FOREX REAL · News · OB · CSM · SMT: ON'}
+                  </span>
                 </span>
                 {!isOtcIsolatedMode && activeSpread && (
                   <>
@@ -423,7 +434,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                       data-testid="top-spread-guard"
                       className={activeSpread.blocked ? 'text-red-400 font-bold' : 'text-slate-300'}
                     >
-                      Spread {activeSpread.spreadRatio.toFixed(1)}x {activeSpread.blocked ? 'BLOCKED' : 'OK'}
+                      <span className="sm:hidden">
+                        Spr {activeSpread.spreadRatio.toFixed(1)}x{activeSpread.blocked ? '!' : ''}
+                      </span>
+                      <span className="hidden sm:inline">
+                        Spread {activeSpread.spreadRatio.toFixed(1)}x {activeSpread.blocked ? 'BLOCKED' : 'OK'}
+                      </span>
                     </span>
                   </>
                 )}
@@ -431,7 +447,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   <>
                     <span className="text-slate-600" aria-hidden="true">·</span>
                     <span className="text-cyan-300 font-bold">
-                      {activeSmt.smtDivergence === 'BULLISH_SMT' ? 'ICT BULLISH SMT ▲' : 'ICT BEARISH SMT ▼'}
+                      <span className="sm:hidden">
+                        {activeSmt.smtDivergence === 'BULLISH_SMT' ? 'SMT ▲' : 'SMT ▼'}
+                      </span>
+                      <span className="hidden sm:inline">
+                        {activeSmt.smtDivergence === 'BULLISH_SMT' ? 'ICT BULLISH SMT ▲' : 'ICT BEARISH SMT ▼'}
+                      </span>
                     </span>
                   </>
                 )}
@@ -457,9 +478,9 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               {typeof scoreVal === 'number' && (
                 <div
                   data-testid="weighted-consensus-badge"
-                  className="flex flex-wrap items-center gap-x-2 gap-y-0.5 shrink-0"
+                  className="flex flex-nowrap sm:flex-wrap items-center gap-x-1 sm:gap-x-2 shrink-0"
                 >
-                  <span className="text-slate-400 font-sans">
+                  <span className="hidden sm:inline text-slate-400 font-sans">
                     {lang === 'ur' ? 'ویٹڈ اسکور:' : 'Score:'}
                   </span>
                   <span
@@ -471,12 +492,17 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                           : 'text-amber-300'
                     }`}
                   >
-                    {scoreVal}/100{' '}
-                    {tierVal === 'A+'
-                      ? '· A+ NORMAL RISK'
-                      : tierVal === 'B'
-                        ? '· B · 50% HALF RISK'
-                        : '· WAIT <70'}
+                    <span className="sm:hidden">
+                      {scoreVal} {tierVal === 'A+' ? 'A+' : tierVal === 'B' ? 'B·50%' : 'WAIT'}
+                    </span>
+                    <span className="hidden sm:inline">
+                      {scoreVal}/100{' '}
+                      {tierVal === 'A+'
+                        ? '· A+ NORMAL RISK'
+                        : tierVal === 'B'
+                          ? '· B · 50% HALF RISK'
+                          : '· WAIT <70'}
+                    </span>
                   </span>
                   {domBooks.length > 0 && (
                     <span className="hidden xl:inline text-slate-400 font-sans">
@@ -520,12 +546,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         );
       })()}
 
-      {/* Prominent Big Top Incoming / Active Trade Banner (compact on mobile so chart stays above the fold) */}
+      {/* Prominent Big Top Incoming / Active Trade Banner (compact single-row on mobile so chart stays above the fold) */}
       {showSpotlight && (
         <div
           data-testid="prominent-upcoming-signal"
           dir={lang === 'ur' ? 'rtl' : 'ltr'}
-          className={`px-3 sm:px-4 py-2 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+          className={`px-2 sm:px-4 py-1 sm:py-2 border-b flex flex-row items-center justify-between gap-1.5 sm:gap-2 ${
             cyclePhase === 'LOCKED' && lockedCall
               ? lockedCall.direction === 'UP'
                 ? 'border-emerald-500/50 bg-emerald-950/45 text-emerald-100'
@@ -537,20 +563,20 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   : 'border-sky-700/45 bg-[#0C192C] text-sky-100'
           }`}
         >
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-white/10 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+            <span className="inline-flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 rounded-md bg-white/10 shrink-0">
               {cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' ? (
-                <ArrowUpRight className="w-4 h-4 text-emerald-300" />
+                <ArrowUpRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-300" />
               ) : cyclePhase === 'LOCKED' && lockedCall?.direction === 'DOWN' ? (
-                <ArrowDownRight className="w-4 h-4 text-red-300" />
+                <ArrowDownRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-red-300" />
               ) : (
-                <Bell className="w-4 h-4 text-sky-300" />
+                <Bell className="w-3 h-3 sm:w-4 sm:h-4 text-sky-300" />
               )}
             </span>
             <div className="min-w-0 flex-1">
               <div
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                className={`text-xs sm:text-base font-extrabold font-display tracking-tight leading-snug break-words ${
+                className={`text-[10.5px] sm:text-base font-extrabold font-display tracking-tight leading-tight sm:leading-snug truncate sm:whitespace-normal sm:break-words ${
                   lang === 'ur' ? 'urdu-text' : ''
                 }`}
               >
@@ -578,9 +604,9 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               </div>
               <p
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                className={`text-[11px] opacity-85 leading-snug break-words mt-0.5 ${
-                  cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY' ? '' : 'hidden sm:block'
-                } ${lang === 'ur' ? 'urdu-text' : ''}`}
+                className={`hidden sm:block text-[11px] opacity-85 leading-snug break-words mt-0.5 ${
+                  lang === 'ur' ? 'urdu-text' : ''
+                }`}
               >
                 {cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY'
                   ? lang === 'ur'
@@ -604,34 +630,40 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               type="button"
               data-testid="spotlight-open-pair-btn"
               onClick={() => onSelectRecommendedPair(spotlightPair.symbol)}
-              className="w-full sm:w-auto px-3 py-1.5 text-xs font-bold rounded-lg bg-blue-600 hover:bg-blue-500 text-white cursor-pointer whitespace-nowrap shrink-0 text-center"
+              className="px-2 sm:px-3 py-1 sm:py-1.5 text-[10px] sm:text-xs font-bold rounded-md sm:rounded-lg bg-blue-600 hover:bg-blue-500 text-white cursor-pointer whitespace-nowrap shrink-0 text-center"
             >
-              {lang === 'ur' ? `${spotlightPair.displayName} کھولیں` : `Open ${spotlightPair.displayName}`}
+              <span className="sm:hidden">{lang === 'ur' ? 'کھولیں' : 'Open'}</span>
+              <span className="hidden sm:inline">
+                {lang === 'ur' ? `${spotlightPair.displayName} کھولیں` : `Open ${spotlightPair.displayName}`}
+              </span>
             </button>
           )}
         </div>
       )}
 
-      <div className="flex flex-col 2xl:flex-row 2xl:items-center 2xl:justify-between gap-2.5 px-3 sm:px-4 py-2 sm:py-2.5">
+      <div className="flex flex-col 2xl:flex-row 2xl:items-center 2xl:justify-between gap-1.5 sm:gap-2.5 px-2 sm:px-4 py-1.5 sm:py-2.5">
         {/* Left: Compact AB Bot Identity + Disciplined WAIT -> PRE_ALERT -> GET READY -> LOCKED -> NEXT READY Verdict */}
-        <div className="flex items-center gap-3 min-w-0 2xl:flex-1">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 2xl:flex-1">
           <div className="min-w-0 flex-1 max-w-full">
-            <div className="flex flex-wrap items-center justify-between sm:justify-start gap-x-2 gap-y-1 text-[11px] font-mono text-slate-400">
+            <div className="flex flex-nowrap sm:flex-wrap items-center justify-between sm:justify-start gap-x-1.5 sm:gap-x-2 gap-y-0.5 text-[10px] sm:text-[11px] font-mono text-slate-400">
               <span className="truncate">
-                AB Bot · {assetName} ·{' '}
-                {cyclePhase === 'PRE_ALERT'
-                  ? 'EARLY HEADS-UP'
-                  : cyclePhase === 'GET_READY'
-                    ? 'GET READY'
-                    : cyclePhase === 'LOCKED'
-                      ? forexOnlyMode
-                        ? `FOREX ${timeframe.toUpperCase()} SL/TP`
-                        : `LOCKED ${expiryLabel.toUpperCase()}`
-                      : cyclePhase === 'NEXT_READY'
-                        ? 'NEXT CANDLE'
-                        : forexOnlyMode
-                          ? `FOREX ${timeframe.toUpperCase()} ENGINE`
-                          : `${expiryLabel.toUpperCase()} ENGINE`}
+                <span className="sm:hidden">{assetName} · {forexOnlyMode ? timeframe.toUpperCase() : expiryLabel.toUpperCase()}</span>
+                <span className="hidden sm:inline">
+                  AB Bot · {assetName} ·{' '}
+                  {cyclePhase === 'PRE_ALERT'
+                    ? 'EARLY HEADS-UP'
+                    : cyclePhase === 'GET_READY'
+                      ? 'GET READY'
+                      : cyclePhase === 'LOCKED'
+                        ? forexOnlyMode
+                          ? `FOREX ${timeframe.toUpperCase()} SL/TP`
+                          : `LOCKED ${expiryLabel.toUpperCase()}`
+                        : cyclePhase === 'NEXT_READY'
+                          ? 'NEXT CANDLE'
+                          : forexOnlyMode
+                            ? `FOREX ${timeframe.toUpperCase()} ENGINE`
+                            : `${expiryLabel.toUpperCase()} ENGINE`}
+                </span>
               </span>
               {forexOnlyMode && onSelectTimeframe ? (
                 <div
@@ -645,7 +677,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                       key={opt.tf}
                       type="button"
                       onClick={() => onSelectTimeframe(opt.tf)}
-                      className={`px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded transition-colors cursor-pointer ${
+                      className={`px-1 sm:px-1.5 py-0 sm:py-0.5 text-[9.5px] sm:text-[10px] font-mono font-semibold rounded transition-colors cursor-pointer ${
                         timeframe === opt.tf
                           ? 'bg-emerald-600 text-white'
                           : 'text-slate-400 hover:text-slate-200'
@@ -667,7 +699,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                       key={opt.seconds}
                       type="button"
                       onClick={() => onSelectExpiry(opt.seconds)}
-                      className={`px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded transition-colors cursor-pointer ${
+                      className={`px-1 sm:px-1.5 py-0 sm:py-0.5 text-[9.5px] sm:text-[10px] font-mono font-semibold rounded transition-colors cursor-pointer ${
                         expirySeconds === opt.seconds
                           ? 'bg-blue-600 text-white'
                           : 'text-slate-400 hover:text-slate-200'
@@ -682,34 +714,34 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             <div
               data-testid="ai-signal-result"
               dir={lang === 'ur' ? 'rtl' : 'ltr'}
-              className={`mt-1 flex items-center justify-between sm:justify-start gap-1.5 text-sm sm:text-lg font-extrabold font-display tracking-tight leading-snug ${verdictClass}`}
+              className={`mt-0.5 sm:mt-1 flex items-center justify-between sm:justify-start gap-1.5 text-[11.5px] sm:text-lg font-extrabold font-display tracking-tight leading-tight sm:leading-snug ${verdictClass}`}
             >
-              <span className="inline-flex items-center gap-1.5 min-w-0">
+              <span className="inline-flex items-center gap-1 sm:gap-1.5 min-w-0">
                 {(cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY') && (
-                  <Bell className="w-4 h-4 shrink-0" />
+                  <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 )}
                 {cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' && (
-                  <ArrowUpRight className="w-5 h-5 shrink-0" />
+                  <ArrowUpRight className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
                 )}
                 {cyclePhase === 'LOCKED' && lockedCall?.direction === 'DOWN' && (
-                  <ArrowDownRight className="w-5 h-5 shrink-0" />
+                  <ArrowDownRight className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
                 )}
-                {cyclePhase === 'WAITING' && <Clock className="w-4 h-4 shrink-0" />}
-                {cyclePhase === 'NEXT_READY' && <Play className="w-4 h-4 shrink-0" />}
+                {cyclePhase === 'WAITING' && <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
+                {cyclePhase === 'NEXT_READY' && <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
                 <span
                   dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                  className={`${lang === 'ur' ? 'urdu-text leading-snug' : ''}`}
+                  className={`truncate sm:whitespace-normal ${lang === 'ur' ? 'urdu-text leading-tight sm:leading-snug' : ''}`}
                 >
                   {verdictLabel}
                 </span>
               </span>
               {cyclePhase === 'LOCKED' && lockedCall ? (
-                <span className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-slate-200 ml-1 tabular-nums shrink-0">
-                  <Lock className="w-3 h-3 text-slate-400" />
+                <span className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-mono font-semibold text-slate-200 ml-1 tabular-nums shrink-0">
+                  <Lock className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-slate-400" />
                   {lockedCall.confidence}% · {lockedCall.checksPassed}/{lockedCall.totalChecks}
                 </span>
               ) : cyclePhase === 'WAITING' && livePattern ? (
-                <span className="text-xs font-mono font-semibold text-slate-400 ml-1 tabular-nums shrink-0">
+                <span className="text-[10px] sm:text-xs font-mono font-semibold text-slate-400 ml-1 tabular-nums shrink-0">
                   {livePattern.checksPassed}/{livePattern.totalChecks}
                 </span>
               ) : null}
@@ -782,203 +814,216 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         </div>
 
         {/* Right: Quotex OTC Only Toggle / Active Trade / Sound / Voice / Auto-Scan / Scan / Float */}
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          {cyclePhase === 'NEXT_READY' && (
-            <button
-              type="button"
-              onClick={onStartNewTrade}
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] text-[11px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Play className="w-3.5 h-3.5" />
-              <span className={lang === 'ur' ? 'urdu-text' : ''}>
-                {lang === 'ur' ? 'نئی ٹریڈ شروع کریں' : "Let's Start New Trade"}
-              </span>
-            </button>
-          )}
-          {activeTrade && (
-            <div className="flex flex-wrap items-center gap-2 pr-2 mr-1 border-r border-slate-800 text-xs font-mono tabular-nums">
-              <span className="text-slate-200 font-semibold">
-                {activeTrade.tradeMode === 'forex'
-                  ? `${activeTrade.direction === 'UP' ? 'BUY' : 'SELL'} ${activeTrade.lotSize ? `${activeTrade.lotSize}L` : ''}`
-                  : `${activeTrade.direction} ${remainingSec}s`}
-              </span>
-              {activeTrade.tradeMode === 'forex' && activeTrade.stopLoss && activeTrade.takeProfit && (
-                <span className="hidden sm:inline text-[11px] text-slate-400">
-                  SL {formatPrice(activeTrade.stopLoss, decimals)} · TP {formatPrice(activeTrade.takeProfit, decimals)}
-                </span>
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-1 sm:gap-1.5 shrink-0">
+          {(cyclePhase === 'NEXT_READY' || activeTrade) && (
+            <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+              {cyclePhase === 'NEXT_READY' && (
+                <button
+                  type="button"
+                  onClick={onStartNewTrade}
+                  className="inline-flex items-center gap-1 px-2 sm:px-2.5 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-md sm:rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Play className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                  <span className={lang === 'ur' ? 'urdu-text' : ''}>
+                    {lang === 'ur' ? 'نئی ٹریڈ شروع کریں' : "Let's Start New Trade"}
+                  </span>
+                </button>
               )}
-              <span
-                className={
-                  isTie
-                    ? 'text-amber-400 font-bold'
-                    : isLiveProfit
-                      ? 'text-emerald-400 font-bold'
-                      : 'text-red-400 font-bold'
-                }
-              >
-                {isTie ? 'AT ENTRY' : isLiveProfit ? 'IN PROFIT' : 'IN LOSS'}
-              </span>
-              <button
-                type="button"
-                onClick={() => onManualSettle(activeTrade.id, 'PROFIT')}
-                className="px-2 py-1 text-[11px] font-bold bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 rounded cursor-pointer whitespace-nowrap"
-              >
-                {t(lang, 'markProfit')}
-              </button>
-              <button
-                type="button"
-                onClick={() => onManualSettle(activeTrade.id, 'LOSS')}
-                className="px-2 py-1 text-[11px] font-bold bg-red-600/20 hover:bg-red-600/35 text-red-300 border border-red-500/40 rounded cursor-pointer whitespace-nowrap"
-              >
-                {t(lang, 'markLoss')}
-              </button>
+              {activeTrade && (
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 sm:pr-2 sm:mr-1 sm:border-r sm:border-slate-800 text-[10px] sm:text-xs font-mono tabular-nums">
+                  <span className="text-slate-200 font-semibold">
+                    {activeTrade.tradeMode === 'forex'
+                      ? `${activeTrade.direction === 'UP' ? 'BUY' : 'SELL'} ${activeTrade.lotSize ? `${activeTrade.lotSize}L` : ''}`
+                      : `${activeTrade.direction} ${remainingSec}s`}
+                  </span>
+                  {activeTrade.tradeMode === 'forex' && activeTrade.stopLoss && activeTrade.takeProfit && (
+                    <span className="hidden sm:inline text-[11px] text-slate-400">
+                      SL {formatPrice(activeTrade.stopLoss, decimals)} · TP {formatPrice(activeTrade.takeProfit, decimals)}
+                    </span>
+                  )}
+                  <span
+                    className={
+                      isTie
+                        ? 'text-amber-400 font-bold'
+                        : isLiveProfit
+                          ? 'text-emerald-400 font-bold'
+                          : 'text-red-400 font-bold'
+                    }
+                  >
+                    {isTie ? 'AT ENTRY' : isLiveProfit ? 'IN PROFIT' : 'IN LOSS'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onManualSettle(activeTrade.id, 'PROFIT')}
+                    className="px-1.5 sm:px-2 py-0.5 sm:py-1 text-[10px] sm:text-[11px] font-bold bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 rounded cursor-pointer whitespace-nowrap"
+                  >
+                    {t(lang, 'markProfit')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onManualSettle(activeTrade.id, 'LOSS')}
+                    className="px-1.5 sm:px-2 py-0.5 sm:py-1 text-[10px] sm:text-[11px] font-bold bg-red-600/20 hover:bg-red-600/35 text-red-300 border border-red-500/40 rounded cursor-pointer whitespace-nowrap"
+                  >
+                    {t(lang, 'markLoss')}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
-          <button
-            type="button"
-            data-testid="otc-only-mode-btn"
-            onClick={onToggleOtcOnly}
-            aria-pressed={otcOnlyMode}
-            title="Scan and display strictly Quotex OTC markets only"
-            className={`inline-flex items-center gap-1.5 px-2.5 min-h-[34px] text-[11px] font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-              otcOnlyMode
-                ? 'bg-amber-500/20 border-amber-400/75 text-amber-200'
-                : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 shrink-0" />
-            <span className={lang === 'ur' ? 'urdu-text' : ''}>
-              {otcOnlyMode ? t(lang, 'otcOnlyOn') : t(lang, 'otcOnlyOff')}
-            </span>
-          </button>
-
-          {onToggleForexOnly && (
+          {/* Mode Toggle Row: side-by-side 50/50 on mobile, inline on desktop */}
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-1 sm:gap-1.5">
             <button
               type="button"
-              data-testid="forex-only-mode-btn"
-              onClick={onToggleForexOnly}
-              aria-pressed={forexOnlyMode}
-              title="Scan and display complete live Forex markets only"
-              className={`inline-flex items-center gap-1.5 px-2.5 min-h-[34px] text-[11px] font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-                forexOnlyMode
-                  ? 'bg-emerald-500/20 border-emerald-400/75 text-emerald-200'
+              data-testid="otc-only-mode-btn"
+              onClick={onToggleOtcOnly}
+              aria-pressed={otcOnlyMode}
+              title="Scan and display strictly Quotex OTC markets only"
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                otcOnlyMode
+                  ? 'bg-amber-500/20 border-amber-400/75 text-amber-200'
                   : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
               }`}
             >
-              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-              <span className={lang === 'ur' ? 'urdu-text' : ''}>
-                {forexOnlyMode ? t(lang, 'forexOnlyOn') : t(lang, 'forexOnlyOff')}
+              <Layers className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span className={lang === 'ur' ? 'urdu-text leading-none' : ''}>
+                {otcOnlyMode ? t(lang, 'otcOnlyOn') : t(lang, 'otcOnlyOff')}
               </span>
             </button>
-          )}
 
-          {onTogglePcWindow && (
+            {onToggleForexOnly && (
+              <button
+                type="button"
+                data-testid="forex-only-mode-btn"
+                onClick={onToggleForexOnly}
+                aria-pressed={forexOnlyMode}
+                title="Scan and display complete live Forex markets only"
+                className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                  forexOnlyMode
+                    ? 'bg-emerald-500/20 border-emerald-400/75 text-emerald-200'
+                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <TrendingUp className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span className={lang === 'ur' ? 'urdu-text leading-none' : ''}>
+                  {forexOnlyMode ? t(lang, 'forexOnlyOn') : t(lang, 'forexOnlyOff')}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {/* Compact Utility Row: all 6 buttons on ONE single row on mobile */}
+          <div className="flex items-center gap-1 sm:gap-1.5">
+            {onTogglePcWindow && (
+              <button
+                type="button"
+                data-testid="pc-window-toggle"
+                onClick={onTogglePcWindow}
+                aria-pressed={pcWindowMode}
+                title="Display full PC Window controls across mobile & desktop"
+                className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  pcWindowMode
+                    ? 'bg-blue-600/20 border-blue-500/55 text-blue-200'
+                    : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
+                }`}
+              >
+                <Monitor className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span className="sm:hidden">PC</span>
+                <span className={`hidden sm:inline ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                  {pcWindowMode ? t(lang, 'pcWindowOn') : t(lang, 'pcWindowOff')}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
-              data-testid="pc-window-toggle"
-              onClick={onTogglePcWindow}
-              aria-pressed={pcWindowMode}
-              title="Display full PC Window controls across mobile & desktop"
-              className={`inline-flex items-center gap-1.5 px-2 min-h-[34px] text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-                pcWindowMode
-                  ? 'bg-blue-600/20 border-blue-500/55 text-blue-200'
+              onClick={onToggleSoundAlerts}
+              aria-pressed={soundAlerts}
+              aria-label={soundAlerts ? 'Horn and vibration alerts ON' : 'Horn and vibration alerts OFF'}
+              title="Sound horn + mobile vibration alert for Get Ready and Confirmed trades"
+              className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                soundAlerts
+                  ? 'bg-sky-600/20 border-sky-500/50 text-sky-300'
                   : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
               }`}
             >
-              <Monitor className="w-3.5 h-3.5 shrink-0" />
-              <span className={lang === 'ur' ? 'urdu-text' : ''}>
-                {pcWindowMode ? t(lang, 'pcWindowOn') : t(lang, 'pcWindowOff')}
+              {soundAlerts ? <Bell className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> : <BellOff className="w-3 h-3 sm:w-3.5 sm:h-3.5" />}
+              <span className="hidden xl:inline">
+                {lang === 'ur'
+                  ? soundAlerts
+                    ? 'ہارن آن'
+                    : 'ہارن آف'
+                  : soundAlerts
+                    ? 'Alert ON'
+                    : 'Alert OFF'}
               </span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={onToggleSoundAlerts}
-            aria-pressed={soundAlerts}
-            aria-label={soundAlerts ? 'Horn and vibration alerts ON' : 'Horn and vibration alerts OFF'}
-            title="Sound horn + mobile vibration alert for Get Ready and Confirmed trades"
-            className={`inline-flex items-center justify-center gap-1 px-2 min-h-[34px] text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-              soundAlerts
-                ? 'bg-sky-600/20 border-sky-500/50 text-sky-300'
-                : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            {soundAlerts ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
-            <span className="hidden xl:inline">
-              {lang === 'ur'
-                ? soundAlerts
-                  ? 'ہارن آن'
-                  : 'ہارن آف'
-                : soundAlerts
-                  ? 'Alert ON'
-                  : 'Alert OFF'}
-            </span>
-          </button>
+            <button
+              type="button"
+              data-testid="top-voice-toggle"
+              onClick={onToggleVoiceAlerts}
+              aria-pressed={voiceAlerts}
+              aria-label={voiceAlerts ? 'Trade Voice Announcements ON' : 'Trade Voice Announcements OFF'}
+              title="Speak pair name, direction, WIN/LOSS result, and Let's Start Next Trade"
+              className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                voiceAlerts
+                  ? 'bg-violet-600/25 border-violet-500/50 text-violet-200'
+                  : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
+              }`}
+            >
+              {voiceAlerts ? <Volume2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> : <VolumeX className="w-3 h-3 sm:w-3.5 sm:h-3.5" />}
+              <span className="hidden xl:inline">
+                {lang === 'ur'
+                  ? voiceAlerts
+                    ? 'وائس آن'
+                    : 'وائس آف'
+                  : voiceAlerts
+                    ? 'Voice ON'
+                    : 'Voice OFF'}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            data-testid="top-voice-toggle"
-            onClick={onToggleVoiceAlerts}
-            aria-pressed={voiceAlerts}
-            aria-label={voiceAlerts ? 'Trade Voice Announcements ON' : 'Trade Voice Announcements OFF'}
-            title="Speak pair name, direction, WIN/LOSS result, and Let's Start Next Trade"
-            className={`inline-flex items-center justify-center gap-1 px-2 min-h-[34px] text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-              voiceAlerts
-                ? 'bg-violet-600/25 border-violet-500/50 text-violet-200'
-                : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
-            }`}
-          >
-            {voiceAlerts ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            <span className="hidden xl:inline">
-              {lang === 'ur'
-                ? voiceAlerts
-                  ? 'وائس آن'
-                  : 'وائس آف'
-                : voiceAlerts
-                  ? 'Voice ON'
-                  : 'Voice OFF'}
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={onToggleAutoScan}
+              aria-pressed={autoScan}
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                autoScan
+                  ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-300'
+                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Power className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span className="sm:hidden">{autoScan ? 'Auto' : 'Paused'}</span>
+              <span className="hidden sm:inline">{autoScan ? t(lang, 'autoScanOn') : t(lang, 'autoScanOff')}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={onToggleAutoScan}
-            aria-pressed={autoScan}
-            className={`inline-flex items-center gap-1 px-2 min-h-[34px] text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-              autoScan
-                ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-300'
-                : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            <Power className="w-3.5 h-3.5" />
-            <span>{autoScan ? t(lang, 'autoScanOn') : t(lang, 'autoScanOff')}</span>
-          </button>
+            <button
+              type="button"
+              onClick={onScanNow}
+              disabled={isScanning}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-md sm:rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {isScanning ? (
+                <RefreshCw className="w-3 h-3 sm:w-3.5 sm:h-3.5 animate-spin shrink-0" />
+              ) : (
+                <ScanLine className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              )}
+              <span className="sm:hidden">{isScanning ? '...' : 'Scan'}</span>
+              <span className="hidden sm:inline">{isScanning ? t(lang, 'scanningBtn') : t(lang, 'scanNowBtn')}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={onScanNow}
-            disabled={isScanning}
-            className="inline-flex items-center gap-1 px-2.5 min-h-[34px] text-[11px] font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-          >
-            {isScanning ? (
-              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <ScanLine className="w-3.5 h-3.5" />
-            )}
-            <span>{isScanning ? t(lang, 'scanningBtn') : t(lang, 'scanNowBtn')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onLaunchFloatBar}
-            title="Float compact AB Bot bar on top of your Quotex window"
-            className="inline-flex items-center justify-center gap-1 px-2.5 min-h-[34px] text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <PictureInPicture2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{t(lang, 'floatOverQuotex')}</span>
-          </button>
+            <button
+              type="button"
+              onClick={onLaunchFloatBar}
+              title="Float compact AB Bot bar on top of your Quotex window"
+              className="inline-flex items-center justify-center gap-1 px-1.5 sm:px-2.5 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-md sm:rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <PictureInPicture2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span className="hidden sm:inline">{t(lang, 'floatOverQuotex')}</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1162,19 +1207,19 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       )}
 
       {!signal && !scanError && (tradeCycle.locked || tradeCycle.pending || livePattern || tradeCycle.phase === 'NEXT_READY') && (
-        <div className="px-3 sm:px-4 py-2 border-t border-slate-800/80 bg-[#0B0F17]/65 space-y-1.5 text-xs">
+        <div className="px-2 sm:px-4 py-1 sm:py-2 border-t border-slate-800/80 bg-[#0B0F17]/65 space-y-1 sm:space-y-1.5 text-xs">
           {/* Compact top line on mobile: Risk shield + Details toggle */}
           {(showWrongTradeBanner || cyclePhase === 'WAITING' || cyclePhase === 'NEXT_READY') && (
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-1.5 sm:gap-2">
               {showWrongTradeBanner ? (
                 <div
                   data-testid="wrong-trade-risk-badge"
                   dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-red-500/45 bg-red-950/45 text-red-200 font-semibold text-[11px] sm:text-xs min-w-0 ${
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-md border border-red-500/45 bg-red-950/45 text-red-200 font-semibold text-[9.5px] sm:text-xs min-w-0 leading-tight ${
                     lang === 'ur' ? 'urdu-text' : ''
                   }`}
                 >
-                  <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                  <AlertTriangle className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-red-400 shrink-0" />
                   <span className="truncate">
                     {lang === 'ur'
                       ? `غلط / رسکی (${activeWrongRiskPct}% رسک) — انتظار کریں`
@@ -1182,8 +1227,8 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   </span>
                 </div>
               ) : (
-                <span className="text-[11px] text-slate-400 truncate md:hidden">
-                  {lang === 'ur' ? 'بوٹ تفصیل اور 5-TF میٹرکس' : 'Bot rationale & 5-TF matrix'}
+                <span className="text-[10px] text-slate-400 truncate md:hidden">
+                  {lang === 'ur' ? 'بوٹ تفصیل اور 5-TF میٹرکس' : 'Bot rationale & MTF matrix'}
                 </span>
               )}
 
@@ -1193,10 +1238,10 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   data-testid="mobile-details-toggle"
                   aria-expanded={mobileDetailsOpen}
                   onClick={() => setMobileDetailsOpen((v) => !v)}
-                  className="md:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-700 bg-slate-900 text-[11px] font-semibold text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
+                  className="md:hidden inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900 text-[9.5px] font-semibold text-slate-300 cursor-pointer whitespace-nowrap shrink-0 leading-tight"
                 >
-                  <span>{lang === 'ur' ? (mobileDetailsOpen ? 'کم کریں' : 'تفصیل') : mobileDetailsOpen ? 'Hide' : 'Details'}</span>
-                  {mobileDetailsOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                  <span>{lang === 'ur' ? (mobileDetailsOpen ? 'کم' : 'تفصیل') : mobileDetailsOpen ? 'Hide' : 'Details'}</span>
+                  {mobileDetailsOpen ? <ChevronUp className="w-2.5 h-2.5" /> : <ChevronDown className="w-2.5 h-2.5" />}
                 </button>
               )}
             </div>
@@ -1399,18 +1444,18 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           dir={lang === 'ur' ? 'rtl' : 'ltr'}
           className={`${
             pcWindowMode ? 'flex overflow-x-auto sm:flex-wrap' : 'hidden sm:flex sm:flex-wrap'
-          } px-3 sm:px-4 py-2 border-t border-slate-800/80 bg-[#080C14]/85 items-center gap-2 text-xs ${
+          } px-2 sm:px-4 py-1 sm:py-2 border-t border-slate-800/80 bg-[#080C14]/85 items-center gap-1.5 sm:gap-2 text-[10px] sm:text-xs ${
             lang === 'ur' ? 'urdu-text' : ''
           }`}
         >
-          <span className="text-[11px] font-semibold text-slate-400 shrink-0 whitespace-nowrap">
+          <span className="text-[9.5px] sm:text-[11px] font-semibold text-slate-400 shrink-0 whitespace-nowrap">
             {forexOnlyMode
               ? lang === 'ur'
-                ? 'دیگر فوریکس پیئرز:'
-                : 'Other Forex Alerts:'
+                ? 'دیگر فوریکس:'
+                : 'Forex Alerts:'
               : lang === 'ur'
-                ? 'دیگر OTC پیئرز:'
-                : 'Other OTC Alerts:'}
+                ? 'دیگر OTC:'
+                : 'OTC Alerts:'}
           </span>
           {otherPairAlerts.map((item) => {
             const isReady = item.confirmed && item.direction !== 'SKIP';
@@ -1421,7 +1466,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 key={item.symbol}
                 type="button"
                 onClick={() => onSelectRecommendedPair(item.symbol)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded sm:rounded-md border text-[9.5px] sm:text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 leading-tight ${
                   isReady
                     ? isUp
                       ? 'border-emerald-500/50 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-200'

@@ -306,10 +306,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           ctx.fillStyle = '#0D131F';
           ctx.fillRect(0, 0, width, height);
 
-          const padLeft = width < 480 ? 8 : 14;
-          const padRight = width < 480 ? 62 : 76;
-          const padTop = width < 640 ? 60 : 38;
-          const padBottom = 26;
+          const padLeft = width < 480 ? 6 : 14;
+          const padRight = width < 480 ? 60 : 76;
+          const padTop = width < 640 ? 52 : 38;
+          const padBottom = width < 480 ? 22 : 26;
           const chartW = Math.max(100, width - padLeft - padRight);
           const chartH = Math.max(120, height - padTop - padBottom);
           const priceAreaH = chartH * 0.82;
@@ -395,6 +395,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           for (let i = 0; i < visibleCandles.length; i += labelEvery) {
             const c = visibleCandles[i];
             const x = indexToX(i);
+            if (x < padLeft + 20 || x > width - padRight - 16) continue;
             const dt = new Date(c.time * 1000);
             const timeStr = showDate
               ? currTf === '1d'
@@ -402,7 +403,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                 : `${dt.getDate()}/${dt.getMonth() + 1} ${String(dt.getHours()).padStart(2, '0')}h`
               : `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
             ctx.fillStyle = '#64748B';
-            ctx.fillText(timeStr, x, height - 10);
+            ctx.fillText(timeStr, x, height - 7);
           }
 
           // Bollinger Bands channel
@@ -739,8 +740,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       : visibleCandles[visibleCandles.length - 1];
 
   const getChartWidthPx = () => {
-    const padLeft = size.width < 480 ? 8 : 14;
-    const padRight = size.width < 480 ? 62 : 76;
+    const padLeft = size.width < 480 ? 6 : 14;
+    const padRight = size.width < 480 ? 60 : 76;
     return Math.max(100, size.width - padLeft - padRight);
   };
 
@@ -756,7 +757,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
-    const padLeft = size.width < 480 ? 8 : 14;
+    const padLeft = size.width < 480 ? 6 : 14;
     const chartW = getChartWidthPx();
 
     if (dragStateRef.current.active && visibleCandles.length > 0) {
@@ -853,7 +854,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     <div
       ref={containerRef}
       data-testid="candlestick-chart"
-      className="relative w-full h-[300px] sm:h-[420px] bg-[#0D131F] overflow-hidden select-none"
+      className="relative w-full h-[234px] min-[390px]:h-[290px] sm:h-[420px] bg-[#0D131F] overflow-hidden select-none"
     >
       {inspected && (
         <div className="pointer-events-none absolute top-2 left-2.5 sm:left-3 right-14 sm:right-[265px] z-10 flex items-center gap-x-2 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap overflow-hidden">
