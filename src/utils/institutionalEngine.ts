@@ -280,9 +280,18 @@ export function computeDynamicBookConsensus(params: {
   // 2. Mean-Reversion / Trap / Price Action Books component (Bollinger, Wyckoff, ICT, Nison, Volman, Raschke Turtle Soup)
   let revScore = 50;
   const primary = technical.patterns[0];
+  const primaryOpposes = Boolean(
+    primary &&
+      primary.strength >= 65 &&
+      primary.bias !== 'NEUTRAL' &&
+      primary.bias !== (isCandidateUp ? 'BULLISH' : 'BEARISH')
+  );
   if (primary && primary.bias === (isCandidateUp ? 'BULLISH' : 'BEARISH')) {
     revScore += Math.min(22, Math.max(8, Math.round((primary.strength - 55) * 0.65)));
     dominantBooks.push('Nison Candlesticks');
+  } else if (primaryOpposes) {
+    // Hard penalty when primary candlestick/liquidity sweep pattern screams opposite direction
+    revScore -= 24;
   }
   const span = Math.max(technical.resistanceLevel - technical.supportLevel, 1e-9);
   const pos = (technical.currentPrice - technical.supportLevel) / span;
@@ -330,12 +339,28 @@ export function computeDynamicBookConsensus(params: {
     (dominantRaw >= 55 ? 8 : 0) +
     edgeBoost * 0.45;
 
+  const mtfScoreVal = mtfMatrix?.alignmentScore ?? 100;
+  const mtfWeak = Boolean(mtfMatrix && mtfScoreVal < 55);
+  const mtfNotStrong = Boolean(mtfMatrix && mtfScoreVal < 65);
+  const macro1mOpposes = Boolean(
+    mtfMatrix?.macro1mBias &&
+      ((isCandidateUp && mtfMatrix.macro1mBias === 'DOWNTREND') ||
+        (!isCandidateUp && mtfMatrix.macro1mBias === 'UPTREND'))
+  );
+
   let score = Math.round(Math.max(25, Math.min(98, rawWeighted)));
+  if (primaryOpposes) score = Math.min(58, score - 20);
+  if (mtfWeak) score = Math.min(64, score - 16);
+  if (macro1mOpposes) score = Math.min(76, score - 12);
   if (hasVeto) {
     score = Math.min(64, score);
   }
 
-  const tier: SetupTier = score >= 85 ? 'A+' : score >= 70 ? 'B' : 'WAIT';
+  let tier: SetupTier = score >= 85 ? 'A+' : score >= 70 ? 'B' : 'WAIT';
+  // Never grant A+ when pattern opposes, MTF isn't >= 65% aligned, or 30d macro opposes
+  if (tier === 'A+' && (primaryOpposes || mtfNotStrong || macro1mOpposes)) {
+    tier = score >= 70 ? 'B' : 'WAIT';
+  }
   const riskMultiplier = tier === 'A+' ? 1.0 : tier === 'B' ? 0.5 : 0;
 
   if (dominantBooks.length === 0) {

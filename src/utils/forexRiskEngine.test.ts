@@ -95,3 +95,104 @@ test('computeSmartForexPipPlan calculates clean BTC/USDT pip distances and safe 
   assert.match(btc.voiceSummaryEn, /Safe stop loss/i);
   assert.match(btc.breakEvenRuleUr, /زیرو رسک/);
 });
+
+test('evaluateLivePattern blocks contradictory BUY into Bearish Wyckoff Upthrust sweep and caps weak MTF consensus', async () => {
+  const { evaluateLivePattern } = await import('./patternEngine.ts');
+  const { computeDynamicBookConsensus } = await import('./institutionalEngine.ts');
+
+  const tech = {
+    currentPrice: 45763.49,
+    priceChangePct: 0.34,
+    rsi14: 58,
+    ema9: 45720,
+    ema21: 45650,
+    ema50: 45400,
+    macdLine: 60,
+    macdSignal: 40,
+    macdHistogram: 20,
+    bollingerUpper: 46100,
+    bollingerMiddle: 45700,
+    bollingerLower: 45300,
+    stochasticK: 65,
+    stochasticD: 60,
+    supportLevel: 45200,
+    resistanceLevel: 45900,
+    trend: 'UPTREND' as const,
+    atr14: 380,
+    structureBias: 'BULLISH' as const,
+    patterns: [
+      {
+        name: 'Wyckoff Upthrust / Bearish Sweep',
+        nameUr: 'وائیکوف اپ تھرسٹ / بیرش لیکویڈیٹی سویپ',
+        bias: 'BEARISH' as const,
+        bookReference: 'The Wyckoff Method / Smart Money Concepts',
+        strength: 86,
+        nextCandleEn: 'Stop-hunt wick swept above resistance and snapped back below → institutional DOWN reversal.',
+      },
+    ],
+  };
+
+  const weakMtf = {
+    snapshots: [
+      { timeframe: '1d' as const, label: '1D', trend: 'DOWNTREND' as const, structureBias: 'BEARISH' as const, candleBias: 'BEARISH' as const, rsi14: 44, adx: 24, bias: 'DOWN' as const, keyLevelProximity: 'MID_RANGE' as const },
+      { timeframe: '4h' as const, label: '4H', trend: 'SIDEWAYS' as const, structureBias: 'NEUTRAL' as const, candleBias: 'NEUTRAL' as const, rsi14: 50, adx: 16, bias: 'NEUTRAL' as const, keyLevelProximity: 'MID_RANGE' as const },
+      { timeframe: '1h' as const, label: '1H', trend: 'UPTREND' as const, structureBias: 'BULLISH' as const, candleBias: 'BULLISH' as const, rsi14: 56, adx: 22, bias: 'UP' as const, keyLevelProximity: 'MID_RANGE' as const },
+      { timeframe: '15m' as const, label: '15M', trend: 'UPTREND' as const, structureBias: 'BULLISH' as const, candleBias: 'BULLISH' as const, rsi14: 58, adx: 22, bias: 'UP' as const, keyLevelProximity: 'MID_RANGE' as const },
+      { timeframe: '5m' as const, label: '5M', trend: 'UPTREND' as const, structureBias: 'BULLISH' as const, candleBias: 'BULLISH' as const, rsi14: 57, adx: 21, bias: 'UP' as const, keyLevelProximity: 'MID_RANGE' as const },
+      { timeframe: '2m' as const, label: '2M', trend: 'DOWNTREND' as const, structureBias: 'BEARISH' as const, candleBias: 'BEARISH' as const, rsi14: 42, adx: 20, bias: 'DOWN' as const, keyLevelProximity: 'MID_RANGE' as const },
+      { timeframe: '1m' as const, label: '1M', trend: 'DOWNTREND' as const, structureBias: 'BEARISH' as const, candleBias: 'BEARISH' as const, rsi14: 40, adx: 21, bias: 'DOWN' as const, keyLevelProximity: 'MID_RANGE' as const },
+    ],
+    macroBias: 'SIDEWAYS' as const,
+    macro1mBias: 'DOWNTREND' as const,
+    intradayBias: 'UP' as const,
+    bullishCount: 3,
+    bearishCount: 3,
+    neutralCount: 1,
+    alignedDirection: 'UP' as const,
+    alignmentScore: 44,
+    conflictReasonEn: null,
+    conflictReasonUr: null,
+  };
+
+  const consensus = computeDynamicBookConsensus({
+    technical: tech,
+    mtfMatrix: weakMtf,
+    bullScore: 70,
+    bearScore: 40,
+    isCandidateUp: true,
+    operatingMode: 'forex',
+    hasVeto: false,
+    adjustedEdge: 28,
+  });
+  assert.notEqual(consensus.tier, 'A+', 'Must never grant A+ with opposing sweep, 44% MTF, and bearish 1M macro');
+  assert.ok(consensus.score < 70, `expected penalized score < 70, got ${consensus.score}`);
+
+  const baseTime = Math.floor(Date.now() / 1000) - 20 * 900;
+  const mockCandles = Array.from({ length: 20 }, (_, i) => ({
+    time: baseTime + i * 900,
+    open: 45500 + i * 12,
+    high: 45620 + i * 12,
+    low: 45460 + i * 12,
+    close: 45515 + i * 12,
+    volume: 100,
+  }));
+
+  const readout = evaluateLivePattern(
+    tech,
+    'BTC/USD',
+    '15m',
+    [],
+    900,
+    [],
+    mockCandles,
+    'UPTREND',
+    weakMtf,
+    null,
+    Date.now(),
+    undefined,
+    { operatingMode: 'forex' }
+  );
+  assert.ok(readout !== null);
+  assert.notEqual(readout.direction, 'UP', 'Must NEVER fire BUY/UP into a Bearish Wyckoff Upthrust sweep');
+});
+

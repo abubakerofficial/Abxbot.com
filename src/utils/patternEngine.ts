@@ -12,6 +12,7 @@ import type {
   TradeRecord,
   WeightedConsensusResult,
 } from '../types/trading';
+import { computeSmartForexPipPlan } from './forexRiskEngine';
 import { formatPrice } from './indicators';
 import {
   computeDynamicBookConsensus,
@@ -740,8 +741,79 @@ export function evaluateLivePattern(
         (!isCandidateUp && bookBrain.bias === 'BULLISH'))
   );
 
-  // Full 5-Timeframe Top-Down Matrix Guard (1D -> 1H -> 5m -> 2m -> 1m)
-  // Allows neutral higher-TF consolidation (alignedDirection === 'NEUTRAL') while strictly blocking true multi-TF conflicts or opposite trends
+  const hasVerifiedReversal = Boolean(
+    bookBrain &&
+      (bookBrain.srFlip !== 'NONE' ||
+        bookBrain.turtleSoupBias !== 'NONE' ||
+        bookBrain.divergence !== 'NONE')
+  );
+
+  // Hard Reversal / Liquidity-Sweep Opposition Guard:
+  // NEVER fire BUY into a Bearish Wyckoff Upthrust / Sweep / Engulfing (or SELL into a Bullish Spring / Sweep)!
+  const opposingReversalPattern = technical.patterns.find(
+    (p) =>
+      p.strength >= 68 &&
+      p.bias !== 'NEUTRAL' &&
+      p.bias !== (isCandidateUp ? 'BULLISH' : 'BEARISH') &&
+      /Upthrust|Spring|Sweep|Engulfing|Morning Star|Evening Star|Hammer|Shooting Star|Pin Bar|Three-Line|Harami|Dark Cloud|Piercing/i.test(
+        p.name
+      )
+  );
+  const blockedByPatternReversal = Boolean(
+    !isScalpHorizon &&
+      (opposingReversalPattern ||
+        (primary.strength >= 70 &&
+          primary.bias !== 'NEUTRAL' &&
+          primary.bias !== (isCandidateUp ? 'BULLISH' : 'BEARISH')))
+  );
+  const patternOppLabel = opposingReversalPattern ?? primary;
+
+  // Trigger Timing & Stagnation Guards (stops entering while 2m+1m reject OR inside flat dead range)
+  const snap2m = mtfMatrix?.snapshots?.find((s) => s.timeframe === '2m');
+  const snap1m = mtfMatrix?.snapshots?.find((s) => s.timeframe === '1m');
+  const snap1d = mtfMatrix?.snapshots?.find((s) => s.timeframe === '1d');
+  const triggersBothOppose = Boolean(
+    !isScalpHorizon &&
+      snap2m &&
+      snap1m &&
+      ((isCandidateUp && snap2m.bias === 'DOWN' && snap1m.bias === 'DOWN') ||
+        (!isCandidateUp && snap2m.bias === 'UP' && snap1m.bias === 'UP'))
+  );
+  const dailyOpposesCandidate = Boolean(
+    !isScalpHorizon &&
+      snap1d &&
+      !hasVerifiedReversal &&
+      ((isCandidateUp && snap1d.bias === 'DOWN') ||
+        (!isCandidateUp && snap1d.bias === 'UP'))
+  );
+  const mtfWeakAlignment = Boolean(
+    !isScalpHorizon && hasMtf && mtfMatrix && mtfMatrix.alignmentScore < 55
+  );
+  const blockedByDeadRange = Boolean(
+    !isScalpHorizon &&
+      recentCandles.length >= 16 &&
+      bookBrain &&
+      bookBrain.adx < 19 &&
+      orderflow &&
+      orderflow.orderflowBias !== (isCandidateUp ? 'UP' : 'DOWN')
+  );
+  const blockedByOrderflowOpposition = Boolean(
+    !isScalpHorizon &&
+      !hasVerifiedReversal &&
+      orderflow &&
+      orderflow.orderflowScore >= 58 &&
+      ((isCandidateUp && orderflow.orderflowBias === 'DOWN') ||
+        (!isCandidateUp && orderflow.orderflowBias === 'UP'))
+  );
+  const blockedByStrategyOpposition = Boolean(
+    !isScalpHorizon &&
+      !hasVerifiedReversal &&
+      strategyConsensus &&
+      ((isCandidateUp && strategyConsensus.bearVotes >= strategyConsensus.bullVotes + 2) ||
+        (!isCandidateUp && strategyConsensus.bullVotes >= strategyConsensus.bearVotes + 2))
+  );
+
+  // Full 7-Timeframe Top-Down Matrix Guard (1D -> 4H -> 1H -> 15m -> 5m -> 2m -> 1m)
   const blockedByMtfConflict = Boolean(
     hasMtf &&
       mtfMatrix &&
@@ -749,6 +821,9 @@ export function evaluateLivePattern(
         ? (isCandidateUp && mtfMatrix.intradayBias === 'DOWN') ||
           (!isCandidateUp && mtfMatrix.intradayBias === 'UP')
         : mtfMatrix.alignedDirection === 'CONFLICT' ||
+          mtfWeakAlignment ||
+          triggersBothOppose ||
+          dailyOpposesCandidate ||
           (isCandidateUp &&
             (mtfMatrix.alignedDirection === 'DOWN' ||
               mtfMatrix.macroBias === 'DOWNTREND' ||
@@ -789,12 +864,6 @@ export function evaluateLivePattern(
         (!isCandidateUp && effectiveIntel.newsBias === 'UP'))
   );
 
-  const hasVerifiedReversal = Boolean(
-    bookBrain &&
-      (bookBrain.srFlip !== 'NONE' ||
-        bookBrain.turtleSoupBias !== 'NONE' ||
-        bookBrain.divergence !== 'NONE')
-  );
   const closedBarOpposesCandidate = Boolean(
     !isScalpHorizon &&
       recentCandles.length >= 4 &&
@@ -847,6 +916,7 @@ export function evaluateLivePattern(
   const blockedByPairMemory = Boolean(pairMemory?.blocked);
 
   const blockedByTrap =
+    blockedByPatternReversal ||
     sellingIntoOversoldTrap ||
     buyingIntoOverboughtTrap ||
     counterHtfConflict ||
@@ -855,6 +925,9 @@ export function evaluateLivePattern(
     closedBarOpposesCandidate ||
     twoClosedBarsOpposeCandidate ||
     blockedByMtfConflict ||
+    blockedByDeadRange ||
+    blockedByOrderflowOpposition ||
+    blockedByStrategyOpposition ||
     blockedByIntelligenceConflict ||
     blockedByForexFactoryFreeze ||
     blockedByNewsShock ||
@@ -980,25 +1053,35 @@ export function evaluateLivePattern(
           ? intelConflictEn
           : newsShockEn
             ? newsShockEn
-            : (candleOpposes || candleNeutralUnconfirmed) && candleScan
-              ? `${candleScan.reasonEn} (${assetName} blocked — candle anatomy does not confirm ${isCandidateUp ? 'UP' : 'DOWN'}).`
-              : bookStrongOpposition && bookBrain
-                ? `Book Brain opposes ${isCandidateUp ? 'UP' : 'DOWN'} (${bookBrain.playbookNameEn}: ${bookBrain.signals.slice(0, 2).join(', ')}) — waiting for alignment.`
-                : sellingIntoOversoldTrap
-                  ? `Anti-trap filter blocked SELL on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is oversold near Support — waiting for clean setup.`
-                  : buyingIntoOverboughtTrap
-                    ? `Anti-trap filter blocked BUY on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is overbought near Resistance — waiting for pullback.`
-                    : twoClosedBarsOpposeCandidate || closedBarOpposesCandidate
-                      ? `Candle Momentum Guard: last 2 closed candles oppose ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for bullish/bearish reclaim.`
-                      : counter1mMacroGuard
-                        ? `1-Month Macro Cycle Guard: 30-day macro trend opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for alignment.`
-                        : counterHtfConflict || counterPrimaryTrendGuard
-                          ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
-                          : blockedByWeightedThreshold
-                            ? `Weighted Consensus ${weightedConsensus.score}/100 (< 70 threshold) — waiting for high-probability A+/B confluence.`
-                          : consecutiveLosses >= 2
-                            ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
-                            : `Full graph & candle scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
+            : blockedByPatternReversal
+              ? `Institutional Reversal Veto: ${patternOppLabel.name} opposes ${isCandidateUp ? 'BUY' : 'SELL'} on ${assetName} — avoiding fake breakout/liquidity sweep.`
+              : triggersBothOppose
+                ? `Trigger Timing Guard: both 2m and 1m candles oppose ${isCandidateUp ? 'BUY' : 'SELL'} on ${assetName} — waiting for aligned trigger.`
+                : twoClosedBarsOpposeCandidate || closedBarOpposesCandidate
+                  ? `Candle Momentum Guard: last 2 closed candles oppose ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for bullish/bearish reclaim.`
+                  : blockedByDeadRange
+                    ? `Range Stagnation Guard: ADX ${bookBrain?.adx ?? 0} flat/sideways market with no orderflow push — waiting for real breakout.`
+                    : blockedByOrderflowOpposition
+                      ? `Orderflow Opposition Guard: live delta (${orderflow?.buyPressurePct ?? 50}% Buy) opposes ${isCandidateUp ? 'BUY' : 'SELL'} — waiting for smart money alignment.`
+                      : blockedByStrategyOpposition
+                        ? `Strategy Consensus Guard: 12-Strategy Engine favors opposite side (${strategyConsensus?.bullVotes ?? 0} UP / ${strategyConsensus?.bearVotes ?? 0} DOWN) — waiting.`
+                        : (candleOpposes || candleNeutralUnconfirmed) && candleScan
+                          ? `${candleScan.reasonEn} (${assetName} blocked — candle anatomy does not confirm ${isCandidateUp ? 'UP' : 'DOWN'}).`
+                          : bookStrongOpposition && bookBrain
+                            ? `Book Brain opposes ${isCandidateUp ? 'UP' : 'DOWN'} (${bookBrain.playbookNameEn}: ${bookBrain.signals.slice(0, 2).join(', ')}) — waiting for alignment.`
+                            : sellingIntoOversoldTrap
+                              ? `Anti-trap filter blocked SELL on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is oversold near Support — waiting for clean setup.`
+                              : buyingIntoOverboughtTrap
+                                ? `Anti-trap filter blocked BUY on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is overbought near Resistance — waiting for pullback.`
+                                : counter1mMacroGuard
+                                  ? `1-Month Macro Cycle Guard: 30-day macro trend opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for alignment.`
+                                  : counterHtfConflict || counterPrimaryTrendGuard
+                                    ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
+                                    : blockedByWeightedThreshold
+                                      ? `Weighted Consensus ${weightedConsensus.score}/100 (< 70 threshold) — waiting for high-probability A+/B confluence.`
+                                      : consecutiveLosses >= 2
+                                        ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
+                                        : `Full graph & candle scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
 
     const trapReasonUr = blockedByCooldown && cooldownStatus.reasonUr
       ? cooldownStatus.reasonUr
@@ -1016,25 +1099,35 @@ export function evaluateLivePattern(
           ? intelConflictUr
           : newsShockUr
             ? newsShockUr
-            : (candleOpposes || candleNeutralUnconfirmed) && candleScan
-              ? `${candleScan.reasonUr} (${assetName} پر کینڈلز ${isCandidateUp ? 'اپ UP' : 'ڈاؤن DOWN'} کی تائید نہیں کر رہیں)۔`
-              : bookStrongOpposition && bookBrain
-                ? `بک برین فلٹر: ${bookBrain.playbookNameUr} مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
-                : sellingIntoOversoldTrap
-                  ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) سپورٹ کے قریب اوور سولڈ ہے، یہاں ڈاؤن لگانا خطرناک ہے — انتظار کریں۔`
-                  : buyingIntoOverboughtTrap
-                    ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) ریزسٹنس پر اوور باٹ ہے، یہاں اپ لگانا خطرناک ہے — انتظار کریں۔`
-                    : twoClosedBarsOpposeCandidate || closedBarOpposesCandidate
-                      ? `کینڈل مومینٹم گارڈ: آخری بند کینڈلز ${assetName} پر ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف چل رہی ہیں — غلط ٹریڈ روک دی گئی۔`
-                      : counter1mMacroGuard
-                        ? `1 ماہ کا میکرو گارڈ: 30 دن کا بڑا ٹرینڈ ${assetName} پر ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف ہے — انتظار کریں۔`
-                        : counterHtfConflict || counterPrimaryTrendGuard
-                          ? `${assetName} پر ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
-                          : blockedByWeightedThreshold
-                            ? `ویٹڈ کنسنسس اسکور ${weightedConsensus.score}/100 (< 70 حد) — A+/B کنفرمیشن تک انتظار کریں۔`
-                          : consecutiveLosses >= 2
-                            ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
-                            : `${assetName} کا پورا گراف اور کینڈل سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
+            : blockedByPatternReversal
+              ? `لیکویڈیٹی سویپ / ریورسل گارڈ: ${patternOppLabel.nameUr} ${isCandidateUp ? 'بائے (BUY)' : 'سیل (SELL)'} کے مخالف ہے — غلط ٹریڈ روک دی گئی۔`
+              : triggersBothOppose
+                ? `ٹائمنگ گارڈ: ${assetName} پر 2 منٹ اور 1 منٹ دونوں کینڈلز ${isCandidateUp ? 'اوپر (UP)' : 'نیچے (DOWN)'} کے خلاف ہیں — صحیح انٹری کا انتظار کریں۔`
+                : twoClosedBarsOpposeCandidate || closedBarOpposesCandidate
+                  ? `کینڈل مومینٹم گارڈ: آخری بند کینڈلز ${assetName} پر ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف چل رہی ہیں — غلط ٹریڈ روک دی گئی۔`
+                  : blockedByDeadRange
+                    ? `سائیڈ ویز رینج گارڈ: مارکیٹ ابھی رکی ہوئی ہے (ADX ${bookBrain?.adx ?? 0}) اور آرڈر فلو کمزور ہے — اصلی موو تک انتظار کریں۔`
+                    : blockedByOrderflowOpposition
+                      ? `آرڈر فلو گارڈ: لائیو آرڈر فلو (${orderflow?.buyPressurePct ?? 50}% بائے) ${isCandidateUp ? 'بائے' : 'سیل'} کے خلاف ہے — انتظار کریں۔`
+                      : blockedByStrategyOpposition
+                        ? `سٹریٹجی گارڈ: زیادہ تر سٹریٹجیز مخالف سمت میں ہیں (${strategyConsensus?.bullVotes ?? 0} اپ / ${strategyConsensus?.bearVotes ?? 0} ڈاؤن) — انتظار کریں۔`
+                        : (candleOpposes || candleNeutralUnconfirmed) && candleScan
+                          ? `${candleScan.reasonUr} (${assetName} پر کینڈلز ${isCandidateUp ? 'اپ UP' : 'ڈاؤن DOWN'} کی تائید نہیں کر رہیں)۔`
+                          : bookStrongOpposition && bookBrain
+                            ? `بک برین فلٹر: ${bookBrain.playbookNameUr} مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
+                            : sellingIntoOversoldTrap
+                              ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) سپورٹ کے قریب اوور سولڈ ہے، یہاں ڈاؤن لگانا خطرناک ہے — انتظار کریں۔`
+                              : buyingIntoOverboughtTrap
+                                ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) ریزسٹنس پر اوور باٹ ہے، یہاں اپ لگانا خطرناک ہے — انتظار کریں۔`
+                                : counter1mMacroGuard
+                                  ? `1 ماہ کا میکرو گارڈ: 30 دن کا بڑا ٹرینڈ ${assetName} پر ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف ہے — انتظار کریں۔`
+                                  : counterHtfConflict || counterPrimaryTrendGuard
+                                    ? `${assetName} پر ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
+                                    : blockedByWeightedThreshold
+                                      ? `ویٹڈ کنسنسس اسکور ${weightedConsensus.score}/100 (< 70 حد) — A+/B کنفرمیشن تک انتظار کریں۔`
+                                      : consecutiveLosses >= 2
+                                        ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
+                                        : `${assetName} کا پورا گراف اور کینڈل سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
 
     const preAlertConf = Math.min(73, Math.max(58, 54 + Math.round(rawEdge * 0.45)));
     const canEarlyWarn =
@@ -1148,30 +1241,40 @@ export function evaluateLivePattern(
       ? `${primary.nameUr}: اگلی ${expiryLabelUr} کینڈل اوپر (UP) جانے کے مضبوط بک آثار (${confidence}%)۔`
       : `${primary.nameUr}: اگلی ${expiryLabelUr} کینڈل نیچے (DOWN) جانے کے مضبوط بک آثار (${confidence}%)۔`);
 
-  // Strict Risk Management (1:2+ R:R with logical Stop-Loss beyond swing/ATR invalidation)
-  const atrUnit =
-    technical.atr14 && technical.atr14 > 0
-      ? technical.atr14
-      : Math.max(range * 0.14, technical.currentPrice * 0.0004);
+  // Smart Capped Risk Management (realistic per-instrument, per-TF short pips — NEVER uncapped fantasy targets!)
   const entryPrice = technical.currentPrice;
-  const rawRisk = Math.max(
-    atrUnit * 1.35,
-    isUp
-      ? Math.min(atrUnit * 2.5, Math.max(0, entryPrice - technical.supportLevel) + atrUnit * 0.35)
-      : Math.min(atrUnit * 2.5, Math.max(0, technical.resistanceLevel - entryPrice) + atrUnit * 0.35)
-  );
-  const stopLoss = isUp ? entryPrice - rawRisk : entryPrice + rawRisk;
-  const takeProfit1 = isUp ? entryPrice + rawRisk * 1.5 : entryPrice - rawRisk * 1.5;
-  const takeProfit2 = isUp ? entryPrice + rawRisk * 2.3 : entryPrice - rawRisk * 2.3;
+  const priceDec = inferPriceDecimals(entryPrice);
+  const smartPlan = computeSmartForexPipPlan({
+    symbol: assetName,
+    decimals: priceDec,
+    timeframe,
+    entryPrice,
+    direction: isUp ? 'UP' : 'DOWN',
+    atr14: technical.atr14,
+    supportLevel: technical.supportLevel,
+    resistanceLevel: technical.resistanceLevel,
+    confidence,
+    adx: bookBrain?.adx,
+    strategyVotesFor: isUp
+      ? (strategyConsensus?.bullVotes ?? 0)
+      : (strategyConsensus?.bearVotes ?? 0),
+    strategyVotesAgainst: isUp
+      ? (strategyConsensus?.bearVotes ?? 0)
+      : (strategyConsensus?.bullVotes ?? 0),
+    mtfAligned: Boolean(mtfMatrix && mtfMatrix.alignedDirection === (isUp ? 'UP' : 'DOWN')),
+    orderflowAligned: Boolean(orderflow && orderflow.orderflowBias === (isUp ? 'UP' : 'DOWN')),
+    selectedLotSize: 0.1,
+  });
+  const stopLoss = smartPlan.slPrice;
+  const takeProfit1 = smartPlan.tp1Price;
+  const takeProfit2 = smartPlan.tp2Price;
   const tradeSetup = {
     entryPrice,
     stopLoss,
     takeProfit1,
     takeProfit2,
-    riskRewardRatio: '1:2.3',
+    riskRewardRatio: smartPlan.riskRewardTp3,
   };
-
-  const priceDec = inferPriceDecimals(entryPrice);
   const tp1Str = formatPrice(takeProfit1, priceDec);
   const tpDelta = Math.abs(takeProfit1 - entryPrice);
   const tpPct = (tpDelta / Math.max(entryPrice, 1e-9)) * 100;
