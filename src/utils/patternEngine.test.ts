@@ -785,10 +785,120 @@ test('evaluateLivePattern blocks UP signal when last two closed bars are decisiv
   assert.match(res.reasonEn, /last 2 closed candles/i);
 });
 
+test('detectLowerTfReversalOpposition blocks SELL on 1m bullish engulfing/sweep and blocks BUY on 1m bearish sweep', async () => {
+  const { detectLowerTfReversalOpposition } = await import('./patternEngine');
 
+  const bullSweepBars = [
+    { time: 1000, open: 1.2772, high: 1.2773, low: 1.2768, close: 1.2769, volume: 100 },
+    { time: 1060, open: 1.2769, high: 1.2770, low: 1.2766, close: 1.2767, volume: 120 },
+    // Bullish engulfing sweeping 1.27655 low and closing strongly UP
+    { time: 1120, open: 1.2767, high: 1.2772, low: 1.27655, close: 1.2771, volume: 220 },
+  ];
+  const sellGuard = detectLowerTfReversalOpposition(bullSweepBars, false);
+  assert.equal(sellGuard.blocked, true);
+  assert.match(sellGuard.reasonEn, /bullish engulfing|liquidity sweep/i);
 
+  const bearSweepPinBars = [
+    { time: 1000, open: 1.2765, high: 1.2768, low: 1.2764, close: 1.2767, volume: 100 },
+    { time: 1060, open: 1.2767, high: 1.2770, low: 1.2766, close: 1.2769, volume: 110 },
+    // Upper-wick liquidity sweep pin bar snapping DOWN
+    { time: 1120, open: 1.27695, high: 1.2776, low: 1.2768, close: 1.27685, volume: 210 },
+  ];
+  const buyGuard = detectLowerTfReversalOpposition(bearSweepPinBars, true);
+  assert.equal(buyGuard.blocked, true);
+  assert.match(buyGuard.reasonEn, /upper-wick liquidity sweep/i);
+});
 
+test('evaluateLivePattern vetoes SELL at 9% of 30d macro floor and blocks 5m SELL when 1m snaps UP', () => {
+  const tech = makeTechnical({
+    currentPrice: 1.2770,
+    supportLevel: 1.2765,
+    resistanceLevel: 1.2810,
+    bollingerLower: 1.2762,
+    bollingerUpper: 1.2805,
+    trend: 'DOWNTREND',
+    structureBias: 'BEARISH',
+    rsi14: 44,
+    macdHistogram: -0.0002,
+    volumeRatio: 1.2,
+    patterns: [
+      {
+        name: 'Bearish Marubozu',
+        nameUr: 'بیرش ماروبوزو',
+        bias: 'BEARISH',
+        bookReference: 'Steve Nison',
+        strength: 82,
+      },
+    ],
+  });
 
+  // 1) 30d macro floor (9% of range) vetoes exhaustion SELL
+  const floorRes = evaluateLivePattern(
+    tech,
+    'GBP/USD',
+    '5m',
+    [],
+    300,
+    [],
+    [],
+    'DOWNTREND',
+    {
+      snapshots: [],
+      macroBias: 'DOWNTREND',
+      macro1mBias: 'DOWNTREND',
+      macro1mRangePct: 9,
+      intradayBias: 'DOWN',
+      bullishCount: 0,
+      bearishCount: 3,
+      neutralCount: 2,
+      alignedDirection: 'DOWN',
+      alignmentScore: 60,
+      conflictReasonEn: null,
+      conflictReasonUr: null,
+    },
+    null,
+    Date.UTC(2026, 11, 18, 21, 20, 0)
+  );
+  assert.ok(floorRes);
+  assert.equal(floorRes.direction, 'SKIP');
+  assert.equal(floorRes.confirmed, false);
+  assert.equal(floorRes.tradeVerdictStatus, 'WRONG_TRADE');
 
+  // 2) Live 1m bullish sweep opposes 5m SELL even without floor
+  const sweep1m = [
+    { time: 1000, open: 1.2773, high: 1.2774, low: 1.2768, close: 1.2769, volume: 100 },
+    { time: 1060, open: 1.2769, high: 1.2770, low: 1.2766, close: 1.2767, volume: 120 },
+    { time: 1120, open: 1.2767, high: 1.2772, low: 1.27655, close: 1.2771, volume: 220 },
+  ];
+  const revRes = evaluateLivePattern(
+    tech,
+    'GBP/USD',
+    '5m',
+    [],
+    300,
+    [],
+    [],
+    'DOWNTREND',
+    null,
+    null,
+    Date.UTC(2026, 11, 18, 21, 20, 0),
+    undefined,
+    { lowerTfCandles: sweep1m }
+  );
+  assert.ok(revRes);
+  assert.equal(revRes.direction, 'SKIP');
+  assert.equal(revRes.confirmed, false);
+  assert.match(revRes.reasonEn, /1m Reversal Guard/i);
+});
 
-
+test('formatPktChartTime formats UTC timestamps strictly in PKT (UTC+5) 12-hour AM/PM', async () => {
+  const { formatPktChartTime } = await import('../components/CandlestickChart');
+  // 21:13 UTC => 02:13 AM PKT (next day)
+  assert.equal(formatPktChartTime(Date.UTC(2026, 11, 18, 21, 13, 0), '1m', false), '2:13 AM');
+  // 21:41 UTC => 02:41 AM PKT (next day)
+  assert.equal(formatPktChartTime(Date.UTC(2026, 11, 18, 21, 41, 0), '5m', false), '2:41 AM');
+  // 19:00 UTC => 12:00 AM PKT (midnight edge case)
+  assert.equal(formatPktChartTime(Date.UTC(2026, 11, 18, 19, 0, 0), '1m', false), '12:00 AM');
+  // 07:30 UTC => 12:30 PM PKT (noon edge case)
+  assert.equal(formatPktChartTime(Date.UTC(2026, 11, 18, 7, 30, 0), '1m', false), '12:30 PM');
+});

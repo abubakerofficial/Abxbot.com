@@ -215,8 +215,8 @@ export const MASTER_TRADER_BRAIN = [
   `CORE RULES FOR SCANNING CHARTS & GIVING SIGNALS:`,
   `1. NEVER trade based on a single candlestick pattern alone. A signal is ONLY valid at a Key Level (Major Support, Major Resistance, VWAP, Order Block, FVG, or Supply/Demand Zone).`,
   `2. ORDERFLOW & 12 WORLD STRATEGIES: Confirm bar delta pressure, Cumulative Volume Delta (CVD) divergence, buyer/seller absorption wicks, stacked imbalances, ICT Liquidity Sweeps + MSS, Session Opening Range Breakouts, S/R Polarity Flips, Turtle Soup, and Holy Grail ADX>24 pullbacks.`,
-  `3. 1m & 5m MICRO-CANDLE PRECISION: Extract exact entries from small 1m/5m candles using Volman micro-buildup breakouts, Nison engulfing/pinbar rejections, close-location dominance, and lower-wick/upper-wick exhaustion.`,
-  `4. FOREX FACTORY SCHEDULED NEWS (FOREX MODE ONLY): Respect upcoming HIGH-IMPACT scheduled economic news times (CPI, NFP, FOMC, ECB, BoJ, BoE). Avoid whipping into pre/post-release freeze windows and weigh forecast-vs-previous bias strictly in Forex mode. In Quotex OTC mode, external news & exchange depth are AUTO-OFF.`,
+  `3. 1m & 5m MICRO-CANDLE PRECISION: Extract exact entries from small 1m/5m candles using Volman micro-buildup breakouts, Nison engulfing/pinbar rejections, close-location dominance, and lower-wick/upper-wick exhaustion. NEVER fire SELL at the bottom <=15% of the 30-day range or into a 1m bullish sweep/engulfing bounce. NEVER fire BUY at the top >=85% ceiling or into a 1m bearish sweep.`,
+  `4. FOREX FACTORY SCHEDULED NEWS (FOREX MODE ONLY): Respect ONLY news directly relevant to the selected pair's actual currencies (e.g., NEVER apply Eurozone ECB headlines to GBP/USD). Avoid whipping into pre/post-release freeze windows and weigh forecast-vs-previous bias strictly in Forex mode. In Quotex OTC mode, external news & exchange depth are AUTO-OFF.`,
   `5. FAKEOUT & CHOPPY MARKET FILTER: If the market is sideways/ranging in mid-range chop, dead-zone micro-bars (<0.42x ATR), or wicks are erratic with no clear structure, strictly output SKIP ("NO TRADE / WAIT").`,
   `6. HEADROOM & OVEREXTENSION GUARD: Never buy directly underneath Resistance or round numbers (.00/.50), never sell directly onto Support, and never chase price stretched >2.45x ATR from EMA9.`,
   `7. DURATION, TARGET & SINGLE-FOCUS DISCIPLINE: State exact holding duration in minutes/seconds, expected target zone, and explicit TAKE vs END/EXIT command.`,
@@ -623,13 +623,16 @@ export async function analyzeChartWithGemini(
           ? 'DOWN'
           : 'SKIP';
 
-    const normalizedConfidence = Math.min(96, Math.max(50, Number(parsed.confidence) || 74));
-    const geminiShouldTrade = normalizedSignal !== 'SKIP' && Boolean(parsed.shouldTrade ?? true);
+    const normalizedConfidence = Math.min(89, Math.max(50, Number(parsed.confidence) || 72));
+    const deterministicHardVeto = fallbackPayload?.tradeVerdictStatus === 'WRONG_TRADE';
+    const finalSignal = deterministicHardVeto ? 'SKIP' : normalizedSignal;
+    const geminiShouldTrade =
+      !deterministicHardVeto && finalSignal !== 'SKIP' && Boolean(parsed.shouldTrade ?? true);
     const fallbackRisk =
       typeof fallbackPayload?.wrongTradeRiskPct === 'number'
         ? fallbackPayload.wrongTradeRiskPct
         : geminiShouldTrade
-          ? Math.max(11, 100 - normalizedConfidence)
+          ? Math.max(12, 100 - normalizedConfidence)
           : 76;
 
     const resolvedExpiry = String(parsed.suggestedExpiry ?? selectedExpiry);
@@ -646,9 +649,9 @@ export async function analyzeChartWithGemini(
         asset,
         timeframe,
         sourceMode,
-        signal: normalizedSignal,
+        signal: finalSignal,
         shouldTrade: geminiShouldTrade,
-        confidence: normalizedConfidence,
+        confidence: geminiShouldTrade ? normalizedConfidence : Math.min(68, normalizedConfidence),
         suggestedExpiry: resolvedExpiry,
         recommendedMinutes: parsedMinutes,
         patternDetected: String(parsed.patternDetected ?? 'Price Action Setup'),

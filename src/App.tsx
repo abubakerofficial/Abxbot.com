@@ -410,17 +410,49 @@ export default function App() {
   const effectiveSpreadGuard = isStrictOtcActive ? null : syncSpreadGuard;
   const effectiveCsmSmt = isStrictOtcActive ? null : syncCsmSmt;
   const effectiveExpirySeconds = forexOnlyMode ? timeframeToSeconds(timeframe) : expirySeconds;
+  const expiryMatchedTf: Timeframe =
+    effectiveExpirySeconds >= 86400
+      ? '1d'
+      : effectiveExpirySeconds >= 14400
+        ? '4h'
+        : effectiveExpirySeconds >= 3600
+          ? '1h'
+          : effectiveExpirySeconds >= 900
+            ? '15m'
+            : effectiveExpirySeconds >= 300
+              ? '5m'
+              : effectiveExpirySeconds >= 120
+                ? '2m'
+                : '1m';
+  const analysisCandles =
+    !forexOnlyMode &&
+    timeframe !== expiryMatchedTf &&
+    effectiveMtfBundle?.[expiryMatchedTf] &&
+    effectiveMtfBundle[expiryMatchedTf]!.length >= 16
+      ? effectiveMtfBundle[expiryMatchedTf]!
+      : candles;
+  const analysisTf = analysisCandles === candles ? timeframe : expiryMatchedTf;
+  const analysisTechnical = useMemo(
+    () => (analysisCandles === candles ? technical : computeTechnicalSummary(analysisCandles)),
+    [analysisCandles, candles, technical]
+  );
+  const lowerTfCandles =
+    effectiveMtfBundle?.['1m'] && effectiveMtfBundle['1m']!.length >= 3
+      ? effectiveMtfBundle['1m']!
+      : timeframe === '1m'
+        ? candles
+        : undefined;
   const livePattern = useMemo(
     () =>
       marketStatus.isOpen
         ? evaluateLivePattern(
-            technical,
+            analysisTechnical,
             asset.displayName,
-            timeframe,
+            analysisTf,
             experienceTrades,
             effectiveExpirySeconds,
             priceTicks,
-            candles,
+            analysisCandles,
             htfTrend,
             mtfMatrix,
             effectiveMarketIntelligence,
@@ -431,18 +463,19 @@ export default function App() {
               spreadGuard: effectiveSpreadGuard,
               csmSmt: effectiveCsmSmt,
               cooldownUnlockedAt,
+              lowerTfCandles,
             }
           )
         : null,
     [
       marketStatus.isOpen,
-      technical,
+      analysisTechnical,
       asset.displayName,
-      timeframe,
+      analysisTf,
       experienceTrades,
       effectiveExpirySeconds,
       priceTicks,
-      candles,
+      analysisCandles,
       htfTrend,
       mtfMatrix,
       effectiveMarketIntelligence,
@@ -453,6 +486,7 @@ export default function App() {
       effectiveSpreadGuard,
       effectiveCsmSmt,
       cooldownUnlockedAt,
+      lowerTfCandles,
     ]
   );
 

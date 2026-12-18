@@ -161,18 +161,20 @@ test('QUOTEX_ASSETS catalog wires multi-exchange, Binance Futures Gold/Silver, S
 
 test('parseRssHeadlines and analyzeNewsCatalysts score macro Fed/Dollar news accurately for Gold, USD/JPY, and BTC', async () => {
   const { parseRssHeadlines, analyzeNewsCatalysts } = await import('./marketIntelligence');
+  const freshPub1 = new Date(Date.now() - 2 * 3600 * 1000).toUTCString();
+  const freshPub2 = new Date(Date.now() - 5 * 3600 * 1000).toUTCString();
   const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
     <rss version="2.0"><channel>
       <item>
         <title>Gold tumbles as hotter CPI and hawkish Fed lift US dollar - Reuters</title>
         <link>https://www.reuters.com/markets/gold-cpi</link>
-        <pubDate>Thu, 15 Jan 2026 14:30:00 GMT</pubDate>
+        <pubDate>${freshPub1}</pubDate>
         <source url="https://www.reuters.com">Reuters</source>
       </item>
       <item>
         <title>Treasury yields surge after strong NFP payrolls report - Bloomberg</title>
         <link>https://www.bloomberg.com/markets/yields</link>
-        <pubDate>Thu, 15 Jan 2026 13:30:00 GMT</pubDate>
+        <pubDate>${freshPub2}</pubDate>
         <source url="https://www.bloomberg.com">Bloomberg</source>
       </item>
     </channel></rss>`;
@@ -190,6 +192,40 @@ test('parseRssHeadlines and analyzeNewsCatalysts score macro Fed/Dollar news acc
   // Strong USD + hawkish Fed lifts USD-base pair USD/JPY
   const usdJpyNews = analyzeNewsCatalysts(parsed, 'USDJPY', 'USD/JPY');
   assert.equal(usdJpyNews.bias, 'UP');
+});
+
+test('analyzeNewsCatalysts rejects unrelated ECB news on GBP/USD and neutralizes stale headlines older than 48h', async () => {
+  const { analyzeNewsCatalysts } = await import('./marketIntelligence');
+  const freshPub = new Date(Date.now() - 3 * 3600 * 1000).toUTCString();
+  const stalePub = new Date(Date.now() - 72 * 3600 * 1000).toUTCString();
+
+  const headlines = [
+    {
+      title: 'ECB policymakers divided over higher inflation projections - Reuters - FXStreet',
+      publisher: 'FXStreet',
+      url: 'https://www.fxstreet.com/news/ecb',
+      publishedAt: freshPub,
+    },
+    {
+      title: 'GBP/USD plunges as BoE hints at surprise rate cut',
+      publisher: 'Reuters',
+      url: 'https://www.reuters.com/markets/gbp',
+      publishedAt: stalePub,
+    },
+  ];
+
+  // ECB news MUST be excluded from GBP/USD; stale GBP news MUST stay NEUTRAL/LOW
+  const gbpRes = analyzeNewsCatalysts(headlines, 'GBPUSD', 'GBP/USD');
+  assert.equal(gbpRes.events.length, 1);
+  assert.doesNotMatch(gbpRes.events[0].title, /ECB/i);
+  assert.equal(gbpRes.events[0].bias, 'NEUTRAL');
+  assert.equal(gbpRes.events[0].impact, 'LOW');
+  assert.equal(gbpRes.bias, 'NEUTRAL');
+
+  // Same ECB headline SHOULD remain relevant on EUR/USD
+  const eurRes = analyzeNewsCatalysts(headlines, 'EURUSDT', 'EUR/USD');
+  assert.equal(eurRes.events.length, 1);
+  assert.match(eurRes.events[0].title, /ECB/i);
 });
 
 test('parseForexFactoryCalendar computes PKT time, pair relevance, forecast bias, and high-impact news freeze', async () => {

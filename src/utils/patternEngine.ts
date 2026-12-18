@@ -112,6 +112,88 @@ export interface EvaluateLivePatternOptions {
   csmSmt?: CurrencyStrengthSnapshot | null;
   dailyBaselineUsd?: number;
   cooldownUnlockedAt?: number;
+  lowerTfCandles?: Candle[];
+}
+
+/**
+ * Inspects real-time 1m trigger bars for an immediate liquidity-sweep rejection,
+ * engulfing reversal, or 2-bar momentum bounce opposing a higher-TF signal.
+ * Stops 5m/15m SELL entries right when 1m just swept lows & snapped UP (and vice versa).
+ */
+export function detectLowerTfReversalOpposition(
+  lowerTfCandles: Candle[] | undefined,
+  candidateIsUp: boolean
+): { blocked: boolean; reasonEn: string; reasonUr: string } {
+  if (!lowerTfCandles || lowerTfCandles.length < 3) {
+    return { blocked: false, reasonEn: '', reasonUr: '' };
+  }
+  const bars = lowerTfCandles.slice(-3);
+  const prev = bars[bars.length - 2];
+  const last = bars[bars.length - 1];
+  const prev2 = bars[0];
+  const lastRange = Math.max(last.high - last.low, 1e-9);
+  const prevRange = Math.max(prev.high - prev.low, 1e-9);
+  const lastLowerWick = Math.min(last.open, last.close) - last.low;
+  const lastUpperWick = last.high - Math.max(last.open, last.close);
+  const prevLowerWick = Math.min(prev.open, prev.close) - prev.low;
+  const prevUpperWick = prev.high - Math.max(prev.open, prev.close);
+
+  if (!candidateIsUp) {
+    // Opposing bullish reversal on 1m while considering SELL
+    const bullishPinBar =
+      (lastLowerWick / lastRange >= 0.5 && last.close >= last.open) ||
+      (prevLowerWick / prevRange >= 0.52 && prev.close >= prev.open);
+    const bullishEngulfing =
+      prev.close < prev.open &&
+      last.close > last.open &&
+      last.close >= prev.open &&
+      last.low <= prev.low;
+    const twoGreenBounce =
+      prev.close > prev.open &&
+      last.close > last.open &&
+      last.close > prev.close &&
+      prev.low <= prev2.low;
+    if (bullishEngulfing || bullishPinBar || twoGreenBounce) {
+      const label = bullishEngulfing
+        ? '1m bullish engulfing'
+        : bullishPinBar
+          ? '1m lower-wick liquidity sweep'
+          : '1m 2-bar green bounce';
+      return {
+        blocked: true,
+        reasonEn: `Live 1m Reversal Guard: ${label} just snapped UP against SELL — skipping exhaustion short.`,
+        reasonUr: `لائیو 1 منٹ ریورسل گارڈ: 1 منٹ گراف پر اپ کی طرف مضبوط ریجیکشن/باؤنس آ گیا ہے — غلط سیل ٹریڈ روک دی گئی۔`,
+      };
+    }
+  } else {
+    // Opposing bearish reversal on 1m while considering BUY
+    const bearishPinBar =
+      (lastUpperWick / lastRange >= 0.5 && last.close <= last.open) ||
+      (prevUpperWick / prevRange >= 0.52 && prev.close <= prev.open);
+    const bearishEngulfing =
+      prev.close > prev.open &&
+      last.close < last.open &&
+      last.close <= prev.open &&
+      last.high >= prev.high;
+    const twoRedDrop =
+      prev.close < prev.open &&
+      last.close < last.open &&
+      last.close < prev.close &&
+      prev.high >= prev2.high;
+    if (bearishEngulfing || bearishPinBar || twoRedDrop) {
+      const label = bearishEngulfing
+        ? '1m bearish engulfing'
+        : bearishPinBar
+          ? '1m upper-wick liquidity sweep'
+          : '1m 2-bar red drop';
+      return {
+        blocked: true,
+        reasonEn: `Live 1m Reversal Guard: ${label} just snapped DOWN against BUY — skipping exhaustion long.`,
+        reasonUr: `لائیو 1 منٹ ریورسل گارڈ: 1 منٹ گراف پر ڈاؤن کی طرف مضبوط ریجیکشن آ گیا ہے — غلط بائے ٹریڈ روک دی گئی۔`,
+      };
+    }
+  }
+  return { blocked: false, reasonEn: '', reasonUr: '' };
 }
 
 export function timeframeToSeconds(tf: Timeframe): number {
@@ -679,15 +761,31 @@ export function evaluateLivePattern(
   const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < 26;
   const blockedByLossShield = consecutiveLosses >= 2 && candidateChecks < 3;
 
-  // 100-Year Anti-Trap Exhaustion Guards (Al Brooks / Wyckoff / RSI Mean-Reversion)
-  // Never sell into extreme oversold exhaustion right on Support; never buy into extreme overbought right at Resistance.
+  // 100-Year Anti-Trap Exhaustion Guards (Al Brooks / Wyckoff / RSI Mean-Reversion / 30d Range Floor-Ceiling)
+  // Never sell into extreme oversold exhaustion or bottom 15% of 30d range; never buy into extreme ceiling >= 85%.
+  const macroRangePct =
+    typeof mtfMatrix?.macro1mRangePct === 'number' ? mtfMatrix.macro1mRangePct : null;
+  const sellingIntoMacroFloor =
+    !isScalpHorizon &&
+    !isCandidateUp &&
+    macroRangePct !== null &&
+    macroRangePct <= 15 &&
+    !(technical.rsi14 >= 60 && posInRange >= 0.65);
+  const buyingIntoMacroCeiling =
+    !isScalpHorizon &&
+    isCandidateUp &&
+    macroRangePct !== null &&
+    macroRangePct >= 85 &&
+    !(technical.rsi14 <= 40 && posInRange <= 0.35);
+
   const sellingIntoOversoldTrap =
     !isCandidateUp &&
     (technical.rsi14 <= 26 ||
       (posInRange <= 0.12 && technical.rsi14 <= 34) ||
       (technical.bollingerLower > 0 &&
         technical.currentPrice <= technical.bollingerLower * 1.0001 &&
-        technical.rsi14 <= 34));
+        technical.rsi14 <= 34) ||
+      sellingIntoMacroFloor);
 
   const buyingIntoOverboughtTrap =
     isCandidateUp &&
@@ -695,7 +793,13 @@ export function evaluateLivePattern(
       (posInRange >= 0.88 && technical.rsi14 >= 66) ||
       (technical.bollingerUpper > 0 &&
         technical.currentPrice >= technical.bollingerUpper * 0.9999 &&
-        technical.rsi14 >= 66));
+        technical.rsi14 >= 66) ||
+      buyingIntoMacroCeiling);
+
+  const lowerTfReversal =
+    !isScalpHorizon && timeframe !== '1m' && options?.lowerTfCandles?.length
+      ? detectLowerTfReversalOpposition(options.lowerTfCandles, isCandidateUp)
+      : { blocked: false, reasonEn: '', reasonUr: '' };
 
   // Elder Triple Screen HTF Conflict Guard: avoid counter-1H-trend entries on 1m+ unless strong key-level setup
   const atKeyReversalZone =
@@ -919,6 +1023,7 @@ export function evaluateLivePattern(
     blockedByPatternReversal ||
     sellingIntoOversoldTrap ||
     buyingIntoOverboughtTrap ||
+    lowerTfReversal.blocked ||
     counterHtfConflict ||
     counterPrimaryTrendGuard ||
     counter1mMacroGuard ||
@@ -1069,12 +1174,18 @@ export function evaluateLivePattern(
                           ? `${candleScan.reasonEn} (${assetName} blocked — candle anatomy does not confirm ${isCandidateUp ? 'UP' : 'DOWN'}).`
                           : bookStrongOpposition && bookBrain
                             ? `Book Brain opposes ${isCandidateUp ? 'UP' : 'DOWN'} (${bookBrain.playbookNameEn}: ${bookBrain.signals.slice(0, 2).join(', ')}) — waiting for alignment.`
-                            : sellingIntoOversoldTrap
-                              ? `Anti-trap filter blocked SELL on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is oversold near Support — waiting for clean setup.`
-                              : buyingIntoOverboughtTrap
-                                ? `Anti-trap filter blocked BUY on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is overbought near Resistance — waiting for pullback.`
-                                : counter1mMacroGuard
-                                  ? `1-Month Macro Cycle Guard: 30-day macro trend opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for alignment.`
+                            : lowerTfReversal.blocked
+                              ? lowerTfReversal.reasonEn
+                              : sellingIntoMacroFloor
+                                ? `30d Discount Floor Guard: ${assetName} is at ${macroRangePct}% of its 30-day range — refusing to chase SELL right at the bottom floor.`
+                                : buyingIntoMacroCeiling
+                                  ? `30d Premium Ceiling Guard: ${assetName} is at ${macroRangePct}% of its 30-day range — refusing to chase BUY right at the top ceiling.`
+                                  : sellingIntoOversoldTrap
+                                    ? `Anti-trap filter blocked SELL on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is oversold near Support — waiting for clean setup.`
+                                    : buyingIntoOverboughtTrap
+                                      ? `Anti-trap filter blocked BUY on ${assetName}: RSI (${technical.rsi14.toFixed(0)}) is overbought near Resistance — waiting for pullback.`
+                                      : counter1mMacroGuard
+                                        ? `1-Month Macro Cycle Guard: 30-day macro trend opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for alignment.`
                                   : counterHtfConflict || counterPrimaryTrendGuard
                                     ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
                                     : blockedByWeightedThreshold
@@ -1115,12 +1226,18 @@ export function evaluateLivePattern(
                           ? `${candleScan.reasonUr} (${assetName} پر کینڈلز ${isCandidateUp ? 'اپ UP' : 'ڈاؤن DOWN'} کی تائید نہیں کر رہیں)۔`
                           : bookStrongOpposition && bookBrain
                             ? `بک برین فلٹر: ${bookBrain.playbookNameUr} مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
-                            : sellingIntoOversoldTrap
-                              ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) سپورٹ کے قریب اوور سولڈ ہے، یہاں ڈاؤن لگانا خطرناک ہے — انتظار کریں۔`
-                              : buyingIntoOverboughtTrap
-                                ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) ریزسٹنس پر اوور باٹ ہے، یہاں اپ لگانا خطرناک ہے — انتظار کریں۔`
-                                : counter1mMacroGuard
-                                  ? `1 ماہ کا میکرو گارڈ: 30 دن کا بڑا ٹرینڈ ${assetName} پر ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف ہے — انتظار کریں۔`
+                            : lowerTfReversal.blocked
+                              ? lowerTfReversal.reasonUr
+                              : sellingIntoMacroFloor
+                                ? `30 دن ڈسکاؤنٹ فلور گارڈ: ${assetName} اپنی 30 دن کی رینج کے بالکل نچلے حصے (${macroRangePct}%) پر ہے — یہاں ڈاؤن/سیل کرنا خطرناک ہے، انتظار کریں۔`
+                                : buyingIntoMacroCeiling
+                                  ? `30 دن پریمیم سیلنگ گارڈ: ${assetName} اپنی 30 دن کی رینج کے بالکل اوپری حصے (${macroRangePct}%) پر ہے — یہاں بائے/اپ کرنا خطرناک ہے، انتظار کریں۔`
+                                  : sellingIntoOversoldTrap
+                                    ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) سپورٹ کے قریب اوور سولڈ ہے، یہاں ڈاؤن لگانا خطرناک ہے — انتظار کریں۔`
+                                    : buyingIntoOverboughtTrap
+                                      ? `حفاظتی فلٹر: ${assetName} پر RSI (${technical.rsi14.toFixed(0)}) ریزسٹنس پر اوور باٹ ہے، یہاں اپ لگانا خطرناک ہے — انتظار کریں۔`
+                                      : counter1mMacroGuard
+                                        ? `1 ماہ کا میکرو گارڈ: 30 دن کا بڑا ٹرینڈ ${assetName} پر ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف ہے — انتظار کریں۔`
                                   : counterHtfConflict || counterPrimaryTrendGuard
                                     ? `${assetName} پر ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
                                     : blockedByWeightedThreshold
@@ -1203,7 +1320,7 @@ export function evaluateLivePattern(
 
   const isUp = isCandidateUp;
   const checksPassed = candidateChecks;
-  const confidence = Math.min(91, Math.max(69, 61 + Math.round(adjustedEdge * 0.65)));
+  const confidence = Math.min(89, Math.max(66, 59 + Math.round(adjustedEdge * 0.6)));
   const minConfirmedChecks = consecutiveLosses >= 2 ? 4 : 3;
   const minConfirmedConfidence = isScalpHorizon ? 68 : 70;
   const isConfirmed = checksPassed >= minConfirmedChecks && confidence >= minConfirmedConfidence;

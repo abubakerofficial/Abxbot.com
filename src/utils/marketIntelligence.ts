@@ -324,11 +324,71 @@ export function analyzeNewsCatalysts(
   const isUsdQuote = isGoldOrSilver || (quoteCurr === 'USD' && baseCurr !== 'USD');
   const isUsdBase = baseCurr === 'USD' && quoteCurr !== 'USD' && !isGoldOrSilver;
 
+  const currencyPatterns: Record<string, RegExp> = {
+    EUR: /\b(eur|euro|ecb|eurozone|lagarde|germany|french)\b/i,
+    GBP: /\b(gbp|pound|sterling|cable|boe|bank of england|uk|britain|british|bailey)\b/i,
+    JPY: /\b(jpy|yen|boj|bank of japan|japan|ueda)\b/i,
+    USD: /\b(usd|dollar|dxy|fed|fomc|powell|federal reserve|us cpi|nonfarm|nfp|payroll|treasury|us inflation|us gdp)\b/i,
+    AUD: /\b(aud|aussie|rba|australia|australian)\b/i,
+    NZD: /\b(nzd|kiwi|rbnz|new zealand)\b/i,
+    CAD: /\b(cad|loonie|boc|bank of canada|canada)\b/i,
+    CHF: /\b(chf|franc|snb|switzerland|swiss)\b/i,
+    XAU: /\b(gold|xau|bullion|precious metal)\b/i,
+    XAG: /\b(silver|xag|bullion)\b/i,
+    BTC: /\b(btc|bitcoin|etf|crypto|satoshi)\b/i,
+  };
+  const relevantCodes = new Set<string>();
+  if (isGoldOrSilver) {
+    relevantCodes.add(/XAG|SILVER/i.test(`${symbol} ${cleanName}`) ? 'XAG' : 'XAU');
+    relevantCodes.add('USD');
+  } else if (/BTC/i.test(symbol)) {
+    relevantCodes.add('BTC');
+    relevantCodes.add('USD');
+  } else {
+    if (baseCurr && currencyPatterns[baseCurr]) relevantCodes.add(baseCurr);
+    if (quoteCurr && currencyPatterns[quoteCurr]) relevantCodes.add(quoteCurr);
+  }
+  const exclusiveForeignTags: Array<[string, RegExp]> = [
+    ['EUR', /\b(ecb|eurozone|lagarde|eur\/usd|eur\/jpy|eur\/gbp)\b/i],
+    ['JPY', /\b(boj|bank of japan|ueda|japanese yen|usd\/jpy)\b/i],
+    ['GBP', /\b(boe|bank of england|bailey|british pound|gbp\/usd)\b/i],
+    ['AUD', /\b(rba|reserve bank of australia|aud\/usd)\b/i],
+    ['CAD', /\b(bank of canada|boc|usd\/cad)\b/i],
+    ['CHF', /\b(snb|swiss national bank|usd\/chf)\b/i],
+    ['NZD', /\b(rbnz|reserve bank of new zealand|nzd\/usd)\b/i],
+  ];
+
+  const usMacroOnlyPattern =
+    /\b(dxy|fed|fomc|powell|federal reserve|us cpi|nonfarm|nfp|payroll|treasury|us inflation|us gdp|us dollar)\b/i;
+
+  const isHeadlineRelevant = (title: string): boolean => {
+    if (relevantCodes.size === 0) return true;
+    const hitsForeignExclusive = exclusiveForeignTags.some(
+      ([code, rx]) => !relevantCodes.has(code) && rx.test(title)
+    );
+    if (hitsForeignExclusive) {
+      // If a headline targets another central bank / FX pair (e.g. BoE / GBP/USD),
+      // only keep it if it also names this pair's own non-USD currency or a genuine US macro/Fed driver
+      // (never match just the "USD" substring inside "GBP/USD").
+      const matchesOwnNonUsd = Array.from(relevantCodes).some(
+        (code) => code !== 'USD' && currencyPatterns[code]?.test(title)
+      );
+      const matchesUsMacro = relevantCodes.has('USD') && usMacroOnlyPattern.test(title);
+      return matchesOwnNonUsd || matchesUsMacro;
+    }
+    return Array.from(relevantCodes).some((code) => currencyPatterns[code]?.test(title));
+  };
+
+  const nowMs = Date.now();
+  const MAX_FRESH_NEWS_MS = 48 * 3600 * 1000;
   const events: NewsCatalystEvent[] = [];
   let weightedSum = 0;
 
-  for (const h of headlines.slice(0, 8)) {
+  for (const h of headlines.slice(0, 12)) {
+    if (!isHeadlineRelevant(h.title)) continue;
     const t = h.title.toLowerCase();
+    const pubMs = h.publishedAt ? Date.parse(h.publishedAt) : NaN;
+    const isFresh = !Number.isFinite(pubMs) || Math.abs(nowMs - pubMs) <= MAX_FRESH_NEWS_MS;
     let score = 0;
 
     // Direct asset direction cues
@@ -357,17 +417,28 @@ export function analyzeNewsCatalysts(
         ? 1.25
         : 1.0;
 
-    const itemBias: NewsCatalystEvent['bias'] =
-      score > 0.2 ? 'UP' : score < -0.2 ? 'DOWN' : 'NEUTRAL';
-    const impact: NewsCatalystEvent['impact'] = HIGH_IMPACT_TERMS.test(h.title)
-      ? 'HIGH'
-      : Math.abs(score) >= 0.8
-        ? 'MEDIUM'
-        : 'LOW';
+    const itemBias: NewsCatalystEvent['bias'] = !isFresh
+      ? 'NEUTRAL'
+      : score > 0.2
+        ? 'UP'
+        : score < -0.2
+          ? 'DOWN'
+          : 'NEUTRAL';
+    const impact: NewsCatalystEvent['impact'] = !isFresh
+      ? 'LOW'
+      : HIGH_IMPACT_TERMS.test(h.title)
+        ? 'HIGH'
+        : Math.abs(score) >= 0.8
+          ? 'MEDIUM'
+          : 'LOW';
 
-    weightedSum += (itemBias === 'UP' ? 1 : itemBias === 'DOWN' ? -1 : 0) * authorityWeight * (impact === 'HIGH' ? 1.3 : 1);
+    if (isFresh) {
+      weightedSum +=
+        (itemBias === 'UP' ? 1 : itemBias === 'DOWN' ? -1 : 0) *
+        authorityWeight *
+        (impact === 'HIGH' ? 1.3 : 1);
+    }
 
-    const pubMs = h.publishedAt ? Date.parse(h.publishedAt) : NaN;
     events.push({
       title: h.title,
       publisher: h.publisher,
@@ -377,6 +448,7 @@ export function analyzeNewsCatalysts(
       publishedAt: h.publishedAt,
       publishedPktLabel: Number.isFinite(pubMs) ? formatPktFullDateTimeLabel(pubMs) : undefined,
     });
+    if (events.length >= 8) break;
   }
 
   const ranked = [...events].sort((a, b) => {

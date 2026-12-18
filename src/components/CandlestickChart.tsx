@@ -20,6 +20,29 @@ export interface LiveQuoteSnapshot {
   timeMs: number;
 }
 
+/**
+ * Formats an epoch timestamp strictly in PKT (UTC+5) 12-hour AM/PM format
+ * so the chart X-axis matches Exness & the TopBotBar identically on every device.
+ */
+export function formatPktChartTime(
+  epochMs: number,
+  timeframe: Timeframe,
+  includeDate = false
+): string {
+  const shifted = new Date(epochMs + 5 * 3600 * 1000);
+  const dd = String(shifted.getUTCDate()).padStart(2, '0');
+  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const h24 = shifted.getUTCHours();
+  const mins = String(shifted.getUTCMinutes()).padStart(2, '0');
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+
+  if (timeframe === '1d') return `${dd}/${mm}`;
+  if (includeDate) return `${dd}/${mm} ${h12}:${mins} ${ampm}`;
+  if (timeframe === '1h' || timeframe === '4h') return `${dd}/${mm} ${h12}${ampm}`;
+  return `${h12}:${mins} ${ampm}`;
+}
+
 export interface ChartKeyLevels {
   pdh?: number;
   pdl?: number;
@@ -409,26 +432,20 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             ctx.fillText(formatPrice(val, currAsset.decimals), width - padRight + 6, y + 3.5);
           }
 
-          // Time axis labels + vertical dashed MT5 gridlines
+          // Time axis labels + vertical dashed MT5 gridlines (Synced PKT UTC+5 like Exness)
           ctx.textAlign = 'center';
-          const labelEvery = Math.max(5, Math.floor(visibleCandles.length / 6));
-          const showDate = currTf === '1h' || currTf === '4h' || currTf === '1d';
+          const labelEvery = Math.max(5, Math.floor(visibleCandles.length / 5));
           for (let i = 0; i < visibleCandles.length; i += labelEvery) {
             const c = visibleCandles[i];
             const x = indexToX(i);
-            if (x < padLeft + 18 || x > width - padRight - 32) continue;
+            if (x < padLeft + 26 || x > width - padRight - 42) continue;
             ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
             ctx.beginPath();
             ctx.moveTo(x, padTop);
             ctx.lineTo(x, padTop + chartH);
             ctx.stroke();
 
-            const dt = new Date(c.time * 1000);
-            const timeStr = showDate
-              ? currTf === '1d'
-                ? `${dt.getDate()}/${dt.getMonth() + 1}`
-                : `${dt.getDate()}/${dt.getMonth() + 1} ${String(dt.getHours()).padStart(2, '0')}h`
-              : `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+            const timeStr = formatPktChartTime(c.time * 1000, currTf, false);
             ctx.fillStyle = '#7C8BA1';
             ctx.fillText(timeStr, x, height - 7);
           }
@@ -442,19 +459,14 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           ctx.lineTo(width - padRight, padTop + chartH + 2);
           ctx.stroke();
 
-          // Always stamp the exact live forming candle time at the right edge so clock sync is unmistakable
+          // Always stamp the exact live forming candle PKT clock at the right edge matching Exness
           if (currSlice.isAtLiveEdge && visibleCandles.length > 0) {
-            const lastBarX = Math.min(width - padRight - 14, indexToX(visibleCandles.length - 1));
-            const liveDt = new Date(effectiveNowMs);
-            const liveClockStr = showDate
-              ? currTf === '1d'
-                ? `${liveDt.getDate()}/${liveDt.getMonth() + 1}`
-                : `${String(liveDt.getHours()).padStart(2, '0')}:${String(liveDt.getMinutes()).padStart(2, '0')}`
-              : `${String(liveDt.getHours()).padStart(2, '0')}:${String(liveDt.getMinutes()).padStart(2, '0')}`;
+            const lastBarX = Math.min(width - padRight - 24, indexToX(visibleCandles.length - 1));
+            const liveClockStr = formatPktChartTime(effectiveNowMs, currTf, false);
             ctx.fillStyle = '#38BDF8';
-            ctx.font = '600 10px "JetBrains Mono", monospace';
+            ctx.font = '600 9.5px "JetBrains Mono", monospace';
             ctx.fillText(liveClockStr, lastBarX, height - 7);
-            ctx.font = '11px "JetBrains Mono", monospace';
+            ctx.font = '10.5px "JetBrains Mono", monospace';
           }
 
           // Bollinger Bands channel
@@ -899,8 +911,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             }
             ctx.setLineDash([]);
 
-            const hDt = new Date(hBar.time * 1000);
-            const hTimeStr = `${String(hDt.getDate()).padStart(2, '0')}/${String(hDt.getMonth() + 1).padStart(2, '0')} ${String(hDt.getHours()).padStart(2, '0')}:${String(hDt.getMinutes()).padStart(2, '0')}`;
+            const hTimeStr = `${formatPktChartTime(hBar.time * 1000, currTf, true)} PKT`;
             ctx.font = '600 9.5px "JetBrains Mono", monospace';
             const htW = ctx.measureText(hTimeStr).width + 10;
             const htX = Math.max(padLeft, Math.min(width - padRight - htW, hx - htW / 2));
