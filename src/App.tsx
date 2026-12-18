@@ -228,6 +228,8 @@ export default function App() {
     if (mode === 'forex') return 'PAXGUSDT';
     return 'EURUSDT';
   });
+  const voiceMarketMode: 'forex' | 'otc' =
+    forexOnlyMode || !isOtcSymbol(selectedSymbol) ? 'forex' : 'otc';
   const [timeframe, setTimeframe] = useState<Timeframe>(() =>
     loadSavedMarketFilter() === 'forex' ? '15m' : '1m'
   );
@@ -631,18 +633,18 @@ export default function App() {
     setSoundAlerts(next);
     if (next) {
       unlockAlertAudio();
-      playAlertToggleConfirmation('sound', true, voiceAlerts, lang);
+      playAlertToggleConfirmation('sound', true, voiceAlerts, lang, voiceMarketMode);
     }
-  }, [soundAlerts, voiceAlerts, lang]);
+  }, [soundAlerts, voiceAlerts, lang, voiceMarketMode]);
 
   const handleToggleVoiceAlerts = useCallback(() => {
     const next = !voiceAlerts;
     setVoiceAlerts(next);
     if (next) {
       unlockAlertAudio();
-      playAlertToggleConfirmation('voice', soundAlerts, true, lang);
+      playAlertToggleConfirmation('voice', soundAlerts, true, lang, voiceMarketMode);
     }
-  }, [voiceAlerts, soundAlerts, lang]);
+  }, [voiceAlerts, soundAlerts, lang, voiceMarketMode]);
 
   useEffect(() => {
     const ticker = startBackgroundTicker(100, (ts) => {
@@ -776,7 +778,7 @@ export default function App() {
       const closedKey = `${selectedSymbol}:${marketStatus.statusLabelEn}`;
       if (lastClosedAnnouncedKeyRef.current !== closedKey) {
         lastClosedAnnouncedKeyRef.current = closedKey;
-        playMarketClosedAlert(asset.displayName, lang, soundAlerts, voiceAlerts);
+        playMarketClosedAlert(asset.displayName, lang, soundAlerts, voiceAlerts, voiceMarketMode);
       }
       return;
     }
@@ -797,6 +799,7 @@ export default function App() {
           confidence: livePattern?.confidence,
           expiryLabel: formatExpiryLabel(effectiveExpirySeconds),
           trend: technical.trend,
+          marketMode: voiceMarketMode,
           lang,
           speakVoice: voiceAlerts,
           manual: false,
@@ -810,6 +813,7 @@ export default function App() {
     asset.displayName,
     effectiveExpirySeconds,
     forexOnlyMode,
+    voiceMarketMode,
     isLoadingCandles,
     candles.length,
     voiceAlerts,
@@ -935,7 +939,8 @@ export default function App() {
               lang,
               soundAlerts || pipActive,
               voiceAlerts,
-              formatExpiryLabel(effectiveExpirySeconds)
+              formatExpiryLabel(effectiveExpirySeconds),
+              voiceMarketMode
             );
           }
 
@@ -951,7 +956,8 @@ export default function App() {
               asset.displayName,
               lang,
               soundAlerts,
-              voiceAlerts
+              voiceAlerts,
+              voiceMarketMode
             );
           }
 
@@ -968,7 +974,8 @@ export default function App() {
               lang,
               soundAlerts || pipActive,
               voiceAlerts,
-              formatExpiryLabel(nextCycle.locked.expirySeconds)
+              formatExpiryLabel(nextCycle.locked.expirySeconds),
+              voiceMarketMode
             );
           }
 
@@ -1011,7 +1018,8 @@ export default function App() {
               soundAlerts,
               asset.displayName,
               lang,
-              voiceAlerts
+              voiceAlerts,
+              voiceMarketMode
             );
           }
         }
@@ -1645,7 +1653,7 @@ export default function App() {
       for (const [id, info] of settledMap.entries()) {
         if (!announcedSettledIdsRef.current.has(id)) {
           announcedSettledIdsRef.current.add(id);
-          playCycleSettledAlert(info.outcome, soundAlerts, info.asset, lang, voiceAlerts);
+          playCycleSettledAlert(info.outcome, soundAlerts, info.asset, lang, voiceAlerts, voiceMarketMode);
         }
       }
     }
@@ -1685,7 +1693,8 @@ export default function App() {
             );
             if (!announcedSettledIdsRef.current.has(tr.id)) {
               announcedSettledIdsRef.current.add(tr.id);
-              playCycleSettledAlert(settled.outcome, soundAlerts, tr.asset, lang, voiceAlerts);
+              const trMode: 'forex' | 'otc' = isOtcSymbol(tr.symbol) ? 'otc' : 'forex';
+              playCycleSettledAlert(settled.outcome, soundAlerts, tr.asset, lang, voiceAlerts, trMode);
             }
           })
           .finally(() => {
@@ -1693,7 +1702,7 @@ export default function App() {
           });
       });
     }
-  }, [nowMs, getLatestLivePrice, selectedSymbol, soundAlerts, lang, voiceAlerts]);
+  }, [nowMs, getLatestLivePrice, selectedSymbol, soundAlerts, lang, voiceAlerts, voiceMarketMode]);
 
   // Local Trade Cycle Progression (active only when offline or /api/market/sync is unavailable)
   useEffect(() => {
@@ -1736,7 +1745,8 @@ export default function App() {
         lang,
         soundAlerts || pipActive,
         voiceAlerts,
-        formatExpiryLabel(effectiveExpirySeconds)
+        formatExpiryLabel(effectiveExpirySeconds),
+        voiceMarketMode
       );
     }
 
@@ -1751,7 +1761,8 @@ export default function App() {
         asset.displayName,
         lang,
         soundAlerts,
-        voiceAlerts
+        voiceAlerts,
+        voiceMarketMode
       );
     }
 
@@ -1764,7 +1775,8 @@ export default function App() {
         lang,
         soundAlerts || pipActive,
         voiceAlerts,
-        formatExpiryLabel(result.newlyLocked.expirySeconds)
+        formatExpiryLabel(result.newlyLocked.expirySeconds),
+        voiceMarketMode
       );
     }
 
@@ -1801,7 +1813,8 @@ export default function App() {
         soundAlerts,
         asset.displayName,
         lang,
-        voiceAlerts
+        voiceAlerts,
+        voiceMarketMode
       );
     }
   }, [
@@ -1812,6 +1825,7 @@ export default function App() {
     asset.payout,
     effectiveExpirySeconds,
     forexOnlyMode,
+    voiceMarketMode,
     getLatestLivePrice,
     candles,
     livePattern,
@@ -1832,7 +1846,7 @@ export default function App() {
     if (!marketStatus.isOpen) {
       setLiveSignal(null);
       if (!isAuto) {
-        playMarketClosedAlert(asset.displayName, lang, soundAlerts, voiceAlerts);
+        playMarketClosedAlert(asset.displayName, lang, soundAlerts, voiceAlerts, voiceMarketMode);
       }
       return;
     }
@@ -1957,6 +1971,7 @@ export default function App() {
             playSignalSoundAndVoice(localSignal, lang, voiceAlerts, {
               manual: !isAuto,
               soundEnabled: soundAlerts || pipActive,
+              marketMode: voiceMarketMode,
             });
           }
           return;
@@ -1967,7 +1982,7 @@ export default function App() {
       if (nextSignal.patternDetected === 'Market is Closed') {
         setLiveSignal(null);
         if (!isAuto) {
-          playMarketClosedAlert(asset.displayName, lang, soundAlerts, voiceAlerts);
+          playMarketClosedAlert(asset.displayName, lang, soundAlerts, voiceAlerts, voiceMarketMode);
         }
         return;
       }
@@ -1995,12 +2010,14 @@ export default function App() {
           lang,
           soundAlerts || pipActive,
           voiceAlerts,
-          formatExpiryLabel(lockedState.locked.expirySeconds)
+          formatExpiryLabel(lockedState.locked.expirySeconds),
+          voiceMarketMode
         );
       } else if ((voiceAlerts || pipActive) && (!isAuto || nextSignal.signal === 'SKIP')) {
         playSignalSoundAndVoice(nextSignal, lang, voiceAlerts, {
           manual: !isAuto,
           soundEnabled: soundAlerts || pipActive,
+          marketMode: voiceMarketMode,
         });
       }
     } catch (err) {
@@ -2011,6 +2028,7 @@ export default function App() {
           playSignalSoundAndVoice(localSignal, lang, voiceAlerts, {
             manual: !isAuto,
             soundEnabled: soundAlerts || pipActive,
+            marketMode: voiceMarketMode,
           });
         }
       } else {
@@ -2196,9 +2214,9 @@ export default function App() {
           };
         })
       );
-      playCycleSettledAlert(outcome, soundAlerts, targetAsset, lang, voiceAlerts);
+      playCycleSettledAlert(outcome, soundAlerts, targetAsset, lang, voiceAlerts, voiceMarketMode);
     },
-    [getLatestLivePrice, asset.displayName, soundAlerts, lang, voiceAlerts]
+    [getLatestLivePrice, asset.displayName, soundAlerts, lang, voiceAlerts, voiceMarketMode]
   );
 
   const handleLogExternalOutcome = useCallback(

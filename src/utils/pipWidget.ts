@@ -217,8 +217,12 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     }
   }
 
-  let subline =
-    lang === 'ur'
+  const isForexCycle = tradeCycle?.mode === 'forex';
+  let subline = isForexCycle
+    ? lang === 'ur'
+      ? 'فوریکس پر لائیو سگنل کے لیے آٹو سکین آن رکھیں'
+      : 'Keep Auto-Scan ON for live BUY / SELL Forex updates'
+    : lang === 'ur'
       ? 'کوٹیکس پر لائیو سگنل کے لیے آٹو سکین آن رکھیں'
       : 'Keep Auto-Scan ON for live UP / DOWN updates over Quotex';
 
@@ -239,8 +243,16 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     subline = `Active ${activeTrade.direction} · ${remainingSec}s left · ${statusLabel}`;
   } else if (tradeCycle?.phase === 'PRE_ALERT' && tradeCycle.preAlert) {
     const rem = getCycleRemainingSeconds(tradeCycle, nowMs);
-    subline =
-      lang === 'ur'
+    const preDir = isForexCycle
+      ? tradeCycle.preAlert.direction === 'DOWN'
+        ? 'SELL'
+        : 'BUY'
+      : tradeCycle.preAlert.direction;
+    subline = isForexCycle
+      ? lang === 'ur'
+        ? `تیار ہو جائیں! ~${rem}s میں فوریکس پر ${preDir} آنے والی ہے`
+        : `Heads up! Forex ${preDir} forming (~${rem}s) — open Forex pair`
+      : lang === 'ur'
         ? `تیار ہو جائیں! ~${rem}s میں ${tradeCycle.preAlert.direction} آنے والی ہے`
         : `Heads up! ${tradeCycle.preAlert.direction} forming (~${rem}s) — open pair on Quotex`;
   } else if (tradeCycle?.phase === 'GET_READY' && tradeCycle.pending) {
@@ -474,6 +486,7 @@ export function formatSpokenAssetName(assetName: string): string {
     .replace(/\bBTC\b/g, 'Bitcoin')
     .replace(/\bETH\b/g, 'Ethereum')
     .replace(/\bXAU\b/g, 'Gold')
+    .replace(/\bXAG\b/g, 'Silver')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -628,6 +641,8 @@ export function selectNaturalFemaleVoice<T extends MinimalVoiceInfo>(
   return best;
 }
 
+export type VoiceMarketMode = 'forex' | 'otc';
+
 export function buildVoiceAnnouncement(params: {
   event: 'PRE_ALERT' | 'GET_READY' | 'ENTRY' | 'SETTLED' | 'MARKET_CLOSED' | 'MARKET_UPDATE';
   assetName: string;
@@ -637,12 +652,21 @@ export function buildVoiceAnnouncement(params: {
   expiryLabel?: string;
   leadSeconds?: number;
   trend?: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  marketMode?: VoiceMarketMode;
   lang: Language;
 }): string {
   const spokenAsset = formatSpokenAssetName(params.assetName);
   const spokenDuration = formatSpokenDuration(params.expiryLabel);
+  const isOtcName = /\bOTC\b|\(OTC\)/i.test(params.assetName);
+  const isForex = params.marketMode === 'forex' || (params.marketMode !== 'otc' && !isOtcName && params.event === 'PRE_ALERT');
+  const forexDir = params.direction === 'DOWN' ? 'SELL' : 'BUY';
 
   if (params.event === 'MARKET_CLOSED') {
+    if (params.marketMode === 'forex') {
+      return params.lang === 'ur'
+        ? `Forex market ${spokenAsset} band hai. Abhi koi Forex signal nahi diya ja raha.`
+        : `Forex market ${spokenAsset} is closed right now. No Forex trade signals will be issued.`;
+    }
     return params.lang === 'ur'
       ? `${spokenAsset} market band hai. Abhi koi signal nahi diya ja raha.`
       : `${spokenAsset} market is closed right now. No trade signals will be issued.`;
@@ -652,6 +676,11 @@ export function buildVoiceAnnouncement(params: {
     const conf = typeof params.confidence === 'number' && params.confidence > 0 ? `, ${params.confidence} percent confidence` : '';
     const dur = spokenDuration || '1 minute';
     if (params.direction === 'UP' || params.direction === 'DOWN') {
+      if (params.marketMode === 'forex') {
+        return params.lang === 'ur'
+          ? `Forex live market ${spokenAsset} khuli hai. Confirm ${forexDir} setup${conf}, ${dur} ke liye.`
+          : `Forex market ${spokenAsset} is live. Confirmed ${forexDir} setup${conf} for ${dur}.`;
+      }
       return params.lang === 'ur'
         ? `${spokenAsset} live market khuli hai. Confirm ${params.direction} trade${conf}, ${dur} ke liye.`
         : `${spokenAsset} market is live. Confirmed ${params.direction} setup${conf} for ${dur}.`;
@@ -668,6 +697,11 @@ export function buildVoiceAnnouncement(params: {
           : params.lang === 'ur'
             ? 'Market sideways hai.'
             : 'Market is sideways.';
+    if (params.marketMode === 'forex') {
+      return params.lang === 'ur'
+        ? `Forex live market ${spokenAsset} khuli hai. ${trendNote} Confirm Forex setup ka intezar karein.`
+        : `Forex market ${spokenAsset} is open. ${trendNote} Waiting for a confirmed Forex setup.`;
+    }
     return params.lang === 'ur'
       ? `${spokenAsset} live market khuli hai. ${trendNote} Confirm signal ka intezar karein.`
       : `${spokenAsset} live market is open. ${trendNote} Waiting for a confirmed setup.`;
@@ -677,6 +711,11 @@ export function buildVoiceAnnouncement(params: {
     const dir = params.direction === 'DOWN' ? 'DOWN' : 'UP';
     const lead = params.leadSeconds ?? 15;
     const durSuffix = spokenDuration ? ` for ${spokenDuration}` : '';
+    if (isForex) {
+      return params.lang === 'ur'
+        ? `Tayar ho jayein! ${lead} second mein Forex par ${spokenAsset} mein ${forexDir} trade${spokenDuration ? `, ${spokenDuration} ke liye` : ''} aanay wali hai. Forex pair khol lein.`
+        : `Heads up! Forex ${forexDir} setup forming on ${spokenAsset} in ${lead} seconds${durSuffix}. Open the Forex pair now.`;
+    }
     return params.lang === 'ur'
       ? `Tayar ho jayein! ${lead} second mein ${spokenAsset} par ${dir} trade${spokenDuration ? `, ${spokenDuration} ke liye` : ''} aanay wali hai. Quotex pair khol lein.`
       : `Heads up! Next ${dir} trade forming on ${spokenAsset} in ${lead} seconds${durSuffix}. Open the pair on Quotex now.`;
@@ -684,6 +723,11 @@ export function buildVoiceAnnouncement(params: {
 
   if (params.event === 'GET_READY') {
     const dir = params.direction === 'DOWN' ? 'DOWN' : 'UP';
+    if (params.marketMode === 'forex') {
+      return params.lang === 'ur'
+        ? `Bas tayar rahein! Forex par ${spokenAsset} mein confirm ${forexDir} entry ban rahi hai.`
+        : `Get ready! Confirming Forex ${forexDir} entry on ${spokenAsset} right now.`;
+    }
     return params.lang === 'ur'
       ? `Bas tayar rahein! ${spokenAsset} par confirm ${dir} entry ban rahi hai.`
       : `Get ready! Confirming ${dir} trade on ${spokenAsset} right now.`;
@@ -693,6 +737,11 @@ export function buildVoiceAnnouncement(params: {
     const dir = params.direction === 'DOWN' ? 'DOWN' : 'UP';
     const conf = typeof params.confidence === 'number' ? `, ${params.confidence} percent` : '';
     const dur = spokenDuration || '1 minute';
+    if (params.marketMode === 'forex') {
+      return params.lang === 'ur'
+        ? `Forex entry confirm! Ab ${spokenAsset} par ${forexDir} trade lein, ${dur}${conf}. Stop loss aur take profit set karein, ${dur} baad profit par close karein.`
+        : `Forex trade confirmed! Take ${forexDir} on ${spokenAsset} for ${dur}${conf}. Set stop loss and take profit, close on target after ${dur}.`;
+    }
     return params.lang === 'ur'
       ? `Ab ${dir} trade lein! ${spokenAsset}, ${dur}${conf}. ${dur} baad profit par trade end aur close karein.`
       : `Let's take next trade! Take ${dir} on ${spokenAsset} for ${dur}${conf}. End trade after ${dur} on profit target.`;
@@ -700,14 +749,29 @@ export function buildVoiceAnnouncement(params: {
 
   // SETTLED
   if (params.outcome === 'PROFIT') {
+    if (params.marketMode === 'forex') {
+      return params.lang === 'ur'
+        ? `Win! Forex ${spokenAsset} par profit ho gaya! Position close karein! Agli Forex trade ke liye tayar.`
+        : `Win! Forex profit on ${spokenAsset}. Position closed — ready for next Forex setup!`;
+    }
     return params.lang === 'ur'
       ? `Win! ${spokenAsset} par profit ho gaya! Trade end karein aur close kar dein! Let's start next trade!`
       : `Win! Profit on ${spokenAsset}. Trade ended — close position! Let's start next trade!`;
   }
   if (params.outcome === 'LOSS') {
+    if (params.marketMode === 'forex') {
+      return params.lang === 'ur'
+        ? `Loss on Forex ${spokenAsset}. Position close karein. Filter sakht kar diya. Agli Forex trade ka intezar karein.`
+        : `Loss on Forex ${spokenAsset}. Position closed. Tightening filter. Ready for next Forex setup!`;
+    }
     return params.lang === 'ur'
       ? `Loss on ${spokenAsset}. Trade ended — close karein. Filter sakht kar diya. Let's start next trade!`
       : `Loss on ${spokenAsset}. Trade ended — close trade. Adjusting filter. Let's start next trade!`;
+  }
+  if (params.marketMode === 'forex') {
+    return params.lang === 'ur'
+      ? `Forex ${spokenAsset} breakeven par close ho gaya. Agli Forex trade ka intezar karein.`
+      : `Forex trade on ${spokenAsset} closed at breakeven. Ready for next Forex setup!`;
   }
   return params.lang === 'ur'
     ? `Tie on ${spokenAsset}. Trade ended — close trade! Let's start next trade!`
@@ -1094,7 +1158,7 @@ export function speakTradeVoice(
 }
 
 /**
- * Early 5-20s pre-alert tone + warm female voice giving the trader advance time to open the pair on Quotex!
+ * Early 5-20s pre-alert tone + natural male voice giving the trader advance time to open the pair!
  */
 export function playPreAlertChimeAndVoice(
   direction: 'UP' | 'DOWN',
@@ -1103,7 +1167,8 @@ export function playPreAlertChimeAndVoice(
   lang: Language,
   soundEnabled: boolean,
   speakVoice: boolean,
-  expiryLabel?: string
+  expiryLabel?: string,
+  marketMode?: VoiceMarketMode
 ): void {
   if (voiceActiveTradeLock) return;
   if (soundEnabled && shouldPlayChime('PRE_ALERT')) {
@@ -1121,11 +1186,12 @@ export function playPreAlertChimeAndVoice(
       direction,
       leadSeconds,
       expiryLabel,
+      marketMode,
       lang,
     }),
     lang,
     'PRE_ALERT',
-    `PRE_ALERT:${assetName}:${direction}`
+    `PRE_ALERT:${marketMode ?? 'auto'}:${assetName}:${direction}`
   );
 }
 
@@ -1137,7 +1203,8 @@ export function playGetReadyHornAlert(
   assetName: string,
   lang: Language,
   soundEnabled: boolean,
-  speakVoice: boolean
+  speakVoice: boolean,
+  marketMode?: VoiceMarketMode
 ): void {
   if (voiceActiveTradeLock) return;
   if (soundEnabled && shouldPlayChime('GET_READY')) {
@@ -1154,11 +1221,12 @@ export function playGetReadyHornAlert(
       event: 'GET_READY',
       assetName,
       direction,
+      marketMode,
       lang,
     }),
     lang,
     'GET_READY',
-    `GET_READY:${assetName}:${direction}`
+    `GET_READY:${marketMode ?? 'auto'}:${assetName}:${direction}`
   );
 }
 
@@ -1172,7 +1240,8 @@ export function playConfirmedEntryAlert(
   lang: Language,
   soundEnabled: boolean,
   speakVoice: boolean,
-  expiryLabel?: string
+  expiryLabel?: string,
+  marketMode?: VoiceMarketMode
 ): void {
   if (soundEnabled && shouldPlayChime('ENTRY')) {
     triggerMobileVibration([220, 80, 260]);
@@ -1199,11 +1268,12 @@ export function playConfirmedEntryAlert(
       direction,
       confidence,
       expiryLabel,
+      marketMode,
       lang,
     }),
     lang,
     'ENTRY',
-    `ENTRY:${assetName}:${direction}`
+    `ENTRY:${marketMode ?? 'auto'}:${assetName}:${direction}`
   );
 }
 
@@ -1212,7 +1282,8 @@ export function playCycleSettledAlert(
   soundEnabled: boolean,
   assetName = '',
   lang: Language = 'en',
-  speakVoice = false
+  speakVoice = false,
+  marketMode?: VoiceMarketMode
 ): void {
   if (soundEnabled && shouldPlayChime('SETTLED')) {
     triggerMobileVibration(outcome === 'PROFIT' ? [90, 60, 90] : 140);
@@ -1232,11 +1303,12 @@ export function playCycleSettledAlert(
       event: 'SETTLED',
       assetName,
       outcome,
+      marketMode,
       lang,
     }),
     lang,
     'SETTLED',
-    `SETTLED:${assetName}:${outcome}`
+    `SETTLED:${marketMode ?? 'auto'}:${assetName}:${outcome}`
   );
 }
 
@@ -1244,7 +1316,8 @@ export function playMarketClosedAlert(
   assetName: string,
   lang: Language,
   soundEnabled: boolean,
-  speakVoice: boolean
+  speakVoice: boolean,
+  marketMode?: VoiceMarketMode
 ): void {
   if (soundEnabled && shouldPlayChime('MARKET_CLOSED')) {
     playToneSequence([
@@ -1257,11 +1330,12 @@ export function playMarketClosedAlert(
     buildVoiceAnnouncement({
       event: 'MARKET_CLOSED',
       assetName,
+      marketMode,
       lang,
     }),
     lang,
     'MARKET_CLOSED',
-    `MARKET_CLOSED:${assetName}`,
+    `MARKET_CLOSED:${marketMode ?? 'auto'}:${assetName}`,
     { bypassTradeLock: true, dedupeWindowMs: 12_000 }
   );
 }
@@ -1272,6 +1346,7 @@ export function playMarketStatusVoiceBriefing(params: {
   confidence?: number;
   expiryLabel?: string;
   trend?: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  marketMode?: VoiceMarketMode;
   lang: Language;
   speakVoice: boolean;
   manual?: boolean;
@@ -1285,11 +1360,12 @@ export function playMarketStatusVoiceBriefing(params: {
       confidence: params.confidence,
       expiryLabel: params.expiryLabel,
       trend: params.trend,
+      marketMode: params.marketMode,
       lang: params.lang,
     }),
     params.lang,
     'MARKET_UPDATE',
-    `MARKET_UPDATE:${params.assetName}:${params.direction ?? 'WAIT'}`,
+    `MARKET_UPDATE:${params.marketMode ?? 'auto'}:${params.assetName}:${params.direction ?? 'WAIT'}`,
     { bypassTradeLock: Boolean(params.manual), dedupeWindowMs: params.manual ? 2500 : 12_000 }
   );
 }
@@ -1298,7 +1374,8 @@ export function playAlertToggleConfirmation(
   kind: 'sound' | 'voice',
   soundEnabled: boolean,
   voiceEnabled: boolean,
-  lang: Language
+  lang: Language,
+  marketMode?: VoiceMarketMode
 ): void {
   if (soundEnabled) {
     playToneSequence([
@@ -1307,13 +1384,14 @@ export function playAlertToggleConfirmation(
     ]);
   }
   if (kind === 'voice' && voiceEnabled) {
+    const label = marketMode === 'forex' ? 'Forex' : 'AB Bot';
     speakTradeVoice(
       lang === 'ur'
-        ? 'AB Bot voice alerts chalu ho gaye hain.'
-        : 'AB Bot voice alerts enabled.',
+        ? `${label} voice alerts chalu ho gaye hain.`
+        : `${label} voice alerts enabled.`,
       lang,
       'TOGGLE',
-      `TOGGLE:${lang}`,
+      `TOGGLE:${marketMode ?? 'auto'}:${lang}`,
       { bypassTradeLock: true, dedupeWindowMs: 800 }
     );
   }
@@ -1323,11 +1401,12 @@ export function playSignalSoundAndVoice(
   signal: AISignal,
   lang: Language,
   speakVoice: boolean,
-  options?: { manual?: boolean; soundEnabled?: boolean }
+  options?: { manual?: boolean; soundEnabled?: boolean; marketMode?: VoiceMarketMode }
 ): void {
   const playSound = options?.soundEnabled ?? true;
+  const marketMode = options?.marketMode;
   if (signal.patternDetected === 'Market is Closed' || /market is closed/i.test(signal.shortVerdictEn || '')) {
-    playMarketClosedAlert(signal.asset, lang, playSound, speakVoice);
+    playMarketClosedAlert(signal.asset, lang, playSound, speakVoice, marketMode);
     return;
   }
   if (signal.signal === 'UP' || signal.signal === 'DOWN') {
@@ -1338,7 +1417,8 @@ export function playSignalSoundAndVoice(
       lang,
       playSound,
       speakVoice,
-      signal.suggestedExpiry
+      signal.suggestedExpiry,
+      marketMode
     );
     return;
   }
@@ -1347,13 +1427,19 @@ export function playSignalSoundAndVoice(
   }
   if (speakVoice) {
     const spoken = formatSpokenAssetName(signal.asset);
+    const msg =
+      marketMode === 'forex'
+        ? lang === 'ur'
+          ? `Forex ${spoken} par abhi trade ghalat hai. Confirm Forex setup ka intezar karein.`
+          : `Skip Forex ${spoken} right now. Waiting for confirmed Forex setup.`
+        : lang === 'ur'
+          ? `${spoken} par abhi trade ghalat hai. Confirm setup ka intezar karein.`
+          : `Skip ${spoken} right now. Waiting for confirmed candle setup.`;
     speakTradeVoice(
-      lang === 'ur'
-        ? `${spoken} par abhi trade ghalat hai. Confirm setup ka intezar karein.`
-        : `Skip ${spoken} right now. Waiting for confirmed candle setup.`,
+      msg,
       lang,
       options?.manual ? 'MARKET_UPDATE' : 'SKIP',
-      `SKIP:${signal.asset}`,
+      `SKIP:${marketMode ?? 'auto'}:${signal.asset}`,
       { bypassTradeLock: Boolean(options?.manual), dedupeWindowMs: options?.manual ? 2000 : 6000 }
     );
   }

@@ -258,6 +258,45 @@ test('buildVoiceAnnouncement names exact pair, direction, WIN/LOSS outcome, and 
   assert.match(preAlertMsg, /15 seconds/i);
   assert.match(preAlertMsg, /Bitcoin USD OTC/i);
   assert.match(preAlertMsg, /UP/);
+
+  const forexPreEn = buildVoiceAnnouncement({
+    event: 'PRE_ALERT',
+    assetName: 'BTC/USDT',
+    direction: 'UP',
+    leadSeconds: 10,
+    expiryLabel: '1m',
+    marketMode: 'forex',
+    lang: 'en',
+  });
+  assert.match(forexPreEn, /Forex BUY/i);
+  assert.match(forexPreEn, /Open the Forex pair/i);
+  assert.doesNotMatch(forexPreEn, /Quotex/i);
+
+  const forexPreUr = buildVoiceAnnouncement({
+    event: 'PRE_ALERT',
+    assetName: 'BTC/USDT',
+    direction: 'DOWN',
+    leadSeconds: 10,
+    expiryLabel: '1m',
+    marketMode: 'forex',
+    lang: 'ur',
+  });
+  assert.match(forexPreUr, /Forex par Bitcoin USDT mein SELL/i);
+  assert.match(forexPreUr, /Forex pair khol lein/i);
+  assert.doesNotMatch(forexPreUr, /Quotex/i);
+
+  const forexEntryEn = buildVoiceAnnouncement({
+    event: 'ENTRY',
+    assetName: 'EUR/USD',
+    direction: 'UP',
+    confidence: 88,
+    expiryLabel: '5m',
+    marketMode: 'forex',
+    lang: 'en',
+  });
+  assert.match(forexEntryEn, /Forex trade confirmed/i);
+  assert.match(forexEntryEn, /BUY on EUR USD/i);
+  assert.doesNotMatch(forexEntryEn, /Quotex/i);
 });
 
 test('selectNaturalFemaleVoice ranks neural female voices above robotic/male system voices', async () => {
