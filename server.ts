@@ -147,7 +147,7 @@ async function startServer() {
     void pushTick();
     const timer = setInterval(() => {
       void pushTick();
-    }, 250);
+    }, 200);
 
     req.on('close', () => {
       closed = true;
@@ -209,14 +209,14 @@ async function startServer() {
       res.json({ available: false });
       return;
     }
-    const cacheKey = rawText.toLowerCase();
+    const cacheKey = `male:${rawText.toLowerCase()}`;
     const cached = voiceClipCache.get(cacheKey);
     if (cached) {
       res.json({ available: true, mimeType: 'audio/wav', audioBase64: cached });
       return;
     }
     try {
-      const interaction = await audioAi.interactions.create({
+      const ttsPromise = audioAi.interactions.create({
         model: 'gemini-3.8-flash-lite-tts',
         input: [
           {
@@ -225,7 +225,8 @@ async function startServer() {
             annotations: [
               {
                 type: 'speech_metadata',
-                style: 'Warm, expressive, natural human female trading assistant speaking clearly',
+                style:
+                  'Natural, calm, confident young male trader talking to a friend — real human tone, clear pacing, relaxed warmth, never robotic',
               },
             ],
           },
@@ -235,13 +236,15 @@ async function startServer() {
           speech_config: [
             {
               language: 'en-US',
-              voice: 'Kore',
+              voice: 'Charon',
             },
           ],
         },
         store: false,
       });
-      const data = interaction.output_audio?.data;
+      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500));
+      const interaction = await Promise.race([ttsPromise, timeoutPromise]);
+      const data = interaction?.output_audio?.data;
       if (data) {
         if (voiceClipCache.size >= 60) {
           const oldest = voiceClipCache.keys().next().value;

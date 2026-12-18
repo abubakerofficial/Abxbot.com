@@ -513,3 +513,16 @@ test('voice engine builds MARKET_CLOSED and MARKET_UPDATE briefings and allows T
   assert.equal(closedPreemptsPreAlert.action, 'PREEMPT_ENTRY');
 });
 
+test('selectNaturalMaleVoice prefers natural neural male voices over female and robotic voices', async () => {
+  const { selectNaturalMaleVoice } = await import('./pipWidget');
+  const voices = [
+    { name: 'eSpeak en-us', lang: 'en-US' },
+    { name: 'Microsoft Aria Online (Natural) - English (United States)', lang: 'en-US' },
+    { name: 'Google UK English Male', lang: 'en-GB' },
+    { name: 'Microsoft Andrew Online (Natural) - English (United States)', lang: 'en-US' },
+  ];
+  const chosen = selectNaturalMaleVoice(voices, 'en');
+  assert.ok(chosen);
+  assert.match(chosen.name, /Andrew/i);
+});
+

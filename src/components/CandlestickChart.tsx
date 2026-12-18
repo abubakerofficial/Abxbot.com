@@ -232,8 +232,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const isMobileLike =
         typeof window !== 'undefined' &&
         (window.innerWidth < 1024 || Boolean(window.matchMedia?.('(pointer: coarse)').matches));
-      // Cool mobile cadence (~18fps) vs crisp desktop (~30fps) stops CPU/GPU overheating while keeping ticks fluid
-      const minFrameIntervalMs = isMobileLike ? 55 : 33;
+      // Buttery smooth 60fps desktop / ~40fps mobile cadence (single rAF loop — zero stacking)
+      const minFrameIntervalMs = isMobileLike ? 24 : 15;
       if (frameTs - lastDrawAt < minFrameIntervalMs) {
         return;
       }
@@ -287,18 +287,16 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           }
 
           const displayPrice = smoothedPriceRef.current.price;
-          const effectiveCandles =
+          const lastBaseIdx = baseCandles.length - 1;
+          const liveLastCandle =
             displayPrice > 0
-              ? [
-                  ...baseCandles.slice(0, -1),
-                  {
-                    ...rawLast,
-                    close: displayPrice,
-                    high: Math.max(rawLast.high, displayPrice),
-                    low: Math.min(rawLast.low, displayPrice),
-                  },
-                ]
-              : baseCandles;
+              ? {
+                  ...rawLast,
+                  close: displayPrice,
+                  high: Math.max(rawLast.high, displayPrice),
+                  low: Math.min(rawLast.low, displayPrice),
+                }
+              : rawLast;
 
           const effectiveNowMs = Math.max(propNowMs, Date.now());
 
@@ -316,9 +314,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           const volAreaTop = padTop + priceAreaH + 8;
           const volAreaH = chartH - priceAreaH - 8;
 
-          const startIdx = Math.max(0, Math.min(effectiveCandles.length - 1, currSlice.startIdx));
-          const endIdx = Math.max(startIdx + 1, Math.min(effectiveCandles.length, currSlice.endIdx));
-          const visibleCandles = effectiveCandles.slice(startIdx, endIdx);
+          const startIdx = Math.max(0, Math.min(lastBaseIdx, currSlice.startIdx));
+          const endIdx = Math.max(startIdx + 1, Math.min(baseCandles.length, currSlice.endIdx));
+          const visibleCandles = baseCandles.slice(startIdx, endIdx);
+          if (endIdx === baseCandles.length && visibleCandles.length > 0) {
+            visibleCandles[visibleCandles.length - 1] = liveLastCandle;
+          }
           const offset = startIdx;
 
           const ema9All = cachedInd.ema9Base;
@@ -501,7 +502,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           }
 
           // Current Live Price Line + Smooth Pulse Tip
-          const globalLast = effectiveCandles[effectiveCandles.length - 1];
+          const globalLast = liveLastCandle;
           const isLastUp = globalLast.close >= globalLast.open;
           const lastColor = isLastUp ? '#10B981' : '#EF4444';
           const liveY = priceToY(globalLast.close);
@@ -549,7 +550,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
           const isClosedMarket = Boolean(currMarketStatus && !currMarketStatus.isOpen);
           const stepSecTf = getIntervalStepSeconds(currTf);
-          const nowExactSec = Math.floor(Date.now() / 1000);
+          const nowExactSec = Math.floor(effectiveNowMs / 1000);
           const remCandleSec = Math.max(0, stepSecTf - (nowExactSec % stepSecTf));
           const cdText = isClosedMarket
             ? 'CLOSED'
@@ -722,8 +723,6 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           }
         }
       }
-
-      rafId = window.requestAnimationFrame(drawFrame);
     };
 
     rafId = window.requestAnimationFrame(drawFrame);

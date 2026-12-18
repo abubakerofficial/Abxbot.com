@@ -1,3 +1,8 @@
+import type {
+  OrderflowAnalysis,
+  WorldStrategyConsensus,
+} from '../utils/orderflowEngine';
+
 export type SignalDirection = 'UP' | 'DOWN' | 'SKIP';
 export type TradeDirection = 'UP' | 'DOWN';
 export type TradeOutcome = 'ACTIVE' | 'PROFIT' | 'LOSS' | 'TIE';
@@ -135,6 +140,19 @@ export interface MarketIntelligenceSource {
   url?: string;
 }
 
+export interface ForexFactoryEvent {
+  title: string;
+  country: string;
+  impact: 'HIGH' | 'MEDIUM' | 'LOW';
+  dateIso: string;
+  pktTimeLabel: string;
+  minutesUntil: number;
+  status: 'UPCOMING' | 'LIVE_WINDOW' | 'RECENT';
+  forecast: string;
+  previous: string;
+  eventBias: 'UP' | 'DOWN' | 'NEUTRAL';
+}
+
 export interface MarketIntelligenceReport {
   symbol: string;
   displayName: string;
@@ -148,6 +166,9 @@ export interface MarketIntelligenceReport {
   sentimentValue: number | null;
   newsBias: 'UP' | 'DOWN' | 'NEUTRAL';
   newsEvents?: NewsCatalystEvent[];
+  economicCalendar?: ForexFactoryEvent[];
+  nextHighImpactEvent?: ForexFactoryEvent | null;
+  newsFreezeActive?: boolean;
   analystVerdictEn?: string;
   analystVerdictUr?: string;
   summaryEn: string;
@@ -241,6 +262,8 @@ export interface AISignal {
   dominantBooks?: string[];
   spreadGuard?: SpreadGuardStatus;
   csmSmt?: CurrencyStrengthSnapshot;
+  orderflow?: OrderflowAnalysis;
+  strategyConsensus?: WorldStrategyConsensus;
   tradeSetup?: {
     entryPrice: number;
     stopLoss: number;

@@ -1247,7 +1247,7 @@ export default function App() {
           );
           setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: quote.price }]);
         }
-      }, 100);
+      }, 50);
 
       return () => {
         cancelled = true;

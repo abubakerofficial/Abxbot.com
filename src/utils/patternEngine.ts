@@ -20,6 +20,12 @@ import {
 } from './institutionalEngine';
 import { getGlobalMarketSession, type GlobalSessionContext } from './marketSessions';
 import {
+  analyzeOrderflow,
+  evaluateWorldStrategies,
+  type OrderflowAnalysis,
+  type WorldStrategyConsensus,
+} from './orderflowEngine';
+import {
   evaluateTradingBookBrain,
   type BookBrainVerdict,
   type MultiTimeframeMatrix,
@@ -81,6 +87,8 @@ export interface LivePatternReadout {
   spreadGuard?: SpreadGuardStatus | null;
   csmSmt?: CurrencyStrengthSnapshot | null;
   otcCandleSync?: OtcCandleSyncInfo | null;
+  orderflow?: OrderflowAnalysis;
+  strategyConsensus?: WorldStrategyConsensus;
   preAlert?: {
     direction: 'UP' | 'DOWN';
     leadSeconds: number;
@@ -226,6 +234,22 @@ export function evaluateLivePattern(
     recentCandles.length >= 16
       ? evaluateTradingBookBrain(recentCandles, technical, htfTrend, sessionContext, isOtcMode)
       : undefined;
+  const orderflow: OrderflowAnalysis | undefined =
+    recentCandles.length >= 8
+      ? analyzeOrderflow(recentCandles, effectiveIntel?.orderbookBuyPct ?? null, operatingMode)
+      : undefined;
+  const strategyConsensus: WorldStrategyConsensus | undefined =
+    recentCandles.length >= 12
+      ? evaluateWorldStrategies({
+          candles: recentCandles,
+          technical,
+          bookBrain,
+          orderflow,
+          sessionContext,
+          timeframe,
+          expirySeconds,
+        })
+      : undefined;
   const hasMtf = Boolean(mtfMatrix && mtfMatrix.snapshots.length >= 3);
   const hasIntel = Boolean(effectiveIntel && effectiveIntel.sourcesVisitedCount >= 2);
   const hasNewsBias = Boolean(
@@ -234,6 +258,8 @@ export function evaluateLivePattern(
   const hasSmtCheck = Boolean(!isOtcMode && csmSmt && csmSmt.smtDivergence !== 'NONE');
   const totalChecks =
     (bookBrain ? 7 : 6) +
+    (orderflow ? 1 : 0) +
+    (strategyConsensus ? 1 : 0) +
     (hasMtf ? 1 : 0) +
     (hasIntel || hasNewsBias ? 1 : 0) +
     (hasSmtCheck ? 1 : 0);
@@ -540,6 +566,42 @@ export function evaluateLivePattern(
     }
   }
 
+  // Check 11: Institutional Orderflow Engine (Delta, CVD Divergence, Absorption, Liquidity Sweep, FVG)
+  if (orderflow) {
+    const ofBoost = Math.min(14, Math.max(7, Math.round((orderflow.orderflowScore - 50) * 0.35)));
+    if (orderflow.orderflowBias === 'UP') {
+      bullScore += ofBoost;
+      bullChecks++;
+      bullReasons.push(`Orderflow UP (${orderflow.buyPressurePct}% Buy)`);
+    } else if (orderflow.orderflowBias === 'DOWN') {
+      bearScore += ofBoost;
+      bearChecks++;
+      bearReasons.push(`Orderflow DOWN (${orderflow.sellPressurePct}% Sell)`);
+    }
+  }
+
+  // Check 12: 12 World Strategies + 1m/5m Micro-Candle Precision Extraction
+  if (strategyConsensus) {
+    const stBoost = Math.min(14, Math.max(7, Math.round((strategyConsensus.consensusScore - 50) * 0.32)));
+    if (strategyConsensus.consensusBias === 'UP') {
+      bullScore += stBoost;
+      bullChecks++;
+      bullReasons.push(
+        strategyConsensus.bestStrategy
+          ? `${strategyConsensus.bestStrategy.name} (${strategyConsensus.bullVotes}/${strategyConsensus.strategies.length})`
+          : `Strategies UP (${strategyConsensus.bullVotes})`
+      );
+    } else if (strategyConsensus.consensusBias === 'DOWN') {
+      bearScore += stBoost;
+      bearChecks++;
+      bearReasons.push(
+        strategyConsensus.bestStrategy
+          ? `${strategyConsensus.bestStrategy.name} (${strategyConsensus.bearVotes}/${strategyConsensus.strategies.length})`
+          : `Strategies DOWN (${strategyConsensus.bearVotes})`
+      );
+    }
+  }
+
   // Personal Profit/Loss Experience Memory (Mark Douglas & Live Journal Adaptation)
   const settled = recentTrades
     .filter((tr) => tr.outcome === 'PROFIT' || tr.outcome === 'LOSS')
@@ -716,6 +778,9 @@ export function evaluateLivePattern(
   const hasHighImpactNews = Boolean(
     effectiveIntel?.newsEvents?.some((ev) => ev.impact === 'HIGH')
   );
+  const blockedByForexFactoryFreeze = Boolean(
+    !isOtcMode && effectiveIntel?.newsFreezeActive && effectiveIntel?.nextHighImpactEvent
+  );
   const blockedByNewsShock = Boolean(
     !isScalpHorizon &&
       hasHighImpactNews &&
@@ -791,6 +856,7 @@ export function evaluateLivePattern(
     twoClosedBarsOpposeCandidate ||
     blockedByMtfConflict ||
     blockedByIntelligenceConflict ||
+    blockedByForexFactoryFreeze ||
     blockedByNewsShock ||
     blockedBySpread ||
     blockedByCooldown ||
@@ -889,13 +955,24 @@ export function evaluateLivePattern(
           `اہم بریکنگ نیوز ${isCandidateUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے خلاف ہے — غلط ٹریڈ سے بچنے کے لیے انتظار کریں۔`
         : null;
 
+    const ffFreezeEn =
+      blockedByForexFactoryFreeze && effectiveIntel?.nextHighImpactEvent
+        ? `Forex Factory News Freeze: ${effectiveIntel.nextHighImpactEvent.country} ${effectiveIntel.nextHighImpactEvent.title} (${effectiveIntel.nextHighImpactEvent.pktTimeLabel}) — high whipsaw risk.`
+        : null;
+    const ffFreezeUr =
+      blockedByForexFactoryFreeze && effectiveIntel?.nextHighImpactEvent
+        ? `فوریکس فیکٹری نیوز فریز: ${effectiveIntel.nextHighImpactEvent.country} ${effectiveIntel.nextHighImpactEvent.title} (${effectiveIntel.nextHighImpactEvent.pktTimeLabel}) — شدید جھٹکے کا خطرہ، ابھی ٹریڈ نہ لیں۔`
+        : null;
+
     const trapReasonEn = blockedByCooldown && cooldownStatus.reasonEn
       ? cooldownStatus.reasonEn
       : blockedByPairMemory && pairMemory
         ? pairMemory.noteEn
         : blockedBySpread && spreadGuard
           ? spreadGuard.reasonEn
-          : bookVetoTriggered && bookBrain
+          : ffFreezeEn
+            ? ffFreezeEn
+            : bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonEn
       : mtfConflictEn
         ? mtfConflictEn
@@ -929,7 +1006,9 @@ export function evaluateLivePattern(
         ? pairMemory.noteUr
         : blockedBySpread && spreadGuard
           ? spreadGuard.reasonUr
-          : bookVetoTriggered && bookBrain
+          : ffFreezeUr
+            ? ffFreezeUr
+            : bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonUr
       : mtfConflictUr
         ? mtfConflictUr
@@ -1015,6 +1094,8 @@ export function evaluateLivePattern(
       spreadGuard,
       csmSmt,
       otcCandleSync,
+      orderflow,
+      strategyConsensus,
       preAlert: canEarlyWarn && !blockedByCooldown
         ? {
             direction: earlyDir,
@@ -1179,6 +1260,8 @@ export function evaluateLivePattern(
       spreadGuard,
       csmSmt,
       otcCandleSync,
+      orderflow,
+      strategyConsensus,
       preAlert: preAlertObj,
       tradeSetup,
     };
@@ -1239,6 +1322,8 @@ export function evaluateLivePattern(
     spreadGuard,
     csmSmt,
     otcCandleSync,
+    orderflow,
+    strategyConsensus,
     preAlert: preAlertObj,
     tradeSetup,
   };

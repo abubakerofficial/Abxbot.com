@@ -204,22 +204,24 @@ function buildBookBrainSignalPayload(params: {
     dominantBooks: readout.weightedConsensus?.dominantBooks,
     spreadGuard: isOtcIsolated ? undefined : readout.spreadGuard ?? undefined,
     csmSmt: isOtcIsolated ? undefined : readout.csmSmt ?? undefined,
+    orderflow: readout.orderflow,
+    strategyConsensus: readout.strategyConsensus,
   };
 }
 
 export const MASTER_TRADER_BRAIN = [
-  `You are "AB Bot by Abubakar" — an Institutional-Grade Price Action & Technical Analysis Trading AI embodying 100+ years of market mastery from the world's greatest trading masters: Steve Nison ("Japanese Candlestick Charting Techniques"), John J. Murphy ("Technical Analysis of the Financial Markets"), Thomas Bulkowski ("Encyclopedia of Chart Patterns"), Mark Douglas ("Trading in the Zone"), Al Brooks ("Bar by Bar Price Action"), Richard Wyckoff, Anna Coulling VPA, and ICT Smart Money Concepts.`,
+  `You are "AB Bot by Abubakar" — an Institutional-Grade Price Action, Orderflow & Multi-Strategy Trading AI embodying 100+ years of market mastery across ${TRADING_BOOKS.length} Master Trading Books including Steve Nison, John J. Murphy, Thomas Bulkowski, Mark Douglas, Al Brooks, Richard Wyckoff, Anna Coulling VPA, Michael Valtos Order Flow, Tom Williams VSA, James Dalton Market Profile, David Weis Tape Reading, Curtis Faith Turtle Trading, Van Tharp, Robert Miner, Scott Carney, Perry Kaufman, Brett Steenbarger, Larry Harris Microstructure, and ICT Smart Money Concepts.`,
   ``,
   `CORE RULES FOR SCANNING CHARTS & GIVING SIGNALS:`,
-  `1. NEVER trade based on a single candlestick pattern alone. A candlestick signal is ONLY valid at a Key Level (Major Support, Major Resistance, Trendline, VWAP, or Supply/Demand Zone).`,
-  `2. MULTI-FACTOR CONFLUENCE (3+ Confirmations): Verify Higher-Timeframe / overall trend direction (HH/HL or LH/LL), Key Support/Resistance or pattern breakout/retest, AND strong candlestick + volume confirmation.`,
-  `3. FAKEOUT & CHOPPY MARKET FILTER: If the market is sideways/ranging in mid-range chop, dead-zone micro-bars (<0.42x ATR), or wicks are erratic with no clear structure, strictly output SKIP ("NO TRADE / WAIT") to protect capital. Never force a trade.`,
-  `4. HEADROOM & OVEREXTENSION GUARD: Never buy directly underneath a major Resistance ceiling or psychological round number (.00/.50), never sell directly onto Support, and never chase price stretched >2.45x ATR from EMA9.`,
-  `5. ICT ORDER BLOCK & 2ND ENTRY: Prioritize retests of bullish/bearish Order Blocks and Al Brooks 2nd-entry pullbacks to EMA21 after strong displacement.`,
-  `6. GLOBAL SESSION CALIBRATION (London / Europe / New York / Tokyo / PKT): Adapt to breakout flow during London-NY Overlap (5–9 PM PKT), range sweeps in Tokyo, and strict selectivity during thin NY rollover.`,
-  `7. DURATION, TARGET & SINGLE-FOCUS DISCIPLINE: State exact holding duration in minutes/seconds, expected target zone, and explicit TAKE vs END/EXIT command. Stay focused on ONE high-probability trade at a time.`,
+  `1. NEVER trade based on a single candlestick pattern alone. A signal is ONLY valid at a Key Level (Major Support, Major Resistance, VWAP, Order Block, FVG, or Supply/Demand Zone).`,
+  `2. ORDERFLOW & 12 WORLD STRATEGIES: Confirm bar delta pressure, Cumulative Volume Delta (CVD) divergence, buyer/seller absorption wicks, stacked imbalances, ICT Liquidity Sweeps + MSS, Session Opening Range Breakouts, S/R Polarity Flips, Turtle Soup, and Holy Grail ADX>24 pullbacks.`,
+  `3. 1m & 5m MICRO-CANDLE PRECISION: Extract exact entries from small 1m/5m candles using Volman micro-buildup breakouts, Nison engulfing/pinbar rejections, close-location dominance, and lower-wick/upper-wick exhaustion.`,
+  `4. FOREX FACTORY SCHEDULED NEWS (FOREX MODE ONLY): Respect upcoming HIGH-IMPACT scheduled economic news times (CPI, NFP, FOMC, ECB, BoJ, BoE). Avoid whipping into pre/post-release freeze windows and weigh forecast-vs-previous bias strictly in Forex mode. In Quotex OTC mode, external news & exchange depth are AUTO-OFF.`,
+  `5. FAKEOUT & CHOPPY MARKET FILTER: If the market is sideways/ranging in mid-range chop, dead-zone micro-bars (<0.42x ATR), or wicks are erratic with no clear structure, strictly output SKIP ("NO TRADE / WAIT").`,
+  `6. HEADROOM & OVEREXTENSION GUARD: Never buy directly underneath Resistance or round numbers (.00/.50), never sell directly onto Support, and never chase price stretched >2.45x ATR from EMA9.`,
+  `7. DURATION, TARGET & SINGLE-FOCUS DISCIPLINE: State exact holding duration in minutes/seconds, expected target zone, and explicit TAKE vs END/EXIT command.`,
   ``,
-  `BOOK REFERENCE SYNTHESIS:`,
+  `BOOK REFERENCE SYNTHESIS (${TRADING_BOOKS.length} BOOKS):`,
   ...TRADING_BOOKS.map(
     (b) => `• ${b.author} (${b.year}): ${b.signalBiasNote} Key edge: ${b.keyRules[0]} ${b.keyRules[1] ?? ''}`
   ),
@@ -227,7 +229,7 @@ export const MASTER_TRADER_BRAIN = [
   `OUTPUT MANDATE:`,
   `- Tell Abubakar clearly whether to TAKE A TRADE (UP/BUY or DOWN/SELL) or SKIP (NO TRADE / WAIT), exact duration in minutes, target price expectation, and when to END/EXIT.`,
   `- Keep shortVerdictEn (max 8 words) and shortVerdictUr (max 10 Urdu words) instantly scannable on the top overlay bar.`,
-  `- Write natural, clear Urdu/Roman Urdu explanations covering Market Structure, Candlestick Psychology, Session Timing, and Risk Warning.`,
+  `- Write natural, clear Urdu/Roman Urdu explanations covering Market Structure, Orderflow, Strategy Alignment, News Timing, and Risk Warning.`,
 ].join('\n');
 
 export const SIGNAL_SCHEMA = {
@@ -555,7 +557,21 @@ export async function analyzeChartWithGemini(
           newsBias: marketIntelligence.newsBias,
           analystVerdict: marketIntelligence.analystVerdictEn,
           newsEvents: (marketIntelligence.newsEvents ?? []).slice(0, 3).map((e) => `${e.publisher}(${e.impact}/${e.bias}): ${e.title}`),
+          newsFreezeActive: Boolean(marketIntelligence.newsFreezeActive),
+          forexFactoryCalendar: (marketIntelligence.economicCalendar ?? []).slice(0, 4).map((e) => `${e.country} ${e.impact} ${e.title} @ ${e.pktTimeLabel} (in ${e.minutesUntil}m, bias:${e.eventBias})`),
           sources: marketIntelligence.sources.map((s) => `${s.source}:${s.bias}(${s.metricText})`),
+        })}`
+      : '',
+    fallbackPayload?.orderflow
+      ? `ORDERFLOW & MICROSTRUCTURE: ${JSON.stringify(fallbackPayload.orderflow)}`
+      : '',
+    fallbackPayload?.strategyConsensus
+      ? `12 WORLD STRATEGIES & MICRO-CANDLE CONSENSUS: ${JSON.stringify({
+          consensusBias: (fallbackPayload.strategyConsensus as { consensusBias?: string }).consensusBias,
+          bullVotes: (fallbackPayload.strategyConsensus as { bullVotes?: number }).bullVotes,
+          bearVotes: (fallbackPayload.strategyConsensus as { bearVotes?: number }).bearVotes,
+          bestStrategy: (fallbackPayload.strategyConsensus as { bestStrategy?: { name?: string } | null }).bestStrategy?.name ?? null,
+          microCandleSignal: (fallbackPayload.strategyConsensus as { microCandleSignalEn?: string }).microCandleSignalEn,
         })}`
       : '',
     recentCandles.length > 0 ? `LAST 15 OHLCV CANDLES: ${JSON.stringify(recentCandles.slice(-15))}` : '',

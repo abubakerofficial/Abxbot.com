@@ -1054,12 +1054,100 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             </div>
           )}
 
+          {/* Institutional Orderflow + 12 World Strategies + 1m/5m Micro-Candle Strip */}
+          {livePattern && (livePattern.orderflow || livePattern.strategyConsensus) && (
+            <div
+              data-testid="orderflow-strategy-strip"
+              className="px-3.5 py-2 border-t border-slate-800/90 bg-[#090F1A] space-y-1.5 text-[11px] font-mono"
+            >
+              {livePattern.orderflow && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className="font-bold text-indigo-300 uppercase tracking-wider">
+                      {lang === 'ur' ? 'آرڈر فلو:' : 'Orderflow:'}
+                    </span>
+                    <span
+                      className={`font-bold tabular-nums ${
+                        livePattern.orderflow.orderflowBias === 'UP'
+                          ? 'text-emerald-400'
+                          : livePattern.orderflow.orderflowBias === 'DOWN'
+                            ? 'text-red-400'
+                            : 'text-slate-300'
+                      }`}
+                    >
+                      {livePattern.orderflow.orderflowBias} · {livePattern.orderflow.buyPressurePct}% Buy
+                    </span>
+                    <span className="text-slate-400">
+                      CVD {livePattern.orderflow.deltaTrend}
+                    </span>
+                    {livePattern.orderflow.absorption !== 'NONE' && (
+                      <span className="px-1.5 py-0.5 rounded border border-amber-500/35 bg-amber-950/30 text-amber-200 text-[10px]">
+                        {livePattern.orderflow.absorption === 'BULL_ABSORPTION' ? 'Bull Absorb' : 'Bear Absorb'}
+                      </span>
+                    )}
+                    {livePattern.orderflow.cvdDivergence !== 'NONE' && (
+                      <span className="px-1.5 py-0.5 rounded border border-cyan-500/35 bg-cyan-950/30 text-cyan-200 text-[10px]">
+                        {livePattern.orderflow.cvdDivergence === 'BULLISH' ? 'CVD Bull Div' : 'CVD Bear Div'}
+                      </span>
+                    )}
+                    {livePattern.orderflow.microLiquiditySweep !== 'NONE' && (
+                      <span className="px-1.5 py-0.5 rounded border border-violet-500/35 bg-violet-950/30 text-violet-200 text-[10px]">
+                        {livePattern.orderflow.microLiquiditySweep === 'BULL_SWEEP' ? 'SSL Sweep' : 'BSL Sweep'}
+                      </span>
+                    )}
+                    {livePattern.orderflow.activeFvg !== 'NONE' && (
+                      <span className="px-1.5 py-0.5 rounded border border-sky-500/35 bg-sky-950/30 text-sky-200 text-[10px]">
+                        {livePattern.orderflow.activeFvg === 'BULLISH' ? 'Bull FVG' : 'Bear FVG'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="w-24 h-1.5 rounded-full bg-red-500/40 overflow-hidden shrink-0">
+                    <div
+                      className="h-full bg-emerald-400 transition-all duration-300"
+                      style={{ width: `${livePattern.orderflow.buyPressurePct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {livePattern.strategyConsensus && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div
+                    dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                    className={`text-slate-200 min-w-0 truncate ${
+                      lang === 'ur' ? 'urdu-text font-sans' : 'font-sans'
+                    }`}
+                  >
+                    <span className="font-mono font-bold text-amber-300 mr-1.5">
+                      {lang === 'ur' ? 'سٹریٹجیز:' : '12 Strategies:'}
+                    </span>
+                    {lang === 'ur'
+                      ? livePattern.strategyConsensus.summaryUr
+                      : livePattern.strategyConsensus.summaryEn}
+                  </div>
+                  <span
+                    className={`shrink-0 font-bold tabular-nums ${
+                      livePattern.strategyConsensus.consensusBias === 'UP'
+                        ? 'text-emerald-400'
+                        : livePattern.strategyConsensus.consensusBias === 'DOWN'
+                          ? 'text-red-400'
+                          : 'text-slate-400'
+                    }`}
+                  >
+                    {livePattern.strategyConsensus.bullVotes}▲ / {livePattern.strategyConsensus.bearVotes}▼
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Multi-Source Exchange Consensus, Top Analyst News Brain & Web Citations Strip (STRICTLY HIDDEN IN OTC MODE) */}
           {effectiveFilter !== 'otc' &&
             !isOtcSymbol(asset.symbol) &&
             marketIntelligence &&
             (marketIntelligence.sourcesVisitedCount > 0 ||
-              (marketIntelligence.newsEvents && marketIntelligence.newsEvents.length > 0)) && (
+              (marketIntelligence.newsEvents && marketIntelligence.newsEvents.length > 0) ||
+              (marketIntelligence.economicCalendar && marketIntelligence.economicCalendar.length > 0)) && (
             <div
               data-testid="market-intelligence-strip"
               className="px-3.5 py-2 border-t border-slate-800/90 bg-[#0A101B] space-y-2 text-[11px] font-mono"
@@ -1163,6 +1251,76 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                       ))}
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Forex Factory Economic Calendar (Scheduled News Timing & Bias) */}
+              {marketIntelligence.economicCalendar && marketIntelligence.economicCalendar.length > 0 && (
+                <div
+                  data-testid="forex-factory-calendar"
+                  className="pt-1.5 border-t border-slate-800/70 space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-amber-300 uppercase tracking-wider">
+                      {lang === 'ur' ? 'فوریکس فیکٹری نیوز کیلنڈر (PKT):' : 'Forex Factory Calendar (PKT):'}
+                    </span>
+                    {marketIntelligence.newsFreezeActive && (
+                      <span className="px-2 py-0.5 rounded bg-red-950/70 border border-red-500/50 text-red-200 font-bold text-[10px]">
+                        {lang === 'ur' ? 'نیوز فریز — ہائی امپیکٹ' : 'NEWS FREEZE ACTIVE'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-1.5 font-sans">
+                    {marketIntelligence.economicCalendar.slice(0, 3).map((ev, idx) => (
+                      <div
+                        key={`${ev.country}-${ev.dateIso}-${idx}`}
+                        className={`flex items-start justify-between gap-2 px-2.5 py-1.5 rounded border text-[11px] ${
+                          ev.status === 'LIVE_WINDOW'
+                            ? 'border-red-500/50 bg-red-950/25'
+                            : 'border-slate-800 bg-[#0F1726]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-[10px] font-mono">
+                            <span className="font-bold text-slate-200">{ev.country}</span>
+                            <span
+                              className={
+                                ev.impact === 'HIGH'
+                                  ? 'text-red-300 font-bold'
+                                  : 'text-amber-300'
+                              }
+                            >
+                              {ev.impact}
+                            </span>
+                            <span className="text-slate-400">
+                              {ev.minutesUntil === 0
+                                ? 'NOW'
+                                : ev.minutesUntil > 0
+                                  ? `in ${ev.minutesUntil}m`
+                                  : `${Math.abs(ev.minutesUntil)}m ago`}
+                            </span>
+                          </div>
+                          <div className="text-slate-200 line-clamp-1 mt-0.5">{ev.title}</div>
+                          <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                            {ev.pktTimeLabel}
+                            {ev.forecast ? ` · Fcst ${ev.forecast}` : ''}
+                            {ev.previous ? ` · Prev ${ev.previous}` : ''}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 font-mono font-bold ${
+                            ev.eventBias === 'UP'
+                              ? 'text-emerald-400'
+                              : ev.eventBias === 'DOWN'
+                                ? 'text-red-400'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          {ev.eventBias === 'UP' ? '▲ UP' : ev.eventBias === 'DOWN' ? '▼ DN' : '—'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 

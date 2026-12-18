@@ -523,18 +523,74 @@ const FEMALE_NEURAL_NAMES = [
 ];
 
 const MALE_VOICE_NAMES = [
-  'david',
-  'mark',
+  'andrew',
+  'brian',
+  'guy',
+  'ryan',
+  'steffan',
+  'davis',
+  'christopher',
+  'eric',
+  'roger',
+  'tony',
+  'brandon',
+  'google uk english male',
+  'google us english male',
   'daniel',
+  'aaron',
+  'oliver',
+  'tom',
+  'arthur',
   'alex',
   'rishi',
-  'ryan',
-  'guy',
   'george',
   'james',
   'thomas',
+  'david',
+  'mark',
+  'madhur',
+  'prabhat',
+  'salman',
+  'asad',
   'male',
 ];
+
+export function selectNaturalMaleVoice<T extends MinimalVoiceInfo>(
+  voices: T[],
+  lang: Language = 'en'
+): T | null {
+  if (!Array.isArray(voices) || voices.length === 0) return null;
+
+  let best: T | null = null;
+  let bestScore = -Infinity;
+
+  for (const voice of voices) {
+    const lowerName = (voice.name || '').toLowerCase();
+    const lowerLang = (voice.lang || '').toLowerCase();
+    let score = 0;
+
+    if (MALE_VOICE_NAMES.some((k) => lowerName.includes(k))) score += 55;
+    if (lowerName.includes('natural') || lowerName.includes('online')) score += 32;
+    if (lowerName.includes('google uk english male') || lowerName.includes('andrew') || lowerName.includes('brian') || lowerName.includes('ryan')) score += 20;
+    if (lowerName.includes('google')) score += 14;
+    if (lowerName.includes('apple') || lowerName.includes('enhanced') || lowerName.includes('premium')) score += 12;
+    if (FEMALE_NEURAL_NAMES.some((f) => lowerName.includes(f))) score -= 75;
+    if (lowerName.includes('espeak') || lowerName.includes('compact') || lowerName.includes('robot')) score -= 40;
+
+    if (lang === 'ur' && (lowerLang.startsWith('ur') || lowerLang.startsWith('hi') || lowerLang.includes('en-in'))) {
+      score += 18;
+    } else if (lowerLang.startsWith('en-gb') || lowerLang.startsWith('en-us') || lowerLang.startsWith('en')) {
+      score += 12;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = voice;
+    }
+  }
+
+  return best;
+}
 
 export function selectNaturalFemaleVoice<T extends MinimalVoiceInfo>(
   voices: T[],
@@ -879,15 +935,15 @@ function speakWithBrowserFemaleVoice(text: string, lang: Language = 'en', forceC
         }
         const utter = new SpeechSynthesisUtterance(text);
         const voices = ensureSpeechVoicesLoaded();
-        const chosen = selectNaturalFemaleVoice(voices, lang);
+        const chosen = selectNaturalMaleVoice(voices, lang);
         if (chosen) {
           utter.voice = chosen;
           utter.lang = chosen.lang;
         } else {
-          utter.lang = lang === 'ur' ? 'en-IN' : 'en-US';
+          utter.lang = lang === 'ur' ? 'en-IN' : 'en-GB';
         }
-        utter.rate = 0.96;
-        utter.pitch = 1.05;
+        utter.rate = 0.98;
+        utter.pitch = 0.94;
         utter.volume = 1.0;
         // Retain utterance reference to prevent Chromium garbage-collection dropping audio mid-sentence
         activeUtterances.add(utter);

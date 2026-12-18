@@ -192,3 +192,54 @@ test('parseRssHeadlines and analyzeNewsCatalysts score macro Fed/Dollar news acc
   assert.equal(usdJpyNews.bias, 'UP');
 });
 
+test('parseForexFactoryCalendar computes PKT time, pair relevance, forecast bias, and high-impact news freeze', async () => {
+  const { parseForexFactoryCalendar } = await import('./marketIntelligence');
+  const now = Date.parse('2026-12-18T13:25:00Z'); // 06:25 PM PKT
+  const raw = [
+    {
+      title: 'Non-Farm Employment Change',
+      country: 'USD',
+      date: '2026-12-18T13:30:00Z', // 5 min ahead -> LIVE_WINDOW + news freeze!
+      impact: 'High',
+      forecast: '250K',
+      previous: '180K',
+    },
+    {
+      title: 'ECB Main Refinancing Rate',
+      country: 'EUR',
+      date: '2026-12-18T15:00:00Z',
+      impact: 'High',
+      forecast: '3.25%',
+      previous: '3.50%',
+    },
+    {
+      title: 'BoJ Press Conference',
+      country: 'JPY',
+      date: '2026-12-18T13:35:00Z',
+      impact: 'High',
+      forecast: '',
+      previous: '',
+    },
+  ];
+
+  // For EUR/USD: USD NFP (+5m) & EUR rate (+95m) relevant; JPY ignored
+  const eurRes = parseForexFactoryCalendar(raw, 'EURUSDT', 'EUR/USD', now);
+  assert.equal(eurRes.events.length, 2);
+  assert.equal(eurRes.newsFreezeActive, true);
+  assert.equal(eurRes.nextHighImpactEvent?.country, 'USD');
+  assert.equal(eurRes.events[0].minutesUntil, 5);
+  assert.match(eurRes.events[0].pktTimeLabel, /PM PKT/);
+  // Stronger USD forecast (250K vs 180K) => bearish for EUR/USD
+  assert.equal(eurRes.events[0].eventBias, 'DOWN');
+
+  // For XAU/USD (Gold): stronger USD forecast => bearish for Gold
+  const goldRes = parseForexFactoryCalendar(raw, 'PAXGUSDT', 'XAU/USD (Gold)', now);
+  assert.equal(goldRes.events.length, 1);
+  assert.equal(goldRes.events[0].eventBias, 'DOWN');
+  assert.equal(goldRes.newsFreezeActive, true);
+
+  // For USD/JPY: stronger USD forecast => bullish for USD/JPY
+  const jpyRes = parseForexFactoryCalendar(raw, 'USDJPY', 'USD/JPY', now);
+  assert.equal(jpyRes.events[0].eventBias, 'UP');
+});
+

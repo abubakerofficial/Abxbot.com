@@ -351,6 +351,210 @@ export const TRADING_BOOKS: TradingBook[] = [
     ],
     signalBiasNote: 'Require 1D/1H Stage alignment and avoid chasing over-extended pivots.',
   },
+  {
+    id: 'valtos-orderflow',
+    title: 'Order Flow: Trading Setups',
+    author: 'Michael Valtos',
+    year: 2015,
+    category: 'Volume',
+    corePhilosophyEn:
+      'Price moves because of aggressive market orders hitting passive limit liquidity. Delta imbalances, absorption at extremes, and exhausted volume spikes reveal true institutional intent before candlesticks finish.',
+    corePhilosophyUr:
+      'قیمت اصل میں آرڈر فلو (خرید و فروخت کے دباؤ) سے چلتی ہے۔ ڈیلٹا امبیلنس، ایبزارپشن اور والیوم ختم ہونے سے اداروں کی اگلی چال پہلے پتہ چل جاتی ہے۔',
+    keyRules: [
+      'Stacked buy/sell imbalances confirm aggressive institutional continuation.',
+      'High volume with stalled price and rejection wick signals absorption reversal.',
+      'Track Cumulative Delta divergence against price highs/lows at key levels.',
+    ],
+    signalBiasNote: 'Confirm entries with delta pressure, absorption wicks, and CVD divergence.',
+  },
+  {
+    id: 'williams-vsa',
+    title: 'Master the Markets (Volume Spread Analysis)',
+    author: 'Tom Williams',
+    year: 1993,
+    category: 'Volume',
+    corePhilosophyEn:
+      'Spread (range), closing position, and volume uncover Smart Money accumulation and distribution. "No Supply" down bars on low volume confirm rallies; "No Demand" up bars warn of drops.',
+    corePhilosophyUr:
+      'کینڈل کی رینج، کلوزنگ پوزیشن اور والیوم سمارٹ منی کے راز کھولتے ہیں۔ کم والیوم پر ریٹریسمنٹ ٹرینڈ جاری رہنے کی نشانی ہوتی ہے۔',
+    keyRules: [
+      'Wide up-bar closing high on rising volume signals genuine institutional buying.',
+      'Narrow low-volume pullback at support ("No Supply") favors continuation UP.',
+      'Ultra-high volume stopping wick at range extreme warns of imminent reversal.',
+    ],
+    signalBiasNote: 'Weight candle spread-to-volume effort versus result on every setup.',
+  },
+  {
+    id: 'dalton-mind-over-markets',
+    title: 'Mind Over Markets',
+    author: 'James Dalton',
+    year: 1990,
+    category: 'Price Action',
+    corePhilosophyEn:
+      'Auction Market Theory models markets as continuous two-way auctions seeking fair value (POC/Value Area). Breakouts beyond initial balance that hold attract momentum; failed auctions snap back to value.',
+    corePhilosophyUr:
+      'مارکیٹ ایک نیلامی (Auction) ہے جو ویلیو ایریا تلاش کرتی ہے۔ اگر بریک آؤٹ ناکام ہو تو قیمت فوراً واپس ویلیو زون میں لوٹ آتی ہے۔',
+    keyRules: [
+      'Failed auctions beyond session highs/lows trigger sharp mean-reversion moves.',
+      'Strong range extension with single-print tails marks institutional conviction.',
+      'Avoid chasing trades inside balanced mid-value rotation.',
+    ],
+    signalBiasNote: 'Respect session range boundaries and failed-auction snapbacks.',
+  },
+  {
+    id: 'weis-wyckoff-tape',
+    title: 'Trades About to Happen',
+    author: 'David Weis',
+    year: 2013,
+    category: 'Volume',
+    corePhilosophyEn:
+      'Modern Wyckoff tape reading combines cumulative wave volume with Spring (false low break) and Upthrust (false high break) traps to time exact reversal entries.',
+    corePhilosophyUr:
+      'سپرننگ (سپورٹ کے نیچے فالس بریک) اور اپ تھرسٹ (ریزسٹنس کے اوپر فالس بریک) بڑے ریورسل کی سب سے مضبوط نشانی ہیں۔',
+    keyRules: [
+      'Compare cumulative wave volume to detect weakening buying/selling effort.',
+      'Short-thrust and low-volume retest after a Spring/Upthrust confirm entry.',
+      'Never fight large institutional wave expansion without a confirmed trap.',
+    ],
+    signalBiasNote: 'Detect Wyckoff Springs, Upthrusts, and cumulative wave exhaustion.',
+  },
+  {
+    id: 'faith-turtle',
+    title: 'Way of the Turtle',
+    author: 'Curtis Faith',
+    year: 2007,
+    category: 'Technical Analysis',
+    corePhilosophyEn:
+      'Systematic trend-following captures outsized winners via Donchian channel breakouts, ATR-normalized risk sizing, and ruthless discipline ignoring emotional predictions.',
+    corePhilosophyUr:
+      'ڈونچین بریک آؤٹ اور ATR کے مطابق رسک مینجمنٹ سے بڑے ٹرینڈ پکڑے جاتے ہیں، اور جذباتی اندازوں کے بجائے صرف اصول پر عمل ہوتا ہے۔',
+    keyRules: [
+      'Size every position using ATR volatility (N) so all trades carry equal risk.',
+      'Trade decisive breakouts of multi-bar highs/lows in the trend direction.',
+      'Cut losers mechanically and let winning moves reach full target.',
+    ],
+    signalBiasNote: 'Normalize stop-loss and targets cleanly via ATR multiples.',
+  },
+  {
+    id: 'tharp-financial-freedom',
+    title: 'Trade Your Way to Financial Freedom',
+    author: 'Van K. Tharp',
+    year: 1998,
+    category: 'Psychology',
+    corePhilosophyEn:
+      'Positive expectancy (R-multiples) and disciplined position sizing matter more than raw entry frequency. Only take setups with favorable reward-to-risk and strict capital preservation.',
+    corePhilosophyUr:
+      'ٹریڈنگ میں اصل کامیابی اچھے رسک-ٹو-ریوارڈ (1:2+) اور چھوٹے محفوظ رسک سائزنگ میں ہے، نہ کہ بار بار ٹریڈ لگانے میں۔',
+    keyRules: [
+      'Always define stop-loss (1R) before entry and target at least 1.5R–2.3R.',
+      'Protect equity with daily drawdown limits and cooldowns after losses.',
+      'Skip low-expectancy noisy setups unconditionally.',
+    ],
+    signalBiasNote: 'Require asymmetric R-multiple targets and strict daily risk guardrails.',
+  },
+  {
+    id: 'miner-high-prob',
+    title: 'High Probability Trading Strategies',
+    author: 'Robert Miner',
+    year: 2008,
+    category: 'Technical Analysis',
+    corePhilosophyEn:
+      'Combine dual-timeframe momentum cycles, Fibonacci price projections, and pattern completion so entries align only when higher-timeframe momentum turns with lower-timeframe triggers.',
+    corePhilosophyUr:
+      'جب بڑے اور چھوٹے ٹائم فریم کا مومینٹم اور فیبوناچی لیول ایک ہی سمت میں ہوں تب سب سے زیادہ جیتنے کا امکان ہوتا ہے۔',
+    keyRules: [
+      'Execute lower-TF reversals only when higher-TF momentum exits extremes.',
+      'Trail stops aggressively behind completed swing bars once target 1 hits.',
+      'Avoid counter-trend trades while momentum stays pinned strong.',
+    ],
+    signalBiasNote: 'Sync dual-timeframe momentum cycles with Fibonacci retrace zones.',
+  },
+  {
+    id: 'carney-harmonic',
+    title: 'Harmonic Trading, Volume One',
+    author: 'Scott Carney',
+    year: 2010,
+    category: 'Price Action',
+    corePhilosophyEn:
+      'Natural Fibonacci swing ratios (Gartley, Bat, Butterfly, Crab) create Potential Reversal Zones (PRZ) where price frequently pauses or reverses cleanly on confirmation candles.',
+    corePhilosophyUr:
+      'فیبوناچی ہارمونک پیٹرنز خاص ریورسل زون (PRZ) بناتے ہیں جہاں کنفرمیشن کینڈل کے ساتھ عمدہ ریورسل ملتا ہے۔',
+    keyRules: [
+      'Look for 0.382–0.618–0.786 Fibonacci confluence clusters at swing extremes.',
+      'Always demand candlestick confirmation inside the PRZ before entry.',
+      'Abort immediately if price closes decisively through the invalidation extreme.',
+    ],
+    signalBiasNote: 'Spot Golden Fibonacci confluence zones backed by rejection candles.',
+  },
+  {
+    id: 'kaufman-systems',
+    title: 'Trading Systems and Methods',
+    author: 'Perry J. Kaufman',
+    year: 1978,
+    category: 'Technical Analysis',
+    corePhilosophyEn:
+      'Efficiency Ratio separates clean directional trends from random noise. Adapt indicators dynamically to volatility and regime rather than forcing static parameters on every market.',
+    corePhilosophyUr:
+      'ایفیشنسی ریشو صاف ٹرینڈ اور بے کار شور (Noise) میں فرق کرتا ہے۔ ہر مارکیٹ کے حالات کے مطابق سسٹم کو ڈھالنا ضروری ہے۔',
+    keyRules: [
+      'Use trend-following setups when efficiency ratio / ADX confirms direction.',
+      'Switch to selective mean-reversion or stand aside when noise dominates.',
+      'Validate every strategy rule out-of-sample on recent chart history.',
+    ],
+    signalBiasNote: 'Adapt consensus weights dynamically between trend and mean-reversion regimes.',
+  },
+  {
+    id: 'steenbarger-coach',
+    title: 'The Daily Trading Coach',
+    author: 'Brett Steenbarger',
+    year: 2009,
+    category: 'Psychology',
+    corePhilosophyEn:
+      'Reviewing pair/session journal statistics objectively turns weaknesses into strengths. Eliminate tilt, revenge trading, and overtrading during poor win-rate windows.',
+    corePhilosophyUr:
+      'اپنے پچھلے پرافٹ/لاس کے ریکارڈ سے سیکھنا اور غصے یا جلدبازی (Revenge Trading) سے بچنا کامیاب ٹریڈر کی پہچان ہے۔',
+    keyRules: [
+      'Respect automatic cooldown locks after consecutive losing trades.',
+      'Size up only on proven pair-session setups with positive history.',
+      'End trading early when focus drops or volatility becomes erratic.',
+    ],
+    signalBiasNote: 'Apply adaptive journal memory and tilt-prevention cooldown rules.',
+  },
+  {
+    id: 'harris-microstructure',
+    title: 'Trading and Exchanges (Market Microstructure)',
+    author: 'Larry Harris',
+    year: 2003,
+    category: 'Smart Money',
+    corePhilosophyEn:
+      'Bid-ask spreads, orderbook liquidity depth, and informed news traders dictate short-term price discovery. Wide spreads and pre-news illiquidity sharply inflate execution risk.',
+    corePhilosophyUr:
+      'بڈ-آسک سپریڈ، آرڈر بک کی گہرائی اور بڑی خبروں کے وقت لیکویڈیٹی کی کمی فوری قیمت کے جھٹکے پیدا کرتی ہے۔',
+    keyRules: [
+      'Stand aside when live spread widens abnormally above normal baseline.',
+      'Respect scheduled Tier-1 news release windows where market makers pull depth.',
+      'Read orderbook imbalance alongside tape aggression for short-horizon edge.',
+    ],
+    signalBiasNote: 'Guard against wide spreads and scheduled high-impact news liquidity vacuums.',
+  },
+  {
+    id: 'dalton-profile',
+    title: 'Markets in Profile',
+    author: 'James Dalton',
+    year: 2007,
+    category: 'Smart Money',
+    corePhilosophyEn:
+      'Tracking excess at swing highs/lows, tempo, and timeframe participant behavior separates short-term noise traders from institutional money moving the real auction.',
+    corePhilosophyUr:
+      'سنگل ٹیلز اور ادارہ جاتی ایکسیس یہ بتاتے ہیں کہ مارکیٹ میں بڑے بینک خرید رہے ہیں یا چھوٹے ریٹیل ٹریڈرز پھنس رہے ہیں۔',
+    keyRules: [
+      'Strong excess tails confirm rejection of unfair prices.',
+      'Inside-day compression sets up explosive directional expansion.',
+      'Respect macro higher-timeframe control over short-term scalps.',
+    ],
+    signalBiasNote: 'Prioritize strong rejection excess tails and multi-timeframe alignment.',
+  },
 ];
 
 export const DEFAULT_ACTIVE_BOOK_IDS = TRADING_BOOKS.map((b) => b.id);

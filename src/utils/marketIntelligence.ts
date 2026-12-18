@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { getAssetBySymbol } from '../data/assets.ts';
 import type {
+  ForexFactoryEvent,
   MarketIntelligenceReport,
   MarketIntelligenceSource,
   NewsCatalystEvent,
@@ -23,6 +24,210 @@ const intelligenceCache = new Map<string, IntelligenceCacheEntry>();
 const searchSentimentCache = new Map<string, SearchSentimentCacheEntry>();
 const INTELLIGENCE_TTL_MS = 10_000;
 const SEARCH_TTL_MS = 60_000;
+const FF_CALENDAR_TTL_MS = 4 * 60_000;
+
+export interface RawForexFactoryItem {
+  title?: string;
+  country?: string;
+  date?: string;
+  impact?: string;
+  forecast?: string;
+  previous?: string;
+}
+
+let ffCalendarCache: { fetchedAt: number; items: RawForexFactoryItem[] } | null = null;
+let ffCalendarInFlight: Promise<RawForexFactoryItem[]> | null = null;
+
+function formatPktCalendarTime(epochMs: number): string {
+  const shifted = new Date(epochMs + 5 * 3600 * 1000);
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const d = days[shifted.getUTCDay()];
+  const h24 = shifted.getUTCHours();
+  const mins = String(shifted.getUTCMinutes()).padStart(2, '0');
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${d} ${String(h12).padStart(2, '0')}:${mins} ${ampm} PKT`;
+}
+
+function parseNumericMetric(raw: string): number | null {
+  const cleaned = (raw || '').replace(/[,%$BKMkmb\s]/g, '').trim();
+  if (!cleaned) return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
+function getRelevantCurrencies(symbol: string, displayName: string): Set<string> {
+  const clean = displayName.replace(/\s*\(OTC\)\s*/i, '').trim().toUpperCase();
+  const upperSym = symbol.toUpperCase();
+  const set = new Set<string>();
+
+  if (/XAU|PAXG|XAG|GOLD|SILVER|BTC|ETH|SOL|BNB|XRP|DOGE|LTC|ADA|TON|USCRUDE|UKBRENT|NASDAQ|SPX/.test(`${upperSym} ${clean}`)) {
+    set.add('USD');
+  }
+  const parts = clean.split('/');
+  for (const p of parts) {
+    const code = p.replace(/[^A-Z]/g, '').slice(0, 3);
+    if (['USD', 'EUR', 'GBP', 'JPY', 'AUD', 'NZD', 'CAD', 'CHF', 'CNY'].includes(code)) {
+      set.add(code);
+    }
+  }
+  if (set.size === 0) set.add('USD');
+  return set;
+}
+
+/**
+ * Pure deterministic parser for Forex Factory public JSON calendar feed.
+ * Computes exact PKT time, countdown in minutes, impact tier, directional forecast bias,
+ * and pre/post-news freeze window around High-Impact releases.
+ */
+export function parseForexFactoryCalendar(
+  rawItems: RawForexFactoryItem[],
+  symbol: string,
+  displayName: string,
+  nowMs = Date.now()
+): {
+  events: ForexFactoryEvent[];
+  nextHighImpactEvent: ForexFactoryEvent | null;
+  newsFreezeActive: boolean;
+  calendarBias: 'UP' | 'DOWN' | 'NEUTRAL';
+} {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    return { events: [], nextHighImpactEvent: null, newsFreezeActive: false, calendarBias: 'NEUTRAL' };
+  }
+
+  const relevantCurrencies = getRelevantCurrencies(symbol, displayName);
+  const clean = displayName.replace(/\s*\(OTC\)\s*/i, '').trim().toUpperCase();
+  const isGoldCryptoOrQuoteUsd = /XAU|PAXG|XAG|GOLD|SILVER|BTC|ETH|SOL|BNB|XRP|DOGE|LTC|ADA|TON/i.test(`${symbol} ${clean}`);
+  const pairParts = clean.split('/');
+  const baseCurr = (pairParts[0] ?? '').replace(/[^A-Z]/g, '').slice(0, 3);
+  const quoteCurr = (pairParts[1] ?? '').replace(/[^A-Z]/g, '').slice(0, 3);
+
+  const parsed: ForexFactoryEvent[] = [];
+
+  for (const item of rawItems) {
+    const title = String(item.title ?? '').trim();
+    const country = String(item.country ?? '').trim().toUpperCase();
+    const dateIso = String(item.date ?? '').trim();
+    if (!title || !country || !dateIso) continue;
+    if (!relevantCurrencies.has(country)) continue;
+
+    const rawImpact = String(item.impact ?? '').toUpperCase();
+    const impact: ForexFactoryEvent['impact'] =
+      rawImpact === 'HIGH' ? 'HIGH' : rawImpact === 'MEDIUM' ? 'MEDIUM' : 'LOW';
+    if (impact === 'LOW') continue;
+
+    const eventMs = Date.parse(dateIso);
+    if (!Number.isFinite(eventMs)) continue;
+    const minutesUntil = Math.round((eventMs - nowMs) / 60_000);
+    // Keep window from 3 hours ago through 36 hours ahead
+    if (minutesUntil < -180 || minutesUntil > 2160) continue;
+
+    const status: ForexFactoryEvent['status'] =
+      minutesUntil >= -12 && minutesUntil <= 12
+        ? 'LIVE_WINDOW'
+        : minutesUntil > 12
+          ? 'UPCOMING'
+          : 'RECENT';
+
+    const forecast = String(item.forecast ?? '').trim();
+    const previous = String(item.previous ?? '').trim();
+
+    // Directional expectation when numeric forecast differs from previous
+    let eventBias: ForexFactoryEvent['eventBias'] = 'NEUTRAL';
+    const fVal = parseNumericMetric(forecast);
+    const pVal = parseNumericMetric(previous);
+    if (fVal !== null && pVal !== null && Math.abs(fVal - pVal) > 1e-6) {
+      const lowerTitle = title.toLowerCase();
+      // Unemployment rate / jobless claims: lower number = stronger currency
+      const inverseMetric = /(unemployment|jobless|claims)/.test(lowerTitle);
+      const currencyBullish = inverseMetric ? fVal < pVal : fVal > pVal;
+
+      if (country === 'USD' && isGoldCryptoOrQuoteUsd) {
+        eventBias = currencyBullish ? 'DOWN' : 'UP';
+      } else if (country === baseCurr) {
+        eventBias = currencyBullish ? 'UP' : 'DOWN';
+      } else if (country === quoteCurr) {
+        eventBias = currencyBullish ? 'DOWN' : 'UP';
+      }
+    }
+
+    parsed.push({
+      title,
+      country,
+      impact,
+      dateIso,
+      pktTimeLabel: formatPktCalendarTime(eventMs),
+      minutesUntil,
+      status,
+      forecast,
+      previous,
+      eventBias,
+    });
+  }
+
+  // Sort LIVE_WINDOW first, then nearest upcoming HIGH impact, then chronological
+  parsed.sort((a, b) => {
+    const rank = (e: ForexFactoryEvent) =>
+      e.status === 'LIVE_WINDOW' ? 0 : e.status === 'UPCOMING' ? 1 : 2;
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    return Math.abs(a.minutesUntil) - Math.abs(b.minutesUntil);
+  });
+
+  const events = parsed.slice(0, 6);
+  const nextHighImpactEvent =
+    events.find((e) => e.impact === 'HIGH' && (e.status === 'LIVE_WINDOW' || e.status === 'UPCOMING')) ??
+    events.find((e) => e.impact === 'HIGH') ??
+    null;
+  const newsFreezeActive = Boolean(
+    events.some((e) => e.impact === 'HIGH' && e.minutesUntil >= -5 && e.minutesUntil <= 12)
+  );
+
+  // Near-term (within 90 min) bias across high/medium events
+  let biasPts = 0;
+  for (const e of events) {
+    if (Math.abs(e.minutesUntil) <= 90) {
+      const w = e.impact === 'HIGH' ? 2 : 1;
+      if (e.eventBias === 'UP') biasPts += w;
+      else if (e.eventBias === 'DOWN') biasPts -= w;
+    }
+  }
+  const calendarBias: 'UP' | 'DOWN' | 'NEUTRAL' =
+    biasPts >= 2 ? 'UP' : biasPts <= -2 ? 'DOWN' : 'NEUTRAL';
+
+  return { events, nextHighImpactEvent, newsFreezeActive, calendarBias };
+}
+
+async function fetchForexFactoryCalendar(): Promise<RawForexFactoryItem[]> {
+  if (typeof window !== 'undefined') return [];
+  if (ffCalendarCache && Date.now() - ffCalendarCache.fetchedAt < FF_CALENDAR_TTL_MS) {
+    return ffCalendarCache.items;
+  }
+  if (!ffCalendarInFlight) {
+    ffCalendarInFlight = fetchJsonWithTimeout<RawForexFactoryItem[]>(
+      'https://nfs.faireconomy.media/ff_calendar_thisweek.json',
+      2500
+    )
+      .then((res) => {
+        const items = Array.isArray(res) ? res : [];
+        if (items.length > 0) {
+          ffCalendarCache = { fetchedAt: Date.now(), items };
+        } else {
+          // Back off for TTL window on 429/empty so we keep existing cached items without hammering Cloudflare
+          ffCalendarCache = {
+            fetchedAt: Date.now(),
+            items: ffCalendarCache?.items ?? [],
+          };
+        }
+        return ffCalendarCache.items;
+      })
+      .finally(() => {
+        ffCalendarInFlight = null;
+      });
+  }
+  return ffCalendarInFlight;
+}
 
 export interface RssHeadlineItem {
   title: string;
@@ -194,6 +399,9 @@ export interface ConsensusInput {
   sentimentLabel: string;
   newsBias: 'UP' | 'DOWN' | 'NEUTRAL';
   newsEvents?: NewsCatalystEvent[];
+  economicCalendar?: ForexFactoryEvent[];
+  nextHighImpactEvent?: ForexFactoryEvent | null;
+  newsFreezeActive?: boolean;
   analystVerdictEn?: string;
   analystVerdictUr?: string;
   citations: Array<{ title: string; url: string }>;
@@ -285,6 +493,9 @@ export function computeMultiSourceConsensus(input: ConsensusInput): MarketIntell
     sentimentValue: input.sentimentValue,
     newsBias: input.newsBias,
     newsEvents: input.newsEvents,
+    economicCalendar: input.economicCalendar,
+    nextHighImpactEvent: input.nextHighImpactEvent,
+    newsFreezeActive: input.newsFreezeActive,
     analystVerdictEn: input.analystVerdictEn,
     analystVerdictUr: input.analystVerdictUr,
     summaryEn,
@@ -807,6 +1018,7 @@ export async function fetchLiveMarketIntelligence(
     cryptoNewsData,
     rssHeadlines,
     geminiSearch,
+    ffRawCalendar,
   ] = await Promise.all([
     binanceTarget
       ? fetchBinanceDepthAnd24h(binanceTarget)
@@ -824,6 +1036,7 @@ export async function fetchLiveMarketIntelligence(
       : Promise.resolve({ bias: 'NEUTRAL' as const, citations: [], source: null }),
     fetchUniversalNewsHeadlines(symbol, asset.displayName, asset.yahooSymbol),
     fetchGeminiWebSearchSentiment(symbol, asset.displayName),
+    fetchForexFactoryCalendar(),
   ]);
 
   const sources: MarketIntelligenceSource[] = [];
@@ -836,6 +1049,25 @@ export async function fetchLiveMarketIntelligence(
   if (yahooSrc) sources.push(yahooSrc);
   if (fngData.source) sources.push(fngData.source);
 
+  const ffParsed = parseForexFactoryCalendar(ffRawCalendar, asset.symbol, asset.displayName, Date.now());
+  if (ffParsed.events.length > 0) {
+    const nextEv = ffParsed.nextHighImpactEvent ?? ffParsed.events[0];
+    const minsText =
+      nextEv.minutesUntil === 0
+        ? 'NOW'
+        : nextEv.minutesUntil > 0
+          ? `in ${nextEv.minutesUntil}m`
+          : `${Math.abs(nextEv.minutesUntil)}m ago`;
+    sources.push({
+      source: 'Forex Factory Calendar',
+      category: 'macro',
+      status: 'live',
+      bias: ffParsed.calendarBias,
+      metricText: `${nextEv.country} ${nextEv.impact} · ${minsText}`,
+      url: 'https://www.forexfactory.com/calendar',
+    });
+  }
+
   const mergedHeadlines: RssHeadlineItem[] = [
     ...rssHeadlines,
     ...cryptoNewsData.citations.map((c) => ({
@@ -847,7 +1079,12 @@ export async function fetchLiveMarketIntelligence(
   const catalystReport = analyzeNewsCatalysts(mergedHeadlines, asset.symbol, asset.displayName);
 
   const citations: Array<{ title: string; url: string }> = [];
-  let newsBias: 'UP' | 'DOWN' | 'NEUTRAL' = catalystReport.bias !== 'NEUTRAL' ? catalystReport.bias : cryptoNewsData.bias;
+  let newsBias: 'UP' | 'DOWN' | 'NEUTRAL' =
+    catalystReport.bias !== 'NEUTRAL'
+      ? catalystReport.bias
+      : ffParsed.calendarBias !== 'NEUTRAL'
+        ? ffParsed.calendarBias
+        : cryptoNewsData.bias;
 
   if (catalystReport.events.length > 0) {
     const topEvent = catalystReport.events[0];
@@ -887,6 +1124,17 @@ export async function fetchLiveMarketIntelligence(
     if (!citations.some((x) => x.url === c.url)) citations.push(c);
   }
 
+  const ffWarningEn = ffParsed.newsFreezeActive && ffParsed.nextHighImpactEvent
+    ? ` ⚠️ Forex Factory HIGH-IMPACT: ${ffParsed.nextHighImpactEvent.country} ${ffParsed.nextHighImpactEvent.title} (${ffParsed.nextHighImpactEvent.pktTimeLabel}).`
+    : ffParsed.nextHighImpactEvent
+      ? ` Next Forex Factory Event: ${ffParsed.nextHighImpactEvent.country} ${ffParsed.nextHighImpactEvent.title} (${ffParsed.nextHighImpactEvent.pktTimeLabel}).`
+      : '';
+  const ffWarningUr = ffParsed.newsFreezeActive && ffParsed.nextHighImpactEvent
+    ? ` ⚠️ فوریکس فیکٹری ہائی امپیکٹ نیوز: ${ffParsed.nextHighImpactEvent.country} ${ffParsed.nextHighImpactEvent.title} (${ffParsed.nextHighImpactEvent.pktTimeLabel}) — جھٹکے کا خطرہ!`
+    : ffParsed.nextHighImpactEvent
+      ? ` اگلی فوریکس فیکٹری نیوز: ${ffParsed.nextHighImpactEvent.country} ${ffParsed.nextHighImpactEvent.title} (${ffParsed.nextHighImpactEvent.pktTimeLabel})۔`
+      : '';
+
   const report = computeMultiSourceConsensus({
     symbol: asset.symbol,
     displayName: asset.displayName,
@@ -896,8 +1144,11 @@ export async function fetchLiveMarketIntelligence(
     sentimentLabel: fngData.label,
     newsBias,
     newsEvents: catalystReport.events,
-    analystVerdictEn: catalystReport.analystVerdictEn,
-    analystVerdictUr: catalystReport.analystVerdictUr,
+    economicCalendar: ffParsed.events,
+    nextHighImpactEvent: ffParsed.nextHighImpactEvent,
+    newsFreezeActive: ffParsed.newsFreezeActive,
+    analystVerdictEn: `${catalystReport.analystVerdictEn}${ffWarningEn}`.trim(),
+    analystVerdictUr: `${catalystReport.analystVerdictUr}${ffWarningUr}`.trim(),
     citations: citations.slice(0, 4),
   });
 
