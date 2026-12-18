@@ -183,6 +183,7 @@ const FEATURED_OTC_PRIORITY = new Map<string, number>([
  */
 export function sortRadarItemsOtcFirst(items: PairRadarItem[]): PairRadarItem[] {
   const tierRank = (item: PairRadarItem): number => {
+    if (item.isClosed || (item.marketStatus && !item.marketStatus.isOpen)) return 6;
     const otc = item.isOtc || isOtcSymbol(item.symbol);
     const isReady = item.confirmed && item.direction !== 'SKIP';
     const isIncoming = !isReady && item.upcomingStatus === 'INCOMING';
@@ -235,6 +236,7 @@ export async function scanQuotexWatchlist(
 ): Promise<PairRadarItem[]> {
   // Scan in bounded concurrent chunks so all Quotex OTC + full Forex pairs finish fast without saturating sockets
   const CHUNK_SIZE = 24;
+  const closedResults: PairRadarItem[] = [];
   const preScreened: Array<{
     asset: ReturnType<typeof getAssetBySymbol>;
     candles: Candle[];
@@ -246,11 +248,64 @@ export async function scanQuotexWatchlist(
     const chunk = symbols.slice(i, i + CHUNK_SIZE);
     const chunkResults = await Promise.all(
       chunk.map(async (symbol) => {
+        const asset = getAssetBySymbol(symbol);
+        const otc = isOtcSymbol(symbol);
+        const forex = isForexSymbol(symbol);
+        const cryptoOtc = isCryptoOtcSymbol(symbol);
+
+        const buildClosedItem = (
+          status: MarketSessionStatus,
+          price = 0,
+          trend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' = 'SIDEWAYS'
+        ): PairRadarItem => ({
+          symbol: asset.symbol === symbol.toUpperCase() ? asset.symbol : symbol.toUpperCase(),
+          displayName: asset.symbol === symbol.toUpperCase() ? asset.displayName : symbol.toUpperCase(),
+          payout: asset.payout,
+          isOtc: otc,
+          isForex: forex,
+          isCryptoOtc: cryptoOtc,
+          direction: 'SKIP',
+          confirmed: false,
+          confidence: 0,
+          checksPassed: 0,
+          totalChecks: 5,
+          htfTrend: trend,
+          price,
+          decimals: asset.decimals,
+          upcomingStatus: 'WAIT',
+          isClosed: true,
+          marketStatus: status,
+        });
+
         try {
-          const asset = getAssetBySymbol(symbol);
+          const earlyStatus = getMarketSessionStatus(
+            symbol,
+            Date.now(),
+            getUpstreamQuoteAgeMs(symbol)
+          );
+          if (!earlyStatus.isOpen) {
+            return { closed: buildClosedItem(earlyStatus) };
+          }
           const primaryFeed = await fetchMarketCandlesData(symbol, timeframe, 60);
-          if (primaryFeed.candles.length < 10) return null;
+          if (primaryFeed.candles.length < 10) {
+            const missingStatus = getMarketSessionStatus(
+              symbol,
+              Date.now(),
+              getUpstreamQuoteAgeMs(symbol),
+              { hasData: false }
+            );
+            return { closed: buildClosedItem(missingStatus) };
+          }
           const tech = computeTechnicalSummary(primaryFeed.candles);
+          const freshStatus = getMarketSessionStatus(
+            symbol,
+            Date.now(),
+            getUpstreamQuoteAgeMs(symbol),
+            { hasData: true }
+          );
+          if (!freshStatus.isOpen) {
+            return { closed: buildClosedItem(freshStatus, tech.currentPrice, tech.trend) };
+          }
           const quickReadout = evaluateLivePattern(
             tech,
             asset.displayName,
@@ -262,14 +317,22 @@ export async function scanQuotexWatchlist(
             tech.trend
           );
           if (!quickReadout) return null;
-          return { asset, candles: primaryFeed.candles, tech, quickReadout };
+          return { open: { asset, candles: primaryFeed.candles, tech, quickReadout } };
         } catch {
-          return null;
+          const errStatus = getMarketSessionStatus(
+            symbol,
+            Date.now(),
+            getUpstreamQuoteAgeMs(symbol),
+            { hasData: false }
+          );
+          return { closed: buildClosedItem(errStatus) };
         }
       })
     );
     for (const entry of chunkResults) {
-      if (entry) preScreened.push(entry);
+      if (!entry) continue;
+      if ('closed' in entry && entry.closed) closedResults.push(entry.closed);
+      else if ('open' in entry && entry.open) preScreened.push(entry.open);
     }
   }
 
@@ -281,7 +344,8 @@ export async function scanQuotexWatchlist(
       const marketStatus = getMarketSessionStatus(
         asset.symbol,
         Date.now(),
-        getUpstreamQuoteAgeMs(asset.symbol)
+        getUpstreamQuoteAgeMs(asset.symbol),
+        { hasData: candles.length >= 10 }
       );
 
       if (!marketStatus.isOpen) {
@@ -376,7 +440,7 @@ export async function scanQuotexWatchlist(
     })
   );
 
-  return sortRadarItemsOtcFirst(results);
+  return sortRadarItemsOtcFirst([...results, ...closedResults]);
 }
 
 // ─── BACKEND CONTINUOUS OTC + FOREX RADAR WORKER CACHE ───────────────────────

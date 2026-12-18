@@ -376,3 +376,140 @@ test('voice announcements specify exact duration and TAKE/END instructions and s
   );
   assert.equal(allowedSettled.action, 'SPEAK_NOW');
 });
+
+test('buildPipWidgetModel shows MARKET IS CLOSED and suppresses UP/DOWN signals when marketStatus is closed', () => {
+  const model = buildPipWidgetModel({
+    assetName: 'XAU/USD (Gold)',
+    timeframe: '1m',
+    currentPrice: 3701.7,
+    decimals: 2,
+    signal: {
+      id: 'sig-old',
+      timestamp: 1000,
+      asset: 'XAU/USD (Gold)',
+      timeframe: '1m',
+      sourceMode: 'live-chart',
+      signal: 'UP',
+      shouldTrade: true,
+      confidence: 90,
+      suggestedExpiry: '1m',
+      patternDetected: 'Engulfing',
+      shortVerdictEn: 'UP',
+      shortVerdictUr: 'اپ',
+      summaryEn: 'Old signal',
+      summaryUr: 'پرانا سگنل',
+      experienceNote: '',
+      riskWarning: '',
+    },
+    marketStatus: {
+      isOpen: false,
+      marketType: 'metals',
+      statusLabelEn: 'Market is Closed',
+      statusLabelUr: 'مارکیٹ بند ہے',
+      reasonEn: 'XAU/USD (Gold) market is closed for the weekend.',
+      reasonUr: 'XAU/USD ویک اینڈ کی وجہ سے بند ہے۔',
+    },
+    activeTrade: null,
+    lastSettledTrade: null,
+    nowMs: 2000,
+    isScanning: false,
+    autoScan: true,
+    winRate: 70,
+    lang: 'en',
+  });
+
+  assert.equal(model.headline, 'MARKET IS CLOSED');
+  assert.equal(model.confidenceText, 'CLOSED');
+  assert.equal(model.accentColor, '#F59E0B');
+  assert.match(model.headerRight, /CLOSED/);
+});
+
+test('voice engine builds MARKET_CLOSED and MARKET_UPDATE briefings and allows TOGGLE/MARKET_CLOSED even during active trade lock', async () => {
+  const {
+    buildVoiceAnnouncement,
+    createCalmAlertQueueState,
+    enqueueCalmVoiceAlert,
+  } = await import('./pipWidget');
+
+  const closedEn = buildVoiceAnnouncement({
+    event: 'MARKET_CLOSED',
+    assetName: 'XAU/USD (Gold)',
+    lang: 'en',
+  });
+  assert.match(closedEn, /Gold USD/i);
+  assert.match(closedEn, /closed/i);
+
+  const closedUr = buildVoiceAnnouncement({
+    event: 'MARKET_CLOSED',
+    assetName: 'XAU/USD (Gold)',
+    lang: 'ur',
+  });
+  assert.match(closedUr, /band hai/i);
+
+  const briefing = buildVoiceAnnouncement({
+    event: 'MARKET_UPDATE',
+    assetName: 'BTC/USD',
+    direction: 'UP',
+    confidence: 84,
+    expiryLabel: '1m',
+    lang: 'en',
+  });
+  assert.match(briefing, /Bitcoin USD/i);
+  assert.match(briefing, /UP/);
+
+  const q0 = createCalmAlertQueueState();
+  const toggleAllowed = enqueueCalmVoiceAlert(
+    q0,
+    {
+      event: 'TOGGLE',
+      text: 'AB Bot voice alerts enabled.',
+      lang: 'en',
+      dedupeKey: 'TOGGLE:en',
+    },
+    5_000,
+    800,
+    true
+  );
+  assert.equal(toggleAllowed.action, 'SPEAK_NOW');
+
+  const closedBehindToggle = enqueueCalmVoiceAlert(
+    toggleAllowed.nextState,
+    {
+      event: 'MARKET_CLOSED',
+      text: closedEn,
+      lang: 'en',
+      dedupeKey: 'MARKET_CLOSED:XAU',
+    },
+    5_100,
+    12_000,
+    true
+  );
+  assert.equal(closedBehindToggle.action, 'QUEUED');
+
+  const preAlertState = enqueueCalmVoiceAlert(
+    createCalmAlertQueueState(),
+    {
+      event: 'PRE_ALERT',
+      text: 'Incoming EUR UP',
+      lang: 'en',
+      dedupeKey: 'PRE_ALERT:EUR:UP',
+    },
+    6_000,
+    4500,
+    false
+  );
+  const closedPreemptsPreAlert = enqueueCalmVoiceAlert(
+    preAlertState.nextState,
+    {
+      event: 'MARKET_CLOSED',
+      text: closedEn,
+      lang: 'en',
+      dedupeKey: 'MARKET_CLOSED:XAU',
+    },
+    6_100,
+    12_000,
+    true
+  );
+  assert.equal(closedPreemptsPreAlert.action, 'PREEMPT_ENTRY');
+});
+

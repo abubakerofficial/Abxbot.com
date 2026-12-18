@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { QUOTEX_ASSETS } from '../data/assets.ts';
 import { TRADING_BOOKS } from '../data/tradingBooks.ts';
 import type {
   Candle,
@@ -11,6 +12,7 @@ import type {
   TradeRecord,
 } from '../types/trading.ts';
 import { computeTechnicalSummary } from './indicators.ts';
+import { getMarketSessionStatus } from './marketHours.ts';
 import { getGlobalMarketSession } from './marketSessions.ts';
 import { evaluateLivePattern } from './patternEngine.ts';
 import type { MultiTimeframeMatrix } from './tradingBrain.ts';
@@ -402,6 +404,54 @@ export async function analyzeChartWithGemini(
 
   const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
   const imageMimeType = typeof body.imageMimeType === 'string' ? body.imageMimeType.trim() : '';
+
+  const matchedAsset =
+    (typeof body.symbol === 'string' &&
+      QUOTEX_ASSETS.find((a) => a.symbol.toUpperCase() === String(body.symbol).toUpperCase())) ||
+    QUOTEX_ASSETS.find((a) => a.displayName.toLowerCase() === asset.toLowerCase());
+  if (sourceMode === 'live-chart' && !imageBase64) {
+    const rawMarketClosed =
+      body.marketStatus &&
+      typeof body.marketStatus === 'object' &&
+      (body.marketStatus as { isOpen?: boolean }).isOpen === false;
+    const statusCheck = matchedAsset
+      ? getMarketSessionStatus(matchedAsset.symbol, Date.now(), null, {
+          hasData: recentCandles.length >= 10,
+        })
+      : null;
+    if (rawMarketClosed || (statusCheck && !statusCheck.isOpen)) {
+      const reasonEn =
+        statusCheck?.reasonEn ??
+        `${asset} market is closed or unavailable right now. No signals issued.`;
+      const reasonUr =
+        statusCheck?.reasonUr ??
+        `${asset} مارکیٹ اس وقت بند یا دستیاب نہیں ہے۔ کوئی سگنل نہیں دیا جا رہا۔`;
+      return {
+        status: 200,
+        payload: {
+          id: `closed-${Date.now()}`,
+          timestamp: Date.now(),
+          asset,
+          timeframe,
+          sourceMode,
+          signal: 'SKIP',
+          shouldTrade: false,
+          confidence: 0,
+          suggestedExpiry: selectedExpiry,
+          patternDetected: 'Market is Closed',
+          shortVerdictEn: `Market is Closed — ${asset} (No Signal)`,
+          shortVerdictUr: `مارکیٹ بند ہے — ${asset} (کوئی سگنل نہیں)`,
+          summaryEn: reasonEn,
+          summaryUr: reasonUr,
+          experienceNote: 'Strict capital protection: zero trades while market is closed.',
+          riskWarning: 'Market is Closed — wait for session open before taking any trade.',
+          wrongTradeRiskPct: 100,
+          tradeVerdictStatus: 'WRONG_TRADE',
+          operatingMode: resolvedMode,
+        },
+      };
+    }
+  }
 
   const fallbackPayload = !imageBase64
     ? buildBookBrainSignalPayload({

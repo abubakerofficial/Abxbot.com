@@ -197,13 +197,14 @@ export async function getCanonicalSyncSnapshot(
         isOtcIsolated ? Promise.resolve(null) : fetchMarketCandlesData('BTCUSDT', '15m', 28).catch(() => null),
       ]);
 
+      let candles = candlesRes.candles;
       const marketStatus = getMarketSessionStatus(
         symbol,
         serverNowMs,
-        getUpstreamQuoteAgeMs(symbol)
+        getUpstreamQuoteAgeMs(symbol),
+        { hasData: candles.length >= 10 }
       );
 
-      let candles = candlesRes.candles;
       if (marketStatus.isOpen && isOtcSymbol(symbol) && candles.length > 0) {
         candles = generateSubSecondOtcTick(candles, symbol, serverNowMs, timeframe).candles;
       }

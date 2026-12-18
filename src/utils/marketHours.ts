@@ -31,9 +31,29 @@ function getNewYorkParts(nowMs: number): {
   return { weekday, hour, minute };
 }
 
+export function createClosedMarketStatus(
+  assetName: string,
+  marketType: MarketSessionStatus['marketType'] = 'forex',
+  reasonEn?: string,
+  reasonUr?: string
+): MarketSessionStatus {
+  return {
+    isOpen: false,
+    marketType,
+    statusLabelEn: 'Market is Closed',
+    statusLabelUr: 'مارکیٹ بند ہے',
+    reasonEn:
+      reasonEn ?? `${assetName} market is closed or unavailable right now. No signals issued.`,
+    reasonUr:
+      reasonUr ?? `${assetName} مارکیٹ اس وقت بند یا دستیاب نہیں ہے۔ کوئی سگنل نہیں دیا جا رہا۔`,
+  };
+}
+
 export function isOtcOrCrypto24x7(symbol: string): boolean {
-  if (symbol.toUpperCase().includes('_OTC')) return true;
+  const upper = symbol.toUpperCase();
+  if (upper.includes('_OTC')) return true;
   const asset = getAssetBySymbol(symbol);
+  if (asset.symbol !== upper) return false;
   return (
     asset.category === 'Crypto' ||
     asset.category === 'Crypto OTC' ||
@@ -47,15 +67,44 @@ export function isOtcOrCrypto24x7(symbol: string): boolean {
  * - Spot Forex (Exness / Interbank): Sun 17:00 ET -> Fri 17:00 ET
  * - Spot Metals / Energy (XAU/USD, XAG/USD, Oil): Sun 18:00 ET -> Fri 17:00 ET (daily 17:00-18:00 ET break)
  * - Equities (non-OTC): Mon-Fri 09:30 -> 16:00 ET
+ * - Unsupported or unavailable feed: Market is Closed (zero signals)
  */
 export function getMarketSessionStatus(
   symbol: string,
   nowMs: number = Date.now(),
-  upstreamQuoteAgeMs?: number | null
+  upstreamQuoteAgeMs?: number | null,
+  options?: { hasData?: boolean }
 ): MarketSessionStatus {
+  const upper = symbol.toUpperCase();
   const asset = getAssetBySymbol(symbol);
 
-  if (isOtcOrCrypto24x7(symbol) || symbol === 'BTCXAU') {
+  if (asset.symbol !== upper) {
+    return createClosedMarketStatus(
+      upper,
+      'forex',
+      `${upper} market is not available or is closed right now. No signals issued.`,
+      `${upper} مارکیٹ ابھی دستیاب نہیں یا بند ہے۔ کوئی سگنل نہیں دیا جا رہا۔`
+    );
+  }
+
+  if (options?.hasData === false) {
+    const marketType: MarketSessionStatus['marketType'] =
+      asset.category === 'Commodities'
+        ? 'metals'
+        : asset.category === 'Stocks & Indices'
+          ? 'equities'
+          : isOtcOrCrypto24x7(symbol)
+            ? '24/7'
+            : 'forex';
+    return createClosedMarketStatus(
+      asset.displayName,
+      marketType,
+      `${asset.displayName} live market data is unavailable right now — treated as closed. No signals issued.`,
+      `${asset.displayName} کا لائیو مارکیٹ ڈیٹا اس وقت دستیاب نہیں ہے — مارکیٹ بند سمجھی جا رہی ہے، کوئی سگنل نہیں۔`
+    );
+  }
+
+  if (isOtcOrCrypto24x7(symbol)) {
     return {
       isOpen: true,
       marketType: '24/7',

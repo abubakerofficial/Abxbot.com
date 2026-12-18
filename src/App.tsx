@@ -39,6 +39,8 @@ import {
   playConfirmedEntryAlert,
   playCycleSettledAlert,
   playGetReadyHornAlert,
+  playMarketClosedAlert,
+  playMarketStatusVoiceBriefing,
   playPreAlertChimeAndVoice,
   playSignalSoundAndVoice,
   renderPipWidgetCanvas,
@@ -311,6 +313,8 @@ export default function App() {
   const lastReadyAtRef = useRef<number>(0);
   const lastLockedCycleIdRef = useRef<string>('');
   const lastSettledCycleIdRef = useRef<string>('');
+  const lastClosedAnnouncedKeyRef = useRef<string>('');
+  const lastBriefedPairRef = useRef<string>('');
   const serverOffsetMsRef = useRef<number>(0);
   const lastSyncOkAtRef = useRef<number>(0);
   const syncReqSeqRef = useRef<number>(0);
@@ -374,13 +378,17 @@ export default function App() {
     () => [...trades, ...cycleExperience].slice(0, 30),
     [trades, cycleExperience]
   );
-  const marketStatus = useMemo(
-    () =>
+  const marketStatus = useMemo(() => {
+    const base =
       serverMarketStatus?.symbol === selectedSymbol
         ? serverMarketStatus.status
-        : getMarketSessionStatus(selectedSymbol, nowMs),
-    [serverMarketStatus, selectedSymbol, nowMs]
-  );
+        : getMarketSessionStatus(selectedSymbol, nowMs);
+    if (!base.isOpen) return base;
+    if (!isLoadingCandles && candles.length < 10) {
+      return getMarketSessionStatus(selectedSymbol, nowMs, null, { hasData: false });
+    }
+    return base;
+  }, [serverMarketStatus, selectedSymbol, nowMs, isLoadingCandles, candles.length]);
 
   const sessionContext = useMemo(
     () => getGlobalMarketSession(nowMs, selectedSymbol),
@@ -737,6 +745,66 @@ export default function App() {
     liveQuoteRef.current = null;
     lastSyncOkAtRef.current = 0;
   }, [selectedSymbol]);
+
+  // Immediately clear any stale signal when a market closes or lacks data, and announce market status via voice calmly once per pair.
+  useEffect(() => {
+    if (!marketStatus.isOpen) {
+      setLiveSignal(null);
+      setTradeCycle((prev) =>
+        prev.phase === 'WAITING' && !prev.preAlert && !prev.pending && !prev.locked
+          ? prev
+          : createInitialTradeCycle(
+              asset.displayName,
+              effectiveExpirySeconds,
+              Date.now(),
+              forexOnlyMode ? 'forex' : 'binary'
+            )
+      );
+      const closedKey = `${selectedSymbol}:${marketStatus.statusLabelEn}`;
+      if (lastClosedAnnouncedKeyRef.current !== closedKey) {
+        lastClosedAnnouncedKeyRef.current = closedKey;
+        playMarketClosedAlert(asset.displayName, lang, soundAlerts, voiceAlerts);
+      }
+      return;
+    }
+
+    lastClosedAnnouncedKeyRef.current = '';
+    if (
+      !isLoadingCandles &&
+      candles.length >= 10 &&
+      voiceAlerts &&
+      lastBriefedPairRef.current !== selectedSymbol
+    ) {
+      const isInitialLoad = lastBriefedPairRef.current === '';
+      lastBriefedPairRef.current = selectedSymbol;
+      if (!isInitialLoad) {
+        playMarketStatusVoiceBriefing({
+          assetName: asset.displayName,
+          direction: livePattern?.confirmed ? livePattern.direction : 'SKIP',
+          confidence: livePattern?.confidence,
+          expiryLabel: formatExpiryLabel(effectiveExpirySeconds),
+          trend: technical.trend,
+          lang,
+          speakVoice: voiceAlerts,
+          manual: false,
+        });
+      }
+    }
+  }, [
+    marketStatus.isOpen,
+    marketStatus.statusLabelEn,
+    selectedSymbol,
+    asset.displayName,
+    effectiveExpirySeconds,
+    forexOnlyMode,
+    isLoadingCandles,
+    candles.length,
+    voiceAlerts,
+    soundAlerts,
+    lang,
+    livePattern,
+    technical.trend,
+  ]);
 
   const hasOpenPositionOnPair = Boolean(activeTrade || tradeCycle.phase === 'LOCKED');
 
@@ -1725,8 +1793,15 @@ export default function App() {
     setTradeCycle((prev) => startNewTradeCycle(prev, Date.now()));
   }, []);
 
-  const handleScanLiveChart = useCallback(async () => {
-    if (candles.length === 0 || !marketStatus.isOpen) return;
+  const handleScanLiveChart = useCallback(async (isAuto = false) => {
+    if (!marketStatus.isOpen) {
+      setLiveSignal(null);
+      if (!isAuto) {
+        playMarketClosedAlert(asset.displayName, lang, soundAlerts, voiceAlerts);
+      }
+      return;
+    }
+    if (candles.length === 0) return;
     setIsScanningLive(true);
     setLiveScanError(null);
     const buildClientBrainSignal = (): AISignal | null => {
@@ -1803,9 +1878,11 @@ export default function App() {
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          symbol: selectedSymbol,
           asset: asset.displayName,
           timeframe,
           selectedExpiry: formatExpiryLabel(effectiveExpirySeconds),
+          marketStatus,
           htfTrend,
           mtfMatrix,
           operatingMode: isStrictOtcActive ? 'otc' : 'forex',
@@ -1832,21 +1909,33 @@ export default function App() {
         if (localSignal) {
           setLiveSignal(localSignal);
           const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
-          setTradeCycle((prev) =>
-            lockGeminiSignalCycle(
-              prev,
-              localSignal,
-              getLatestLivePrice(),
-              effectiveExpirySeconds,
-              latestCandleTime,
-              Date.now()
-            )
+          const lockedState = lockGeminiSignalCycle(
+            tradeCycleRef.current,
+            localSignal,
+            getLatestLivePrice(),
+            effectiveExpirySeconds,
+            latestCandleTime,
+            Date.now()
           );
+          setTradeCycle(lockedState);
+          if (!isAuto || localSignal.signal !== 'SKIP') {
+            playSignalSoundAndVoice(localSignal, lang, voiceAlerts, {
+              manual: !isAuto,
+              soundEnabled: soundAlerts || pipActive,
+            });
+          }
           return;
         }
         throw new Error(parsed.ok ? parsed.data.error || 'AI scan failed.' : parsed.error);
       }
       const nextSignal = parsed.data as AISignal;
+      if (nextSignal.patternDetected === 'Market is Closed') {
+        setLiveSignal(null);
+        if (!isAuto) {
+          playMarketClosedAlert(asset.displayName, lang, soundAlerts, voiceAlerts);
+        }
+        return;
+      }
       setLiveSignal(nextSignal);
       const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
       const lockedState = lockGeminiSignalCycle(
@@ -1873,13 +1962,22 @@ export default function App() {
           voiceAlerts,
           formatExpiryLabel(lockedState.locked.expirySeconds)
         );
-      } else if ((voiceAlerts || pipActive) && nextSignal.signal === 'SKIP') {
-        playSignalSoundAndVoice(nextSignal, lang, voiceAlerts);
+      } else if ((voiceAlerts || pipActive) && (!isAuto || nextSignal.signal === 'SKIP')) {
+        playSignalSoundAndVoice(nextSignal, lang, voiceAlerts, {
+          manual: !isAuto,
+          soundEnabled: soundAlerts || pipActive,
+        });
       }
     } catch (err) {
       const localSignal = buildClientBrainSignal();
       if (localSignal) {
         setLiveSignal(localSignal);
+        if (!isAuto || localSignal.signal !== 'SKIP') {
+          playSignalSoundAndVoice(localSignal, lang, voiceAlerts, {
+            manual: !isAuto,
+            soundEnabled: soundAlerts || pipActive,
+          });
+        }
       } else {
         setLiveScanError(err instanceof Error ? err.message : 'Unable to complete AI scan.');
       }
@@ -1888,6 +1986,7 @@ export default function App() {
     }
   }, [
     candles,
+    selectedSymbol,
     asset.displayName,
     timeframe,
     effectiveExpirySeconds,
@@ -1905,7 +2004,7 @@ export default function App() {
     voiceAlerts,
     pipActive,
     lang,
-    marketStatus.isOpen,
+    marketStatus,
   ]);
 
   // Automatic throttled Gemini AI + News Brain scan in Forex mode (no panic on rapid switches)
@@ -1923,7 +2022,7 @@ export default function App() {
     }
     autoAiScanLastKeyRef.current = { key: scanKey, at: now };
     const tId = window.setTimeout(() => {
-      void handleScanLiveChart();
+      void handleScanLiveChart(true);
     }, 900);
     return () => window.clearTimeout(tId);
   }, [
@@ -2121,24 +2220,33 @@ export default function App() {
       const verdictEl = doc.getElementById('pip-verdict');
       const lastEl = doc.getElementById('pip-last');
       if (signalEl) {
-        signalEl.textContent = !sig
-          ? 'READY TO SCAN'
-          : sig.signal === 'UP'
-            ? `TAKE TRADE: UP (${sig.confidence}%)`
-            : sig.signal === 'DOWN'
-              ? `TAKE TRADE: DOWN (${sig.confidence}%)`
-              : `SKIP — WAIT (${sig.confidence}%)`;
-        signalEl.style.color =
-          sig?.signal === 'UP'
-            ? '#34D399'
-            : sig?.signal === 'DOWN'
-              ? '#F87171'
-              : '#FBBF24';
+        if (!marketStatus.isOpen) {
+          signalEl.textContent = lang === 'ur' ? 'مارکیٹ بند ہے' : 'MARKET IS CLOSED';
+          signalEl.style.color = '#FBBF24';
+        } else {
+          signalEl.textContent = !sig
+            ? 'READY TO SCAN'
+            : sig.signal === 'UP'
+              ? `TAKE TRADE: UP (${sig.confidence}%)`
+              : sig.signal === 'DOWN'
+                ? `TAKE TRADE: DOWN (${sig.confidence}%)`
+                : `SKIP — WAIT (${sig.confidence}%)`;
+          signalEl.style.color =
+            sig?.signal === 'UP'
+              ? '#34D399'
+              : sig?.signal === 'DOWN'
+                ? '#F87171'
+                : '#FBBF24';
+        }
       }
       if (verdictEl) {
-        verdictEl.textContent = sig
-          ? (lang === 'ur' ? sig.shortVerdictUr || sig.summaryUr : sig.shortVerdictEn || sig.summaryEn)
-          : `${asset.displayName} · AB Bot by Abubakar`;
+        verdictEl.textContent = !marketStatus.isOpen
+          ? lang === 'ur'
+            ? marketStatus.reasonUr
+            : marketStatus.reasonEn
+          : sig
+            ? (lang === 'ur' ? sig.shortVerdictUr || sig.summaryUr : sig.shortVerdictEn || sig.summaryEn)
+            : `${asset.displayName} · AB Bot by Abubakar`;
       }
       if (lastEl) {
         lastEl.textContent = settled
@@ -2152,7 +2260,7 @@ export default function App() {
               : '#94A3B8';
       }
     },
-    [asset.displayName, stats.winRate, lang]
+    [asset.displayName, stats.winRate, lang, marketStatus]
   );
 
   useEffect(() => {
@@ -2170,9 +2278,10 @@ export default function App() {
       timeframe,
       currentPrice: effectiveCurrentPrice,
       decimals: asset.decimals,
-      signal: activeDisplaySignal,
-      livePattern,
-      tradeCycle,
+      signal: marketStatus.isOpen ? activeDisplaySignal : null,
+      livePattern: marketStatus.isOpen ? livePattern : null,
+      tradeCycle: marketStatus.isOpen ? tradeCycle : null,
+      marketStatus,
       activeTrade,
       lastSettledTrade,
       nowMs,
@@ -2190,6 +2299,7 @@ export default function App() {
     activeDisplaySignal,
     livePattern,
     tradeCycle,
+    marketStatus,
     activeTrade,
     lastSettledTrade,
     nowMs,
@@ -2574,7 +2684,7 @@ export default function App() {
               onToggleSoundAlerts={handleToggleSoundAlerts}
               voiceAlerts={voiceAlerts}
               onToggleVoiceAlerts={handleToggleVoiceAlerts}
-              onScanNow={handleScanLiveChart}
+              onScanNow={() => void handleScanLiveChart(false)}
               activeTrade={activeTrade}
               lastSettledTrade={lastSettledTrade}
               currentPrice={effectiveCurrentPrice}
@@ -2658,7 +2768,7 @@ export default function App() {
               isScanningLive={isScanningLive}
               autoScan={autoScan}
               onToggleAutoScan={() => setAutoScan((v) => !v)}
-              onScanLiveNow={handleScanLiveChart}
+              onScanLiveNow={() => void handleScanLiveChart(false)}
               voiceAlerts={voiceAlerts}
               onToggleVoiceAlerts={handleToggleVoiceAlerts}
               pipActive={pipActive}

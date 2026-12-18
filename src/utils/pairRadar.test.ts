@@ -135,5 +135,45 @@ test('ALL_FOREX_SYMBOLS includes Bitcoin (BTCUSDT) and Gold (PAXGUSDT) for live 
   assert.ok(ALL_FOREX_SYMBOLS.includes('EURUSDT'));
 });
 
+test('sortRadarItemsOtcFirst always ranks closed markets below open WAIT pairs', () => {
+  const closedOtc: PairRadarItem = {
+    symbol: 'EURUSD_OTC',
+    displayName: 'EUR/USD (OTC)',
+    payout: 0.92,
+    isOtc: true,
+    direction: 'SKIP',
+    confirmed: false,
+    confidence: 0,
+    checksPassed: 0,
+    totalChecks: 5,
+    htfTrend: 'SIDEWAYS',
+    price: 0,
+    decimals: 5,
+    upcomingStatus: 'WAIT',
+    isClosed: true,
+  };
+  const openWaitForex: PairRadarItem = {
+    symbol: 'USDJPY',
+    displayName: 'USD/JPY',
+    payout: 0.87,
+    isOtc: false,
+    isForex: true,
+    direction: 'SKIP',
+    confirmed: false,
+    confidence: 45,
+    checksPassed: 1,
+    totalChecks: 6,
+    htfTrend: 'SIDEWAYS',
+    price: 155.1,
+    decimals: 3,
+    upcomingStatus: 'WAIT',
+    isClosed: false,
+  };
+  const ranked = sortRadarItemsOtcFirst([closedOtc, openWaitForex]);
+  assert.equal(ranked[0].symbol, 'USDJPY');
+  assert.equal(ranked[1].symbol, 'EURUSD_OTC');
+});
+
+
 
 

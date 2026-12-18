@@ -194,6 +194,8 @@ async function startServer() {
     res.json(report);
   });
 
+  let voiceServiceBackoffUntil = 0;
+
   app.post('/api/voice', async (req, res) => {
     const rawText =
       req.body && typeof req.body === 'object' && typeof (req.body as { text?: unknown }).text === 'string'
@@ -203,7 +205,7 @@ async function startServer() {
       res.status(400).json({ available: false, error: 'Invalid voice phrase.' });
       return;
     }
-    if (!audioAi) {
+    if (!audioAi || Date.now() < voiceServiceBackoffUntil) {
       res.json({ available: false });
       return;
     }
@@ -249,8 +251,10 @@ async function startServer() {
         res.json({ available: true, mimeType: 'audio/wav', audioBase64: data });
         return;
       }
+      voiceServiceBackoffUntil = Date.now() + 60_000;
       res.json({ available: false });
     } catch {
+      voiceServiceBackoffUntil = Date.now() + 60_000;
       res.json({ available: false });
     }
   });

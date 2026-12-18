@@ -222,12 +222,19 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       cyclePhase === 'LOCKED' ||
       hasOpenTradeLock);
 
+  const openOtherPairAlerts = (otherPairAlerts ?? []).filter(
+    (p) => !p.isClosed && (!p.marketStatus || p.marketStatus.isOpen)
+  );
   const spotlightPair: PairRadarItem | null =
     hasActiveCycleFocus || hasOpenTradeLock
       ? null
-      : recommendedPair ??
-        otherPairAlerts?.find((p) => p.confirmed && p.direction !== 'SKIP') ??
-        otherPairAlerts?.[0] ??
+      : (recommendedPair &&
+        !recommendedPair.isClosed &&
+        (!recommendedPair.marketStatus || recommendedPair.marketStatus.isOpen)
+          ? recommendedPair
+          : null) ??
+        openOtherPairAlerts.find((p) => p.confirmed && p.direction !== 'SKIP') ??
+        openOtherPairAlerts[0] ??
         null;
 
   const showSpotlight = Boolean(
@@ -717,17 +724,23 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               className={`mt-0.5 sm:mt-1 flex items-center justify-between sm:justify-start gap-1.5 text-[11.5px] sm:text-lg font-extrabold font-display tracking-tight leading-tight sm:leading-snug ${verdictClass}`}
             >
               <span className="inline-flex items-center gap-1 sm:gap-1.5 min-w-0">
-                {(cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY') && (
-                  <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                {isMarketClosed ? (
+                  <ShieldAlert className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-amber-300" />
+                ) : (
+                  <>
+                    {(cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY') && (
+                      <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    )}
+                    {cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' && (
+                      <ArrowUpRight className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                    )}
+                    {cyclePhase === 'LOCKED' && lockedCall?.direction === 'DOWN' && (
+                      <ArrowDownRight className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                    )}
+                    {cyclePhase === 'WAITING' && <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
+                    {cyclePhase === 'NEXT_READY' && <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
+                  </>
                 )}
-                {cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' && (
-                  <ArrowUpRight className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                )}
-                {cyclePhase === 'LOCKED' && lockedCall?.direction === 'DOWN' && (
-                  <ArrowDownRight className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                )}
-                {cyclePhase === 'WAITING' && <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
-                {cyclePhase === 'NEXT_READY' && <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
                 <span
                   dir={lang === 'ur' ? 'rtl' : 'ltr'}
                   className={`truncate sm:whitespace-normal ${lang === 'ur' ? 'urdu-text leading-tight sm:leading-snug' : ''}`}
@@ -735,12 +748,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   {verdictLabel}
                 </span>
               </span>
-              {cyclePhase === 'LOCKED' && lockedCall ? (
+              {!isMarketClosed && cyclePhase === 'LOCKED' && lockedCall ? (
                 <span className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-mono font-semibold text-slate-200 ml-1 tabular-nums shrink-0">
                   <Lock className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-slate-400" />
                   {lockedCall.confidence}% · {lockedCall.checksPassed}/{lockedCall.totalChecks}
                 </span>
-              ) : cyclePhase === 'WAITING' && livePattern ? (
+              ) : !isMarketClosed && cyclePhase === 'WAITING' && livePattern ? (
                 <span className="text-[10px] sm:text-xs font-mono font-semibold text-slate-400 ml-1 tabular-nums shrink-0">
                   {livePattern.checksPassed}/{livePattern.totalChecks}
                 </span>
@@ -1038,7 +1051,29 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         </div>
       )}
 
-      {signal && !scanError && (
+      {isMarketClosed && (
+        <div
+          data-testid="top-market-closed-strip"
+          role="status"
+          dir={lang === 'ur' ? 'rtl' : 'ltr'}
+          className={`px-2.5 sm:px-4 py-1.5 sm:py-2 border-t border-amber-500/45 bg-amber-950/35 text-[10.5px] sm:text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2 ${
+            lang === 'ur' ? 'urdu-text' : ''
+          }`}
+        >
+          <span className="font-bold text-amber-300">
+            {lang === 'ur'
+              ? 'مارکیٹ بند ہے — کوئی سگنل نہیں دیا جا رہا'
+              : 'Market is Closed — No trade signals issued'}
+          </span>
+          {marketStatus && (
+            <span className="text-amber-200/90">
+              {lang === 'ur' ? marketStatus.reasonUr : marketStatus.reasonEn}
+            </span>
+          )}
+        </div>
+      )}
+
+      {!isMarketClosed && signal && !scanError && (
         <div className="px-3 sm:px-4 py-2 border-t border-slate-800/90 bg-[#0B0F17]/75 space-y-2 text-xs">
           {showWrongTradeBanner && (
             <div className="flex items-center justify-between gap-2">
@@ -1206,7 +1241,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         </div>
       )}
 
-      {!signal && !scanError && (tradeCycle.locked || tradeCycle.pending || livePattern || tradeCycle.phase === 'NEXT_READY') && (
+      {!isMarketClosed && !signal && !scanError && (tradeCycle.locked || tradeCycle.pending || livePattern || tradeCycle.phase === 'NEXT_READY') && (
         <div className="px-2 sm:px-4 py-1 sm:py-2 border-t border-slate-800/80 bg-[#0B0F17]/65 space-y-1 sm:space-y-1.5 text-xs">
           {/* Compact top line on mobile: Risk shield + Details toggle */}
           {(showWrongTradeBanner || cyclePhase === 'WAITING' || cyclePhase === 'NEXT_READY') && (
@@ -1438,7 +1473,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       )}
 
       {/* Below-Signal Strip: Calm single-row queue hidden during single-focus trade lock */}
-      {!hasActiveCycleFocus && !hasOpenTradeLock && otherPairAlerts && otherPairAlerts.length > 0 && onSelectRecommendedPair && !scanError && (
+      {!hasActiveCycleFocus && !hasOpenTradeLock && openOtherPairAlerts.length > 0 && onSelectRecommendedPair && !scanError && (
         <div
           data-testid="other-pairs-alert-strip"
           dir={lang === 'ur' ? 'rtl' : 'ltr'}
@@ -1457,7 +1492,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 ? 'دیگر OTC:'
                 : 'OTC Alerts:'}
           </span>
-          {otherPairAlerts.map((item) => {
+          {openOtherPairAlerts.map((item) => {
             const isReady = item.confirmed && item.direction !== 'SKIP';
             const isUp = item.direction === 'UP';
             const isDown = item.direction === 'DOWN';

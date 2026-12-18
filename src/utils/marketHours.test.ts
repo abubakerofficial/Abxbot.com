@@ -60,3 +60,26 @@ test('getMarketSessionStatus marks Metals closed if upstream interbank feed goes
   assert.equal(stale.isOpen, false);
   assert.equal(stale.statusLabelEn, 'Market is Closed');
 });
+
+test('getMarketSessionStatus treats unknown symbols, missing data, and BTCXAU on weekends as Market is Closed', () => {
+  const monOpenMs = Date.parse('2026-01-19T15:00:00Z');
+  const satMs = Date.parse('2026-01-17T17:00:00Z');
+
+  const unknown = getMarketSessionStatus('MISSING_PAIR', monOpenMs);
+  assert.equal(unknown.isOpen, false);
+  assert.equal(unknown.statusLabelEn, 'Market is Closed');
+  assert.equal(unknown.statusLabelUr, 'مارکیٹ بند ہے');
+
+  const noData = getMarketSessionStatus('EURUSDT', monOpenMs, null, { hasData: false });
+  assert.equal(noData.isOpen, false);
+  assert.equal(noData.statusLabelEn, 'Market is Closed');
+
+  const otcNoData = getMarketSessionStatus('EURUSD_OTC', monOpenMs, null, { hasData: false });
+  assert.equal(otcNoData.isOpen, false);
+  assert.equal(otcNoData.statusLabelEn, 'Market is Closed');
+
+  const btcXauWeekend = getMarketSessionStatus('BTCXAU', satMs);
+  assert.equal(btcXauWeekend.isOpen, false);
+  assert.equal(btcXauWeekend.statusLabelEn, 'Market is Closed');
+});
+

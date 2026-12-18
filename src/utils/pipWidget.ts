@@ -1,4 +1,10 @@
-import type { AISignal, Language, Timeframe, TradeRecord } from '../types/trading';
+import type {
+  AISignal,
+  Language,
+  MarketSessionStatus,
+  Timeframe,
+  TradeRecord,
+} from '../types/trading';
 import { formatPrice, formatSignedCurrency } from './indicators';
 import type { LivePatternReadout } from './patternEngine';
 import {
@@ -51,6 +57,7 @@ export interface PipWidgetInput {
   signal: AISignal | null;
   livePattern?: LivePatternReadout | null;
   tradeCycle?: TradeCycleState | null;
+  marketStatus?: MarketSessionStatus | null;
   activeTrade: TradeRecord | null;
   lastSettledTrade: TradeRecord | null;
   nowMs: number;
@@ -82,6 +89,7 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     signal,
     livePattern,
     tradeCycle,
+    marketStatus,
     activeTrade,
     lastSettledTrade,
     nowMs,
@@ -91,13 +99,17 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
     lang,
   } = input;
 
+  const isMarketClosed = Boolean(marketStatus && !marketStatus.isOpen);
+
   const modeTag =
     (signal?.operatingMode ?? livePattern?.operatingMode) === 'otc' || /\bOTC\b|_OTC/i.test(assetName)
       ? 'OTC'
       : 'FOREX';
   const priceStr = currentPrice > 0 ? formatPrice(currentPrice, decimals) : '---';
   const headerLeft = `AB Bot · ${assetName} (${timeframe})`;
-  const headerRight = `[${modeTag}] ${priceStr} · ${autoScan ? 'AUTO' : 'LIVE'}`;
+  const headerRight = isMarketClosed
+    ? `[${modeTag}] CLOSED`
+    : `[${modeTag}] ${priceStr} · ${autoScan ? 'AUTO' : 'LIVE'}`;
 
   let headline = lang === 'ur' ? 'سکین کے لیے تیار' : 'READY TO SCAN';
   let accentColor = '#60A5FA';
@@ -117,7 +129,12 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
           ? `${score}`
           : '';
 
-  if (isScanning) {
+  if (isMarketClosed) {
+    headline = lang === 'ur' ? 'مارکیٹ بند ہے' : 'MARKET IS CLOSED';
+    accentColor = '#F59E0B';
+    bgTint = 'rgba(245, 158, 11, 0.22)';
+    confidenceText = 'CLOSED';
+  } else if (isScanning) {
     headline = lang === 'ur' ? 'چارٹ سکین ہو رہا ہے...' : 'SCANNING CHART...';
     accentColor = '#60A5FA';
     bgTint = 'rgba(37, 99, 235, 0.18)';
@@ -205,7 +222,10 @@ export function buildPipWidgetModel(input: PipWidgetInput): PipWidgetModel {
       ? 'کوٹیکس پر لائیو سگنل کے لیے آٹو سکین آن رکھیں'
       : 'Keep Auto-Scan ON for live UP / DOWN updates over Quotex';
 
-  if (activeTrade) {
+  if (isMarketClosed && marketStatus) {
+    const reason = lang === 'ur' ? marketStatus.reasonUr : marketStatus.reasonEn;
+    subline = reason.length > 56 ? `${reason.slice(0, 53)}...` : reason;
+  } else if (activeTrade) {
     const remainingSec = Math.min(
       activeTrade.expirySeconds,
       Math.max(0, Math.ceil((activeTrade.expiryTime - nowMs) / 1000))
@@ -352,21 +372,73 @@ export function triggerMobileVibration(pattern: number | number[]): void {
 }
 
 let sharedAudioCtx: AudioContext | null = null;
+let cachedSpeechVoices: SpeechSynthesisVoice[] = [];
+let speechVoicesHooked = false;
+let speechUnlocked = false;
+const activeUtterances = new Set<SpeechSynthesisUtterance>();
+
+function ensureSpeechVoicesLoaded(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+  try {
+    const synth = window.speechSynthesis;
+    if (!speechVoicesHooked && typeof synth.addEventListener === 'function') {
+      speechVoicesHooked = true;
+      synth.addEventListener('voiceschanged', () => {
+        try {
+          cachedSpeechVoices = synth.getVoices();
+        } catch {
+          // ignore
+        }
+      });
+    }
+    const current = synth.getVoices();
+    if (current.length > 0) {
+      cachedSpeechVoices = current;
+    }
+    return cachedSpeechVoices;
+  } catch {
+    return cachedSpeechVoices;
+  }
+}
 
 export function unlockAlertAudio(): void {
+  if (typeof window === 'undefined') return;
   try {
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
-      sharedAudioCtx = new AudioCtx();
-    }
-    if (sharedAudioCtx.state === 'suspended') {
-      sharedAudioCtx.resume().catch(() => {});
+    if (AudioCtx) {
+      if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+        sharedAudioCtx = new AudioCtx();
+      }
+      if (sharedAudioCtx.state === 'suspended') {
+        sharedAudioCtx.resume().catch(() => {});
+      }
     }
   } catch {
     // Ignore autoplay restriction errors
+  }
+  try {
+    if ('speechSynthesis' in window) {
+      const synth = window.speechSynthesis;
+      ensureSpeechVoicesLoaded();
+      if (typeof synth.resume === 'function') {
+        synth.resume();
+      }
+      // Prime mobile Chrome/Safari speechSynthesis once inside a user gesture
+      if (!speechUnlocked && !synth.speaking) {
+        speechUnlocked = true;
+        const warm = new SpeechSynthesisUtterance(' ');
+        warm.volume = 0;
+        warm.rate = 10;
+        warm.onend = () => activeUtterances.delete(warm);
+        warm.onerror = () => activeUtterances.delete(warm);
+        activeUtterances.add(warm);
+        synth.speak(warm);
+      }
+    }
+  } catch {
+    // Ignore speech synthesis unlock errors
   }
 }
 
@@ -501,17 +573,49 @@ export function selectNaturalFemaleVoice<T extends MinimalVoiceInfo>(
 }
 
 export function buildVoiceAnnouncement(params: {
-  event: 'PRE_ALERT' | 'GET_READY' | 'ENTRY' | 'SETTLED';
+  event: 'PRE_ALERT' | 'GET_READY' | 'ENTRY' | 'SETTLED' | 'MARKET_CLOSED' | 'MARKET_UPDATE';
   assetName: string;
-  direction?: 'UP' | 'DOWN';
+  direction?: 'UP' | 'DOWN' | 'SKIP';
   outcome?: 'PROFIT' | 'LOSS' | 'TIE';
   confidence?: number;
   expiryLabel?: string;
   leadSeconds?: number;
+  trend?: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
   lang: Language;
 }): string {
   const spokenAsset = formatSpokenAssetName(params.assetName);
   const spokenDuration = formatSpokenDuration(params.expiryLabel);
+
+  if (params.event === 'MARKET_CLOSED') {
+    return params.lang === 'ur'
+      ? `${spokenAsset} market band hai. Abhi koi signal nahi diya ja raha.`
+      : `${spokenAsset} market is closed right now. No trade signals will be issued.`;
+  }
+
+  if (params.event === 'MARKET_UPDATE') {
+    const conf = typeof params.confidence === 'number' && params.confidence > 0 ? `, ${params.confidence} percent confidence` : '';
+    const dur = spokenDuration || '1 minute';
+    if (params.direction === 'UP' || params.direction === 'DOWN') {
+      return params.lang === 'ur'
+        ? `${spokenAsset} live market khuli hai. Confirm ${params.direction} trade${conf}, ${dur} ke liye.`
+        : `${spokenAsset} market is live. Confirmed ${params.direction} setup${conf} for ${dur}.`;
+    }
+    const trendNote =
+      params.trend === 'UPTREND'
+        ? params.lang === 'ur'
+          ? 'Trend up hai.'
+          : 'Trend is bullish.'
+        : params.trend === 'DOWNTREND'
+          ? params.lang === 'ur'
+            ? 'Trend down hai.'
+            : 'Trend is bearish.'
+          : params.lang === 'ur'
+            ? 'Market sideways hai.'
+            : 'Market is sideways.';
+    return params.lang === 'ur'
+      ? `${spokenAsset} live market khuli hai. ${trendNote} Confirm signal ka intezar karein.`
+      : `${spokenAsset} live market is open. ${trendNote} Waiting for a confirmed setup.`;
+  }
 
   if (params.event === 'PRE_ALERT') {
     const dir = params.direction === 'DOWN' ? 'DOWN' : 'UP';
@@ -554,7 +658,15 @@ export function buildVoiceAnnouncement(params: {
     : `Tie on ${spokenAsset}. Trade ended — close trade! Let's start next trade!`;
 }
 
-export type AlertPriorityEvent = 'ENTRY' | 'SETTLED' | 'GET_READY' | 'PRE_ALERT' | 'SKIP';
+export type AlertPriorityEvent =
+  | 'ENTRY'
+  | 'SETTLED'
+  | 'TOGGLE'
+  | 'MARKET_CLOSED'
+  | 'MARKET_UPDATE'
+  | 'GET_READY'
+  | 'PRE_ALERT'
+  | 'SKIP';
 
 export interface CalmAlertItem {
   event: AlertPriorityEvent;
@@ -572,8 +684,11 @@ export interface CalmAlertQueueState {
 }
 
 const ALERT_PRIORITY: Record<AlertPriorityEvent, number> = {
-  ENTRY: 4,
-  SETTLED: 3,
+  ENTRY: 5,
+  TOGGLE: 5,
+  SETTLED: 4,
+  MARKET_CLOSED: 3,
+  MARKET_UPDATE: 2,
   GET_READY: 2,
   PRE_ALERT: 1,
   SKIP: 0,
@@ -598,7 +713,13 @@ export function enqueueCalmVoiceAlert(
   nextState: CalmAlertQueueState;
   action: 'SPEAK_NOW' | 'PREEMPT_ENTRY' | 'QUEUED' | 'DROPPED_DUPLICATE' | 'DROPPED_LOWER_PRIORITY';
 } {
-  if (hasActiveTradeLock && item.event !== 'ENTRY' && item.event !== 'SETTLED') {
+  if (
+    hasActiveTradeLock &&
+    item.event !== 'ENTRY' &&
+    item.event !== 'SETTLED' &&
+    item.event !== 'TOGGLE' &&
+    item.event !== 'MARKET_CLOSED'
+  ) {
     return { nextState: state, action: 'DROPPED_LOWER_PRIORITY' };
   }
 
@@ -627,10 +748,10 @@ export function enqueueCalmVoiceAlert(
     };
   }
 
-  // Only preempt active speech if a brand-new confirmed ENTRY arrives over a lower-priority alert
+  // Preempt active speech when a brand-new ENTRY, TOGGLE, or MARKET_CLOSED alert arrives over a lower-priority alert
   if (
-    fullItem.event === 'ENTRY' &&
-    state.active.event !== 'ENTRY' &&
+    (fullItem.event === 'ENTRY' || fullItem.event === 'TOGGLE' || fullItem.event === 'MARKET_CLOSED') &&
+    ALERT_PRIORITY[fullItem.event] >= ALERT_PRIORITY[state.active.event] &&
     fullItem.dedupeKey !== state.active.dedupeKey
   ) {
     return {
@@ -689,6 +810,7 @@ export function completeCalmVoiceAlert(state: CalmAlertQueueState): {
 
 const clientAudioUrlCache = new Map<string, string>();
 let serverVoiceUnavailable = false;
+let serverVoiceCooldownUntil = 0;
 let activeAudioEl: HTMLAudioElement | null = null;
 let calmQueueState = createCalmAlertQueueState();
 let safetySpeakTimer: number | null = null;
@@ -699,9 +821,15 @@ export function setVoiceActiveTradeLock(locked: boolean): void {
   voiceActiveTradeLock = locked;
 }
 
+export function resetVoiceQueueForTesting(): void {
+  calmQueueState = createCalmAlertQueueState();
+  lastChimePlayedAt = 0;
+  voiceActiveTradeLock = false;
+}
+
 function shouldPlayChime(priority: AlertPriorityEvent): boolean {
   const now = Date.now();
-  const minGap = priority === 'ENTRY' ? 750 : 1800;
+  const minGap = priority === 'ENTRY' || priority === 'TOGGLE' ? 500 : priority === 'MARKET_CLOSED' ? 1200 : 1800;
   if (now - lastChimePlayedAt < minGap) return false;
   lastChimePlayedAt = now;
   return true;
@@ -714,7 +842,7 @@ function scheduleFollowUpCompletion(tokenText: string): void {
     safetySpeakTimer = null;
   }
   // Safety fallback in case SpeechSynthesis.onend doesn't fire on restricted browsers
-  const estMs = Math.min(6500, Math.max(2200, tokenText.length * 65));
+  const estMs = Math.min(7500, Math.max(2400, tokenText.length * 70));
   safetySpeakTimer = window.setTimeout(() => {
     safetySpeakTimer = null;
     if (calmQueueState.active?.text === tokenText) {
@@ -744,25 +872,47 @@ function speakWithBrowserFemaleVoice(text: string, lang: Language = 'en', forceC
   }
   try {
     const synth = window.speechSynthesis;
-    if (forceCancel) {
+    const doSpeak = () => {
+      try {
+        if (typeof synth.resume === 'function') {
+          synth.resume();
+        }
+        const utter = new SpeechSynthesisUtterance(text);
+        const voices = ensureSpeechVoicesLoaded();
+        const chosen = selectNaturalFemaleVoice(voices, lang);
+        if (chosen) {
+          utter.voice = chosen;
+          utter.lang = chosen.lang;
+        } else {
+          utter.lang = lang === 'ur' ? 'en-IN' : 'en-US';
+        }
+        utter.rate = 0.96;
+        utter.pitch = 1.05;
+        utter.volume = 1.0;
+        // Retain utterance reference to prevent Chromium garbage-collection dropping audio mid-sentence
+        activeUtterances.add(utter);
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          activeUtterances.delete(utter);
+          finishActiveVoiceAndFlush();
+        };
+        utter.onend = done;
+        utter.onerror = done;
+        scheduleFollowUpCompletion(text);
+        synth.speak(utter);
+      } catch {
+        finishActiveVoiceAndFlush();
+      }
+    };
+
+    if (forceCancel && (synth.speaking || synth.pending)) {
       synth.cancel();
+      window.setTimeout(doSpeak, 60);
+    } else {
+      doSpeak();
     }
-    if (typeof synth.resume === 'function') {
-      synth.resume();
-    }
-    const utter = new SpeechSynthesisUtterance(text);
-    const voices = synth.getVoices();
-    const chosen = selectNaturalFemaleVoice(voices, lang);
-    if (chosen) {
-      utter.voice = chosen;
-    }
-    utter.rate = 0.96;
-    utter.pitch = 1.07;
-    utter.volume = 1.0;
-    utter.onend = () => finishActiveVoiceAndFlush();
-    utter.onerror = () => finishActiveVoiceAndFlush();
-    scheduleFollowUpCompletion(text);
-    synth.speak(utter);
   } catch {
     finishActiveVoiceAndFlush();
   }
@@ -772,23 +922,39 @@ function playWavBase64(base64: string, forceCancel = false): Promise<boolean> {
   return new Promise((resolve) => {
     try {
       if (forceCancel && activeAudioEl) {
+        activeAudioEl.onended = null;
+        activeAudioEl.onerror = null;
         activeAudioEl.pause();
         activeAudioEl = null;
       }
       const audio = new Audio(`data:audio/wav;base64,${base64}`);
       activeAudioEl = audio;
-      audio.onended = () => {
+      let resolved = false;
+      const done = () => {
         if (activeAudioEl === audio) activeAudioEl = null;
         finishActiveVoiceAndFlush();
       };
-      audio.onerror = () => {
-        if (activeAudioEl === audio) activeAudioEl = null;
-        finishActiveVoiceAndFlush();
-      };
-      audio
-        .play()
-        .then(() => resolve(true))
-        .catch(() => resolve(false));
+      audio.onended = done;
+      audio.onerror = done;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (!resolved) {
+              resolved = true;
+              resolve(true);
+            }
+          })
+          .catch(() => {
+            if (activeAudioEl === audio) activeAudioEl = null;
+            if (!resolved) {
+              resolved = true;
+              resolve(false);
+            }
+          });
+      } else {
+        resolve(true);
+      }
     } catch {
       resolve(false);
     }
@@ -807,9 +973,9 @@ function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolea
     return;
   }
 
-  if (!serverVoiceUnavailable) {
+  if (!serverVoiceUnavailable && Date.now() >= serverVoiceCooldownUntil) {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 1800);
+    const timer = window.setTimeout(() => controller.abort(), 1600);
     fetch('/api/voice', {
       method: 'POST',
       credentials: 'same-origin',
@@ -837,6 +1003,7 @@ function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolea
       })
       .catch(() => {
         window.clearTimeout(timer);
+        serverVoiceCooldownUntil = Date.now() + 60_000;
         speakWithBrowserFemaleVoice(text, lang, forceCancel);
       });
     return;
@@ -849,7 +1016,8 @@ export function speakTradeVoice(
   text: string,
   lang: Language = 'en',
   priority: AlertPriorityEvent = 'ENTRY',
-  dedupeKey?: string
+  dedupeKey?: string,
+  options?: { bypassTradeLock?: boolean; dedupeWindowMs?: number }
 ): void {
   if (typeof window === 'undefined') return;
   const resolvedKey = dedupeKey ?? `${priority}:${text.trim().toLowerCase()}`;
@@ -857,8 +1025,8 @@ export function speakTradeVoice(
     calmQueueState,
     { event: priority, text, lang, dedupeKey: resolvedKey },
     Date.now(),
-    4500,
-    voiceActiveTradeLock
+    options?.dedupeWindowMs ?? 4500,
+    options?.bypassTradeLock ? false : voiceActiveTradeLock
   );
   calmQueueState = nextState;
 
@@ -1016,6 +1184,60 @@ export function playCycleSettledAlert(
   );
 }
 
+export function playMarketClosedAlert(
+  assetName: string,
+  lang: Language,
+  soundEnabled: boolean,
+  speakVoice: boolean
+): void {
+  if (soundEnabled && shouldPlayChime('MARKET_CLOSED')) {
+    playToneSequence([
+      { freq: 392.0, start: 0, duration: 0.14, type: 'sine', gain: 0.08 },
+      { freq: 311.13, start: 0.15, duration: 0.22, type: 'sine', gain: 0.08 },
+    ]);
+  }
+  if (!speakVoice) return;
+  speakTradeVoice(
+    buildVoiceAnnouncement({
+      event: 'MARKET_CLOSED',
+      assetName,
+      lang,
+    }),
+    lang,
+    'MARKET_CLOSED',
+    `MARKET_CLOSED:${assetName}`,
+    { bypassTradeLock: true, dedupeWindowMs: 12_000 }
+  );
+}
+
+export function playMarketStatusVoiceBriefing(params: {
+  assetName: string;
+  direction?: 'UP' | 'DOWN' | 'SKIP';
+  confidence?: number;
+  expiryLabel?: string;
+  trend?: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+  lang: Language;
+  speakVoice: boolean;
+  manual?: boolean;
+}): void {
+  if (!params.speakVoice) return;
+  speakTradeVoice(
+    buildVoiceAnnouncement({
+      event: 'MARKET_UPDATE',
+      assetName: params.assetName,
+      direction: params.direction,
+      confidence: params.confidence,
+      expiryLabel: params.expiryLabel,
+      trend: params.trend,
+      lang: params.lang,
+    }),
+    params.lang,
+    'MARKET_UPDATE',
+    `MARKET_UPDATE:${params.assetName}:${params.direction ?? 'WAIT'}`,
+    { bypassTradeLock: Boolean(params.manual), dedupeWindowMs: params.manual ? 2500 : 12_000 }
+  );
+}
+
 export function playAlertToggleConfirmation(
   kind: 'sound' | 'voice',
   soundEnabled: boolean,
@@ -1031,11 +1253,12 @@ export function playAlertToggleConfirmation(
   if (kind === 'voice' && voiceEnabled) {
     speakTradeVoice(
       lang === 'ur'
-        ? 'AB Bot voice alerts active.'
+        ? 'AB Bot voice alerts chalu ho gaye hain.'
         : 'AB Bot voice alerts enabled.',
       lang,
-      'GET_READY',
-      `TOGGLE:${lang}`
+      'TOGGLE',
+      `TOGGLE:${lang}`,
+      { bypassTradeLock: true, dedupeWindowMs: 800 }
     );
   }
 }
@@ -1043,21 +1266,27 @@ export function playAlertToggleConfirmation(
 export function playSignalSoundAndVoice(
   signal: AISignal,
   lang: Language,
-  speakVoice: boolean
+  speakVoice: boolean,
+  options?: { manual?: boolean; soundEnabled?: boolean }
 ): void {
+  const playSound = options?.soundEnabled ?? true;
+  if (signal.patternDetected === 'Market is Closed' || /market is closed/i.test(signal.shortVerdictEn || '')) {
+    playMarketClosedAlert(signal.asset, lang, playSound, speakVoice);
+    return;
+  }
   if (signal.signal === 'UP' || signal.signal === 'DOWN') {
     playConfirmedEntryAlert(
       signal.signal,
       signal.asset,
       signal.confidence,
       lang,
-      true,
+      playSound,
       speakVoice,
       signal.suggestedExpiry
     );
     return;
   }
-  if (shouldPlayChime('SKIP')) {
+  if (playSound && shouldPlayChime('SKIP')) {
     playToneSequence([{ freq: 440, start: 0, duration: 0.2, type: 'sine', gain: 0.07 }]);
   }
   if (speakVoice) {
@@ -1067,8 +1296,9 @@ export function playSignalSoundAndVoice(
         ? `${spoken} par abhi trade ghalat hai. Confirm setup ka intezar karein.`
         : `Skip ${spoken} right now. Waiting for confirmed candle setup.`,
       lang,
-      'SKIP',
-      `SKIP:${signal.asset}`
+      options?.manual ? 'MARKET_UPDATE' : 'SKIP',
+      `SKIP:${signal.asset}`,
+      { bypassTradeLock: Boolean(options?.manual), dedupeWindowMs: options?.manual ? 2000 : 6000 }
     );
   }
 }
