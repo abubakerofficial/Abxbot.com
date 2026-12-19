@@ -26,6 +26,10 @@ export interface ForexPipPlanInput {
   accountBalanceUsd?: number;
   maxRiskPct?: number;
   selectedLotSize: number;
+  liveSpreadPips?: number | null;
+  orderBlockPrice?: number;
+  liquidityPoolTarget?: number;
+  weightedScore?: number;
 }
 
 export interface ForexPipPlan {
@@ -62,6 +66,8 @@ export interface ForexPipPlan {
   breakEvenRuleUr: string;
   voiceSummaryEn: string;
   voiceSummaryUr: string;
+  spreadPipsUsed?: number;
+  priceMovePctTp2?: number;
 }
 
 const DEFAULT_FX_CAPS: Record<Timeframe, number> = {
@@ -152,6 +158,23 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
       minSlPips: 5,
       maxSafeSlPips: OIL_CAPS,
       label: 'Crude Oil',
+    };
+  }
+  if (sym.includes('US30') || sym.includes('NAS100') || sym.includes('NASDAQ') || sym.includes('USTEC')) {
+    return {
+      pipSize: 1.0,
+      pipValuePerStdLot: 1,
+      minSlPips: 15,
+      maxSafeSlPips: {
+        '1m': 45,
+        '2m': 60,
+        '5m': 90,
+        '15m': 160,
+        '1h': 280,
+        '4h': 480,
+        '1d': 800,
+      },
+      label: 'Index (1 pt = 1 pip)',
     };
   }
   if (sym.includes('BTC')) {
@@ -251,28 +274,42 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
     accountBalanceUsd = 1000,
     maxRiskPct = 1.0,
     selectedLotSize,
+    liveSpreadPips,
+    orderBlockPrice,
+    liquidityPoolTarget,
+    weightedScore,
   } = input;
 
   const isUp = direction === 'UP';
   const spec = getInstrumentPipSpec(symbol, entryPrice);
   const maxSafeSl = spec.maxSafeSlPips[timeframe] ?? spec.maxSafeSlPips['15m'];
+  const spreadPipsUsed =
+    typeof liveSpreadPips === 'number' && Number.isFinite(liveSpreadPips) && liveSpreadPips > 0
+      ? liveSpreadPips
+      : 0;
+  const spreadPriceBuffer = spreadPipsUsed * spec.pipSize;
 
   const fallbackAtr = Math.max(entryPrice * 0.0009, spec.pipSize * spec.minSlPips * 1.4);
   const atrUnit = typeof atr14 === 'number' && atr14 > 0 ? atr14 : fallbackAtr;
 
-  // Structure-aware SL anchored slightly beyond nearby S/R with ATR noise buffer
-  let rawSlDistance = atrUnit * 1.25;
+  // Structure-aware SL anchored slightly beyond nearby S/R or Order Block + ATR noise buffer + live Exness spread
+  let rawSlDistance = atrUnit * 1.25 + spreadPriceBuffer;
+  if (isUp && typeof orderBlockPrice === 'number' && orderBlockPrice > 0 && orderBlockPrice < entryPrice) {
+    rawSlDistance = Math.max(rawSlDistance, Math.min(entryPrice - orderBlockPrice + atrUnit * 0.2 + spreadPriceBuffer, atrUnit * 2.1 + spreadPriceBuffer));
+  } else if (!isUp && typeof orderBlockPrice === 'number' && orderBlockPrice > 0 && orderBlockPrice > entryPrice) {
+    rawSlDistance = Math.max(rawSlDistance, Math.min(orderBlockPrice - entryPrice + atrUnit * 0.2 + spreadPriceBuffer, atrUnit * 2.1 + spreadPriceBuffer));
+  }
   if (isUp && typeof supportLevel === 'number' && supportLevel > 0 && supportLevel < entryPrice) {
-    const structDist = entryPrice - supportLevel + atrUnit * 0.25;
-    rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * 2.2));
+    const structDist = entryPrice - supportLevel + atrUnit * 0.25 + spreadPriceBuffer;
+    rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * 2.2 + spreadPriceBuffer));
   } else if (
     !isUp &&
     typeof resistanceLevel === 'number' &&
     resistanceLevel > 0 &&
     resistanceLevel > entryPrice
   ) {
-    const structDist = resistanceLevel - entryPrice + atrUnit * 0.25;
-    rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * 2.2));
+    const structDist = resistanceLevel - entryPrice + atrUnit * 0.25 + spreadPriceBuffer;
+    rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * 2.2 + spreadPriceBuffer));
   }
 
   const rawSlPips = rawSlDistance / spec.pipSize;
@@ -280,11 +317,13 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
   const clampedSlPips = Math.max(spec.minSlPips, Math.min(maxSafeSl, rawSlPips));
   const slDistance = clampedSlPips * spec.pipSize;
 
-  // Strategy + 32-Book confluence score determines how far TP2/TP3 runner targets extend
+  // Strategy + 32-Book + 0-100 Weighted Score confluence determines TP2/TP3 runner targets
   let edgeScore = 0;
   if (confidence >= 80) edgeScore += 32;
   else if (confidence >= 70) edgeScore += 22;
   else if (confidence >= 60) edgeScore += 12;
+  if (typeof weightedScore === 'number' && weightedScore >= 75) edgeScore += 18;
+  else if (typeof weightedScore === 'number' && weightedScore >= 62) edgeScore += 8;
 
   if (adx >= 30) edgeScore += 22;
   else if (adx >= 22) edgeScore += 14;
@@ -299,31 +338,39 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
   else if (netVotes >= 1) edgeScore += 5;
 
   let runnerTier: ForexPipPlan['runnerTier'] = 'BASE';
-  let tp1Mult = 1.5;
-  let tp2Mult = 2.4;
-  let tp3Mult = 3.2;
-  let runnerTierLabelEn = 'Standard Setup';
-  let runnerTierLabelUr = 'نارمل سیٹ اپ';
+  let tp1Mult = 1.0; // ~1:1 R:R safe Break-Even target
+  let tp2Mult = 2.0; // ~1:2 R:R main target
+  let tp3Mult = 3.0; // ~1:3 R:R runner target
+  let runnerTierLabelEn = 'Valid Setup (1:1 / 1:2 / 1:3)';
+  let runnerTierLabelUr = 'مناسب سیٹ اپ (1:1 / 1:2 / 1:3)';
 
   if (edgeScore >= 72) {
     runnerTier = 'A_PLUS_RUNNER';
-    tp1Mult = 1.8;
-    tp2Mult = 3.2;
+    tp1Mult = 1.2;
+    tp2Mult = 2.5;
     tp3Mult = 4.5;
     runnerTierLabelEn = 'A+ Big Runner';
     runnerTierLabelUr = 'A+ لانگ رنر ٹریڈ';
   } else if (edgeScore >= 46) {
     runnerTier = 'STRONG';
-    tp1Mult = 1.6;
-    tp2Mult = 2.8;
-    tp3Mult = 3.8;
+    tp1Mult = 1.2;
+    tp2Mult = 2.2;
+    tp3Mult = 3.4;
     runnerTierLabelEn = 'Strong Swing';
     runnerTierLabelUr = 'مضبوط سوئنگ ٹریڈ';
   }
 
-  const tp1Distance = slDistance * tp1Mult;
-  const tp2Distance = slDistance * tp2Mult;
+  let tp1Distance = slDistance * tp1Mult;
+  let tp2Distance = slDistance * tp2Mult;
   const tp3Distance = slDistance * tp3Mult;
+
+  // Optionally tuck TP2 slightly ahead of an opposing major liquidity pool if between 1.5R and 2.5R
+  if (typeof liquidityPoolTarget === 'number' && liquidityPoolTarget > 0) {
+    const poolDist = isUp ? liquidityPoolTarget - entryPrice : entryPrice - liquidityPoolTarget;
+    if (poolDist > slDistance * 1.55 && poolDist < tp2Distance) {
+      tp2Distance = Math.max(tp1Distance * 1.2, poolDist - spec.pipSize * 1.5);
+    }
+  }
 
   const slPrice = roundTo(isUp ? entryPrice - slDistance : entryPrice + slDistance, decimals);
   const tp1Price = roundTo(isUp ? entryPrice + tp1Distance : entryPrice - tp1Distance, decimals);
@@ -396,5 +443,7 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
     breakEvenRuleUr,
     voiceSummaryEn,
     voiceSummaryUr,
+    spreadPipsUsed,
+    priceMovePctTp2: entryPrice > 0 ? roundTo((tp2Distance / entryPrice) * 100, 3) : 0,
   };
 }

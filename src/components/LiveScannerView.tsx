@@ -37,7 +37,7 @@ import {
 } from '../utils/pairRadar';
 import type { LivePatternReadout } from '../utils/patternEngine';
 import { timeframeToSeconds } from '../utils/patternEngine';
-import { CandlestickChart, type LiveQuoteSnapshot } from './CandlestickChart';
+import { CandlestickChart, type ChartFeedTelemetry, type LiveQuoteSnapshot } from './CandlestickChart';
 
 export interface PlaceTradeOrderOptions {
   tradeMode?: 'binary' | 'forex';
@@ -82,6 +82,7 @@ interface LiveScannerViewProps {
   pcWindowMode?: boolean;
   lang: Language;
   multiHorizon?: MultiHorizonReport | null;
+  feedTelemetry?: ChartFeedTelemetry | null;
   onOpenNewsAlerts?: () => void;
 }
 
@@ -170,6 +171,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   pcWindowMode = true,
   lang,
   multiHorizon,
+  feedTelemetry,
   onOpenNewsAlerts,
 }) => {
   const [showEMA, setShowEMA] = useState(true);
@@ -838,6 +840,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                     }
                   : null
               }
+              feedTelemetry={feedTelemetry}
             />
           )}
 

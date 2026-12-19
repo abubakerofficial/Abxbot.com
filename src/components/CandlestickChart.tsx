@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Maximize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { AssetPair, Candle, MarketSessionStatus, Timeframe, TradeRecord } from '../types/trading';
 import {
@@ -9,6 +17,7 @@ import {
   MIN_VISIBLE_BARS,
   stepTimeframeOnZoom,
 } from '../utils/chartViewport';
+import { formatFeedBadgeInfo, type FeedSourceType } from '../utils/exnessBridge';
 import { calculateBollingerBands, calculateEMA, formatPrice, formatSignedCurrency } from '../utils/indicators';
 import { getIntervalStepSeconds } from '../utils/marketFeed';
 
@@ -18,6 +27,24 @@ export interface LiveQuoteSnapshot {
   bid?: number;
   ask?: number;
   timeMs: number;
+  feedSource?: FeedSourceType;
+  exnessSymbol?: string | null;
+  spreadPips?: number | null;
+  latencyMs?: number | null;
+}
+
+export interface ChartFeedTelemetry {
+  feedSource?: FeedSourceType | string;
+  exnessSymbol?: string | null;
+  bid?: number | null;
+  ask?: number | null;
+  spreadPips?: number | null;
+  latencyMs?: number | null;
+}
+
+export interface CandlestickChartHandle {
+  /** Ultra-low-latency direct tick injection without triggering React re-renders. */
+  update: (tick: LiveQuoteSnapshot) => void;
 }
 
 /**
@@ -62,9 +89,10 @@ interface CandlestickChartProps {
   liveQuoteRef?: React.RefObject<LiveQuoteSnapshot | null>;
   marketStatus?: MarketSessionStatus;
   keyLevels?: ChartKeyLevels | null;
+  feedTelemetry?: ChartFeedTelemetry | null;
 }
 
-export const CandlestickChart: React.FC<CandlestickChartProps> = ({
+export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickChartProps>(({
   candles,
   asset,
   timeframe = '1m',
@@ -76,9 +104,24 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   liveQuoteRef,
   marketStatus,
   keyLevels,
-}) => {
+  feedTelemetry,
+}, ref) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const imperativeQuoteRef = useRef<LiveQuoteSnapshot | null>(null);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      update: (tick: LiveQuoteSnapshot) => {
+        imperativeQuoteRef.current = tick;
+        if (liveQuoteRef && 'current' in liveQuoteRef) {
+          (liveQuoteRef as React.MutableRefObject<LiveQuoteSnapshot | null>).current = tick;
+        }
+      },
+    }),
+    [liveQuoteRef]
+  );
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [hoverY, setHoverY] = useState<number | null>(null);
   const [size, setSize] = useState({ width: 800, height: 420 });
@@ -314,7 +357,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
           const rawLast = baseCandles[baseCandles.length - 1];
-          const liveSnap = liveQuoteRef?.current;
+          const impSnap = imperativeQuoteRef.current;
+          const propSnap = liveQuoteRef?.current;
+          const liveSnap =
+            impSnap && (!propSnap || impSnap.timeMs >= propSnap.timeMs) ? impSnap : propSnap;
           const targetPrice =
             liveSnap && liveSnap.symbol === currAsset.symbol && liveSnap.price > 0
               ? liveSnap.price
@@ -1087,29 +1133,62 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       className="relative w-full h-[234px] min-[390px]:h-[290px] sm:h-[420px] bg-[#0D131F] overflow-hidden select-none"
     >
       {inspected && (
-        <div className="pointer-events-none absolute top-2 left-2.5 sm:left-3 right-14 sm:right-[265px] z-10 flex items-center gap-x-2 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap overflow-hidden">
+        <div className="pointer-events-none absolute top-2 left-2.5 sm:left-3 right-14 sm:right-[235px] z-10 flex items-center gap-x-2 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap overflow-hidden">
           <span className="text-slate-200 font-semibold truncate">{asset.displayName}</span>
           <span className="px-1.5 py-0.5 rounded bg-slate-800/80 text-sky-300 font-semibold">
             {timeframe} · {visibleSpan}
           </span>
+          {feedTelemetry && (() => {
+            const isOtc = feedTelemetry.feedSource === 'OTC_SYNC' || asset.symbol.endsWith('_OTC');
+            const badge = formatFeedBadgeInfo(feedTelemetry.feedSource, {
+              isOtc,
+              exnessSymbol: feedTelemetry.exnessSymbol,
+              compact: true,
+            });
+            return (
+              <span
+                data-testid="chart-feed-telemetry"
+                className={`hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-bold tracking-tight shrink-0 ${
+                  badge.tone === 'otc'
+                    ? 'bg-sky-950/90 border border-sky-500/50 text-sky-300'
+                    : 'bg-emerald-950/90 border border-emerald-500/60 text-emerald-300'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    badge.tone === 'otc' ? 'bg-sky-400' : 'bg-emerald-400'
+                  }`}
+                />
+                <span>{badge.label}</span>
+                {typeof feedTelemetry.spreadPips === 'number' && feedTelemetry.spreadPips >= 0 && (
+                  <span className="text-slate-200/90">
+                    {feedTelemetry.spreadPips.toFixed(1)}p
+                  </span>
+                )}
+                {typeof feedTelemetry.latencyMs === 'number' && feedTelemetry.latencyMs >= 0 && (
+                  <span className="text-slate-300/80">{Math.round(feedTelemetry.latencyMs)}ms</span>
+                )}
+              </span>
+            );
+          })()}
           {marketStatus && !marketStatus.isOpen && (
             <span
               data-testid="chart-market-closed-tag"
-              className="px-1.5 py-0.5 rounded bg-amber-950/90 border border-amber-500/60 text-amber-300 font-bold uppercase"
+              className="px-1.5 py-0.5 rounded bg-amber-950/90 border border-amber-500/60 text-amber-300 font-bold uppercase shrink-0"
             >
               Market Closed
             </span>
           )}
-          <span>O {formatPrice(inspected.open, asset.decimals)}</span>
-          <span className="hidden sm:inline">H {formatPrice(inspected.high, asset.decimals)}</span>
-          <span className="hidden sm:inline">L {formatPrice(inspected.low, asset.decimals)}</span>
-          <span className={inspected.close >= inspected.open ? 'text-emerald-400' : 'text-red-400'}>
+          <span className="hidden lg:inline">O {formatPrice(inspected.open, asset.decimals)}</span>
+          <span className="hidden xl:inline">H {formatPrice(inspected.high, asset.decimals)}</span>
+          <span className="hidden xl:inline">L {formatPrice(inspected.low, asset.decimals)}</span>
+          <span className={`shrink-0 ${inspected.close >= inspected.open ? 'text-emerald-400' : 'text-red-400'}`}>
             C {formatPrice(inspected.close, asset.decimals)}
           </span>
           {showEMA && (
             <>
-              <span className="hidden md:inline text-amber-400">EMA 9</span>
-              <span className="hidden md:inline text-sky-400">EMA 21</span>
+              <span className="hidden 2xl:inline text-amber-400">EMA 9</span>
+              <span className="hidden 2xl:inline text-sky-400">EMA 21</span>
             </>
           )}
         </div>
@@ -1220,4 +1299,6 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       />
     </div>
   );
-};
+});
+
+CandlestickChart.displayName = 'CandlestickChart';

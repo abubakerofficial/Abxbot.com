@@ -199,9 +199,13 @@ function buildBookBrainSignalPayload(params: {
     tradeSetup: readout.tradeSetup,
     operatingMode: readout.operatingMode ?? resolvedMode,
     weightedScore: readout.weightedConsensus?.score,
+    scoreOutOf100: readout.weightedConsensus?.score,
     setupTier: readout.weightedConsensus?.tier,
     riskMultiplier: readout.weightedConsensus?.riskMultiplier,
     dominantBooks: readout.weightedConsensus?.dominantBooks,
+    bestMatchedStrategy: readout.patternName,
+    topConfluences: (readout.bookBrain?.signals ?? []).slice(0, 6),
+    debugReasons: readout.bookBrain?.softPenaltyNotes ?? [],
     spreadGuard: isOtcIsolated ? undefined : readout.spreadGuard ?? undefined,
     csmSmt: isOtcIsolated ? undefined : readout.csmSmt ?? undefined,
     orderflow: readout.orderflow,
@@ -215,11 +219,11 @@ export const MASTER_TRADER_BRAIN = [
   `CORE RULES FOR SCANNING CHARTS & GIVING SIGNALS:`,
   `1. NEVER trade based on a single candlestick pattern alone. A signal is ONLY valid at a Key Level (Major Support, Major Resistance, VWAP, Order Block, FVG, or Supply/Demand Zone).`,
   `2. ORDERFLOW & 16 WORLD STRATEGIES (INCL. ICT & SMC): Confirm bar delta pressure, CVD divergence, absorption wicks, stacked imbalances, S/R Polarity Flips, Turtle Soup, Holy Grail ADX>24 pullbacks, AND the 4 core institutional models: (a) ICT Unicorn Setup (Breaker Block overlapping Fair Value Gap after displacement), (b) ICT 2022 Mentorship Model (BSL/SSL Liquidity Sweep -> MSS with displacement -> FVG retest in Discount for BUY / Premium for SELL), (c) ICT Silver Bullet (London 03-04 NY / NY AM 10-11 NY / NY PM 14-15 NY Killzone + FVG displacement), and (d) SMC Method (BOS/CHoCH + Order Block + Liquidity + Discount/Premium zone).`,
-  `3. 1m, 5m & 15m PRECISION + LONG-MOVE CONFLUENCE: Extract exact trigger entries from 1m/5m candles while honoring 5m & 15m longer swing structure via Unicorn/2022 Model/Silver Bullet/SMC alignment. NEVER fire SELL at the bottom <=15% of the 30-day range or into a 1m bullish sweep/engulfing bounce. NEVER fire BUY at the top >=85% ceiling or into a 1m bearish sweep.`,
-  `4. FOREX FACTORY SCHEDULED NEWS (FOREX MODE ONLY): Respect ONLY news directly relevant to the selected pair's actual currencies (e.g., NEVER apply Eurozone ECB headlines to GBP/USD). Avoid whipping into pre/post-release freeze windows and weigh forecast-vs-previous bias strictly in Forex mode. In Quotex OTC mode, external news & exchange depth are AUTO-OFF.`,
-  `5. FAKEOUT & CHOPPY MARKET FILTER: If the market is sideways/ranging in mid-range chop, dead-zone micro-bars (<0.42x ATR), or wicks are erratic with no clear structure, strictly output SKIP ("NO TRADE / WAIT").`,
-  `6. HEADROOM & OVEREXTENSION GUARD: Never buy directly underneath Resistance or round numbers (.00/.50), never sell directly onto Support, and never chase price stretched >2.45x ATR from EMA9.`,
-  `7. DURATION, TARGET & SINGLE-FOCUS DISCIPLINE: State exact holding duration in minutes/seconds (explicitly highlighting 5m / 15m when ICT/SMC confluence aligns), expected target zone, and explicit TAKE vs END/EXIT command.`,
+  `3. MULTI-HORIZON 4D / 2D / 1D / 20m / 5m + 1m EXECUTION: Synthesize 4D/2D/1D macro bias, 20m/1H mid-term structure, and 5m/1m execution triggers together via Unicorn/2022 Model/Silver Bullet/SMC alignment. NEVER fire SELL at the bottom <=15% of the 30-day range or into a 1m bullish sweep/engulfing bounce. NEVER fire BUY at the top >=85% ceiling or into a 1m bearish sweep.`,
+  `4. EXNESS LIVE SPREAD & FOREX FACTORY NEWS (FOREX MODE ONLY): Factor in live Exness MT5 Bid/Ask spread buffer when sizing Stop-Loss and pair-specific Pips (incl. US30/NAS100/USTEC, XAUUSD, JPY, FX majors). Respect ONLY news directly relevant to the selected pair's actual currencies (e.g., NEVER apply Eurozone ECB headlines to GBP/USD). Avoid pre/post-release freeze windows. In Quotex OTC mode, external news & exchange depth are AUTO-OFF.`,
+  `5. WEIGHTED 0–100 SCORING (NO BRITTLE OVER-BLOCKING): Score every setup 0–100 across Trend/MTF (30), Key Zone (30), Entry Trigger (25), and Session/Backtest/Memory (15) with soft penalties (-15 dead-zone 0.28–0.42x ATR, -10 overextension 2.45–3.2x ATR, -8 borderline backtest 48–52%). STRONG >=75 (Normal Risk, TP2/TP3), VALID 62–74 (Low/Moderate Risk, TP1/TP2), SKIP <62.`,
+  `6. EXTREME SAFETY & HEADROOM GUARD: Only hard-block extreme chaos (climax exhaustion, ADX <17 chop, dead-zone <0.28x ATR, extreme stretch >3.2x ATR). Never buy directly under Resistance or round numbers (.00/.50) and never sell directly onto Support.`,
+  `7. DURATION, TP1/TP2/TP3 & BREAK-EVEN DISCIPLINE: State exact holding duration in minutes/seconds, explicit TP1 (1:1 Break-Even rule), TP2 (1:2–1:2.5), TP3 runner (1:3–1:4.5), SL pips with spread buffer, recommended lot size, and explicit TAKE vs END/EXIT command.`,
   ``,
   `BOOK REFERENCE SYNTHESIS (${TRADING_BOOKS.length} BOOKS):`,
   ...TRADING_BOOKS.map(
@@ -227,9 +231,9 @@ export const MASTER_TRADER_BRAIN = [
   ),
   ``,
   `OUTPUT MANDATE:`,
-  `- Tell Abubakar clearly whether to TAKE A TRADE (UP/BUY or DOWN/SELL) or SKIP (NO TRADE / WAIT), exact duration in minutes, target price expectation, and when to END/EXIT.`,
+  `- Tell Abubakar clearly whether to TAKE A TRADE (UP/BUY or DOWN/SELL) or SKIP (NO TRADE / WAIT), scoreOutOf100, bestMatchedStrategy, topConfluences, exact duration, TP1/TP2/TP3 & pip plan, and when to END/EXIT.`,
   `- Keep shortVerdictEn (max 8 words) and shortVerdictUr (max 10 Urdu words) instantly scannable on the top overlay bar.`,
-  `- Write natural, clear Urdu/Roman Urdu explanations covering Market Structure, Orderflow, Strategy Alignment, News Timing, and Risk Warning.`,
+  `- Write natural, clear Urdu/Roman Urdu explanations covering Market Structure (4D–5m), Orderflow, Strategy Alignment, Spread & News Timing, and Risk Warning.`,
 ].join('\n');
 
 export const SIGNAL_SCHEMA = {
@@ -306,6 +310,52 @@ export const SIGNAL_SCHEMA = {
     newsAnalysisUr: {
       type: 'string',
       description: 'Concise Urdu assessment of live market news/macro sentiment impact on this pair.',
+    },
+    scoreOutOf100: {
+      type: 'integer',
+      description: '0-100 Weighted confluence score (>=75 STRONG, 62-74 VALID, <62 SKIP).',
+    },
+    bestMatchedStrategy: {
+      type: 'string',
+      description: 'Primary matched institutional or OTC strategy name.',
+    },
+    topConfluences: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Top 3-6 confirming technical, orderflow, MTF, or news confluences.',
+    },
+    takeProfit3: {
+      type: 'number',
+      description: 'Optional runner TP3 target price (1:3+ R:R).',
+    },
+    slPips: {
+      type: 'number',
+      description: 'Spread-buffered Stop Loss distance in pair-specific pips.',
+    },
+    tp1Pips: {
+      type: 'number',
+      description: 'TP1 distance in pips (1:1 Break-Even trigger).',
+    },
+    tp2Pips: {
+      type: 'number',
+      description: 'TP2 distance in pips.',
+    },
+    tp3Pips: {
+      type: 'number',
+      description: 'TP3 runner distance in pips.',
+    },
+    recommendedLotSize: {
+      type: 'number',
+      description: 'Safe risk-adjusted lot size for Forex mode.',
+    },
+    breakEvenRule: {
+      type: 'string',
+      description: 'Instruction to move SL to Entry once TP1 is hit.',
+    },
+    debugReasons: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Any soft penalties or reasons reducing the score.',
     },
   },
   required: [
@@ -732,6 +782,38 @@ export async function analyzeChartWithGemini(
         weightedScore:
           typeof fallbackPayload?.weightedScore === 'number'
             ? fallbackPayload.weightedScore
+            : undefined,
+        scoreOutOf100:
+          typeof parsed.scoreOutOf100 === 'number'
+            ? Math.max(0, Math.min(100, Math.round(parsed.scoreOutOf100)))
+            : typeof fallbackPayload?.weightedScore === 'number'
+              ? fallbackPayload.weightedScore
+              : undefined,
+        bestMatchedStrategy:
+          typeof parsed.bestMatchedStrategy === 'string' && parsed.bestMatchedStrategy.trim()
+            ? parsed.bestMatchedStrategy
+            : typeof fallbackPayload?.bestMatchedStrategy === 'string'
+              ? fallbackPayload.bestMatchedStrategy
+              : undefined,
+        topConfluences: Array.isArray(parsed.topConfluences)
+          ? parsed.topConfluences.map(String).slice(0, 6)
+          : Array.isArray(fallbackPayload?.topConfluences)
+            ? fallbackPayload.topConfluences
+            : undefined,
+        takeProfit3:
+          typeof parsed.takeProfit3 === 'number' ? parsed.takeProfit3 : undefined,
+        slPips: typeof parsed.slPips === 'number' ? parsed.slPips : undefined,
+        tp1Pips: typeof parsed.tp1Pips === 'number' ? parsed.tp1Pips : undefined,
+        tp2Pips: typeof parsed.tp2Pips === 'number' ? parsed.tp2Pips : undefined,
+        tp3Pips: typeof parsed.tp3Pips === 'number' ? parsed.tp3Pips : undefined,
+        recommendedLotSize:
+          typeof parsed.recommendedLotSize === 'number' ? parsed.recommendedLotSize : undefined,
+        breakEvenRule:
+          typeof parsed.breakEvenRule === 'string' ? parsed.breakEvenRule : undefined,
+        debugReasons: Array.isArray(parsed.debugReasons)
+          ? parsed.debugReasons.map(String).slice(0, 8)
+          : Array.isArray(fallbackPayload?.debugReasons)
+            ? fallbackPayload.debugReasons
             : undefined,
         setupTier:
           typeof fallbackPayload?.setupTier === 'string'

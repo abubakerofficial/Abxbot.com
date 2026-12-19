@@ -24,7 +24,12 @@ export interface GlobalSessionContext {
   regimeLabelEn: string;
   regimeLabelUr: string;
   pktTimeLabel: string;
+  pktClockWithSeconds?: string;
   pktDayHourLabel: string;
+  sessionRemainingLabel?: string;
+  killZoneActive?: boolean;
+  killZoneLabelEn?: string;
+  killZoneLabelUr?: string;
   utcHour: number;
   pktHour: number;
   pktMinute: number;
@@ -40,40 +45,90 @@ const WEEKDAY_NAMES_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as co
 
 export function formatPakistanClock(nowMs: number): {
   pktTimeLabel: string;
+  pktClockWithSeconds: string;
   pktDayHourLabel: string;
   pktHour: number;
   pktMinute: number;
+  pktSecond: number;
   pktDayIndex: number;
   utcHour: number;
+  utcMinute: number;
   utcDayIndex: number;
 } {
   const safeMs = Number.isFinite(nowMs) && nowMs > 0 ? nowMs : Date.now();
   const utcDate = new Date(safeMs);
   const utcHour = utcDate.getUTCHours();
+  const utcMinute = utcDate.getUTCMinutes();
   const utcDayIndex = utcDate.getUTCDay();
 
   // Pakistan Standard Time (Asia/Karachi) is strictly UTC+5 year-round (no DST)
   const pktDate = new Date(safeMs + 5 * 3600 * 1000);
   const pktHour = pktDate.getUTCHours();
   const pktMinute = pktDate.getUTCMinutes();
+  const pktSecond = pktDate.getUTCSeconds();
   const pktDayIndex = pktDate.getUTCDay();
 
   const h12 = pktHour % 12 === 0 ? 12 : pktHour % 12;
   const ampm = pktHour >= 12 ? 'PM' : 'AM';
   const mm = String(pktMinute).padStart(2, '0');
+  const ss = String(pktSecond).padStart(2, '0');
   const hh = String(h12).padStart(2, '0');
   const pktTimeLabel = `${hh}:${mm} ${ampm} PKT`;
+  const pktClockWithSeconds = `${hh}:${mm}:${ss} ${ampm} PKT`;
   const pktDayHourLabel = `${WEEKDAY_NAMES_EN[pktDayIndex]} · ${pktTimeLabel}`;
 
   return {
     pktTimeLabel,
+    pktClockWithSeconds,
     pktDayHourLabel,
     pktHour,
     pktMinute,
+    pktSecond,
     pktDayIndex,
     utcHour,
+    utcMinute,
     utcDayIndex,
   };
+}
+
+function formatRemainingToUtcHour(utcHour: number, utcMinute: number, endUtcHour: number): string {
+  let remMin = (endUtcHour - utcHour) * 60 - utcMinute;
+  if (remMin < 0) remMin += 24 * 60;
+  const h = Math.floor(remMin / 60);
+  const m = remMin % 60;
+  return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m left` : `${m}m left`;
+}
+
+function getSilverBulletBadge(nowMs: number): {
+  active: boolean;
+  labelEn: string;
+  labelUr: string;
+} {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York',
+      hour12: false,
+      hour: '2-digit',
+      timeZoneName: 'short',
+    }).formatToParts(new Date(nowMs));
+    const hRaw = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+    const nyHour = hRaw === 24 ? 0 : hRaw;
+    const isEdt = /EDT/i.test(parts.find((p) => p.type === 'timeZoneName')?.value ?? 'EST');
+    if (nyHour === 3) return { active: true, labelEn: 'SB LIVE · London', labelUr: 'سلور بلٹ · لندن' };
+    if (nyHour === 10) return { active: true, labelEn: 'SB LIVE · NY AM', labelUr: 'سلور بلٹ · نیویارک AM' };
+    if (nyHour === 14) return { active: true, labelEn: 'SB LIVE · NY PM', labelUr: 'سلور بلٹ · نیویارک PM' };
+    const next =
+      nyHour < 3
+        ? isEdt ? '12PM PKT' : '1PM PKT'
+        : nyHour < 10
+          ? isEdt ? '7PM PKT' : '8PM PKT'
+          : nyHour < 14
+            ? isEdt ? '11PM PKT' : '12AM PKT'
+            : isEdt ? '12PM PKT' : '1PM PKT';
+    return { active: false, labelEn: `Next SB ${next}`, labelUr: `اگلا SB ${next}` };
+  } catch {
+    return { active: false, labelEn: 'SB Watch', labelUr: 'SB واچ' };
+  }
 }
 
 function detectMarketBucket(symbolOrName: string): 'otc' | 'crypto' | 'fx' {
@@ -101,8 +156,15 @@ export function getGlobalMarketSession(
   symbolOrName = 'PAXGUSDT'
 ): GlobalSessionContext {
   const clk = formatPakistanClock(nowMs);
-  const { utcHour, utcDayIndex } = clk;
+  const { utcHour, utcMinute, utcDayIndex } = clk;
   const bucket = detectMarketBucket(symbolOrName);
+  const sb = getSilverBulletBadge(nowMs);
+  const commonClock = {
+    pktClockWithSeconds: clk.pktClockWithSeconds,
+    killZoneActive: sb.active,
+    killZoneLabelEn: sb.labelEn,
+    killZoneLabelUr: sb.labelUr,
+  };
 
   const isWeekendFxPaused =
     utcDayIndex === 6 ||
@@ -127,6 +189,8 @@ export function getGlobalMarketSession(
       regimeLabelUr: 'کلوزڈ کینڈل S/R اور مومنٹم',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
+      ...commonClock,
+      sessionRemainingLabel: '24/7 Open',
       utcHour: clk.utcHour,
       pktHour: clk.pktHour,
       pktMinute: clk.pktMinute,
@@ -166,6 +230,10 @@ export function getGlobalMarketSession(
       regimeLabelUr: inOverlap ? 'تیز بریک آؤٹ اور والیوم' : '24/7 ٹرینڈ اور آرڈر فلو',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
+      ...commonClock,
+      sessionRemainingLabel: inOverlap
+        ? formatRemainingToUtcHour(utcHour, utcMinute, 16)
+        : '24/7 Open',
       utcHour: clk.utcHour,
       pktHour: clk.pktHour,
       pktMinute: clk.pktMinute,
@@ -194,6 +262,8 @@ export function getGlobalMarketSession(
       regimeLabelUr: 'انٹربینک مارکیٹ بند',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
+      ...commonClock,
+      sessionRemainingLabel: 'Weekend Pause',
       utcHour: clk.utcHour,
       pktHour: clk.pktHour,
       pktMinute: clk.pktMinute,
@@ -220,6 +290,8 @@ export function getGlobalMarketSession(
       regimeLabelUr: 'ہائی والیوم بریک آؤٹ اور تیز ٹرینڈ',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
+      ...commonClock,
+      sessionRemainingLabel: formatRemainingToUtcHour(utcHour, utcMinute, 16),
       utcHour: clk.utcHour,
       pktHour: clk.pktHour,
       pktMinute: clk.pktMinute,
@@ -246,6 +318,8 @@ export function getGlobalMarketSession(
       regimeLabelUr: 'یورپین بریک آؤٹ اور ٹرینڈ مومنٹم',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
+      ...commonClock,
+      sessionRemainingLabel: formatRemainingToUtcHour(utcHour, utcMinute, 12),
       utcHour: clk.utcHour,
       pktHour: clk.pktHour,
       pktMinute: clk.pktMinute,
@@ -272,6 +346,8 @@ export function getGlobalMarketSession(
       regimeLabelUr: 'امریکی سیشن ٹرینڈ اور نیوز موو',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
+      ...commonClock,
+      sessionRemainingLabel: formatRemainingToUtcHour(utcHour, utcMinute, 21),
       utcHour: clk.utcHour,
       pktHour: clk.pktHour,
       pktMinute: clk.pktMinute,
@@ -325,6 +401,8 @@ export function getGlobalMarketSession(
     regimeLabelUr: 'رینج سپورٹ / ریزسٹنس اور ریورسل',
     pktTimeLabel: clk.pktTimeLabel,
     pktDayHourLabel: clk.pktDayHourLabel,
+    ...commonClock,
+    sessionRemainingLabel: formatRemainingToUtcHour(utcHour, utcMinute, 7),
     utcHour: clk.utcHour,
     pktHour: clk.pktHour,
     pktMinute: clk.pktMinute,

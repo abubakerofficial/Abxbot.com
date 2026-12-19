@@ -8,7 +8,8 @@ import {
 } from 'lucide-react';
 import { FloatingOverlayHUD } from './components/FloatingOverlayHUD';
 import { GlobeVideoBackground } from './components/GlobeVideoBackground';
-import type { LiveQuoteSnapshot } from './components/CandlestickChart';
+import type { ChartFeedTelemetry, LiveQuoteSnapshot } from './components/CandlestickChart';
+import type { FeedSourceType } from './utils/exnessBridge';
 import { LiveScannerView, type PlaceTradeOrderOptions } from './components/LiveScannerView';
 import { NewsAlertPanel } from './components/NewsAlertPanel';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -339,6 +340,7 @@ export default function App() {
     symbol: '',
     price: 0,
   });
+  const [feedTelemetry, setFeedTelemetry] = useState<ChartFeedTelemetry | null>(null);
   const [cycleExperience, setCycleExperience] = useState<TradeRecord[]>([]);
   const [tradeCycle, setTradeCycle] = useState<TradeCycleState>(() =>
     createInitialTradeCycle(
@@ -376,6 +378,32 @@ export default function App() {
   useEffect(() => {
     candlesRef.current = candles;
   }, [candles]);
+
+  // Low-frequency telemetry flush (600ms) so live tick canvas stays at 60fps with zero React jitter
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const snap = liveQuoteRef.current;
+      if (!snap || snap.symbol !== selectedSymbol) return;
+      const next: ChartFeedTelemetry = {
+        feedSource: snap.feedSource ?? (selectedSymbol.endsWith('_OTC') ? 'OTC_SYNC' : 'SWISSQUOTE_BBO'),
+        exnessSymbol: snap.exnessSymbol ?? null,
+        bid: snap.bid ?? null,
+        ask: snap.ask ?? null,
+        spreadPips: snap.spreadPips ?? null,
+        latencyMs: snap.latencyMs ?? null,
+      };
+      setFeedTelemetry((prev) =>
+        prev &&
+        prev.feedSource === next.feedSource &&
+        prev.exnessSymbol === next.exnessSymbol &&
+        prev.spreadPips === next.spreadPips &&
+        prev.latencyMs === next.latencyMs
+          ? prev
+          : next
+      );
+    }, 600);
+    return () => window.clearInterval(id);
+  }, [selectedSymbol]);
 
   useEffect(() => {
     tradeCycleRef.current = tradeCycle;
@@ -1311,6 +1339,10 @@ export default function App() {
                 bid?: number | null;
                 ask?: number | null;
                 timeMs?: number;
+                feedSource?: FeedSourceType;
+                exnessSymbol?: string | null;
+                spreadPips?: number | null;
+                latencyMs?: number | null;
                 marketStatus?: MarketSessionStatus;
               };
               if (payload.marketStatus) {
@@ -1330,6 +1362,12 @@ export default function App() {
                   bidVal !== undefined && askVal !== undefined
                     ? (bidVal + askVal) / 2
                     : payload.price;
+                const feedMeta = {
+                  feedSource: payload.feedSource,
+                  exnessSymbol: payload.exnessSymbol ?? null,
+                  spreadPips: payload.spreadPips ?? null,
+                  latencyMs: payload.latencyMs ?? null,
+                };
 
                 // Update authoritative interbank basis so fast WS micro-ticks never drift from broker spot
                 if (hasInterbankAnchor) {
@@ -1349,6 +1387,7 @@ export default function App() {
                     bid: bidVal,
                     ask: askVal,
                     timeMs: nowMs,
+                    ...feedMeta,
                   };
                 } else if (!wsConnected) {
                   liveQuoteRef.current = {
@@ -1357,6 +1396,7 @@ export default function App() {
                     bid: bidVal,
                     ask: askVal,
                     timeMs: nowMs,
+                    ...feedMeta,
                   };
                 }
               }
@@ -1383,11 +1423,51 @@ export default function App() {
         };
       }
 
-      const wsEndpoints = isFapi
-        ? [`wss://fstream.binance.com/ws/${lowerSym}@trade`]
+      const upperWsSym = (asset.binanceSymbol ?? asset.spotBinanceSymbol ?? selectedSymbol)
+        .replace(/_LIVE$/i, '')
+        .toUpperCase();
+      const okxInstId = upperWsSym.endsWith('USDT')
+        ? `${upperWsSym.slice(0, -4)}-USDT`
+        : upperWsSym.endsWith('USD')
+          ? `${upperWsSym.slice(0, -3)}-USDT`
+          : upperWsSym;
+
+      const wsEndpoints: Array<{
+        url: string;
+        source: FeedSourceType;
+        onOpenMsg?: string;
+      }> = isFapi
+        ? [
+            {
+              url: `wss://fstream.binance.com/ws/${lowerSym}@trade`,
+              source: 'BINANCE_WS',
+            },
+          ]
         : [
-            `wss://data-stream.binance.vision/ws/${lowerSym}@trade`,
-            `wss://stream.binance.com:9443/ws/${lowerSym}@trade`,
+            {
+              url: `wss://data-stream.binance.vision/ws/${lowerSym}@trade`,
+              source: 'BINANCE_WS',
+            },
+            {
+              url: `wss://stream.binance.com:9443/ws/${lowerSym}@trade`,
+              source: 'BINANCE_WS',
+            },
+            {
+              url: 'wss://stream.bybit.com/v5/public/spot',
+              source: 'BYBIT_WS',
+              onOpenMsg: JSON.stringify({
+                op: 'subscribe',
+                args: [`tickers.${upperWsSym}`],
+              }),
+            },
+            {
+              url: 'wss://ws.okx.com:8443/ws/v5/public',
+              source: 'OKX_WS',
+              onOpenMsg: JSON.stringify({
+                op: 'subscribe',
+                args: [{ channel: 'tickers', instId: okxInstId }],
+              }),
+            },
           ];
       let endpointIdx = 0;
       let lastWsTickAt = 0;
@@ -1448,6 +1528,7 @@ export default function App() {
               bid: bidVal ?? (lastHalfSpread > 0 ? spot - lastHalfSpread : undefined),
               ask: askVal ?? (lastHalfSpread > 0 ? spot + lastHalfSpread : undefined),
               timeMs: Date.now() + serverOffsetMsRef.current,
+              feedSource: hasInterbankAnchor ? 'SWISSQUOTE_BBO' : 'BINANCE_WS',
             };
           }
         };
@@ -1467,8 +1548,9 @@ export default function App() {
           startRestFallback();
           return;
         }
+        const endpoint = wsEndpoints[endpointIdx];
         try {
-          ws = new WebSocket(wsEndpoints[endpointIdx]);
+          ws = new WebSocket(endpoint.url);
           ws.onopen = () => {
             if (cancelled) {
               ws?.close();
@@ -1476,12 +1558,29 @@ export default function App() {
             }
             wsConnected = true;
             lastWsTickAt = Date.now();
+            if (endpoint.onOpenMsg && ws && ws.readyState === WebSocket.OPEN) {
+              try {
+                ws.send(endpoint.onOpenMsg);
+              } catch {
+                // ignore send error
+              }
+            }
           };
           ws.onmessage = (event) => {
             if (cancelled) return;
             try {
-              const payload = JSON.parse(String(event.data)) as { p?: string };
-              const rawPrice = Number(payload?.p);
+              const payload = JSON.parse(String(event.data)) as {
+                p?: string;
+                data?: { lastPrice?: string } | Array<{ last?: string }>;
+              };
+              let rawPrice = NaN;
+              if (endpoint.source === 'BINANCE_WS') {
+                rawPrice = Number(payload?.p);
+              } else if (endpoint.source === 'BYBIT_WS' && payload?.data && !Array.isArray(payload.data)) {
+                rawPrice = Number(payload.data.lastPrice);
+              } else if (endpoint.source === 'OKX_WS' && Array.isArray(payload?.data) && payload.data[0]) {
+                rawPrice = Number(payload.data[0].last);
+              }
               if (Number.isFinite(rawPrice) && rawPrice > 0) {
                 const wallNow = Date.now();
                 const syncedNow = wallNow + serverOffsetMsRef.current;
@@ -1501,12 +1600,14 @@ export default function App() {
                       bid: lastHalfSpread > 0 ? anchored - lastHalfSpread : undefined,
                       ask: lastHalfSpread > 0 ? anchored + lastHalfSpread : undefined,
                       timeMs: syncedNow,
+                      feedSource: 'SWISSQUOTE_BBO',
                     };
                   } else if (wallNow - lastSqAt >= 12_000) {
                     liveQuoteRef.current = {
                       symbol: selectedSymbol,
                       price: Number(rawPrice.toFixed(decimals)),
                       timeMs: syncedNow,
+                      feedSource: endpoint.source,
                     };
                   }
                 } else {
@@ -1514,6 +1615,7 @@ export default function App() {
                     symbol: selectedSymbol,
                     price: Number(rawPrice.toFixed(decimals)),
                     timeMs: syncedNow,
+                    feedSource: endpoint.source,
                   };
                 }
               }
@@ -1662,6 +1764,10 @@ export default function App() {
                 bid?: number | null;
                 ask?: number | null;
                 timeMs?: number;
+                feedSource?: FeedSourceType;
+                exnessSymbol?: string | null;
+                spreadPips?: number | null;
+                latencyMs?: number | null;
                 marketStatus?: MarketSessionStatus;
               };
               if (payload.marketStatus) {
@@ -1685,13 +1791,17 @@ export default function App() {
                 const askVal =
                   typeof payload.ask === 'number' && payload.ask > 0 ? payload.ask : undefined;
                 const now = Date.now() + serverOffsetMsRef.current;
-                // 0ms canvas update via ref with live broker Bid/Ask
+                // 0ms canvas update via ref with live broker Bid/Ask & Exness telemetry
                 liveQuoteRef.current = {
                   symbol: selectedSymbol,
                   price,
                   bid: bidVal,
                   ask: askVal,
                   timeMs: now,
+                  feedSource: payload.feedSource,
+                  exnessSymbol: payload.exnessSymbol ?? null,
+                  spreadPips: payload.spreadPips ?? null,
+                  latencyMs: payload.latencyMs ?? null,
                 };
                 // Throttle React state flush to 180ms so scrolling stays silky-smooth
                 if (now - lastSseStateFlush >= 180) {
@@ -3141,6 +3251,12 @@ export default function App() {
               onResetCooldown={handleResetCooldown}
               sessionContext={sessionContext}
               hasActiveUserTrade={Boolean(anyActiveUserTrade)}
+              multiHorizon={analyzeMultiHorizons(
+                effectiveMtfBundle,
+                candles,
+                effectiveCurrentPrice
+              )}
+              feedTelemetry={feedTelemetry}
               lang={lang}
             />
           )}
@@ -3181,6 +3297,7 @@ export default function App() {
                 candles,
                 effectiveCurrentPrice
               )}
+              feedTelemetry={feedTelemetry}
               onOpenNewsAlerts={() => setNewsPanelOpen(true)}
             />
           )}

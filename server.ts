@@ -4,9 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
-import { ALLOWED_SYMBOLS } from './src/data/assets.ts';
+import { ALLOWED_SYMBOLS, getAssetBySymbol } from './src/data/assets.ts';
 import type { Timeframe } from './src/types/trading.ts';
 import { analyzeChartWithGemini } from './src/utils/aiBrain.ts';
+import {
+  getExnessBridgeTelemetry,
+  ingestExnessCandles,
+  ingestExnessTick,
+  subscribeExnessTicks,
+} from './src/utils/exnessBridge.ts';
 import {
   ALLOWED_INTERVALS,
   fetchLiveZeroLagQuote,
@@ -106,12 +112,49 @@ async function startServer() {
     res.json(tick);
   });
 
+  app.get('/api/market/exness-bridge', (req, res) => {
+    const rawSymbol = req.query.symbol ? String(req.query.symbol).toUpperCase() : undefined;
+    res.json(getExnessBridgeTelemetry(rawSymbol));
+  });
+
+  app.post('/api/market/exness-bridge', (req, res) => {
+    const requiredToken = process.env.EXNESS_BRIDGE_TOKEN?.trim();
+    if (requiredToken) {
+      const auth = String(req.headers.authorization ?? '');
+      const provided = auth.replace(/^Bearer\s+/i, '').trim();
+      if (!provided || provided !== requiredToken) {
+        res.status(401).json({ error: 'Unauthorized Exness bridge token.' });
+        return;
+      }
+    }
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    let ingestedTicks = 0;
+    let ingestedCandles = 0;
+    if (Array.isArray(body.ticks)) {
+      for (const item of body.ticks.slice(0, 60)) {
+        if (item && typeof item === 'object' && ingestExnessTick(item as Record<string, unknown>)) {
+          ingestedTicks++;
+        }
+      }
+    } else if (body.bid && body.ask && (body.symbol || body.exnessSymbol || body.exness_symbol)) {
+      if (ingestExnessTick(body as Record<string, unknown>)) ingestedTicks++;
+    }
+    if (body.candles && typeof body.candles === 'object') {
+      const cObj = body.candles as { symbol?: string; interval?: string; bars?: unknown[] };
+      if (cObj.symbol && cObj.interval && Array.isArray(cObj.bars)) {
+        ingestedCandles = ingestExnessCandles(cObj.symbol, cObj.interval, cObj.bars);
+      }
+    }
+    res.json({ ok: true, ingestedTicks, ingestedCandles });
+  });
+
   app.get('/api/market/stream', (req, res) => {
     const rawSymbol = String(req.query.symbol ?? 'EURUSDT').toUpperCase();
     if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
       res.status(400).json({ error: 'Unsupported market symbol.' });
       return;
     }
+    const asset = getAssetBySymbol(rawSymbol);
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -124,9 +167,40 @@ async function startServer() {
     let closed = false;
     let inFlight = false;
     let lastClosedSentAt = 0;
+    let lastExnessPushAt = 0;
+
+    // Immediate zero-polling push when Exness MT5 tick arrives
+    const unsubscribeExness = subscribeExnessTicks(rawSymbol, (tick) => {
+      if (closed) return;
+      lastExnessPushAt = Date.now();
+      res.write(
+        `data: ${JSON.stringify({
+          symbol: rawSymbol,
+          price: tick.mid,
+          bid: tick.bid,
+          ask: tick.ask,
+          timeMs: lastExnessPushAt,
+          quoteTs: tick.timeMs,
+          feedSource: 'EXNESS_MT5',
+          exnessSymbol: tick.exnessSymbol,
+          spreadPips: tick.spreadPips,
+          latencyMs: tick.latencyMs,
+          marketStatus: {
+            isOpen: true,
+            marketType: asset.category === 'Crypto' ? '24/7' : asset.category === 'Commodities' ? 'metals' : 'forex',
+            statusLabelEn: 'EXNESS MT5 LIVE',
+            statusLabelUr: 'Exness MT5 لائیو',
+            reasonEn: `Exness ${tick.exnessSymbol} live stream`,
+            reasonUr: `Exness ${tick.exnessSymbol} لائیو`,
+          },
+        })}\n\n`
+      );
+    });
 
     const pushTick = async () => {
       if (closed || inFlight) return;
+      // Skip fallback poll while Exness MT5 bridge is actively streaming ticks
+      if (Date.now() - lastExnessPushAt < 1500) return;
       inFlight = true;
       try {
         const quote = await fetchLiveZeroLagQuote(rawSymbol);
@@ -151,6 +225,7 @@ async function startServer() {
 
     req.on('close', () => {
       closed = true;
+      unsubscribeExness();
       clearInterval(timer);
       res.end();
     });

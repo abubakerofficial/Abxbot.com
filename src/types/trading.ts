@@ -157,7 +157,7 @@ export interface ForexFactoryEvent {
 }
 
 export interface HorizonSnapshot {
-  key: '5m' | '1h' | '1d' | '2d';
+  key: '4d' | '2d' | '1d' | '4h' | '1h' | '20m' | '15m' | '5m' | '2m' | '1m';
   label: string;
   bias: 'UP' | 'DOWN' | 'RANGE';
   changePct: number;
@@ -173,6 +173,13 @@ export interface MultiHorizonReport {
   pdl: number;
   high2d: number;
   low2d: number;
+  high4d?: number;
+  low4d?: number;
+  macroBias?: 'UP' | 'DOWN' | 'RANGE';
+  midTermBias?: 'UP' | 'DOWN' | 'RANGE';
+  executionBias?: 'UP' | 'DOWN' | 'RANGE';
+  marketRegime?: 'TRENDING' | 'RANGING';
+  mtfBadges?: Array<{ label: '4D' | '2D' | '1D' | '20m' | '5m'; bias: 'UP' | 'DOWN' | 'RANGE' }>;
   zone: 'DISCOUNT' | 'EQUILIBRIUM' | 'PREMIUM';
   sweep: 'BULL_SWEEP' | 'BEAR_SWEEP' | 'NONE';
   summaryEn: string;

@@ -1,8 +1,15 @@
 import { getAssetBySymbol } from '../data/assets.ts';
 import type { Candle, MarketSessionStatus } from '../types/trading.ts';
 import { getMarketSessionStatus } from './marketHours.ts';
+import {
+  computeSpreadPips,
+  getFreshExnessCandles,
+  getFreshExnessTick,
+  mapToExnessSymbol,
+  type FeedSourceType,
+} from './exnessBridge.ts';
 
-export const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '1h', '4h', '1d']);
+export const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '20m', '1h', '4h', '1d']);
 
 interface FxRateCache {
   fetchedAt: number;
@@ -913,6 +920,23 @@ async function fetchMarketCandlesDataUncached(
   interval: string,
   limit: number
 ): Promise<{ source: 'live' | 'simulated'; candles: Candle[] }> {
+  // Priority 0: Exact Exness MT5 Bridge OHLC candles when terminal connector is live
+  const exnessBars = getFreshExnessCandles(symbol, interval, limit);
+  if (exnessBars && exnessBars.length >= 10) {
+    return { source: 'live', candles: exnessBars };
+  }
+
+  // Synthesize exact 20m bars from live 5m candles when upstream lacks native 20m interval
+  if (interval === '20m') {
+    const raw5m = await fetchMarketCandlesDataUncached(symbol, '5m', Math.min(400, limit * 4 + 8));
+    if (raw5m.candles.length >= 8) {
+      return {
+        source: raw5m.source,
+        candles: aggregateCandlesToInterval(raw5m.candles, 1200).slice(-limit),
+      };
+    }
+  }
+
   const asset = getAssetBySymbol(symbol);
   if (symbol === 'BTCXAU' || symbol === 'BTCXAU_OTC') {
     const ratioCandles = await fetchBtcGoldRatioCandles(interval, limit, asset.decimals);
@@ -1154,20 +1178,58 @@ export interface LiveZeroLagQuote {
   ask: number | null;
   timeMs: number;
   quoteTs?: number | null;
+  feedSource?: FeedSourceType;
+  exnessSymbol?: string | null;
+  spreadPips?: number | null;
+  latencyMs?: number | null;
   marketStatus: MarketSessionStatus;
 }
 
 /**
  * Fetches sub-second real institutional spot price + market session status for SSE zero-lag streaming.
+ * Prioritizes the Exness MT5 Bridge when connected; seamlessly falls back to Swissquote BBO + Binance/Crypto feeds.
  */
 export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLagQuote> {
   const asset = getAssetBySymbol(symbol);
   const nowMs = Date.now();
+  const isOtc = /_OTC|\(OTC\)/i.test(symbol);
+
+  // Priority 0: Exact Exness MT5 Bridge live Bid/Ask tick
+  if (!isOtc) {
+    const exnessTick = getFreshExnessTick(symbol, nowMs);
+    if (exnessTick) {
+      recordUpstreamQuoteAge(symbol, exnessTick.latencyMs);
+      recordLiveTickForPair(symbol, exnessTick.mid, nowMs);
+      return {
+        symbol,
+        price: exnessTick.mid,
+        bid: exnessTick.bid,
+        ask: exnessTick.ask,
+        timeMs: nowMs,
+        quoteTs: exnessTick.timeMs,
+        feedSource: 'EXNESS_MT5',
+        exnessSymbol: exnessTick.exnessSymbol,
+        spreadPips: exnessTick.spreadPips,
+        latencyMs: exnessTick.latencyMs,
+        marketStatus: {
+          isOpen: true,
+          marketType: asset.category === 'Crypto' ? '24/7' : asset.category === 'Commodities' ? 'metals' : 'forex',
+          statusLabelEn: 'EXNESS MT5 LIVE',
+          statusLabelUr: 'Exness MT5 لائیو',
+          reasonEn: `Streaming exact Exness ${exnessTick.exnessSymbol} ticks.`,
+          reasonUr: `Exness ${exnessTick.exnessSymbol} لائیو ٹک چل رہے ہیں۔`,
+        },
+      };
+    }
+  }
+
   let price: number | null = null;
   let bid: number | null = null;
   let ask: number | null = null;
   let quoteTs: number | null = null;
   let ageMs: number | null = getUpstreamQuoteAgeMs(symbol);
+  let resolvedFeedSource: FeedSourceType = isOtc ? 'OTC_SYNC' : 'SWISSQUOTE_BBO';
+  const fetchStartMs = nowMs;
 
   if (asset.swissquotePair) {
     const sq = await fetchSwissquoteQuote(asset.swissquotePair);
@@ -1178,6 +1240,7 @@ export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLag
       price = Number(sq.mid.toFixed(asset.decimals));
       bid = Number(sq.bid.toFixed(asset.decimals));
       ask = Number(sq.ask.toFixed(asset.decimals));
+      resolvedFeedSource = 'SWISSQUOTE_BBO';
     }
   }
 
@@ -1188,12 +1251,14 @@ export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLag
       const fapiSpot = await fetchLiveBinanceFapiSpotPrice(asset.binanceFapiSymbol);
       if (fapiSpot && fapiSpot > 0) {
         price = Number(fapiSpot.toFixed(asset.decimals));
+        if (!bid) resolvedFeedSource = 'BINANCE_WS';
       }
     }
     if (!price && asset.goldApiSymbol) {
       const metalSpot = await fetchLiveGoldApiSpot(asset.goldApiSymbol);
       if (metalSpot && metalSpot > 0) {
         price = Number(metalSpot.toFixed(asset.decimals));
+        resolvedFeedSource = 'YAHOO_LIVE';
       }
     }
     if (!price && (asset.binanceSymbol ?? asset.spotBinanceSymbol)) {
@@ -1201,6 +1266,7 @@ export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLag
       const spot = await fetchLiveBinanceSpotPrice(sym);
       if (spot && spot > 0) {
         price = Number(spot.toFixed(asset.decimals));
+        resolvedFeedSource = 'BINANCE_WS';
       }
     }
     if (!price && asset.fxBase && asset.fxQuote) {
@@ -1208,6 +1274,7 @@ export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLag
       const cross = rates ? computeLiveCrossRate(rates, asset.fxBase, asset.fxQuote) : null;
       if (cross && cross > 0) {
         price = Number(cross.toFixed(asset.decimals));
+        resolvedFeedSource = 'YAHOO_LIVE';
       }
     }
 
@@ -1216,13 +1283,24 @@ export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLag
     }
   }
 
+  const doneMs = Date.now();
+  const spreadPips = computeSpreadPips(symbol, bid, ask);
+  const latencyMs =
+    ageMs !== null && Number.isFinite(ageMs) && ageMs < 60_000
+      ? Math.max(1, Math.round(ageMs))
+      : Math.max(1, Math.round(doneMs - fetchStartMs));
+
   return {
     symbol,
     price,
     bid,
     ask,
-    timeMs: nowMs,
+    timeMs: doneMs,
     quoteTs,
+    feedSource: isOtc ? 'OTC_SYNC' : resolvedFeedSource,
+    exnessSymbol: isOtc ? null : mapToExnessSymbol(symbol),
+    spreadPips,
+    latencyMs,
     marketStatus,
   };
 }
@@ -1260,6 +1338,7 @@ export async function fetchMarketCandlesData(
 
 export type MultiTimeframeCandleBundle = Record<'1d' | '1h' | '5m' | '2m' | '1m', Candle[]> & {
   '4h'?: Candle[];
+  '20m'?: Candle[];
   '15m'?: Candle[];
 };
 
@@ -1281,7 +1360,7 @@ export async function fetchServerMultiTimeframeBundle(
       const [d1, h1, m5, m1] = await Promise.all([
         fetchMarketCandlesData(symbol, '1d', 60),
         fetchMarketCandlesData(symbol, '1h', 120),
-        fetchMarketCandlesData(symbol, '5m', 120),
+        fetchMarketCandlesData(symbol, '5m', 140),
         fetchMarketCandlesData(symbol, '1m', 140),
       ]);
 
@@ -1294,6 +1373,10 @@ export async function fetchServerMultiTimeframeBundle(
         m5.candles.length >= 18
           ? aggregateCandlesToInterval(m5.candles, 900).slice(-45)
           : (await fetchMarketCandlesData(symbol, '15m', 45)).candles;
+      const candles20m =
+        m5.candles.length >= 20
+          ? aggregateCandlesToInterval(m5.candles, 1200).slice(-48)
+          : (await fetchMarketCandlesData(symbol, '20m', 48)).candles;
       const candles4h =
         h1.candles.length >= 24
           ? aggregateCandlesToInterval(h1.candles, 14400).slice(-45)
@@ -1303,6 +1386,7 @@ export async function fetchServerMultiTimeframeBundle(
         '1d': d1.candles,
         '4h': candles4h,
         '1h': h1.candles.slice(-60),
+        '20m': candles20m,
         '15m': candles15m,
         '5m': m5.candles.slice(-60),
         '2m': candles2m,

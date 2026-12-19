@@ -1,4 +1,5 @@
-import { ALLOWED_SYMBOLS } from '../../src/data/assets.ts';
+import { ALLOWED_SYMBOLS, getAssetBySymbol } from '../../src/data/assets.ts';
+import { subscribeExnessTicks } from '../../src/utils/exnessBridge.ts';
 import { fetchLiveZeroLagQuote } from '../../src/utils/marketFeed.ts';
 
 interface VercelRequestLike {
@@ -28,6 +29,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     res.status(400).json({ error: 'Unsupported market symbol.' });
     return;
   }
+  const asset = getAssetBySymbol(rawSymbol);
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-store, no-transform');
@@ -36,12 +38,41 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   if (typeof res.flushHeaders === 'function') {
     res.flushHeaders();
   }
-  // Instruct EventSource to reconnect immediately after each short serverless burst
-  res.write('retry: 200\n\n');
+  res.write('retry: 150\n\n');
 
   let closed = false;
+  let lastExnessPushAt = 0;
+
+  const unsubscribeExness = subscribeExnessTicks(rawSymbol, (tick) => {
+    if (closed) return;
+    lastExnessPushAt = Date.now();
+    res.write(
+      `data: ${JSON.stringify({
+        symbol: rawSymbol,
+        price: tick.mid,
+        bid: tick.bid,
+        ask: tick.ask,
+        timeMs: lastExnessPushAt,
+        quoteTs: tick.timeMs,
+        feedSource: 'EXNESS_MT5',
+        exnessSymbol: tick.exnessSymbol,
+        spreadPips: tick.spreadPips,
+        latencyMs: tick.latencyMs,
+        marketStatus: {
+          isOpen: true,
+          marketType: asset.category === 'Crypto' ? '24/7' : asset.category === 'Commodities' ? 'metals' : 'forex',
+          statusLabelEn: 'EXNESS MT5 LIVE',
+          statusLabelUr: 'Exness MT5 لائیو',
+          reasonEn: `Exness ${tick.exnessSymbol} live stream`,
+          reasonUr: `Exness ${tick.exnessSymbol} لائیو`,
+        },
+      })}\n\n`
+    );
+  });
+
   req.on?.('close', () => {
     closed = true;
+    unsubscribeExness();
   });
 
   // Short-lived SSE burst (max ~8s) to stay safely inside Vercel Serverless timeouts
@@ -49,26 +80,29 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   let lastClosedSentAt = 0;
 
   while (!closed && Date.now() < deadlineMs) {
-    try {
-      const quote = await fetchLiveZeroLagQuote(rawSymbol);
-      if (closed) break;
-      if (!quote.marketStatus.isOpen) {
-        const now = Date.now();
-        if (now - lastClosedSentAt >= 1800) {
-          lastClosedSentAt = now;
-          res.write(`data: ${JSON.stringify(quote)}\n\n`);
+    if (Date.now() - lastExnessPushAt > 1200) {
+      try {
+        const quote = await fetchLiveZeroLagQuote(rawSymbol);
+        if (closed) break;
+        if (!quote.marketStatus.isOpen) {
+          const now = Date.now();
+          if (now - lastClosedSentAt >= 1800) {
+            lastClosedSentAt = now;
+            res.write(`data: ${JSON.stringify(quote)}\n\n`);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          continue;
         }
-        await new Promise((resolve) => setTimeout(resolve, 900));
-        continue;
+        res.write(`data: ${JSON.stringify(quote)}\n\n`);
+      } catch {
+        // ignore transient upstream hiccup
       }
-      res.write(`data: ${JSON.stringify(quote)}\n\n`);
-    } catch {
-      // ignore transient upstream hiccup
     }
     if (closed || Date.now() >= deadlineMs) break;
-    await new Promise((resolve) => setTimeout(resolve, 160));
+    await new Promise((resolve) => setTimeout(resolve, 140));
   }
 
+  unsubscribeExness();
   if (!closed) {
     res.end();
   }

@@ -120,9 +120,158 @@ export interface BookBrainVerdict {
   backtest: BacktestSnapshot;
   candleScan?: CandleScanVerdict;
   session?: GlobalSessionContext;
+  softPenaltyPts?: number;
+  softPenaltyNotes?: string[];
   signals: string[];
   summaryEn: string;
   summaryUr: string;
+}
+
+export interface WeightedTradeScoreInput {
+  trendMtfAligned: boolean;
+  mtfAlignmentScore?: number; // 0..100
+  macroMatches?: boolean; // 4D/2D/1D matches direction
+  midTermMatches?: boolean; // 20m/1H matches direction
+  atKeyZone: boolean; // S/R, OB, FVG, VWAP, Round Number
+  hasOrderBlockOrFvg?: boolean;
+  hasVwapSupport?: boolean;
+  hasPatternOrCandleConfirm: boolean;
+  hasOrderflowConfirm?: boolean;
+  hasOscillatorConfirm?: boolean; // RSI / Stoch / CCI
+  sessionRegime?: GlobalSessionContext['regime'];
+  backtestWinRate?: number;
+  backtestTotal?: number;
+  memoryWinRate?: number;
+  strategyVotesFor?: number;
+  strategyVotesAgainst?: number;
+  deadZonePenalty?: boolean; // 0.28-0.42x ATR
+  overextensionPenalty?: boolean; // 2.45-3.2x ATR
+  extremeBlockReason?: string | null;
+}
+
+export interface WeightedTradeScoreResult {
+  score: number; // 0..100
+  grade: 'STRONG' | 'VALID' | 'SKIP';
+  riskTag: 'NORMAL' | 'LOW_MODERATE' | 'NONE';
+  targetInstruction: 'TP2/TP3' | 'TP1/TP2' | 'WAIT';
+  breakdown: {
+    trendMtfPts: number; // max 30
+    keyZonePts: number; // max 30
+    entryTriggerPts: number; // max 25
+    sessionAndEdgePts: number; // max 15
+    penalties: number; // negative or 0
+  };
+  debugReasons: string[];
+}
+
+/**
+ * Pure deterministic 0–100 Weighted Trade Scoring Engine (eliminates brittle AND-blocking):
+ * - Trend & MTF Structure (4D/2D/1D/20m/5m): Max 30 pts
+ * - Key Zone (S/R, OB, FVG, VWAP, Round Number): Max 30 pts
+ * - Entry Trigger (Patterns, Orderflow/CVD, RSI/Stoch/CCI): Max 25 pts
+ * - Session Timing + Live Backtest + Strategy Memory Bonus: Max 15 pts
+ * Thresholds: >=75 STRONG, 62–74 VALID, <62 SKIP.
+ */
+export function computeWeightedTradeScore(
+  input: WeightedTradeScoreInput
+): WeightedTradeScoreResult {
+  const debugReasons: string[] = [];
+
+  // 1. Trend & MTF Structure (max 30)
+  let trendMtfPts = 6;
+  if (typeof input.mtfAlignmentScore === 'number') {
+    trendMtfPts = Math.round(Math.min(18, Math.max(0, (input.mtfAlignmentScore / 100) * 18)));
+  } else if (input.trendMtfAligned) {
+    trendMtfPts = 18;
+  }
+  if (input.macroMatches) trendMtfPts += 7;
+  if (input.midTermMatches) trendMtfPts += 5;
+  trendMtfPts = Math.min(30, trendMtfPts);
+  if (trendMtfPts < 15) debugReasons.push(`Weak MTF alignment (${trendMtfPts}/30)`);
+
+  // 2. Key Zone (max 30)
+  let keyZonePts = 8;
+  if (input.atKeyZone) keyZonePts += 10;
+  if (input.hasOrderBlockOrFvg) keyZonePts += 7;
+  if (input.hasVwapSupport) keyZonePts += 5;
+  keyZonePts = Math.min(30, keyZonePts);
+  if (keyZonePts < 16) debugReasons.push(`Price mid-range away from key zone (${keyZonePts}/30)`);
+
+  // 3. Entry Trigger (max 25)
+  let entryTriggerPts = 4;
+  if (input.hasPatternOrCandleConfirm) entryTriggerPts += 10;
+  if (input.hasOrderflowConfirm) entryTriggerPts += 6;
+  if (input.hasOscillatorConfirm) entryTriggerPts += 5;
+  const netVotes = (input.strategyVotesFor ?? 0) - (input.strategyVotesAgainst ?? 0);
+  if (netVotes >= 3) entryTriggerPts += 4;
+  else if (netVotes >= 1) entryTriggerPts += 2;
+  entryTriggerPts = Math.min(25, entryTriggerPts);
+  if (entryTriggerPts < 12) debugReasons.push(`Missing strong trigger candle/orderflow (${entryTriggerPts}/25)`);
+
+  // 4. Session Timing + Live Backtest + Strategy Memory (max 15)
+  let sessionAndEdgePts = 5;
+  if (input.sessionRegime === 'OVERLAP_BREAKOUT' || input.sessionRegime === 'TREND_MOMENTUM') {
+    sessionAndEdgePts += 4;
+  } else if (input.sessionRegime === 'LOW_LIQUIDITY') {
+    sessionAndEdgePts -= 3;
+    debugReasons.push('Low-liquidity session window (-3)');
+  }
+  if ((input.backtestTotal ?? 0) >= 5 && typeof input.backtestWinRate === 'number') {
+    if (input.backtestWinRate >= 60) sessionAndEdgePts += 4;
+    else if (input.backtestWinRate >= 52) sessionAndEdgePts += 2;
+  }
+  if (typeof input.memoryWinRate === 'number' && input.memoryWinRate >= 58) {
+    sessionAndEdgePts += 2;
+  }
+  sessionAndEdgePts = Math.max(0, Math.min(15, sessionAndEdgePts));
+
+  // Soft penalties instead of hard vetos
+  let penalties = 0;
+  if (input.deadZonePenalty) {
+    penalties -= 15;
+    debugReasons.push('Grimes soft dead-zone (0.28–0.42x ATR): -15 pts');
+  }
+  if (input.overextensionPenalty) {
+    penalties -= 10;
+    debugReasons.push('Minervini soft overextension (2.45–3.2x ATR): -10 pts');
+  }
+  if (
+    (input.backtestTotal ?? 0) >= 5 &&
+    typeof input.backtestWinRate === 'number' &&
+    input.backtestWinRate >= 48 &&
+    input.backtestWinRate < 52
+  ) {
+    penalties -= 8;
+    debugReasons.push(`Borderline backtest ${input.backtestWinRate}% (48–52%): -8 pts`);
+  }
+
+  let score = Math.max(0, Math.min(100, trendMtfPts + keyZonePts + entryTriggerPts + sessionAndEdgePts + penalties));
+  if (input.extremeBlockReason) {
+    score = Math.min(score, 45);
+    debugReasons.unshift(input.extremeBlockReason);
+  }
+
+  const grade: WeightedTradeScoreResult['grade'] =
+    !input.extremeBlockReason && score >= 75
+      ? 'STRONG'
+      : !input.extremeBlockReason && score >= 62
+        ? 'VALID'
+        : 'SKIP';
+
+  return {
+    score,
+    grade,
+    riskTag: grade === 'STRONG' ? 'NORMAL' : grade === 'VALID' ? 'LOW_MODERATE' : 'NONE',
+    targetInstruction: grade === 'STRONG' ? 'TP2/TP3' : grade === 'VALID' ? 'TP1/TP2' : 'WAIT',
+    breakdown: {
+      trendMtfPts,
+      keyZonePts,
+      entryTriggerPts,
+      sessionAndEdgePts,
+      penalties,
+    },
+    debugReasons,
+  };
 }
 
 /**
@@ -546,24 +695,45 @@ export function detectRoundNumberTrap(
 
 /**
  * Mark Minervini / Raschke EMA9 Rubber-Band Overextension Guard:
- * Blocks chasing price stretched > 2.45x ATR past EMA9 into RSI exhaustion.
+ * Hard-blocks only extreme blow-offs (>3.2x ATR, or >3.7x for Gold/Crypto);
+ * 2.45–3.2x ATR is handled as a soft -10 pt weighted penalty.
  */
 export function detectEmaOverextension(
   price: number,
   ema9: number,
   atr14: number,
-  rsi14: number
+  rsi14: number,
+  isHighVolAsset = false,
+  hardMultOverride?: number
 ): 'BULL_STRETCHED' | 'BEAR_STRETCHED' | 'NONE' {
   if (atr14 <= 0 || ema9 <= 0 || price <= 0) return 'NONE';
   const dist = price - ema9;
-  if (dist > atr14 * 2.45 && rsi14 >= 68) return 'BULL_STRETCHED';
-  if (dist < -atr14 * 2.45 && rsi14 <= 32) return 'BEAR_STRETCHED';
+  const hardMult =
+    typeof hardMultOverride === 'number' && hardMultOverride > 0
+      ? hardMultOverride
+      : isHighVolAsset
+        ? 3.7
+        : 2.45;
+  if (dist > atr14 * hardMult && rsi14 >= 72) return 'BULL_STRETCHED';
+  if (dist < -atr14 * hardMult && rsi14 <= 28) return 'BEAR_STRETCHED';
   return 'NONE';
+}
+
+export function detectSoftEmaOverextension(
+  price: number,
+  ema9: number,
+  atr14: number,
+  rsi14: number
+): boolean {
+  if (atr14 <= 0 || ema9 <= 0 || price <= 0) return false;
+  const dist = Math.abs(price - ema9);
+  return dist > atr14 * 2.45 && dist <= atr14 * 3.7 && (rsi14 >= 68 || rsi14 <= 32);
 }
 
 /**
  * Adam Grimes Dead-Zone Low-Body Coin-Flip Guard:
- * Blocks dead illiquid micro-bars (< 0.42x ATR range & < 0.32 body ratio across last 5 closed bars).
+ * Hard-blocks only extreme dead flatlines (<0.28x ATR);
+ * 0.28–0.42x ATR is converted into a soft -15 pt weighted penalty.
  */
 export function detectDeadZoneChop(candles: Candle[], atr14: number): boolean {
   if (candles.length < 8 || atr14 <= 0) return false;
@@ -579,7 +749,24 @@ export function detectDeadZoneChop(candles: Candle[], atr14: number): boolean {
   }
   const avgRange = totalRange / closed.length;
   const avgBodyRatio = totalBodyRatio / closed.length;
-  return avgRange < atr14 * 0.42 && avgBodyRatio < 0.32;
+  return avgRange < atr14 * 0.28 && avgBodyRatio < 0.28;
+}
+
+export function detectSoftDeadZone(candles: Candle[], atr14: number): boolean {
+  if (candles.length < 8 || atr14 <= 0) return false;
+  const closed = candles.slice(-6, -1);
+  if (closed.length < 5) return false;
+  let totalRange = 0;
+  let totalBodyRatio = 0;
+  for (const c of closed) {
+    const r = Math.max(c.high - c.low, 0);
+    const b = Math.abs(c.close - c.open);
+    totalRange += r;
+    totalBodyRatio += r > 0 ? b / r : 0;
+  }
+  const avgRange = totalRange / closed.length;
+  const avgBodyRatio = totalBodyRatio / closed.length;
+  return avgRange >= atr14 * 0.28 && avgRange < atr14 * 0.42 && avgBodyRatio < 0.34;
 }
 
 /**
@@ -1196,7 +1383,9 @@ export function evaluateTradingBookBrain(
     technical.currentPrice,
     technical.ema9,
     atr,
-    technical.rsi14
+    technical.rsi14,
+    false,
+    3.2
   );
   const candleScan = analyzeNextCandleSetup(candles, atr);
 
@@ -1545,6 +1734,21 @@ export function evaluateTradingBookBrain(
     vetoReasonUr = `${sessionContext.sessionNameUr}: کم لیکویڈیٹی والا وقت — لندن/نیویارک یا OTC صاف سیٹ اپ کا انتظار کریں۔`;
   }
 
+  const softPenaltyNotes: string[] = [];
+  let softPenaltyPts = 0;
+  if (detectSoftDeadZone(candles, atr)) {
+    softPenaltyPts -= 15;
+    softPenaltyNotes.push('Grimes soft dead-zone (0.28–0.42x ATR): -15 pts');
+  }
+  if (detectSoftEmaOverextension(price, technical.ema9, atr, technical.rsi14)) {
+    softPenaltyPts -= 10;
+    softPenaltyNotes.push('Minervini soft overextension (2.45–3.2x ATR): -10 pts');
+  }
+  if (backtest.total >= 5 && backtest.winRate >= 48 && backtest.winRate < 52) {
+    softPenaltyPts -= 8;
+    softPenaltyNotes.push(`Borderline backtest ${backtest.winRate}% (48–52%): -8 pts`);
+  }
+
   return {
     bias,
     scoreDelta,
@@ -1578,6 +1782,8 @@ export function evaluateTradingBookBrain(
     backtest,
     candleScan,
     session: sessionContext,
+    softPenaltyPts,
+    softPenaltyNotes,
     signals: signals.slice(0, 4),
     summaryEn,
     summaryUr,

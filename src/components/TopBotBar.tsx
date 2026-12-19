@@ -27,10 +27,13 @@ import type {
   Language,
   MarketIntelligenceReport,
   MarketSessionStatus,
+  MultiHorizonReport,
   SpreadGuardStatus,
   Timeframe,
   TradeRecord,
 } from '../types/trading';
+import type { ChartFeedTelemetry } from './CandlestickChart';
+import { formatFeedBadgeInfo } from '../utils/exnessBridge';
 import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
 import {
@@ -111,6 +114,8 @@ interface TopBotBarProps {
   onResetCooldown?: () => void;
   sessionContext?: GlobalSessionContext;
   hasActiveUserTrade?: boolean;
+  multiHorizon?: MultiHorizonReport | null;
+  feedTelemetry?: ChartFeedTelemetry | null;
   lang: Language;
 }
 
@@ -156,6 +161,8 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   onResetCooldown,
   sessionContext,
   hasActiveUserTrade = false,
+  multiHorizon,
+  feedTelemetry,
   lang,
 }) => {
   const [mobileDetailsOpen, setMobileDetailsOpen] = React.useState(false);
@@ -340,13 +347,16 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       <div
         data-testid="global-session-bar"
         dir={lang === 'ur' ? 'rtl' : 'ltr'}
-        className={`flex items-center justify-between gap-x-2 sm:gap-x-3 gap-y-0.5 sm:flex-wrap px-2 sm:px-4 py-1 sm:py-1.5 border-b border-slate-800/80 bg-[#080C14] text-[9.5px] sm:text-[11px] font-mono tabular-nums text-slate-300 overflow-x-auto whitespace-nowrap ${
+        className={`flex flex-wrap items-center justify-between gap-x-2 sm:gap-x-3 gap-y-1 px-2 sm:px-4 py-1 sm:py-1.5 border-b border-slate-800/80 bg-[#080C14] text-[9.5px] sm:text-[11px] font-mono tabular-nums text-slate-300 ${
           lang === 'ur' ? 'urdu-text leading-tight' : 'leading-tight'
         }`}
       >
-        <div className="flex items-center gap-x-1.5 sm:gap-x-2 shrink-0 sm:min-w-0 sm:flex-wrap">
-          <span className="text-sky-300 font-bold whitespace-nowrap">
-            {effectiveSession.pktDayHourLabel}
+        <div className="flex flex-wrap items-center gap-x-1.5 sm:gap-x-2 min-w-0">
+          <span
+            data-testid="pkt-live-clock"
+            className="text-sky-300 font-bold whitespace-nowrap"
+          >
+            {effectiveSession.pktClockWithSeconds ?? effectiveSession.pktDayHourLabel}
           </span>
           <span className="text-slate-600" aria-hidden="true">
             ·
@@ -354,22 +364,95 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           <span className="text-slate-200 font-semibold truncate">
             {lang === 'ur' ? effectiveSession.sessionNameUr : effectiveSession.sessionNameEn}
           </span>
-          <span className="hidden sm:inline text-slate-600" aria-hidden="true">
+          {effectiveSession.sessionRemainingLabel && (
+            <span className="text-slate-400 text-[9px] sm:text-[10px]">
+              ({effectiveSession.sessionRemainingLabel})
+            </span>
+          )}
+          {effectiveSession.killZoneLabelEn && (
+            <span
+              data-testid="kill-zone-badge"
+              className={`px-1.5 py-0.5 rounded font-bold text-[9px] sm:text-[10px] ${
+                effectiveSession.killZoneActive
+                  ? 'bg-emerald-950/90 border border-emerald-500/60 text-emerald-300'
+                  : 'bg-slate-800/80 text-slate-300'
+              }`}
+            >
+              {lang === 'ur'
+                ? effectiveSession.killZoneLabelUr ?? effectiveSession.killZoneLabelEn
+                : effectiveSession.killZoneLabelEn}
+            </span>
+          )}
+          <span className="hidden xl:inline text-slate-600" aria-hidden="true">
             ·
           </span>
-          <span className="hidden sm:inline text-slate-400 truncate">
+          <span className="hidden xl:inline text-slate-400 truncate">
             {effectiveSession.activeHubs.join(' / ')}
           </span>
         </div>
         <div className="flex items-center gap-x-1.5 sm:gap-x-2 text-slate-400 shrink-0 min-w-0">
-          <span className="text-amber-300/95 font-semibold truncate">
+          {/* Live Browser-Native Exchange / Swissquote BBO / OTC Feed Status */}
+          {(() => {
+            const isOtcBar = otcOnlyMode || /\(OTC\)|_OTC/i.test(assetName);
+            const badge = formatFeedBadgeInfo(feedTelemetry?.feedSource, {
+              isOtc: isOtcBar,
+              exnessSymbol: feedTelemetry?.exnessSymbol,
+              compact: false,
+            });
+            const spreadTxt =
+              typeof feedTelemetry?.spreadPips === 'number' && feedTelemetry.spreadPips >= 0
+                ? `${feedTelemetry.spreadPips.toFixed(1)}p`
+                : null;
+            const latTxt =
+              typeof feedTelemetry?.latencyMs === 'number' && feedTelemetry.latencyMs >= 0
+                ? `${Math.round(feedTelemetry.latencyMs)}ms`
+                : null;
+            return (
+              <span
+                data-testid="top-feed-status-badge"
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-bold text-[9px] sm:text-[10px] ${
+                  badge.tone === 'otc'
+                    ? 'bg-sky-950/80 border border-sky-500/50 text-sky-300'
+                    : 'bg-emerald-950/90 border border-emerald-500/60 text-emerald-300'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    badge.tone === 'otc' ? 'bg-sky-400' : 'bg-emerald-400'
+                  }`}
+                />
+                <span>{badge.label}</span>
+                {spreadTxt && <span className="text-slate-200/90">{spreadTxt}</span>}
+                {latTxt && <span className="text-slate-300/80">{latTxt}</span>}
+              </span>
+            );
+          })()}
+
+          {/* Multi-Timeframe 4D | 2D | 1D | 20m | 5m Bias Badges */}
+          {multiHorizon?.mtfBadges && multiHorizon.mtfBadges.length > 0 && (
+            <div
+              data-testid="top-mtf-badges"
+              className="hidden md:inline-flex items-center gap-1"
+            >
+              {multiHorizon.mtfBadges.map((b) => (
+                <span
+                  key={b.label}
+                  className={`px-1 py-0.5 rounded text-[9px] font-bold leading-none ${
+                    b.bias === 'UP'
+                      ? 'bg-emerald-950/90 text-emerald-300 border border-emerald-500/40'
+                      : b.bias === 'DOWN'
+                        ? 'bg-red-950/90 text-red-300 border border-red-500/40'
+                        : 'bg-slate-800/80 text-slate-400 border border-slate-700/60'
+                  }`}
+                >
+                  {b.label} {b.bias === 'UP' ? '▲' : b.bias === 'DOWN' ? '▼' : '•'}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <span className="hidden lg:inline text-amber-300/95 font-semibold truncate">
             {lang === 'ur' ? effectiveSession.regimeLabelUr : effectiveSession.regimeLabelEn}
-          </span>
-          <span className="hidden lg:inline text-slate-600" aria-hidden="true">
-            ·
-          </span>
-          <span className="hidden lg:inline text-slate-400 whitespace-nowrap">
-            {effectiveSession.bestPairsHint}
           </span>
         </div>
       </div>
