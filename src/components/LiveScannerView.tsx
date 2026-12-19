@@ -174,6 +174,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
 }) => {
   const [showEMA, setShowEMA] = useState(true);
   const [showBollinger, setShowBollinger] = useState(true);
+  const [showAllStrategies, setShowAllStrategies] = useState(false);
   const [stake, setStake] = useState<number>(50);
   const [lotSize, setLotSize] = useState<number>(0.1);
   const [accountBalanceUsd, setAccountBalanceUsd] = useState<number>(() => {
@@ -736,29 +737,61 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
       )}
 
       {/* Automatic Market Is Closed Banner (when exchange/session is closed or rolling over) */}
-      {isMarketClosed && marketStatus && (
-        <div
-          data-testid="market-closed-banner"
-          dir={lang === 'ur' ? 'rtl' : 'ltr'}
-          className={`px-2.5 sm:px-3.5 py-1.5 sm:py-2.5 rounded-lg border border-amber-500/45 bg-amber-950/35 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 text-[10.5px] sm:text-xs text-amber-200 ${
-            lang === 'ur' ? 'urdu-text' : ''
-          }`}
-        >
-          <div className="flex items-center gap-1.5 sm:gap-2 font-bold">
-            <span className="px-1.5 sm:px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-mono uppercase">
-              {lang === 'ur' ? 'مارکیٹ بند ہے' : 'Market is Closed'}
-            </span>
-            <span className="text-slate-100">
-              {asset.displayName} · {lang === 'ur' ? marketStatus.reasonUr : marketStatus.reasonEn}
-            </span>
+      {isMarketClosed && marketStatus && (() => {
+        const openNow = poolRadar
+          .filter((item) => !item.isClosed && (!item.marketStatus || item.marketStatus.isOpen))
+          .slice(0, 4);
+        return (
+          <div
+            data-testid="market-closed-banner"
+            dir={lang === 'ur' ? 'rtl' : 'ltr'}
+            className={`px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-lg border border-amber-500/45 bg-amber-950/35 flex flex-col gap-2 text-[10.5px] sm:text-xs text-amber-200 ${
+              lang === 'ur' ? 'urdu-text' : ''
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2 font-bold">
+                <span className="px-1.5 sm:px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-mono uppercase">
+                  {lang === 'ur' ? 'مارکیٹ بند ہے' : 'Market is Closed'}
+                </span>
+                <span className="text-slate-100">
+                  {asset.displayName} · {lang === 'ur' ? marketStatus.reasonUr : marketStatus.reasonEn}
+                </span>
+              </div>
+              <span className="text-[10px] sm:text-[11px] font-mono text-amber-300/90 uppercase">
+                {lang === 'ur'
+                  ? `${marketStatus.marketType} سیشن بند`
+                  : `${marketStatus.marketType} session paused`}
+              </span>
+            </div>
+            {openNow.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-amber-500/25">
+                <span className="text-[10px] font-semibold text-emerald-300">
+                  {lang === 'ur'
+                    ? 'ابھی کھلی لائیو مارکیٹس (ٹریڈ دیکھیں):'
+                    : 'Open Live Markets Now:'}
+                </span>
+                {openNow.map((item) => (
+                  <button
+                    key={item.symbol}
+                    type="button"
+                    data-testid={`jump-open-market-${item.symbol}`}
+                    onClick={() => onSelectAsset(item.symbol)}
+                    className="px-2 py-0.5 rounded border border-emerald-500/45 bg-emerald-950/45 hover:bg-emerald-900/60 text-emerald-200 text-[10px] font-mono font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    {item.displayName}{' '}
+                    {item.direction === 'UP'
+                      ? `▲ ${item.confidence}%`
+                      : item.direction === 'DOWN'
+                        ? `▼ ${item.confidence}%`
+                        : 'LIVE'}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-          <span className="text-[10px] sm:text-[11px] font-mono text-amber-300/90 uppercase">
-            {lang === 'ur'
-              ? `${marketStatus.marketType} سیشن بند`
-              : `${marketStatus.marketType} session paused`}
-          </span>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Honest OTC vs Real-Exchange Notice (shown only for Quotex private OTC pairs) */}
       {isOtcSymbol(asset.symbol) && (
@@ -1233,79 +1266,213 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                         lang === 'ur' ? 'urdu-text font-sans' : 'font-sans'
                       }`}
                     >
-                      <span className="font-mono font-bold text-amber-300 mr-1.5">
-                        {lang === 'ur' ? '16 سٹریٹجیز:' : '16 Strategies:'}
+                      <span
+                        className={`font-mono font-bold mr-1.5 ${
+                          livePattern.strategyConsensus.packMode === 'otc'
+                            ? 'text-amber-300'
+                            : 'text-emerald-300'
+                        }`}
+                      >
+                        {livePattern.strategyConsensus.packMode === 'otc'
+                          ? lang === 'ur'
+                            ? '16 کوٹیکس سٹریٹجیز:'
+                            : '16 Quotex Strategies:'
+                          : lang === 'ur'
+                            ? '16 فوریکس سٹریٹجیز:'
+                            : '16 Forex Strategies:'}
                       </span>
                       {lang === 'ur'
                         ? livePattern.strategyConsensus.summaryUr
-                        : livePattern.strategyConsensus.summaryEn.replace(/^Strategies:\s*/i, '')}
+                        : livePattern.strategyConsensus.summaryEn.replace(/^(Strategies|Quotex Pro):\s*/i, '')}
                     </div>
-                    <span
-                      className={`shrink-0 font-bold tabular-nums ${
-                        livePattern.strategyConsensus.consensusBias === 'UP'
-                          ? 'text-emerald-400'
-                          : livePattern.strategyConsensus.consensusBias === 'DOWN'
-                            ? 'text-red-400'
-                            : 'text-slate-400'
-                      }`}
-                    >
-                      {livePattern.strategyConsensus.bullVotes}▲ / {livePattern.strategyConsensus.bearVotes}▼
-                    </span>
-                  </div>
-
-                  {livePattern.strategyConsensus.ictSmc && (
-                    <div
-                      data-testid="ict-smc-strip"
-                      className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-800/70 text-[10px] font-mono"
-                    >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-bold text-sky-300 uppercase tracking-wider">
-                          ICT/SMC:
-                        </span>
-                        {livePattern.strategyConsensus.ictSmc.items.map((item) => {
-                          const shortName =
-                            item.id === 'ict_unicorn'
-                              ? 'Unicorn'
-                              : item.id === 'ict_2022_model'
-                                ? '2022 Model'
-                                : item.id === 'ict_silver_bullet'
-                                  ? 'Silver Bullet'
-                                  : 'SMC';
-                          const cls =
-                            item.bias === 'UP'
-                              ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-300 font-bold'
-                              : item.bias === 'DOWN'
-                                ? 'border-red-500/45 bg-red-950/35 text-red-300 font-bold'
-                                : 'border-slate-700/70 bg-slate-900/40 text-slate-400';
-                          return (
-                            <span
-                              key={item.id}
-                              title={lang === 'ur' ? item.reasonUr : item.reasonEn}
-                              className={`px-1.5 py-0.5 rounded border whitespace-nowrap ${cls}`}
-                            >
-                              {shortName} {item.bias === 'UP' ? '▲' : item.bias === 'DOWN' ? '▼' : '—'}
-                            </span>
-                          );
-                        })}
-                        <span className="text-slate-400">
-                          {livePattern.strategyConsensus.ictSmc.zone} ({livePattern.strategyConsensus.ictSmc.rangePct}%)
-                        </span>
-                      </div>
+                    <div className="flex items-center gap-2 shrink-0">
                       <span
-                        className={`whitespace-nowrap ${
-                          livePattern.strategyConsensus.ictSmc.silverBulletWindow.inWindow
-                            ? 'text-emerald-300 font-bold'
-                            : 'text-slate-400'
+                        className={`font-bold tabular-nums ${
+                          livePattern.strategyConsensus.consensusBias === 'UP'
+                            ? 'text-emerald-400'
+                            : livePattern.strategyConsensus.consensusBias === 'DOWN'
+                              ? 'text-red-400'
+                              : 'text-slate-400'
                         }`}
                       >
-                        {livePattern.strategyConsensus.ictSmc.longHorizonReady
-                          ? lang === 'ur'
-                            ? '5M/15M کنفرم ✓'
-                            : '5M/15M READY ✓'
-                          : livePattern.strategyConsensus.ictSmc.silverBulletWindow.inWindow
-                            ? `● ${livePattern.strategyConsensus.ictSmc.silverBulletWindow.windowNameEn}`
-                            : livePattern.strategyConsensus.ictSmc.silverBulletWindow.windowNameEn}
+                        {livePattern.strategyConsensus.bullVotes}▲ / {livePattern.strategyConsensus.bearVotes}▼
                       </span>
+                      <button
+                        type="button"
+                        data-testid="toggle-all-strategies-btn"
+                        aria-expanded={showAllStrategies}
+                        onClick={() => setShowAllStrategies((v) => !v)}
+                        className="px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[10px] font-mono text-sky-300 cursor-pointer whitespace-nowrap"
+                      >
+                        {showAllStrategies
+                          ? lang === 'ur'
+                            ? 'بند کریں'
+                            : 'Hide 16'
+                          : lang === 'ur'
+                            ? 'سب 16 دیکھیں'
+                            : 'View All 16'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Mode-Specific Compact Strip: Quotex Pro OTC Pack vs Forex ICT/SMC Pack */}
+                  {livePattern.strategyConsensus.packMode === 'otc' &&
+                    livePattern.strategyConsensus.quotexPack && (
+                      <div
+                        data-testid="quotex-strategy-strip"
+                        className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-amber-500/25 text-[10px] font-mono"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-amber-300 uppercase tracking-wider">
+                            QUOTEX PRO:
+                          </span>
+                          {livePattern.strategyConsensus.quotexPack.items.slice(0, 6).map((item) => {
+                            const shortName =
+                              item.id === 'qx_alligator'
+                                ? 'Alligator'
+                                : item.id === 'qx_cci_reversal'
+                                  ? 'CCI-14'
+                                  : item.id === 'qx_3_indicator'
+                                    ? '3-Ind'
+                                    : item.id === 'qx_otc_fakeout'
+                                      ? 'Fakeout'
+                                      : item.id === 'qx_pinbar_snr'
+                                        ? 'Pinbar'
+                                        : 'SuperTrend';
+                            const cls =
+                              item.bias === 'UP'
+                                ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-300 font-bold'
+                                : item.bias === 'DOWN'
+                                  ? 'border-red-500/45 bg-red-950/35 text-red-300 font-bold'
+                                  : 'border-slate-700/70 bg-slate-900/40 text-slate-400';
+                            return (
+                              <span
+                                key={item.id}
+                                title={lang === 'ur' ? item.reasonUr : item.reasonEn}
+                                className={`px-1.5 py-0.5 rounded border whitespace-nowrap ${cls}`}
+                              >
+                                {shortName} {item.bias === 'UP' ? '▲' : item.bias === 'DOWN' ? '▼' : '—'}
+                              </span>
+                            );
+                          })}
+                        </div>
+                        <span className="text-slate-400 whitespace-nowrap">
+                          CCI {livePattern.strategyConsensus.quotexPack.cci14} · %R{' '}
+                          {livePattern.strategyConsensus.quotexPack.williamsR14}
+                        </span>
+                      </div>
+                    )}
+
+                  {livePattern.strategyConsensus.packMode !== 'otc' &&
+                    livePattern.strategyConsensus.ictSmc && (
+                      <div
+                        data-testid="ict-smc-strip"
+                        className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-800/70 text-[10px] font-mono"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-sky-300 uppercase tracking-wider">
+                            ICT/SMC:
+                          </span>
+                          {livePattern.strategyConsensus.ictSmc.items.map((item) => {
+                            const shortName =
+                              item.id === 'ict_unicorn'
+                                ? 'Unicorn'
+                                : item.id === 'ict_2022_model'
+                                  ? '2022 Model'
+                                  : item.id === 'ict_silver_bullet'
+                                    ? 'Silver Bullet'
+                                    : 'SMC';
+                            const cls =
+                              item.bias === 'UP'
+                                ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-300 font-bold'
+                                : item.bias === 'DOWN'
+                                  ? 'border-red-500/45 bg-red-950/35 text-red-300 font-bold'
+                                  : 'border-slate-700/70 bg-slate-900/40 text-slate-400';
+                            return (
+                              <span
+                                key={item.id}
+                                title={lang === 'ur' ? item.reasonUr : item.reasonEn}
+                                className={`px-1.5 py-0.5 rounded border whitespace-nowrap ${cls}`}
+                              >
+                                {shortName} {item.bias === 'UP' ? '▲' : item.bias === 'DOWN' ? '▼' : '—'}
+                              </span>
+                            );
+                          })}
+                          <span className="text-slate-400">
+                            {livePattern.strategyConsensus.ictSmc.zone} ({livePattern.strategyConsensus.ictSmc.rangePct}%)
+                          </span>
+                        </div>
+                        <span
+                          className={`whitespace-nowrap ${
+                            livePattern.strategyConsensus.ictSmc.silverBulletWindow.inWindow
+                              ? 'text-emerald-300 font-bold'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {livePattern.strategyConsensus.ictSmc.longHorizonReady
+                            ? lang === 'ur'
+                              ? '5M/15M کنفرم ✓'
+                              : '5M/15M READY ✓'
+                            : livePattern.strategyConsensus.ictSmc.silverBulletWindow.inWindow
+                              ? `● ${livePattern.strategyConsensus.ictSmc.silverBulletWindow.windowNameEn}`
+                              : livePattern.strategyConsensus.ictSmc.silverBulletWindow.windowNameEn}
+                        </span>
+                      </div>
+                    )}
+
+                  {/* Expandable All-16 Strategy Arsenal Breakdown Grid */}
+                  {showAllStrategies && (
+                    <div
+                      data-testid="all-strategies-grid"
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5 pt-1.5 border-t border-slate-800/80"
+                    >
+                      {livePattern.strategyConsensus.strategies.map((st) => {
+                        const cls =
+                          st.bias === 'UP'
+                            ? 'border-emerald-500/40 bg-emerald-950/25'
+                            : st.bias === 'DOWN'
+                              ? 'border-red-500/40 bg-red-950/25'
+                              : 'border-slate-800 bg-[#0D131F]';
+                        return (
+                          <div
+                            key={st.id}
+                            className={`px-2 py-1.5 rounded border text-[10px] space-y-0.5 ${cls}`}
+                          >
+                            <div className="flex items-center justify-between gap-1 font-mono font-bold">
+                              <span
+                                className={`truncate ${
+                                  lang === 'ur' ? 'urdu-text font-sans text-slate-100' : 'text-slate-100'
+                                }`}
+                              >
+                                {lang === 'ur' ? st.nameUr : st.name}
+                              </span>
+                              <span
+                                className={
+                                  st.bias === 'UP'
+                                    ? 'text-emerald-400 shrink-0'
+                                    : st.bias === 'DOWN'
+                                      ? 'text-red-400 shrink-0'
+                                      : 'text-slate-500 shrink-0'
+                                }
+                              >
+                                {st.bias === 'UP'
+                                  ? `UP ${st.strength}%`
+                                  : st.bias === 'DOWN'
+                                    ? `DN ${st.strength}%`
+                                    : 'WAIT'}
+                              </span>
+                            </div>
+                            <p
+                              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                              className={`text-[9.5px] text-slate-400 leading-tight line-clamp-2 ${
+                                lang === 'ur' ? 'urdu-text font-sans' : 'font-sans'
+                              }`}
+                            >
+                              {lang === 'ur' ? st.reasonUr : st.reasonEn}
+                            </p>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1917,7 +2084,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                       <span className="block text-[11px] font-medium text-slate-400">
                         {t(lang, 'expiry')}
                       </span>
-                      <div className="grid grid-cols-3 gap-1.5">
+                      <div className="grid grid-cols-4 gap-1.5">
                         {EXPIRY_OPTIONS.map((opt) => (
                           <button
                             key={opt.seconds}

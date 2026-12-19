@@ -104,6 +104,21 @@ export interface LivePatternReadout {
     takeProfit2: number;
     riskRewardRatio: string;
   };
+  newsDriven?: boolean;
+  tradePlan?: {
+    slPips: number;
+    tp1Pips: number;
+    tp2Pips: number;
+    tp3Pips: number;
+    tp3Price: number;
+    recommendedLotSize: number;
+    safeMarginPct: number;
+    runnerTierLabelEn: string;
+    runnerTierLabelUr: string;
+    breakEvenRuleEn: string;
+    breakEvenRuleUr: string;
+    endTimePkt: string;
+  };
 }
 
 export interface EvaluateLivePatternOptions {
@@ -332,6 +347,7 @@ export function evaluateLivePattern(
           timeframe,
           expirySeconds,
           nowMs,
+          operatingMode,
         })
       : undefined;
   const hasMtf = Boolean(mtfMatrix && mtfMatrix.snapshots.length >= 3);
@@ -627,13 +643,13 @@ export function evaluateLivePattern(
     }
 
     if (effectiveIntel.newsBias === 'UP') {
-      bullScore += highImpactCount > 0 ? 13 : 9;
+      bullScore += highImpactCount > 0 ? 18 : 11;
       if (effectiveIntel.consensusDirection !== 'UP') bullChecks++;
-      bullReasons.unshift(`News Brain UP${highImpactCount > 0 ? ' (High-Impact)' : ''}`);
+      bullReasons.unshift(`News Brain UP${highImpactCount > 0 ? ' (High-Impact Catalyst)' : ''}`);
     } else if (effectiveIntel.newsBias === 'DOWN') {
-      bearScore += highImpactCount > 0 ? 13 : 9;
+      bearScore += highImpactCount > 0 ? 18 : 11;
       if (effectiveIntel.consensusDirection !== 'DOWN') bearChecks++;
-      bearReasons.unshift(`News Brain DOWN${highImpactCount > 0 ? ' (High-Impact)' : ''}`);
+      bearReasons.unshift(`News Brain DOWN${highImpactCount > 0 ? ' (High-Impact Catalyst)' : ''}`);
     }
   }
 
@@ -773,8 +789,8 @@ export function evaluateLivePattern(
     }
   }
 
-  const baseRequiredEdge = consecutiveLosses >= 2 ? 32 : experienceBoost < 0 ? 25 : isScalpHorizon ? 15 : 18;
-  const requiredEdge = Math.max(14, baseRequiredEdge + sessionContext.minEdgeAdjust);
+  const baseRequiredEdge = consecutiveLosses >= 2 ? 28 : experienceBoost < 0 ? 22 : isScalpHorizon ? 14 : 16;
+  const requiredEdge = Math.max(12, baseRequiredEdge + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
@@ -848,7 +864,7 @@ export function evaluateLivePattern(
       candleScan &&
       candleScan.nextCandleBias === 'NEUTRAL' &&
       primary.bias === 'NEUTRAL' &&
-      rawEdge < 18
+      rawEdge < 14
   );
 
   // Institutional Book Brain Veto (ADX Choppy Filter, Al Brooks Climax Exhaustion, Walk-Forward Chart Backtest Shield, Candle Guard, or Strong Institutional Opposition)
@@ -908,25 +924,27 @@ export function evaluateLivePattern(
     !isScalpHorizon &&
       snap1d &&
       !hasVerifiedReversal &&
+      rawEdge < 28 &&
       ((isCandidateUp && snap1d.bias === 'DOWN') ||
         (!isCandidateUp && snap1d.bias === 'UP'))
   );
   const mtfWeakAlignment = Boolean(
-    !isScalpHorizon && hasMtf && mtfMatrix && mtfMatrix.alignmentScore < 55
+    !isScalpHorizon && hasMtf && mtfMatrix && mtfMatrix.alignmentScore < 45
   );
   const blockedByDeadRange = Boolean(
     !isScalpHorizon &&
       recentCandles.length >= 16 &&
       bookBrain &&
-      bookBrain.adx < 19 &&
+      bookBrain.adx < 15 &&
       orderflow &&
-      orderflow.orderflowBias !== (isCandidateUp ? 'UP' : 'DOWN')
+      orderflow.orderflowBias !== (isCandidateUp ? 'UP' : 'DOWN') &&
+      (!strategyConsensus || strategyConsensus.consensusBias !== (isCandidateUp ? 'UP' : 'DOWN'))
   );
   const blockedByOrderflowOpposition = Boolean(
     !isScalpHorizon &&
       !hasVerifiedReversal &&
       orderflow &&
-      orderflow.orderflowScore >= 58 &&
+      orderflow.orderflowScore >= 68 &&
       ((isCandidateUp && orderflow.orderflowBias === 'DOWN') ||
         (!isCandidateUp && orderflow.orderflowBias === 'UP'))
   );
@@ -934,8 +952,8 @@ export function evaluateLivePattern(
     !isScalpHorizon &&
       !hasVerifiedReversal &&
       strategyConsensus &&
-      ((isCandidateUp && strategyConsensus.bearVotes >= strategyConsensus.bullVotes + 2) ||
-        (!isCandidateUp && strategyConsensus.bullVotes >= strategyConsensus.bearVotes + 2))
+      ((isCandidateUp && strategyConsensus.bearVotes >= strategyConsensus.bullVotes + 3) ||
+        (!isCandidateUp && strategyConsensus.bullVotes >= strategyConsensus.bearVotes + 3))
   );
 
   // Full 7-Timeframe Top-Down Matrix Guard (1D -> 4H -> 1H -> 15m -> 5m -> 2m -> 1m)
@@ -1078,7 +1096,7 @@ export function evaluateLivePattern(
     adjustedEdge,
   });
   const blockedByWeightedThreshold = Boolean(
-    recentCandles.length >= 16 && weightedConsensus.score < 70
+    recentCandles.length >= 16 && weightedConsensus.score < 62
   );
 
   if (
@@ -1413,12 +1431,32 @@ export function evaluateLivePattern(
     takeProfit2,
     riskRewardRatio: smartPlan.riskRewardTp3,
   };
+  const newsDriven = Boolean(
+    !isOtcMode &&
+      effectiveIntel &&
+      effectiveIntel.newsBias === (isUp ? 'UP' : 'DOWN') &&
+      hasHighImpactNews
+  );
   const tp1Str = formatPrice(takeProfit1, priceDec);
   const tpDelta = Math.abs(takeProfit1 - entryPrice);
   const tpPct = (tpDelta / Math.max(entryPrice, 1e-9)) * 100;
   const moveSign = isUp ? '+' : '-';
   const moveDeltaStr = `${moveSign}${tpDelta.toFixed(priceDec)} (${moveSign}${tpPct.toFixed(2)}%)`;
   const projectedPktWindow = formatPktClockTime(nowMs + expirySeconds * 1000);
+  const tradePlan: LivePatternReadout['tradePlan'] = {
+    slPips: smartPlan.slPips,
+    tp1Pips: smartPlan.tp1Pips,
+    tp2Pips: smartPlan.tp2Pips,
+    tp3Pips: smartPlan.tp3Pips,
+    tp3Price: smartPlan.tp3Price,
+    recommendedLotSize: smartPlan.recommendedLotSize,
+    safeMarginPct: isOtcMode ? 2 : 1,
+    runnerTierLabelEn: smartPlan.runnerTierLabelEn,
+    runnerTierLabelUr: smartPlan.runnerTierLabelUr,
+    breakEvenRuleEn: smartPlan.breakEvenRuleEn,
+    breakEvenRuleUr: smartPlan.breakEvenRuleUr,
+    endTimePkt: projectedPktWindow,
+  };
   const barWindow = expirySeconds >= 3600 ? '1–2 bars' : '1–3 bars';
   const targetWindowEn = isUp
     ? `Target ↑ ${tp1Str} (${moveDeltaStr} · ${barWindow} · ${durationWordsEn} · by ${projectedPktWindow})`
@@ -1510,6 +1548,8 @@ export function evaluateLivePattern(
       strategyConsensus,
       preAlert: preAlertObj,
       tradeSetup,
+      newsDriven,
+      tradePlan,
     };
   }
 
@@ -1572,5 +1612,7 @@ export function evaluateLivePattern(
     strategyConsensus,
     preAlert: preAlertObj,
     tradeSetup,
+    newsDriven,
+    tradePlan,
   };
 }

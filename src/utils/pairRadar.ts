@@ -81,15 +81,28 @@ export function resolveOtcPairSymbol(symbol: string): string {
  * Resolves any symbol to its matching live Forex pair (or EUR/USD fallback)
  * when switching into dedicated Forex market mode.
  */
-export function resolveForexPairSymbol(symbol: string): string {
-  if (isForexSymbol(symbol)) return symbol;
+export function resolveForexPairSymbol(symbol: string, preferOpenAtMs?: number): string {
+  const isCandidateAllowed = (sym: string): boolean => {
+    if (!isForexSymbol(sym)) return false;
+    if (typeof preferOpenAtMs === 'number') {
+      return getMarketSessionStatus(sym, preferOpenAtMs).isOpen;
+    }
+    return true;
+  };
+  if (isCandidateAllowed(symbol)) return symbol;
   const current = getAssetBySymbol(symbol);
   if (current.symbol === symbol) {
     const baseDisplay = current.displayName.replace(/\s*\(OTC\)\s*$/i, '').trim().toLowerCase();
     const byDisplay = QUOTEX_ASSETS.find(
-      (a) => isForexSymbol(a.symbol) && a.displayName.toLowerCase() === baseDisplay
+      (a) => isCandidateAllowed(a.symbol) && a.displayName.toLowerCase() === baseDisplay
     );
     if (byDisplay) return byDisplay.symbol;
+  }
+  if (typeof preferOpenAtMs === 'number') {
+    const firstOpen = ALL_FOREX_SYMBOLS.find((sym) =>
+      getMarketSessionStatus(sym, preferOpenAtMs).isOpen
+    );
+    if (firstOpen) return firstOpen;
   }
   return 'EURUSDT';
 }

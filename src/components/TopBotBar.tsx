@@ -1052,27 +1052,51 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         </div>
       )}
 
-      {isMarketClosed && (
-        <div
-          data-testid="top-market-closed-strip"
-          role="status"
-          dir={lang === 'ur' ? 'rtl' : 'ltr'}
-          className={`px-2.5 sm:px-4 py-1.5 sm:py-2 border-t border-amber-500/45 bg-amber-950/35 text-[10.5px] sm:text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2 ${
-            lang === 'ur' ? 'urdu-text' : ''
-          }`}
-        >
-          <span className="font-bold text-amber-300">
-            {lang === 'ur'
-              ? 'مارکیٹ بند ہے — کوئی سگنل نہیں دیا جا رہا'
-              : 'Market is Closed — No trade signals issued'}
-          </span>
-          {marketStatus && (
-            <span className="text-amber-200/90">
-              {lang === 'ur' ? marketStatus.reasonUr : marketStatus.reasonEn}
-            </span>
-          )}
-        </div>
-      )}
+      {isMarketClosed && (() => {
+        const openNow = (otherPairAlerts ?? [])
+          .filter((p) => !p.isClosed && (!p.marketStatus || p.marketStatus.isOpen))
+          .slice(0, 4);
+        return (
+          <div
+            data-testid="top-market-closed-strip"
+            role="status"
+            dir={lang === 'ur' ? 'rtl' : 'ltr'}
+            className={`px-2.5 sm:px-4 py-1.5 sm:py-2 border-t border-amber-500/45 bg-amber-950/35 text-[10.5px] sm:text-xs text-amber-100 flex flex-col gap-1.5 ${
+              lang === 'ur' ? 'urdu-text' : ''
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-amber-300">
+                {lang === 'ur'
+                  ? 'مارکیٹ بند ہے — کوئی سگنل نہیں دیا جا رہا'
+                  : 'Market is Closed — No trade signals issued'}
+              </span>
+              {marketStatus && (
+                <span className="text-amber-200/90">
+                  {lang === 'ur' ? marketStatus.reasonUr : marketStatus.reasonEn}
+                </span>
+              )}
+            </div>
+            {openNow.length > 0 && onSelectRecommendedPair && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-semibold text-emerald-300">
+                  {lang === 'ur' ? 'ابھی کھلی ٹریڈز:' : 'Live Open Pairs:'}
+                </span>
+                {openNow.map((item) => (
+                  <button
+                    key={item.symbol}
+                    type="button"
+                    onClick={() => onSelectRecommendedPair(item.symbol)}
+                    className="px-2 py-0.5 rounded border border-emerald-500/45 bg-emerald-950/45 hover:bg-emerald-900/60 text-emerald-200 text-[10px] font-mono font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    {item.displayName} {item.direction === 'UP' ? `▲ ${item.confidence}%` : item.direction === 'DOWN' ? `▼ ${item.confidence}%` : 'LIVE'}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {!isMarketClosed && signal && !scanError && (
         <div className="px-3 sm:px-4 py-2 border-t border-slate-800/90 bg-[#0B0F17]/75 space-y-2 text-xs">
@@ -1117,24 +1141,44 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               {activeTradeSetup && (
                 <div
                   data-testid="trade-setup-levels"
-                  className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] font-mono tabular-nums text-slate-300"
+                  className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px] font-mono tabular-nums text-slate-300"
                 >
+                  {livePattern?.newsDriven && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 font-sans font-bold text-[10px]">
+                      {lang === 'ur' ? 'نیوز ٹریڈ' : 'NEWS TRADE'}
+                    </span>
+                  )}
                   <span>
                     <strong className="text-slate-100">Entry:</strong>{' '}
                     {formatPrice(activeTradeSetup.entryPrice, decimals)}
                   </span>
                   <span className="text-red-300">
                     <strong>SL:</strong> {formatPrice(activeTradeSetup.stopLoss, decimals)}
+                    {livePattern?.tradePlan ? ` (-${livePattern.tradePlan.slPips}p)` : ''}
                   </span>
                   <span className="text-emerald-300">
                     <strong>TP1:</strong> {formatPrice(activeTradeSetup.takeProfit1, decimals)}
+                    {livePattern?.tradePlan ? ` (+${livePattern.tradePlan.tp1Pips}p)` : ''}
                   </span>
                   <span className="text-emerald-400">
                     <strong>TP2:</strong> {formatPrice(activeTradeSetup.takeProfit2, decimals)}
+                    {livePattern?.tradePlan ? ` (+${livePattern.tradePlan.tp2Pips}p)` : ''}
                   </span>
+                  {livePattern?.tradePlan && (
+                    <span className="text-cyan-300">
+                      <strong>TP3:</strong> {formatPrice(livePattern.tradePlan.tp3Price, decimals)} (+{livePattern.tradePlan.tp3Pips}p)
+                    </span>
+                  )}
                   <span className="text-sky-300 font-semibold">
                     R:R {activeTradeSetup.riskRewardRatio}
                   </span>
+                  {livePattern?.tradePlan && (
+                    <span className="text-amber-200 font-semibold">
+                      {lang === 'ur'
+                        ? `سیف مارجن: ${livePattern.tradePlan.safeMarginPct}% · لاٹ ${livePattern.tradePlan.recommendedLotSize.toFixed(2)} · کلوز: ${livePattern.tradePlan.endTimePkt}`
+                        : `Safe Margin: ${livePattern.tradePlan.safeMarginPct}% · Lot ${livePattern.tradePlan.recommendedLotSize.toFixed(2)} · END: ${livePattern.tradePlan.endTimePkt}`}
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -1333,24 +1377,44 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 {activeTradeSetup && (
                   <div
                     data-testid="trade-setup-levels"
-                    className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] font-mono tabular-nums text-slate-300"
+                    className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px] font-mono tabular-nums text-slate-300"
                   >
+                    {livePattern?.newsDriven && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 font-sans font-bold text-[10px]">
+                        {lang === 'ur' ? 'نیوز ٹریڈ' : 'NEWS TRADE'}
+                      </span>
+                    )}
                     <span>
                       <strong className="text-slate-100">Entry:</strong>{' '}
                       {formatPrice(activeTradeSetup.entryPrice, decimals)}
                     </span>
                     <span className="text-red-300">
                       <strong>SL:</strong> {formatPrice(activeTradeSetup.stopLoss, decimals)}
+                      {livePattern?.tradePlan ? ` (-${livePattern.tradePlan.slPips}p)` : ''}
                     </span>
                     <span className="text-emerald-300">
                       <strong>TP1:</strong> {formatPrice(activeTradeSetup.takeProfit1, decimals)}
+                      {livePattern?.tradePlan ? ` (+${livePattern.tradePlan.tp1Pips}p)` : ''}
                     </span>
                     <span className="text-emerald-400">
                       <strong>TP2:</strong> {formatPrice(activeTradeSetup.takeProfit2, decimals)}
+                      {livePattern?.tradePlan ? ` (+${livePattern.tradePlan.tp2Pips}p)` : ''}
                     </span>
+                    {livePattern?.tradePlan && (
+                      <span className="text-cyan-300">
+                        <strong>TP3:</strong> {formatPrice(livePattern.tradePlan.tp3Price, decimals)} (+{livePattern.tradePlan.tp3Pips}p)
+                      </span>
+                    )}
                     <span className="text-sky-300 font-semibold">
                       R:R {activeTradeSetup.riskRewardRatio}
                     </span>
+                    {livePattern?.tradePlan && (
+                      <span className="text-amber-200 font-semibold">
+                        {lang === 'ur'
+                          ? `سیف مارجن: ${livePattern.tradePlan.safeMarginPct}% · لاٹ ${livePattern.tradePlan.recommendedLotSize.toFixed(2)} · کلوز: ${livePattern.tradePlan.endTimePkt}`
+                          : `Safe Margin: ${livePattern.tradePlan.safeMarginPct}% · Lot ${livePattern.tradePlan.recommendedLotSize.toFixed(2)} · END: ${livePattern.tradePlan.endTimePkt}`}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>

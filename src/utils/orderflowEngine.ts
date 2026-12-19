@@ -7,6 +7,10 @@ import type {
 import type { GlobalSessionContext } from './marketSessions.ts';
 import type { BookBrainVerdict } from './tradingBrain.ts';
 import { evaluateIctSmcModels, type IctSmcSummary } from './ictSmcEngine.ts';
+import {
+  evaluateQuotexOtcStrategies,
+  type QuotexStrategySummary,
+} from './quotexStrategies.ts';
 
 export interface OrderflowAnalysis {
   buyPressurePct: number; // 0..100
@@ -51,7 +55,9 @@ export interface WorldStrategyConsensus {
   microCandleSignalUr: string;
   summaryEn: string;
   summaryUr: string;
+  packMode?: 'forex' | 'otc';
   ictSmc?: IctSmcSummary;
+  quotexPack?: QuotexStrategySummary;
 }
 
 function estimateBarDelta(candle: Candle): {
@@ -367,8 +373,19 @@ export function evaluateWorldStrategies(params: {
   timeframe: Timeframe;
   expirySeconds: number;
   nowMs?: number;
+  operatingMode?: OperatingMode;
 }): WorldStrategyConsensus {
-  const { candles, technical, bookBrain, orderflow, sessionContext, timeframe, nowMs } = params;
+  const {
+    candles,
+    technical,
+    bookBrain,
+    orderflow,
+    sessionContext,
+    timeframe,
+    nowMs,
+    operatingMode = 'forex',
+  } = params;
+  const isOtcMode = operatingMode === 'otc';
   const closed = candles.length >= 4 ? candles.slice(0, -1) : candles;
   const c1 = closed[closed.length - 1];
   const c2 = closed[closed.length - 2];
@@ -804,6 +821,63 @@ export function evaluateWorldStrategies(params: {
     reasonUr: microUr,
   });
 
+  // Mode-isolated Strategy Packs:
+  // - Quotex OTC Mode: 12 dedicated Quotex/Binary Pro YouTube strategies + 4 core price-action/micro edge = 16 Quotex Strategies
+  // - Forex Real Mode: 12 Institutional strategies + 4 ICT/SMC models (Unicorn, 2022, Silver Bullet, SMC) = 16 Forex Strategies
+  if (isOtcMode) {
+    const quotexPack = evaluateQuotexOtcStrategies({ candles, technical, timeframe });
+    const coreOtcIds = new Set(['sr_flip', 'turtle_soup', 'ict_fvg', 'micro_candle_extraction']);
+    const coreOtcItems = strategies.filter((s) => coreOtcIds.has(s.id));
+    const otcStrategies: WorldStrategyResult[] = [
+      ...quotexPack.items,
+      ...coreOtcItems,
+    ];
+    const activeOtc = otcStrategies.filter((s) => s.bias !== 'NEUTRAL');
+    const qBull = activeOtc.filter((s) => s.bias === 'UP').length;
+    const qBear = activeOtc.filter((s) => s.bias === 'DOWN').length;
+    const qBest = [...activeOtc].sort((a, b) => b.strength - a.strength)[0] ?? null;
+    const qNet = qBull - qBear;
+    const qBias: WorldStrategyConsensus['consensusBias'] =
+      qNet >= 2 || (qBull >= 1 && qBear === 0 && (qBest?.strength ?? 0) >= 80)
+        ? 'UP'
+        : qNet <= -2 || (qBear >= 1 && qBull === 0 && (qBest?.strength ?? 0) >= 80)
+          ? 'DOWN'
+          : 'NEUTRAL';
+    const qScore = Math.max(
+      50,
+      Math.min(
+        96,
+        52 + Math.abs(qNet) * 8 + (qBest ? Math.round((qBest.strength - 68) * 0.55) : 0)
+      )
+    );
+    return {
+      strategies: otcStrategies,
+      activeCount: activeOtc.length,
+      bullVotes: qBull,
+      bearVotes: qBear,
+      bestStrategy: qBest,
+      consensusBias: qBias,
+      consensusScore: qScore,
+      microCandleBias: microBias,
+      microCandleSignalEn: microEn,
+      microCandleSignalUr: microUr,
+      summaryEn:
+        qBias === 'UP'
+          ? `Quotex Pro: ${qBull} UP vs ${qBear} DN (${qBest?.name ?? 'Aligned'})`
+          : qBias === 'DOWN'
+            ? `Quotex Pro: ${qBear} DN vs ${qBull} UP (${qBest?.name ?? 'Aligned'})`
+            : `Quotex Pro: ${qBull} UP / ${qBear} DN — scanning OTC setup`,
+      summaryUr:
+        qBias === 'UP'
+          ? `کوٹیکس پرو: ${qBull} اپ بمقابلہ ${qBear} ڈاؤن (${qBest?.nameUr ?? 'کنفرم'})`
+          : qBias === 'DOWN'
+            ? `کوٹیکس پرو: ${qBear} ڈاؤن بمقابلہ ${qBull} اپ (${qBest?.nameUr ?? 'کنفرم'})`
+            : `کوٹیکس پرو: ${qBull} UP / ${qBear} DN — OTC سیٹ اپ سکین ہو رہا ہے`,
+      packMode: 'otc',
+      quotexPack,
+    };
+  }
+
   // 13-16. ICT Unicorn Setup, ICT 2022 Model, ICT Silver Bullet & SMC Method (BOS/CHoCH + OB)
   const ictSmc = evaluateIctSmcModels({
     candles,
@@ -879,6 +953,7 @@ export function evaluateWorldStrategies(params: {
     microCandleSignalUr: microUr,
     summaryEn,
     summaryUr,
+    packMode: 'forex',
     ictSmc,
   };
 }

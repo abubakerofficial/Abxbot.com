@@ -654,7 +654,7 @@ export default function App() {
     setMarketFilter((prev) => {
       const next: MarketFilterMode = prev === 'forex' ? 'all' : 'forex';
       if (next === 'forex') {
-        setSelectedSymbol((curr) => resolveForexPairSymbol(curr));
+        setSelectedSymbol((curr) => resolveForexPairSymbol(curr, Date.now()));
         setTimeframe((tf) => (tf === '2m' ? '5m' : tf));
       } else {
         setTimeframe((tf) => (tf === '4h' ? '1h' : tf));
