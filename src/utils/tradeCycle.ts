@@ -163,7 +163,7 @@ export function lockGeminiSignalCycle(
     preAlert: null,
     pending: null,
     locked: {
-      id: `cyc-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+      id: `cyc-${candleTime || Math.floor(nowMs / Math.max(1000, expirySeconds * 1000))}-${signal.signal}-${expirySeconds}`,
       asset: signal.asset,
       direction: signal.signal,
       entryPrice,
@@ -417,7 +417,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     const lp = livePattern!;
     const effectiveHorizonSec = expirySeconds;
     const lockedCall: LockedTradeCall = {
-      id: `cyc-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+      id: `cyc-${latestCandleTime || Math.floor(nowMs / Math.max(1000, effectiveHorizonSec * 1000))}-${state.pending.direction}-${effectiveHorizonSec}`,
       asset,
       direction: state.pending.direction,
       entryPrice: currentPrice,
@@ -717,13 +717,51 @@ export function reconcileActiveTradeCycle(
     (prev.mode ?? 'binary') === (incoming.mode ?? 'binary');
 
   if (sameContext && prev.phase === 'LOCKED' && prev.locked && nowMs < prev.locked.expiresAt) {
-    if (incoming.phase === 'NEXT_READY' && incoming.lastOutcome?.id === prev.locked.id) {
+    if (
+      incoming.phase === 'NEXT_READY' &&
+      (incoming.lastOutcome?.id === prev.locked.id ||
+        (incoming.lastOutcome?.asset === prev.locked.asset &&
+          incoming.lastOutcome?.direction === prev.locked.direction &&
+          incoming.lastOutcome?.settledAt >= prev.locked.lockedAt + 1500))
+    ) {
       return incoming;
     }
     if (incoming.phase === 'LOCKED' && incoming.locked?.id === prev.locked.id) {
       return incoming;
     }
-    // Preserve the running LOCKED trade until expiry/TP/SL actually finishes!
+    // Preserve the running LOCKED trade until expiry/TP/SL actually finishes (never let cold lambda stop it!)
+    return prev;
+  }
+
+  // Protect active GET_READY confirmation check from transient WAITING flicker on serverless cold starts
+  if (
+    sameContext &&
+    prev.phase === 'GET_READY' &&
+    prev.pending &&
+    nowMs < prev.pending.verifyUntil + 2500 &&
+    (incoming.phase === 'WAITING' || incoming.phase === 'PRE_ALERT')
+  ) {
+    return prev;
+  }
+
+  // Protect active PRE_ALERT from transient WAITING flicker during its live countdown window
+  if (
+    sameContext &&
+    prev.phase === 'PRE_ALERT' &&
+    prev.preAlert &&
+    nowMs < prev.preAlert.targetEntryAt + 2000 &&
+    incoming.phase === 'WAITING'
+  ) {
+    return prev;
+  }
+
+  // Ignore incoming WAITING overwriting a fresh local NEXT_READY banner still in cooldown
+  if (
+    sameContext &&
+    prev.phase === 'NEXT_READY' &&
+    nowMs < prev.nextReadyUntil &&
+    incoming.phase === 'WAITING'
+  ) {
     return prev;
   }
 

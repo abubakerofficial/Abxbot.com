@@ -221,6 +221,33 @@ export async function getCanonicalSyncSnapshot(
       const cycleMode: 'binary' | 'forex' = marketFilter === 'forex' ? 'forex' : 'binary';
       const effectiveHorizonSec =
         cycleMode === 'forex' ? timeframeToSeconds(timeframe) : expirySeconds;
+      const expiryMatchedTf: Timeframe =
+        effectiveHorizonSec >= 3600
+          ? '1h'
+          : effectiveHorizonSec >= 900
+            ? '15m'
+            : effectiveHorizonSec >= 300
+              ? '5m'
+              : effectiveHorizonSec >= 120
+                ? '2m'
+                : '1m';
+      const analysisCandles =
+        cycleMode !== 'forex' &&
+        timeframe !== expiryMatchedTf &&
+        mtfBundle?.[expiryMatchedTf] &&
+        mtfBundle[expiryMatchedTf]!.length >= 16
+          ? mtfBundle[expiryMatchedTf]!
+          : candles;
+      const analysisTf: Timeframe = analysisCandles === candles ? timeframe : expiryMatchedTf;
+      const analysisTechnical =
+        analysisCandles === candles ? tech : computeTechnicalSummary(analysisCandles);
+      const lowerTfCandles =
+        mtfBundle?.['1m'] && mtfBundle['1m']!.length >= 3
+          ? mtfBundle['1m']!
+          : timeframe === '1m'
+            ? candles
+            : undefined;
+
       const session = getGlobalMarketSession(serverNowMs, symbol);
 
       const hasHighImpactNews = Boolean(
@@ -245,13 +272,13 @@ export async function getCanonicalSyncSnapshot(
 
       const livePattern = marketStatus.isOpen
         ? evaluateLivePattern(
-            tech,
+            analysisTechnical,
             asset.displayName,
-            timeframe,
+            analysisTf,
             [],
             effectiveHorizonSec,
             [],
-            candles,
+            analysisCandles,
             htfTrend,
             mtfMatrix,
             marketIntelligence,
@@ -261,11 +288,12 @@ export async function getCanonicalSyncSnapshot(
               operatingMode: isOtcIsolated ? 'otc' : 'forex',
               spreadGuard,
               csmSmt,
+              lowerTfCandles,
             }
           )
         : null;
 
-      const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
+      const latestCandleTime = analysisCandles[analysisCandles.length - 1]?.time ?? candles[candles.length - 1]?.time ?? 0;
       const cycleKey = `${symbol}:${timeframe}:${effectiveHorizonSec}:${cycleMode}`;
       const tradeCycle = marketStatus.isOpen
         ? getOrAdvanceCanonicalCycle({

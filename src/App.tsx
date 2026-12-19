@@ -15,7 +15,7 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { QuotexOverlayView } from './components/QuotexOverlayView';
 import { TopBotBar } from './components/TopBotBar';
 import { TradeJournalView } from './components/TradeJournalView';
-import { getAssetBySymbol } from './data/assets';
+import { ALLOWED_SYMBOLS, getAssetBySymbol } from './data/assets';
 import type {
   AISignal,
   ActiveView,
@@ -57,6 +57,7 @@ import {
   evaluateLivePattern,
   formatExpiryLabel,
   timeframeToSeconds,
+  type LivePatternReadout,
   type PriceTick,
 } from './utils/patternEngine';
 import {
@@ -221,28 +222,67 @@ function loadSavedPcWindow(): boolean {
   }
 }
 
+const VALID_URL_TIMEFRAMES = new Set<Timeframe>(['1m', '2m', '5m', '15m', '1h', '4h', '1d']);
+
+function readInitialSharedUrlState(): {
+  symbol?: string;
+  timeframe?: Timeframe;
+  expirySeconds?: number;
+  marketFilter?: MarketFilterMode;
+} {
+  try {
+    if (typeof window === 'undefined') return {};
+    const sp = new URLSearchParams(window.location.search);
+    const rawSym = (sp.get('symbol') || '').toUpperCase();
+    const rawTf = (sp.get('tf') || '').toLowerCase() as Timeframe;
+    const rawExp = Number(sp.get('expiry') || 0);
+    const rawMode = (sp.get('mode') || '').toLowerCase();
+    return {
+      symbol: ALLOWED_SYMBOLS.has(rawSym) ? rawSym : undefined,
+      timeframe: VALID_URL_TIMEFRAMES.has(rawTf) ? rawTf : undefined,
+      expirySeconds: Number.isFinite(rawExp) && rawExp >= 5 && rawExp <= 3600 ? Math.floor(rawExp) : undefined,
+      marketFilter:
+        rawMode === 'otc' || rawMode === 'forex' || rawMode === 'all'
+          ? (rawMode as MarketFilterMode)
+          : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
 export default function App() {
+  const sharedUrlInit = useMemo(() => readInitialSharedUrlState(), []);
   const [activeView, setActiveView] = useState<ActiveView>('desk');
   const [lang, setLang] = useState<Language>(loadSavedLang);
-  const [marketFilter, setMarketFilter] = useState<MarketFilterMode>(loadSavedMarketFilter);
+  const [marketFilter, setMarketFilter] = useState<MarketFilterMode>(
+    () => sharedUrlInit.marketFilter ?? loadSavedMarketFilter()
+  );
   const otcOnlyMode = marketFilter === 'otc';
   const forexOnlyMode = marketFilter === 'forex';
   const [pcWindowMode, setPcWindowMode] = useState<boolean>(loadSavedPcWindow);
   const [selectedSymbol, setSelectedSymbol] = useState<string>(() => {
-    const mode = loadSavedMarketFilter();
+    if (sharedUrlInit.symbol) return sharedUrlInit.symbol;
+    const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
     if (mode === 'otc') return 'EURUSD_OTC';
     if (mode === 'forex') return 'PAXGUSDT';
     return 'EURUSDT';
   });
   const voiceMarketMode: 'forex' | 'otc' =
     forexOnlyMode || !isOtcSymbol(selectedSymbol) ? 'forex' : 'otc';
-  const [timeframe, setTimeframe] = useState<Timeframe>(() =>
-    loadSavedMarketFilter() === 'forex' ? '15m' : '1m'
-  );
-  const [expirySeconds, setExpirySeconds] = useState<number>(60);
+  const [timeframe, setTimeframe] = useState<Timeframe>(() => {
+    if (sharedUrlInit.timeframe) return sharedUrlInit.timeframe;
+    return (sharedUrlInit.marketFilter ?? loadSavedMarketFilter()) === 'forex' ? '15m' : '1m';
+  });
+  const [expirySeconds, setExpirySeconds] = useState<number>(() => sharedUrlInit.expirySeconds ?? 60);
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfBundle, setMtfBundle] = useState<MultiTimeframeCandleBundle | null>(null);
   const [syncMtfMatrix, setSyncMtfMatrix] = useState<MultiTimeframeMatrix | null>(null);
+  const [syncLivePatternState, setSyncLivePatternState] = useState<{
+    key: string;
+    pattern: LivePatternReadout;
+    updatedAt: number;
+  } | null>(null);
   const [marketIntelligence, setMarketIntelligence] = useState<MarketIntelligenceReport | null>(null);
   const [syncSpreadGuard, setSyncSpreadGuard] = useState<SpreadGuardStatus | null>(null);
   const [syncCsmSmt, setSyncCsmSmt] = useState<CurrencyStrengthSnapshot | null>(null);
@@ -442,7 +482,7 @@ export default function App() {
       : timeframe === '1m'
         ? candles
         : undefined;
-  const livePattern = useMemo(
+  const localLivePattern = useMemo(
     () =>
       marketStatus.isOpen
         ? evaluateLivePattern(
@@ -489,6 +529,36 @@ export default function App() {
       lowerTfCandles,
     ]
   );
+
+  // Authoritative cross-device sync: prefer fresh server livePattern so WhatsApp-shared phones show identical signals
+  const syncPatternKey = `${selectedSymbol}:${timeframe}:${effectiveExpirySeconds}:${marketFilter}`;
+  const livePattern: LivePatternReadout | null = useMemo(() => {
+    if (!marketStatus.isOpen) return null;
+    if (
+      syncLivePatternState &&
+      syncLivePatternState.key === syncPatternKey &&
+      Date.now() - syncLivePatternState.updatedAt < 4500 &&
+      !localLivePattern?.cooldownStatus?.active
+    ) {
+      return syncLivePatternState.pattern;
+    }
+    return localLivePattern;
+  }, [marketStatus.isOpen, syncLivePatternState, syncPatternKey, localLivePattern]);
+
+  // Keep shareable URL query synchronized so copying/sharing the link on WhatsApp opens identical pair, mode & timeframe
+  useEffect(() => {
+    try {
+      if (typeof window === 'undefined') return;
+      const url = new URL(window.location.href);
+      url.searchParams.set('symbol', selectedSymbol);
+      url.searchParams.set('tf', timeframe);
+      url.searchParams.set('expiry', String(effectiveExpirySeconds));
+      url.searchParams.set('mode', marketFilter);
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    } catch {
+      // ignore sandboxed history errors
+    }
+  }, [selectedSymbol, timeframe, effectiveExpirySeconds, marketFilter]);
 
   const activeTrade = useMemo(
     () => trades.find((tr) => tr.outcome === 'ACTIVE' && tr.symbol === selectedSymbol) ?? null,
@@ -950,6 +1020,13 @@ export default function App() {
           setSyncSpreadGuard(snap.spreadGuard ?? null);
           setSyncCsmSmt(snap.csmSmt ?? null);
         }
+        if (snap.livePattern) {
+          setSyncLivePatternState({
+            key: `${snap.symbol}:${snap.timeframe}:${effectiveExpirySeconds}:${marketFilter}`,
+            pattern: snap.livePattern,
+            updatedAt: reqFinishedAt,
+          });
+        }
         if (Array.isArray(snap.radarItems) && snap.radarItems.length > 0) {
           const sorted = sortRadarItemsOtcFirst(snap.radarItems);
           setRadarItems(filterRadarItemsByMode(sorted, marketFilter));
@@ -958,10 +1035,11 @@ export default function App() {
         if (snap.tradeCycle) {
           const prevCycle = tradeCycleRef.current;
           const hasAnyExternalTrade = Boolean(tradesRef.current.find((tr) => tr.outcome === 'ACTIVE'));
+          const serverSyncedNow = Date.now() + serverOffsetMsRef.current;
           const nextCycle = reconcileActiveTradeCycle(
             prevCycle,
             snap.tradeCycle,
-            Date.now(),
+            serverSyncedNow,
             hasAnyExternalTrade
           );
           setTradeCycle(nextCycle);
@@ -1216,6 +1294,10 @@ export default function App() {
       let lastFapiRaw = 0;
       let metalBasis = 0;
       let hasBasis = false;
+      let pendingRestFallback = false;
+      let triggerRestFallback: () => void = () => {
+        pendingRestFallback = true;
+      };
 
       // For Metals (Gold / Silver), ALWAYS stream authoritative real Swissquote Interbank Bid/Ask/Mid via SSE
       if (isFapi && typeof EventSource !== 'undefined') {
@@ -1285,11 +1367,11 @@ export default function App() {
           sse.onerror = () => {
             sse?.close();
             sse = null;
-            startRestFallback();
+            if (!cancelled && marketStatus.isOpen) triggerRestFallback();
           };
         } catch {
           window.setTimeout(() => {
-            if (!cancelled) startRestFallback();
+            if (!cancelled && marketStatus.isOpen) triggerRestFallback();
           }, 0);
         }
       }
@@ -1374,6 +1456,11 @@ export default function App() {
           void pollSpot();
         }, hasOpenPositionOnPair ? 300 : 450);
       };
+      triggerRestFallback = startRestFallback;
+      if (pendingRestFallback && !cancelled && marketStatus.isOpen) {
+        pendingRestFallback = false;
+        startRestFallback();
+      }
 
       const connectWs = () => {
         if (cancelled || endpointIdx >= wsEndpoints.length || typeof WebSocket === 'undefined') {

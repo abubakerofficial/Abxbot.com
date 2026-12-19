@@ -331,6 +331,7 @@ export function evaluateLivePattern(
           sessionContext,
           timeframe,
           expirySeconds,
+          nowMs,
         })
       : undefined;
   const hasMtf = Boolean(mtfMatrix && mtfMatrix.snapshots.length >= 3);
@@ -663,9 +664,11 @@ export function evaluateLivePattern(
     }
   }
 
-  // Check 12: 12 World Strategies + 1m/5m Micro-Candle Precision Extraction
+  // Check 12: 16 World Strategies (incl. ICT Unicorn, 2022 Model, Silver Bullet, SMC) + Micro-Candle Edge
   if (strategyConsensus) {
     const stBoost = Math.min(14, Math.max(7, Math.round((strategyConsensus.consensusScore - 50) * 0.32)));
+    const ict = strategyConsensus.ictSmc;
+    const isLongMove = expirySeconds >= 300 || timeframe === '5m' || timeframe === '15m' || timeframe === '1h';
     if (strategyConsensus.consensusBias === 'UP') {
       bullScore += stBoost;
       bullChecks++;
@@ -674,6 +677,15 @@ export function evaluateLivePattern(
           ? `${strategyConsensus.bestStrategy.name} (${strategyConsensus.bullVotes}/${strategyConsensus.strategies.length})`
           : `Strategies UP (${strategyConsensus.bullVotes})`
       );
+      if (ict && ict.dominantBias === 'UP' && ict.bullCount >= 1) {
+        bullScore += isLongMove && ict.longHorizonReady ? 8 : 4;
+        const activeNames = ict.items
+          .filter((x) => x.bias === 'UP')
+          .map((x) => x.name.replace(/^ICT\s+/i, ''))
+          .slice(0, 2)
+          .join(' + ');
+        if (activeNames) bullReasons.push(`ICT/SMC: ${activeNames}`);
+      }
     } else if (strategyConsensus.consensusBias === 'DOWN') {
       bearScore += stBoost;
       bearChecks++;
@@ -682,6 +694,15 @@ export function evaluateLivePattern(
           ? `${strategyConsensus.bestStrategy.name} (${strategyConsensus.bearVotes}/${strategyConsensus.strategies.length})`
           : `Strategies DOWN (${strategyConsensus.bearVotes})`
       );
+      if (ict && ict.dominantBias === 'DOWN' && ict.bearCount >= 1) {
+        bearScore += isLongMove && ict.longHorizonReady ? 8 : 4;
+        const activeNames = ict.items
+          .filter((x) => x.bias === 'DOWN')
+          .map((x) => x.name.replace(/^ICT\s+/i, ''))
+          .slice(0, 2)
+          .join(' + ');
+        if (activeNames) bearReasons.push(`ICT/SMC: ${activeNames}`);
+      }
     }
   }
 
@@ -1169,7 +1190,7 @@ export function evaluateLivePattern(
                     : blockedByOrderflowOpposition
                       ? `Orderflow Opposition Guard: live delta (${orderflow?.buyPressurePct ?? 50}% Buy) opposes ${isCandidateUp ? 'BUY' : 'SELL'} — waiting for smart money alignment.`
                       : blockedByStrategyOpposition
-                        ? `Strategy Consensus Guard: 12-Strategy Engine favors opposite side (${strategyConsensus?.bullVotes ?? 0} UP / ${strategyConsensus?.bearVotes ?? 0} DOWN) — waiting.`
+                        ? `Strategy Consensus Guard: 16-Strategy ICT/SMC Engine favors opposite side (${strategyConsensus?.bullVotes ?? 0} UP / ${strategyConsensus?.bearVotes ?? 0} DOWN) — waiting.`
                         : (candleOpposes || candleNeutralUnconfirmed) && candleScan
                           ? `${candleScan.reasonEn} (${assetName} blocked — candle anatomy does not confirm ${isCandidateUp ? 'UP' : 'DOWN'}).`
                           : bookStrongOpposition && bookBrain

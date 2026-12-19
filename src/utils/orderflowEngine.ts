@@ -6,6 +6,7 @@ import type {
 } from '../types/trading.ts';
 import type { GlobalSessionContext } from './marketSessions.ts';
 import type { BookBrainVerdict } from './tradingBrain.ts';
+import { evaluateIctSmcModels, type IctSmcSummary } from './ictSmcEngine.ts';
 
 export interface OrderflowAnalysis {
   buyPressurePct: number; // 0..100
@@ -50,6 +51,7 @@ export interface WorldStrategyConsensus {
   microCandleSignalUr: string;
   summaryEn: string;
   summaryUr: string;
+  ictSmc?: IctSmcSummary;
 }
 
 function estimateBarDelta(candle: Candle): {
@@ -353,7 +355,8 @@ export function analyzeOrderflow(
 }
 
 /**
- * Evaluates 12 World-Class Institutional Strategies + 1m/5m Micro-Candle Precision Extraction.
+ * Evaluates 16 World-Class Institutional Strategies (including ICT Unicorn, 2022 Model,
+ * Silver Bullet, and SMC Method BOS/CHoCH) + 1m/5m/15m Micro-Candle Precision Extraction.
  */
 export function evaluateWorldStrategies(params: {
   candles: Candle[];
@@ -363,8 +366,9 @@ export function evaluateWorldStrategies(params: {
   sessionContext?: GlobalSessionContext;
   timeframe: Timeframe;
   expirySeconds: number;
+  nowMs?: number;
 }): WorldStrategyConsensus {
-  const { candles, technical, bookBrain, orderflow, sessionContext, timeframe } = params;
+  const { candles, technical, bookBrain, orderflow, sessionContext, timeframe, nowMs } = params;
   const closed = candles.length >= 4 ? candles.slice(0, -1) : candles;
   const c1 = closed[closed.length - 1];
   const c2 = closed[closed.length - 2];
@@ -800,6 +804,25 @@ export function evaluateWorldStrategies(params: {
     reasonUr: microUr,
   });
 
+  // 13-16. ICT Unicorn Setup, ICT 2022 Model, ICT Silver Bullet & SMC Method (BOS/CHoCH + OB)
+  const ictSmc = evaluateIctSmcModels({
+    candles,
+    timeframe,
+    nowMs: nowMs ?? (candles[candles.length - 1]?.time ? candles[candles.length - 1].time * 1000 : Date.now()),
+  });
+  for (const item of ictSmc.items) {
+    strategies.push({
+      id: item.id,
+      name: item.name,
+      nameUr: item.nameUr,
+      family: 'ICT / SMC',
+      bias: item.bias,
+      strength: item.strength,
+      reasonEn: item.reasonEn,
+      reasonUr: item.reasonUr,
+    });
+  }
+
   const activeStrategies = strategies.filter((s) => s.bias !== 'NEUTRAL');
   const bullVotes = activeStrategies.filter((s) => s.bias === 'UP').length;
   const bearVotes = activeStrategies.filter((s) => s.bias === 'DOWN').length;
@@ -808,9 +831,13 @@ export function evaluateWorldStrategies(params: {
 
   const netVotes = bullVotes - bearVotes;
   const consensusBias: WorldStrategyConsensus['consensusBias'] =
-    netVotes >= 2 || (bullVotes >= 1 && bearVotes === 0 && bestStrategy?.strength && bestStrategy.strength >= 82)
+    netVotes >= 2 ||
+    (bullVotes >= 1 && bearVotes === 0 && bestStrategy?.strength && bestStrategy.strength >= 82) ||
+    (ictSmc.dominantBias === 'UP' && ictSmc.bullCount >= 2 && bearVotes <= 1)
       ? 'UP'
-      : netVotes <= -2 || (bearVotes >= 1 && bullVotes === 0 && bestStrategy?.strength && bestStrategy.strength >= 82)
+      : netVotes <= -2 ||
+          (bearVotes >= 1 && bullVotes === 0 && bestStrategy?.strength && bestStrategy.strength >= 82) ||
+          (ictSmc.dominantBias === 'DOWN' && ictSmc.bearCount >= 2 && bullVotes <= 1)
         ? 'DOWN'
         : 'NEUTRAL';
 
@@ -818,7 +845,10 @@ export function evaluateWorldStrategies(params: {
     50,
     Math.min(
       95,
-      50 + Math.abs(netVotes) * 9 + (bestStrategy ? Math.round((bestStrategy.strength - 70) * 0.6) : 0)
+      50 +
+        Math.abs(netVotes) * 9 +
+        (bestStrategy ? Math.round((bestStrategy.strength - 70) * 0.6) : 0) +
+        (ictSmc.longHorizonReady ? 6 : 0)
     )
   );
 
@@ -849,5 +879,6 @@ export function evaluateWorldStrategies(params: {
     microCandleSignalUr: microUr,
     summaryEn,
     summaryUr,
+    ictSmc,
   };
 }

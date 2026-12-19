@@ -57,6 +57,7 @@ const EXPIRY_HORIZONS = [
   { label: '1m', seconds: 60 },
   { label: '2m', seconds: 120 },
   { label: '5m', seconds: 300 },
+  { label: '15m', seconds: 900 },
 ];
 
 const FOREX_TOP_TIMEFRAMES: ReadonlyArray<{ tf: Timeframe; label: string }> = [

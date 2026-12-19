@@ -94,6 +94,7 @@ const EXPIRY_OPTIONS = [
   { label: '1m', seconds: 60 },
   { label: '2m', seconds: 120 },
   { label: '5m', seconds: 300 },
+  { label: '15m', seconds: 900 },
 ];
 const STAKE_PRESETS = [10, 25, 50, 100];
 const FOREX_LOT_PRESETS = [0.01, 0.05, 0.1, 0.5, 1.0];
@@ -1224,31 +1225,89 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               )}
 
               {livePattern.strategyConsensus && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <div
-                    dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                    className={`text-slate-200 min-w-0 truncate ${
-                      lang === 'ur' ? 'urdu-text font-sans' : 'font-sans'
-                    }`}
-                  >
-                    <span className="font-mono font-bold text-amber-300 mr-1.5">
-                      {lang === 'ur' ? 'سٹریٹجیز:' : '12 Strategies:'}
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div
+                      dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                      className={`text-slate-200 min-w-0 truncate ${
+                        lang === 'ur' ? 'urdu-text font-sans' : 'font-sans'
+                      }`}
+                    >
+                      <span className="font-mono font-bold text-amber-300 mr-1.5">
+                        {lang === 'ur' ? '16 سٹریٹجیز:' : '16 Strategies:'}
+                      </span>
+                      {lang === 'ur'
+                        ? livePattern.strategyConsensus.summaryUr
+                        : livePattern.strategyConsensus.summaryEn.replace(/^Strategies:\s*/i, '')}
+                    </div>
+                    <span
+                      className={`shrink-0 font-bold tabular-nums ${
+                        livePattern.strategyConsensus.consensusBias === 'UP'
+                          ? 'text-emerald-400'
+                          : livePattern.strategyConsensus.consensusBias === 'DOWN'
+                            ? 'text-red-400'
+                            : 'text-slate-400'
+                      }`}
+                    >
+                      {livePattern.strategyConsensus.bullVotes}▲ / {livePattern.strategyConsensus.bearVotes}▼
                     </span>
-                    {lang === 'ur'
-                      ? livePattern.strategyConsensus.summaryUr
-                      : livePattern.strategyConsensus.summaryEn.replace(/^Strategies:\s*/i, '')}
                   </div>
-                  <span
-                    className={`shrink-0 font-bold tabular-nums ${
-                      livePattern.strategyConsensus.consensusBias === 'UP'
-                        ? 'text-emerald-400'
-                        : livePattern.strategyConsensus.consensusBias === 'DOWN'
-                          ? 'text-red-400'
-                          : 'text-slate-400'
-                    }`}
-                  >
-                    {livePattern.strategyConsensus.bullVotes}▲ / {livePattern.strategyConsensus.bearVotes}▼
-                  </span>
+
+                  {livePattern.strategyConsensus.ictSmc && (
+                    <div
+                      data-testid="ict-smc-strip"
+                      className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-800/70 text-[10px] font-mono"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-sky-300 uppercase tracking-wider">
+                          ICT/SMC:
+                        </span>
+                        {livePattern.strategyConsensus.ictSmc.items.map((item) => {
+                          const shortName =
+                            item.id === 'ict_unicorn'
+                              ? 'Unicorn'
+                              : item.id === 'ict_2022_model'
+                                ? '2022 Model'
+                                : item.id === 'ict_silver_bullet'
+                                  ? 'Silver Bullet'
+                                  : 'SMC';
+                          const cls =
+                            item.bias === 'UP'
+                              ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-300 font-bold'
+                              : item.bias === 'DOWN'
+                                ? 'border-red-500/45 bg-red-950/35 text-red-300 font-bold'
+                                : 'border-slate-700/70 bg-slate-900/40 text-slate-400';
+                          return (
+                            <span
+                              key={item.id}
+                              title={lang === 'ur' ? item.reasonUr : item.reasonEn}
+                              className={`px-1.5 py-0.5 rounded border whitespace-nowrap ${cls}`}
+                            >
+                              {shortName} {item.bias === 'UP' ? '▲' : item.bias === 'DOWN' ? '▼' : '—'}
+                            </span>
+                          );
+                        })}
+                        <span className="text-slate-400">
+                          {livePattern.strategyConsensus.ictSmc.zone} ({livePattern.strategyConsensus.ictSmc.rangePct}%)
+                        </span>
+                      </div>
+                      <span
+                        className={`whitespace-nowrap ${
+                          livePattern.strategyConsensus.ictSmc.silverBulletWindow.inWindow
+                            ? 'text-emerald-300 font-bold'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {livePattern.strategyConsensus.ictSmc.longHorizonReady
+                          ? lang === 'ur'
+                            ? '5M/15M کنفرم ✓'
+                            : '5M/15M READY ✓'
+                          : livePattern.strategyConsensus.ictSmc.silverBulletWindow.inWindow
+                            ? `● ${livePattern.strategyConsensus.ictSmc.silverBulletWindow.windowNameEn}`
+                            : livePattern.strategyConsensus.ictSmc.silverBulletWindow.windowNameEn}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

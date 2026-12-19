@@ -85,7 +85,7 @@ test('analyzeOrderflow detects institutional buyer absorption wick on high volum
   assert.ok(res.signals.some((s) => /Absorption/i.test(s)));
 });
 
-test('evaluateWorldStrategies runs 12 strategies and extracts 5m micro-candle setups cleanly', () => {
+test('evaluateWorldStrategies runs 16 strategies (incl. ICT/SMC) and extracts 5m micro-candle setups cleanly', () => {
   const candles = makeBullMomentumCandles(30);
   const technical = computeTechnicalSummary(candles);
   const orderflow = analyzeOrderflow(candles, 70, 'forex');
@@ -97,7 +97,7 @@ test('evaluateWorldStrategies runs 12 strategies and extracts 5m micro-candle se
     expirySeconds: 300,
   });
 
-  assert.equal(consensus.strategies.length, 12);
+  assert.equal(consensus.strategies.length, 16);
   assert.ok(consensus.bullVotes > consensus.bearVotes);
   assert.equal(consensus.consensusBias, 'UP');
   assert.ok(consensus.microCandleSignalEn.includes('5m'));
