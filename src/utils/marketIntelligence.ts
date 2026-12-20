@@ -135,15 +135,13 @@ export function parseForexFactoryCalendar(
     const eventMs = Date.parse(dateIso);
     if (!Number.isFinite(eventMs)) continue;
     const minutesUntil = Math.round((eventMs - nowMs) / 60_000);
-    // Keep window from 3 hours ago through 36 hours ahead
-    if (minutesUntil < -180 || minutesUntil > 2160) continue;
+    // Focus strictly on UPCOMING news (keep only a brief 5-minute active release dust-settling window, ignore past news!)
+    if (minutesUntil < -5 || minutesUntil > 2160) continue;
 
     const status: ForexFactoryEvent['status'] =
-      minutesUntil >= -12 && minutesUntil <= 12
+      minutesUntil >= -5 && minutesUntil <= 12
         ? 'LIVE_WINDOW'
-        : minutesUntil > 12
-          ? 'UPCOMING'
-          : 'RECENT';
+        : 'UPCOMING';
 
     const forecast = String(item.forecast ?? '').trim();
     const previous = String(item.previous ?? '').trim();
@@ -196,16 +194,15 @@ export function parseForexFactoryCalendar(
   const events = parsed.slice(0, 6);
   const nextHighImpactEvent =
     events.find((e) => e.impact === 'HIGH' && (e.status === 'LIVE_WINDOW' || e.status === 'UPCOMING')) ??
-    events.find((e) => e.impact === 'HIGH') ??
     null;
   const newsFreezeActive = Boolean(
     events.some((e) => e.impact === 'HIGH' && e.minutesUntil >= -5 && e.minutesUntil <= 12)
   );
 
-  // Near-term (within 90 min) bias across high/medium events
+  // Near-term UPCOMING (within next 120 min) bias across high/medium events — ignores past releases
   let biasPts = 0;
   for (const e of events) {
-    if (Math.abs(e.minutesUntil) <= 90) {
+    if (e.minutesUntil >= -5 && e.minutesUntil <= 120) {
       const w = e.impact === 'HIGH' ? 2 : 1;
       if (e.eventBias === 'UP') biasPts += w;
       else if (e.eventBias === 'DOWN') biasPts -= w;
@@ -380,7 +377,8 @@ export function analyzeNewsCatalysts(
   };
 
   const nowMs = Date.now();
-  const MAX_FRESH_NEWS_MS = 48 * 3600 * 1000;
+  // Strict 6-hour recency window so stale yesterday news never contaminates live setups
+  const MAX_FRESH_NEWS_MS = 6 * 3600 * 1000;
   const events: NewsCatalystEvent[] = [];
   let weightedSum = 0;
 
@@ -388,7 +386,9 @@ export function analyzeNewsCatalysts(
     if (!isHeadlineRelevant(h.title)) continue;
     const t = h.title.toLowerCase();
     const pubMs = h.publishedAt ? Date.parse(h.publishedAt) : NaN;
-    const isFresh = !Number.isFinite(pubMs) || Math.abs(nowMs - pubMs) <= MAX_FRESH_NEWS_MS;
+    const ageMs = Number.isFinite(pubMs) ? nowMs - pubMs : 0;
+    const isFresh = !Number.isFinite(pubMs) || (ageMs >= -15 * 60_000 && ageMs <= MAX_FRESH_NEWS_MS);
+    const recencyWeight = !Number.isFinite(pubMs) || ageMs <= 2 * 3600 * 1000 ? 1.0 : 0.5;
     let score = 0;
 
     // Direct asset direction cues
@@ -436,6 +436,7 @@ export function analyzeNewsCatalysts(
       weightedSum +=
         (itemBias === 'UP' ? 1 : itemBias === 'DOWN' ? -1 : 0) *
         authorityWeight *
+        recencyWeight *
         (impact === 'HIGH' ? 1.3 : 1);
     }
 

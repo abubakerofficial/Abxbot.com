@@ -119,6 +119,17 @@ export interface LivePatternReadout {
     breakEvenRuleUr: string;
     endTimePkt: string;
   };
+  filterAudit?: FilterAuditItem[];
+}
+
+export interface FilterAuditItem {
+  id: string;
+  labelEn: string;
+  labelUr: string;
+  status: 'PASS' | 'BLOCK' | 'WAIT' | 'OFF';
+  detailEn: string;
+  detailUr: string;
+  sourceNote?: string;
 }
 
 export interface EvaluateLivePatternOptions {
@@ -994,7 +1005,7 @@ export function evaluateLivePattern(
       orderflow.orderflowBias !== (isCandidateUp ? 'UP' : 'DOWN') &&
       (!strategyConsensus || strategyConsensus.consensusBias !== (isCandidateUp ? 'UP' : 'DOWN'))
   );
-  const minOppOrderflowScore = expirySeconds >= 300 ? 58 : 68;
+  const minOppOrderflowScore = 68;
   const blockedByOrderflowOpposition = Boolean(
     !isScalpHorizon &&
       !hasVerifiedReversal &&
@@ -1003,7 +1014,7 @@ export function evaluateLivePattern(
       ((isCandidateUp && orderflow.orderflowBias === 'DOWN') ||
         (!isCandidateUp && orderflow.orderflowBias === 'UP'))
   );
-  const oppVoteMargin = expirySeconds >= 300 ? 2 : 3;
+  const oppVoteMargin = 3;
   const blockedByStrategyOpposition = Boolean(
     !isScalpHorizon &&
       !hasVerifiedReversal &&
@@ -1047,11 +1058,18 @@ export function evaluateLivePattern(
       (effectiveIntel.consensusDirection === 'UP' ||
         (effectiveIntel.orderbookBuyPct !== null && effectiveIntel.orderbookBuyPct >= 66))
   );
+  // Only block mixed CONFLICT feeds when orderbook is dead-neutral AND chart edge is weak;
+  // never choke strong chart+strategy setups just because 2 minor free feeds slightly disagreed.
+  const obNearNeutral =
+    effectiveIntel?.orderbookBuyPct === null ||
+    effectiveIntel?.orderbookBuyPct === undefined ||
+    Math.abs(effectiveIntel.orderbookBuyPct - 50) <= 4;
   const intelHasDivergence = Boolean(
     hasIntel &&
       effectiveIntel &&
-      (effectiveIntel.consensusDirection === 'CONFLICT' ||
-        /divergence/i.test(effectiveIntel.summaryEn ?? ''))
+      effectiveIntel.consensusDirection === 'CONFLICT' &&
+      obNearNeutral &&
+      rawEdge < 22
   );
   const blockedByIntelligenceConflict = intelOpposesUp || intelOpposesDown || intelHasDivergence;
 
@@ -1157,10 +1175,199 @@ export function evaluateLivePattern(
     hasVeto: blockedByTrap || blockedByIndecision || blockedByLossShield,
     adjustedEdge,
   });
-  const minWeightedScore = expirySeconds >= 300 ? 72 : 70;
+  const minWeightedScore = expirySeconds >= 300 ? 66 : 62;
   const blockedByWeightedThreshold = Boolean(
     recentCandles.length >= 16 && weightedConsensus.score < minWeightedScore
   );
+
+  const upcomingHighNews = effectiveIntel?.nextHighImpactEvent;
+  const filterAudit: FilterAuditItem[] = [
+    {
+      id: 'mode',
+      labelEn: isOtcMode ? 'Mode: Quotex OTC (16 OTC Strategies)' : 'Mode: Forex Real (16 Institutional)',
+      labelUr: isOtcMode ? 'موڈ: کوٹیکس OTC (16 OTC سٹریٹجیز)' : 'موڈ: فوریکس ریل مارکیٹ (16 ادارہ جاتی سٹریٹجیز)',
+      status: 'PASS',
+      detailEn: isOtcMode ? 'External News & OB AUTO-OFF' : 'News, OB, CSM & SMT ACTIVE',
+      detailUr: isOtcMode ? 'بیرونی نیوز اور آرڈر بک بند' : 'نیوز، آرڈر بک اور SMT آن',
+      sourceNote: 'Dual-Mode Isolation',
+    },
+    {
+      id: 'weighted',
+      labelEn: `40-Book MBBS Score`,
+      labelUr: `40 کتابوں کا MBBS اسکور`,
+      status: blockedByWeightedThreshold ? 'WAIT' : 'PASS',
+      detailEn: `${weightedConsensus.score}/100 (min ${minWeightedScore}) · ${weightedConsensus.tier}`,
+      detailUr: `${weightedConsensus.score}/100 (حد ${minWeightedScore}) · ${weightedConsensus.tier}`,
+      sourceNote: weightedConsensus.dominantBooks.slice(0, 2).join(', ') || '40 Books Active',
+    },
+    {
+      id: 'trend',
+      labelEn: 'Trend & Structure (EMA / Dow)',
+      labelUr: 'ٹرینڈ اور اسٹرکچر (EMA / Dow)',
+      status: counterPrimaryTrendGuard || counterHtfConflict || counter1mMacroGuard ? 'BLOCK' : 'PASS',
+      detailEn: `${technical.trend}${htfTrend ? ` · 1H ${htfTrend}` : ''}`,
+      detailUr: `${technical.trend}${htfTrend ? ` · 1H ${htfTrend}` : ''}`,
+      sourceNote: 'Murphy / Minervini / Dow',
+    },
+    {
+      id: 'candles',
+      labelEn: 'Candle Anatomy (Nison / Brooks)',
+      labelUr: 'کینڈل پیٹرن (Nison / Brooks)',
+      status: candleOpposes || blockedByPatternReversal || twoClosedBarsOpposeCandidate || closedBarOpposesCandidate
+        ? 'BLOCK'
+        : candleNeutralUnconfirmed
+          ? 'WAIT'
+          : 'PASS',
+      detailEn: `${primary.name} (${primary.strength}%)`,
+      detailUr: `${primary.nameUr} (${primary.strength}%)`,
+      sourceNote: primary.bookReference,
+    },
+    {
+      id: 'strategies',
+      labelEn: isOtcMode ? '16 Quotex OTC Strategies' : '16 Forex / ICT / SMC Strategies',
+      labelUr: isOtcMode ? '16 کوٹیکس OTC سٹریٹجیز' : '16 فوریکس / ICT / SMC سٹریٹجیز',
+      status: blockedByStrategyOpposition ? 'BLOCK' : 'PASS',
+      detailEn: strategyConsensus
+        ? `${strategyConsensus.bullVotes} UP / ${strategyConsensus.bearVotes} DOWN (${strategyConsensus.consensusBias})`
+        : 'Scanning 16 strategies',
+      detailUr: strategyConsensus
+        ? `${strategyConsensus.bullVotes} اپ / ${strategyConsensus.bearVotes} ڈاؤن`
+        : '16 سٹریٹجیز سکین ہو رہی ہیں',
+      sourceNote: strategyConsensus?.bestStrategy?.name ?? 'Strategy Engine',
+    },
+    {
+      id: 'orderflow',
+      labelEn: 'Orderflow & Delta Pressure',
+      labelUr: 'آرڈر فلو اور ڈیلٹا پریشر',
+      status: blockedByOrderflowOpposition ? 'BLOCK' : 'PASS',
+      detailEn: orderflow
+        ? `${orderflow.buyPressurePct}% Buy · ${orderflow.orderflowBias} (${orderflow.orderflowScore})`
+        : 'Neutral flow',
+      detailUr: orderflow
+        ? `${orderflow.buyPressurePct}% بائے · ${orderflow.orderflowBias}`
+        : 'نیوٹرل فلو',
+      sourceNote: 'Valtos / Coulling VPA',
+    },
+    {
+      id: 'mtf',
+      labelEn: 'Multi-Timeframe Matrix',
+      labelUr: 'ملٹی ٹائم فریم میٹرکس',
+      status: blockedByMtfConflict ? 'BLOCK' : mtfMatrix ? 'PASS' : 'WAIT',
+      detailEn: mtfMatrix
+        ? `${mtfMatrix.alignedDirection} (${mtfMatrix.alignmentScore}%)`
+        : 'Loading MTF bars',
+      detailUr: mtfMatrix
+        ? `${mtfMatrix.alignedDirection} (${mtfMatrix.alignmentScore}%)`
+        : 'MTF لوڈ ہو رہا ہے',
+      sourceNote: 'Elder Triple Screen / Miner',
+    },
+    {
+      id: 'antitrap',
+      labelEn: 'Anti-Trap & Range Guard',
+      labelUr: 'اینٹی ٹریپ اور سائیڈ ویز گارڈ',
+      status:
+        sellingIntoOversoldTrap || buyingIntoOverboughtTrap || blockedByDeadRange || lowerTfReversal.blocked || bookVetoTriggered
+          ? 'BLOCK'
+          : 'PASS',
+      detailEn: blockedByDeadRange
+        ? `Flat chop ADX ${bookBrain?.adx ?? 0}`
+        : sellingIntoOversoldTrap
+          ? `Oversold RSI ${technical.rsi14.toFixed(0)}`
+          : buyingIntoOverboughtTrap
+            ? `Overbought RSI ${technical.rsi14.toFixed(0)}`
+            : lowerTfReversal.blocked
+              ? `1m Reversal Guard active`
+              : bookVetoTriggered && bookBrain
+                ? bookBrain.vetoReasonEn.slice(0, 44)
+                : `Clear · RSI ${technical.rsi14.toFixed(0)} · ADX ${(bookBrain?.adx ?? 0).toFixed(1)}`,
+      detailUr: blockedByDeadRange
+        ? `سائیڈ ویز ADX ${bookBrain?.adx ?? 0}`
+        : sellingIntoOversoldTrap
+          ? `اوور سولڈ RSI ${technical.rsi14.toFixed(0)}`
+          : buyingIntoOverboughtTrap
+            ? `اوور باٹ RSI ${technical.rsi14.toFixed(0)}`
+            : lowerTfReversal.blocked
+              ? `1 منٹ ریورسل گارڈ`
+              : bookVetoTriggered && bookBrain
+                ? bookBrain.vetoReasonUr.slice(0, 42)
+                : `صاف · RSI ${technical.rsi14.toFixed(0)}`,
+      sourceNote: 'Wyckoff / Raschke / Volman',
+    },
+    {
+      id: 'news',
+      labelEn: 'Upcoming News Freeze (Ignores Past)',
+      labelUr: 'آنے والی نیوز فریز (پرانی نیوز اگنور)',
+      status: isOtcMode
+        ? 'OFF'
+        : blockedByForexFactoryFreeze || blockedByNewsShock
+          ? 'BLOCK'
+          : 'PASS',
+      detailEn: isOtcMode
+        ? 'AUTO-OFF in OTC'
+        : upcomingHighNews
+          ? `${upcomingHighNews.country} ${upcomingHighNews.title.slice(0, 28)} (${upcomingHighNews.minutesUntil}m)`
+          : 'No upcoming high-impact shock',
+      detailUr: isOtcMode
+        ? 'OTC میں خودکار بند'
+        : upcomingHighNews
+          ? `${upcomingHighNews.country} ${upcomingHighNews.title.slice(0, 24)} (${upcomingHighNews.minutesUntil}m بعد)`
+          : 'کوئی آنے والی بڑی نیوز نہیں',
+      sourceNote: 'Donnelly Alpha Trader / Harris',
+    },
+    {
+      id: 'multisource',
+      labelEn: 'Multi-Source Exchange & OB',
+      labelUr: 'عالمی ایکسچینج اور آرڈر بک',
+      status: isOtcMode
+        ? 'OFF'
+        : blockedByIntelligenceConflict
+          ? 'BLOCK'
+          : effectiveIntel
+            ? 'PASS'
+            : 'WAIT',
+      detailEn: isOtcMode
+        ? 'AUTO-OFF in OTC'
+        : effectiveIntel
+          ? `${effectiveIntel.consensusDirection} · ${effectiveIntel.sourcesVisitedCount} feeds`
+          : 'Connecting feeds',
+      detailUr: isOtcMode
+        ? 'OTC میں خودکار بند'
+        : effectiveIntel
+          ? `${effectiveIntel.consensusDirection} · ${effectiveIntel.sourcesVisitedCount} فیڈز`
+          : 'فیڈز کنیکٹ ہو رہی ہیں',
+      sourceNote: 'Binance / Bybit / OKX / Swissquote',
+    },
+    {
+      id: 'spread',
+      labelEn: 'Spread & Slippage Guard',
+      labelUr: 'اسپریڈ اور سلپیج گارڈ',
+      status: isOtcMode ? 'OFF' : blockedBySpread ? 'BLOCK' : 'PASS',
+      detailEn: isOtcMode
+        ? 'Fixed payout OTC'
+        : spreadGuard
+          ? `${spreadGuard.spreadRatio.toFixed(1)}x normal spread`
+          : 'Normal spread',
+      detailUr: isOtcMode
+        ? 'فکس پے آؤٹ OTC'
+        : spreadGuard
+          ? `نارمل کا ${spreadGuard.spreadRatio.toFixed(1)}x`
+          : 'نارمل اسپریڈ',
+      sourceNote: 'Harris Microstructure',
+    },
+    {
+      id: 'risk',
+      labelEn: 'Session & Loss Cooldown Shield',
+      labelUr: 'سیشن اور لاس کول ڈاؤن شیلڈ',
+      status: blockedByCooldown || blockedByPairMemory || blockedByLossShield ? 'BLOCK' : 'PASS',
+      detailEn: blockedByCooldown
+        ? 'Cooldown active'
+        : `${sessionContext.sessionNameEn}${consecutiveLosses > 0 ? ` · ${consecutiveLosses}L` : ''}`,
+      detailUr: blockedByCooldown
+        ? 'کول ڈاؤن آن ہے'
+        : `${sessionContext.sessionNameUr}`,
+      sourceNote: 'Douglas / Steenbarger / Hougaard',
+    },
+  ];
 
   if (
     adjustedEdge < requiredEdge ||
@@ -1291,7 +1498,7 @@ export function evaluateLivePattern(
                                   : counterHtfConflict || counterPrimaryTrendGuard
                                     ? `1H Higher-Timeframe opposes ${isCandidateUp ? 'UP' : 'DOWN'} on ${assetName} — waiting for full trend alignment.`
                                     : blockedByWeightedThreshold
-                                      ? `Weighted Consensus ${weightedConsensus.score}/100 (< 70 threshold) — waiting for high-probability A+/B confluence.`
+                                      ? `Weighted Consensus ${weightedConsensus.score}/100 (< ${minWeightedScore} threshold) — waiting for high-probability A+/B confluence.`
                                       : consecutiveLosses >= 2
                                         ? `After ${consecutiveLosses} recent losses, waiting for a strict A+ next-${expiryLabel} confirmation on ${assetName}.`
                                         : `Full graph & candle scan on ${assetName} (${primary.name}): waiting for clean ${expiryLabel} confirmation.`;
@@ -1343,7 +1550,7 @@ export function evaluateLivePattern(
                                   : counterHtfConflict || counterPrimaryTrendGuard
                                     ? `${assetName} پر ٹرینڈ مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
                                     : blockedByWeightedThreshold
-                                      ? `ویٹڈ کنسنسس اسکور ${weightedConsensus.score}/100 (< 70 حد) — A+/B کنفرمیشن تک انتظار کریں۔`
+                                      ? `ویٹڈ کنسنسس اسکور ${weightedConsensus.score}/100 (< ${minWeightedScore} حد) — A+/B کنفرمیشن تک انتظار کریں۔`
                                       : consecutiveLosses >= 2
                                         ? `مسلسل ${consecutiveLosses} لاس کے بعد ${assetName} پر صرف مضبوط A+ کنفرم ${expiryLabelUr} ٹریڈ کا انتظار ہے۔`
                                         : `${assetName} کا پورا گراف اور کینڈل سکین ہو رہا ہے (${primary.nameUr}) — صاف ${expiryLabelUr} کنفرمیشن تک انتظار کریں۔`;
@@ -1355,10 +1562,10 @@ export function evaluateLivePattern(
       !blockedByIntelligenceConflict &&
       !blockedByOrderflowOpposition &&
       !blockedByStrategyOpposition &&
-      weightedConsensus.score >= 68 &&
+      weightedConsensus.score >= Math.max(60, minWeightedScore - 2) &&
       candidateChecks >= 2 &&
-      rawEdge >= 14 &&
-      preAlertConf >= 60 &&
+      rawEdge >= 12 &&
+      preAlertConf >= 58 &&
       (!bookBrain || (!bookBrain.veto && !bookStrongOpposition));
     const earlyDir: 'UP' | 'DOWN' = isCandidateUp ? 'UP' : 'DOWN';
     const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 11 : 15;
@@ -1413,6 +1620,7 @@ export function evaluateLivePattern(
       otcCandleSync,
       orderflow,
       strategyConsensus,
+      filterAudit,
       preAlert: canEarlyWarn && !blockedByCooldown
         ? {
             direction: earlyDir,
@@ -1632,6 +1840,7 @@ export function evaluateLivePattern(
       tradeSetup,
       newsDriven,
       tradePlan,
+      filterAudit,
     };
   }
 
@@ -1696,5 +1905,6 @@ export function evaluateLivePattern(
     tradeSetup,
     newsDriven,
     tradePlan,
+    filterAudit,
   };
 }

@@ -555,6 +555,142 @@ export const TRADING_BOOKS: TradingBook[] = [
     ],
     signalBiasNote: 'Prioritize strong rejection excess tails and multi-timeframe alignment.',
   },
+  {
+    id: 'oneil-canslim',
+    title: 'How to Make Money in Stocks (CAN SLIM)',
+    author: "William J. O'Neil",
+    year: 1988,
+    category: 'Volume',
+    corePhilosophyEn:
+      'Breakouts from tight base consolidations on heavy institutional volume expansion outperform choppy mid-range trading across equities, indices, and macro leaders.',
+    corePhilosophyUr:
+      'بڑے والیوم کے ساتھ ٹائٹ بیس سے بریک آؤٹ مارکیٹ کی سب سے مضبوط حرکت پیدا کرتا ہے، خاص طور پر اسٹاکس، انڈیکسز اور گولڈ میں۔',
+    keyRules: [
+      'Confirm breakout candles carry volume >= 1.4x recent average.',
+      'Avoid chasing extended breakouts more than 2% past pivot zone.',
+      'Align momentum leaders with broad risk-on / risk-off index direction.',
+    ],
+    signalBiasNote: 'Favor volume-backed base breakouts and reject low-volume fakeouts.',
+  },
+  {
+    id: 'nison-beyond-candlesticks',
+    title: 'Beyond Candlesticks (Advanced Reversals & Kagi)',
+    author: 'Steve Nison',
+    year: 1994,
+    category: 'Candlesticks',
+    corePhilosophyEn:
+      'Multi-bar reversal sequences (Three-Line Break, Kagi, Tower Tops/Bottoms) filter out single-candle noise and confirm genuine trend shifts across real and synthetic markets.',
+    corePhilosophyUr:
+      'ملٹی کینڈل پیٹرنز (تھری لائن بریک اور ٹاور باٹم/ٹاپ) ایک کینڈل کے شور کو ختم کر کے حقیقی ٹرینڈ تبدیلی کی تصدیق کرتے ہیں۔',
+    keyRules: [
+      'Require 2–3 closing bar confirmation after extreme reversal wicks.',
+      'Blend candlestick anatomy with western trendlines and support/resistance polarity.',
+      'Watch consecutive shrinking candle bodies as momentum exhaustion warnings.',
+    ],
+    signalBiasNote: 'Validate single-bar reversal spikes with multi-bar close structure.',
+  },
+  {
+    id: 'chan-quantitative',
+    title: 'Quantitative Trading',
+    author: 'Ernest P. Chan',
+    year: 2008,
+    category: 'Technical Analysis',
+    corePhilosophyEn:
+      'Statistical edge requires separating mean-reverting regimes (range) from momentum regimes (trend), normalizing volatility with trimmed outlier-resistant metrics, and protecting against regime breakdown.',
+    corePhilosophyUr:
+      'اصل کوانٹ ایج یہ ہے کہ رینج مارکیٹ میں مین ریورژن اور ٹرینڈ میں مومینٹم حکمت عملی الگ لگائی جائے، اور فیک وِک آؤٹ لائرز کو نکال دیا جائے۔',
+    keyRules: [
+      'Trim freak-wick outlier ranges before calculating ATR targets.',
+      'Verify setup expectancy across recent rolling window before sizing up.',
+      'Cap TP1 targets realistically inside achievable timeframe volatility bounds.',
+    ],
+    signalBiasNote: 'Use trimmed volatility metrics and statistical regime classification.',
+  },
+  {
+    id: 'donnelly-alpha-trader',
+    title: 'Alpha Trader (Institutional FX & Macro)',
+    author: 'Brent Donnelly',
+    year: 2021,
+    category: 'Smart Money',
+    corePhilosophyEn:
+      'FX traders win by pairing clean market narrative (upcoming central-bank catalysts, yield spreads, session liquidity) with disciplined execution and avoiding past priced-in news.',
+    corePhilosophyUr:
+      'فوریکس میں صرف آنے والی بڑی خبروں، سیشن لیکویڈیٹی اور ڈالر/بانڈ ییلڈ پر توجہ دیں — جو خبریں گزر چکی ہیں ان پر ٹریڈ نہ لیں۔',
+    keyRules: [
+      'Focus strictly on UPCOMING Tier-1 events; ignore stale passed news releases.',
+      'Respect London/NY overlap momentum and avoid dead late-NY drift.',
+      'Trade narratives where price action confirms macro catalyst direction.',
+    ],
+    signalBiasNote: 'Prioritize upcoming macro catalysts and London/NY liquidity conviction.',
+  },
+  {
+    id: 'nekritin-naked-forex',
+    title: 'Naked Forex (High-Probability Price Action)',
+    author: 'Alex Nekritin & Walter Peters',
+    year: 2012,
+    category: 'Price Action',
+    corePhilosophyEn:
+      'Pure price action relies on clean horizontal zones, Last Kiss pullback retests, Kangaroo Tail rejections, and Trend-Line breaks without cluttering indicators.',
+    corePhilosophyUr:
+      'صاف ہاریزونٹل سپورٹ/ریزسٹنس زونز، لاسٹ کس ری ٹیسٹ اور کینگرو ٹیل ریجیکشن انڈیکیٹرز کے بغیر سب سے صاف انٹری دیتے ہیں۔',
+    keyRules: [
+      'Kangaroo Tail: Long wick (>65% range) sticking cleanly out of traffic signals sharp rejection.',
+      'Last Kiss: Retest of a broken horizontal zone with small pause candle confirms breakout.',
+      'Avoid entries stuck directly inside congested historical traffic.',
+    ],
+    signalBiasNote: 'Detect clean zone retests and high-wick Kangaroo Tail rejections.',
+  },
+  {
+    id: 'hougaard-best-loser-wins',
+    title: 'Best Loser Wins',
+    author: 'Tom Hougaard',
+    year: 2022,
+    category: 'Psychology',
+    corePhilosophyEn:
+      'Most traders cut winners too early and hold losers too long. Secure risk early at realistic TP1, protect capital ruthlessly, and let only aligned high-conviction runners extend to TP2/TP3.',
+    corePhilosophyUr:
+      'اکثر لوگ منافع والی ٹریڈ جلدی بند کر دیتے ہیں اور لاس والی کو پکڑے رکھتے ہیں۔ TP1 پر محفوظ کریں اور صرف مضبوط ٹرینڈ کو TP2/TP3 تک جانے دیں۔',
+    keyRules: [
+      'Lock Break-Even immediately after realistic TP1 hits on Forex positions.',
+      'Never average down into a losing counter-trend position.',
+      'Scale conviction strictly on A+ multi-factor aligned setups.',
+    ],
+    signalBiasNote: 'Enforce realistic TP1 protection and structured TP2/TP3 runner logic.',
+  },
+  {
+    id: 'beggs-price-action',
+    title: 'YTC Price Action Trader',
+    author: 'Lance Beggs',
+    year: 2011,
+    category: 'Price Action',
+    corePhilosophyEn:
+      'Read where trapped traders sit. Entering on failed pullback attempts (Failure Test / Trap) against weak counter-trend bounces produces clean directional expansion.',
+    corePhilosophyUr:
+      'جہاں مخالف ٹریڈرز پھنس جائیں (Trap/Failure Test)، وہیں سے قیمت تیز رفتاری سے اصلی سمت میں دوڑتی ہے — یہی بہترین انٹری زون ہوتا ہے۔',
+    keyRules: [
+      'Fade weak 2-leg pullback stalls right against dominant higher-TF structure.',
+      'Require clear rejection momentum showing trapped counter-trend participants.',
+      'Abort immediately when price accepts back through the trap swing.',
+    ],
+    signalBiasNote: 'Exploit trapped counter-trend pullback failures with tight invalidation.',
+  },
+  {
+    id: 'schwager-new-wizards',
+    title: 'The New Market Wizards',
+    author: 'Jack D. Schwager',
+    year: 1992,
+    category: 'Psychology',
+    corePhilosophyEn:
+      'Elite traders combine asymmetric reward profiles, strict multi-timeframe confirmation, and adaptive switching between trending and mean-reverting market conditions.',
+    corePhilosophyUr:
+      'عالمی معیار کے ٹریڈرز ہمیشہ مارکیٹ کی حالت (ٹرینڈ یا رینج) دیکھ کر حکمت عملی بدلتے ہیں اور کم رسک پر زیادہ منافع ہدف رکھتے ہیں۔',
+    keyRules: [
+      'Match trade horizon (1m/5m/10m/15m) to current volatility regime.',
+      'Preserve strict mode isolation between real interbank markets and synthetic OTC feeds.',
+      'Stay patient in low-edge chop; strike decisively on high-confluence setups.',
+    ],
+    signalBiasNote: 'Harmonize trade duration, volatility regime, and market-mode isolation.',
+  },
 ];
 
 export const DEFAULT_ACTIVE_BOOK_IDS = TRADING_BOOKS.map((b) => b.id);

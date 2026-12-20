@@ -33,6 +33,7 @@ import type {
   TradeRecord,
 } from '../types/trading';
 import type { ChartFeedTelemetry } from './CandlestickChart';
+import { FilterTransparencyPanel } from './FilterTransparencyPanel';
 import { formatFeedBadgeInfo } from '../utils/exnessBridge';
 import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
@@ -610,7 +611,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                         ? '· A+ NORMAL RISK'
                         : tierVal === 'B'
                           ? '· B · 50% HALF RISK'
-                          : '· WAIT <70'}
+                          : '· WAIT'}
                     </span>
                   </span>
                   {domBooks.length > 0 && (
@@ -1700,6 +1701,16 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             );
           })}
         </div>
+      )}
+
+      {/* Live Strategy, 40-Book MBBS Brain & 12-Filter Transparency Panel */}
+      {livePattern && (
+        <FilterTransparencyPanel
+          livePattern={livePattern}
+          otcOnlyMode={otcOnlyMode}
+          lang={lang}
+          defaultOpen={false}
+        />
       )}
     </section>
   );

@@ -146,7 +146,7 @@ export function lockGeminiSignalCycle(
   candleTime: number,
   nowMs = Date.now()
 ): TradeCycleState {
-  const minWeightedScore = expirySeconds >= 300 ? 72 : 70;
+  const minWeightedScore = expirySeconds >= 300 ? 66 : 62;
   if (
     state.phase === 'LOCKED' ||
     state.phase === 'GET_READY' ||
@@ -368,7 +368,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     };
   }
 
-  const minWeightedScore = expirySeconds >= 300 ? 72 : 70;
+  const minWeightedScore = expirySeconds >= 300 ? 66 : 62;
   // Stage 2: GET_READY — 2-second horn/vibration pre-alert + double-check verification (with OTC 3-4s candle-close sync!)
   if (state.phase === 'GET_READY' && state.pending) {
     const weightedScoreOk =

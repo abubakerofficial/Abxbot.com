@@ -389,8 +389,8 @@ export function computeDynamicBookConsensus(params: {
     trendWeightPct,
     meanRevWeightPct,
     dominantBooks: uniqueBooks,
-    noteEn: `${score}/100 (${tier === 'A+' ? 'A+ NORMAL RISK' : tier === 'B' ? 'B · 50% HALF RISK' : 'WAIT <70'}) · ${regimeNoteEn}`,
-    noteUr: `${score}/100 (${tier === 'A+' ? 'A+ فل سیٹ اپ' : tier === 'B' ? 'B · آدھا رسک 50%' : 'انتظار <70'}) · ${regimeNoteUr}`,
+    noteEn: `${score}/100 (${tier === 'A+' ? 'A+ NORMAL RISK' : tier === 'B' ? 'B · 50% HALF RISK' : 'WAIT'}) · ${regimeNoteEn}`,
+    noteUr: `${score}/100 (${tier === 'A+' ? 'A+ فل سیٹ اپ' : tier === 'B' ? 'B · آدھا رسک 50%' : 'انتظار'}) · ${regimeNoteUr}`,
   };
 }
 
