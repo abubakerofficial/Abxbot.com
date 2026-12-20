@@ -221,20 +221,82 @@ export const FilterTransparencyPanel: React.FC<FilterTransparencyPanelProps> = (
           )}
 
           {/* Active MBBS Book Brain Summary */}
-          <div className="rounded-lg border border-slate-800 bg-[#0F172A]/70 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-300">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
-              <BookOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              {lang === 'ur'
-                ? `${TRADING_BOOKS.length} کتابوں کا MBBS برین فعال ہے`
-                : `${TRADING_BOOKS.length}-Book MBBS Trading Brain Active`}
-            </span>
-            <span className="text-slate-400 truncate">
-              {dominantBooks.length > 0
-                ? `${lang === 'ur' ? 'اہم کتابیں:' : 'Leading:'} ${dominantBooks.join(' · ')}`
-                : lang === 'ur'
-                  ? 'کینڈلز، آرڈر فلو، ICT/SMC، اسٹاک مارکیٹ، کوانٹ اور رسک مینجمنٹ'
-                  : 'Candlesticks · Orderflow · ICT/SMC · Stock Breakouts · Quant · FX Macro'}
-            </span>
+          <div
+            data-testid="forty-book-audit-box"
+            className="rounded-lg border border-slate-800 bg-[#0F172A]/75 px-2.5 py-2 space-y-2 text-[10px] text-slate-300"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
+                  <BookOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  {lang === 'ur'
+                    ? `${TRADING_BOOKS.length} کتابوں کا MBBS برین فعال ہے`
+                    : `${TRADING_BOOKS.length}-Book MBBS Trading Brain Active`}
+                </span>
+                {livePattern.fortyBookAudit && (
+                  <span
+                    data-testid="forty-book-mapped-badge"
+                    className="px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold bg-emerald-950/70 border border-emerald-500/40 text-emerald-300"
+                  >
+                    {lang === 'ur'
+                      ? `${livePattern.fortyBookAudit.mappedBooksCount}/${livePattern.fortyBookAudit.totalLibraryBooks} کتابیں لائیو کوڈ میں`
+                      : `${livePattern.fortyBookAudit.mappedBooksCount}/${livePattern.fortyBookAudit.totalLibraryBooks} Books Mapped to Live Code`}
+                  </span>
+                )}
+              </div>
+              <span className="text-slate-400 truncate">
+                {dominantBooks.length > 0
+                  ? `${lang === 'ur' ? 'اہم کتابیں:' : 'Leading:'} ${dominantBooks.join(' · ')}`
+                  : lang === 'ur'
+                    ? 'کینڈلز، آرڈر فلو، ICT/SMC، اسٹاک مارکیٹ، کوانٹ اور رسک مینجمنٹ'
+                    : 'Candlesticks · Orderflow · ICT/SMC · Stock Breakouts · Quant · FX Macro'}
+              </span>
+            </div>
+
+            {livePattern.fortyBookAudit && livePattern.fortyBookAudit.checks.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5 pt-1 border-t border-slate-800/80">
+                {livePattern.fortyBookAudit.checks.map((chk) => {
+                  const chipCls =
+                    chk.status === 'PASS'
+                      ? chk.bias === 'UP'
+                        ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                        : chk.bias === 'DOWN'
+                          ? 'border-red-500/40 bg-red-950/30 text-red-200'
+                          : 'border-sky-500/35 bg-sky-950/25 text-sky-200'
+                      : chk.status === 'BLOCK'
+                        ? 'border-red-500/50 bg-red-950/35 text-red-200'
+                        : 'border-slate-700/70 bg-slate-900/50 text-slate-300';
+                  const statusColor =
+                    chk.status === 'PASS'
+                      ? 'text-emerald-300'
+                      : chk.status === 'BLOCK'
+                        ? 'text-red-300'
+                        : 'text-slate-400';
+                  return (
+                    <div
+                      key={chk.bookId}
+                      data-testid={`book-check-${chk.bookId}`}
+                      className={`rounded border px-2 py-1.5 space-y-0.5 ${chipCls}`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-semibold text-[10px] truncate text-slate-100">
+                          {chk.bookTitle}
+                        </span>
+                        <span className={`font-mono text-[9px] font-bold shrink-0 ${statusColor}`}>
+                          {chk.status}{chk.bias !== 'NEUTRAL' ? ` ${chk.bias}` : ''}
+                        </span>
+                      </div>
+                      <p className="text-[9px] text-slate-400 truncate">
+                        {chk.author} · {lang === 'ur' ? chk.ruleNameUr : chk.ruleNameEn}
+                      </p>
+                      <p className="text-[9.5px] font-mono leading-snug text-slate-200/90">
+                        {lang === 'ur' ? chk.detailUr : chk.detailEn}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

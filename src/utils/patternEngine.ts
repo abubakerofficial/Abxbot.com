@@ -31,6 +31,10 @@ import {
   type BookBrainVerdict,
   type MultiTimeframeMatrix,
 } from './tradingBrain';
+import {
+  evaluateFortyBookKnowledge,
+  type FortyBookAuditReport,
+} from './fortyBookEngine';
 
 export interface PriceTick {
   timeMs: number;
@@ -120,6 +124,7 @@ export interface LivePatternReadout {
     endTimePkt: string;
   };
   filterAudit?: FilterAuditItem[];
+  fortyBookAudit?: FortyBookAuditReport;
 }
 
 export interface FilterAuditItem {
@@ -809,6 +814,28 @@ export function evaluateLivePattern(
     }
   }
 
+  // Check 13: 40-Book MBBS Live Execution Audit (8 Modern Master Book Quantitative Rules)
+  const fortyBookAudit = evaluateFortyBookKnowledge({
+    candles: recentCandles,
+    technical,
+    timeframe,
+    expirySeconds,
+    isCandidateUp: bullScore >= bearScore,
+    hasHighImpactLiveNews: Boolean(!isOtcMode && effectiveIntel?.newsTarget?.mode === 'LIVE_TARGET'),
+  });
+  if (fortyBookAudit.bullBoost > 0) {
+    bullScore += Math.min(10, fortyBookAudit.bullBoost);
+    bullReasons.push(
+      fortyBookAudit.activeSignalsEn[0] ?? `40-Book MBBS +${Math.min(10, fortyBookAudit.bullBoost)}`
+    );
+  }
+  if (fortyBookAudit.bearBoost > 0) {
+    bearScore += Math.min(10, fortyBookAudit.bearBoost);
+    bearReasons.push(
+      fortyBookAudit.activeSignalsEn[0] ?? `40-Book MBBS +${Math.min(10, fortyBookAudit.bearBoost)}`
+    );
+  }
+
   // Personal Profit/Loss Experience Memory (Mark Douglas & Live Journal Adaptation)
   const settled = recentTrades
     .filter((tr) => tr.outcome === 'PROFIT' || tr.outcome === 'LOSS')
@@ -1225,7 +1252,7 @@ export function evaluateLivePattern(
       status: blockedByWeightedThreshold ? 'WAIT' : 'PASS',
       detailEn: `${weightedConsensus.score}/100 (min ${minWeightedScore}) · ${weightedConsensus.tier}`,
       detailUr: `${weightedConsensus.score}/100 (حد ${minWeightedScore}) · ${weightedConsensus.tier}`,
-      sourceNote: weightedConsensus.dominantBooks.slice(0, 2).join(', ') || '40 Books Active',
+      sourceNote: `${fortyBookAudit.mappedBooksCount}/${fortyBookAudit.totalLibraryBooks} Live · ${weightedConsensus.dominantBooks.slice(0, 2).join(', ') || '40 Books Active'}`,
     },
     {
       id: 'trend',
@@ -1660,6 +1687,7 @@ export function evaluateLivePattern(
       orderflow,
       strategyConsensus,
       filterAudit,
+      fortyBookAudit,
       preAlert: canEarlyWarn && !blockedByCooldown
         ? {
             direction: earlyDir,
@@ -1880,6 +1908,7 @@ export function evaluateLivePattern(
       newsDriven,
       tradePlan,
       filterAudit,
+      fortyBookAudit,
     };
   }
 
@@ -1945,5 +1974,6 @@ export function evaluateLivePattern(
     newsDriven,
     tradePlan,
     filterAudit,
+    fortyBookAudit,
   };
 }

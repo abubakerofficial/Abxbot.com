@@ -177,3 +177,135 @@ test('buildVoiceAnnouncement announces Well, start trade now! on locked ENTRY in
   assert.match(urOtc, /Well, start trade now!/i);
 });
 
+test('BOOK_EXECUTION_MODULE_MAP maps all 40/40 TRADING_BOOKS to executable TypeScript modules', async () => {
+  const { BOOK_EXECUTION_MODULE_MAP } = await import('./fortyBookEngine');
+  assert.equal(Object.keys(BOOK_EXECUTION_MODULE_MAP).length, 40);
+  for (const book of TRADING_BOOKS) {
+    assert.ok(
+      BOOK_EXECUTION_MODULE_MAP[book.id] && BOOK_EXECUTION_MODULE_MAP[book.id].length > 5,
+      `Missing executable module mapping for book id "${book.id}"`
+    );
+  }
+});
+
+test('evaluateFortyBookKnowledge detects Kangaroo Tail, Z-Score mean reversion, and Horizon-Volatility Fit', async () => {
+  const { evaluateFortyBookKnowledge } = await import('./fortyBookEngine');
+  const tech = makeBullTech();
+
+  // Build 22 synthetic candles where prev bar is a huge bullish Kangaroo Tail below prior 6 lows
+  const candles = Array.from({ length: 22 }, (_, i) => {
+    const base = 1.084 + (i % 2 === 0 ? 0.0002 : -0.0002);
+    return {
+      time: 1700000000 + i * 300,
+      open: base,
+      high: base + 0.0005,
+      low: base - 0.0005,
+      close: base + 0.0001,
+      volume: 100,
+    };
+  });
+  // Bar 20 (prev closed): deep rejection wick below prior 6 lows, closing back inside
+  candles[20] = {
+    time: 1700000000 + 20 * 300,
+    open: 1.0842,
+    high: 1.0846,
+    low: 1.0815, // huge lower wick
+    close: 1.0844,
+    volume: 240,
+  };
+  // Bar 21 (current): turns up sharply after extreme low
+  candles[21] = {
+    time: 1700000000 + 21 * 300,
+    open: 1.0844,
+    high: 1.0852,
+    low: 1.0843,
+    close: 1.0850,
+    volume: 220,
+  };
+
+  const report = evaluateFortyBookKnowledge({
+    candles,
+    technical: tech,
+    timeframe: '5m',
+    expirySeconds: 300,
+    isCandidateUp: true,
+  });
+
+  assert.equal(report.totalLibraryBooks, 40);
+  assert.equal(report.mappedBooksCount, 40);
+  assert.equal(report.checks.length, 8);
+  const kangaroo = report.checks.find((c) => c.bookId === 'nekritin-naked-forex');
+  assert.equal(kangaroo?.status, 'PASS');
+  assert.equal(kangaroo?.bias, 'UP');
+  const horizon = report.checks.find((c) => c.bookId === 'schwager-new-wizards');
+  assert.equal(horizon?.status, 'PASS');
+
+  // Extreme Z-Score DOWN reversion test: last bar spikes far above mean then turns red
+  const zCandles = Array.from({ length: 22 }, (_, i) => ({
+    time: 1700000000 + i * 300,
+    open: 1.084,
+    high: 1.0843,
+    low: 1.0837,
+    close: 1.084 + (i % 2 === 0 ? 0.0001 : -0.0001),
+    volume: 100,
+  }));
+  zCandles[21] = {
+    time: 1700000000 + 21 * 300,
+    open: 1.0865,
+    high: 1.0866,
+    low: 1.0859,
+    close: 1.0860, // red close well above mean (+Z >= 1.9)
+    volume: 120,
+  };
+  const zReport = evaluateFortyBookKnowledge({
+    candles: zCandles,
+    technical: tech,
+    timeframe: '5m',
+    expirySeconds: 300,
+    isCandidateUp: false,
+  });
+  const zCheck = zReport.checks.find((c) => c.bookId === 'chan-quantitative');
+  assert.equal(zCheck?.status, 'PASS');
+  assert.equal(zCheck?.bias, 'DOWN');
+
+  // Dead flat volatility guard for New Market Wizards
+  const flatCandles = Array.from({ length: 22 }, (_, i) => ({
+    time: 1700000000 + i * 300,
+    open: 1.084,
+    high: 1.08401,
+    low: 1.08399,
+    close: 1.084,
+    volume: 10,
+  }));
+  const flatReport = evaluateFortyBookKnowledge({
+    candles: flatCandles,
+    technical: tech,
+    timeframe: '5m',
+    expirySeconds: 300,
+    isCandidateUp: true,
+  });
+  const flatCheck = flatReport.checks.find((c) => c.bookId === 'schwager-new-wizards');
+  assert.equal(flatCheck?.status, 'BLOCK');
+  assert.ok(flatReport.vetoReasonEn && flatReport.vetoReasonEn.length > 10);
+
+  // Confirm evaluateLivePattern attaches fortyBookAudit with mappedBooksCount === 40
+  const readout = evaluateLivePattern(
+    tech,
+    'EUR/USD',
+    '5m',
+    [],
+    300,
+    [],
+    candles,
+    'UPTREND',
+    null,
+    null,
+    Date.now(),
+    undefined,
+    { operatingMode: 'forex' }
+  );
+  assert.equal(readout?.fortyBookAudit?.mappedBooksCount, 40);
+  assert.equal(readout?.fortyBookAudit?.checks.length, 8);
+});
+
+
