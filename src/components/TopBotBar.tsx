@@ -257,6 +257,21 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
 
   const effectiveSession = sessionContext ?? getGlobalMarketSession(nowMs, assetName);
 
+  const lockedElapsedSec =
+    cyclePhase === 'LOCKED' && lockedCall
+      ? Math.max(0, Math.floor((nowMs - lockedCall.lockedAt) / 1000))
+      : 999;
+  const startWindowLeftSec =
+    cyclePhase === 'LOCKED' && lockedCall && lockedElapsedSec < 6
+      ? Math.max(1, 6 - lockedElapsedSec)
+      : 0;
+  const activeNewsTarget =
+    !otcOnlyMode &&
+    (marketIntelligence ?? livePattern?.marketIntelligence)?.newsTarget &&
+    (marketIntelligence ?? livePattern?.marketIntelligence)?.newsTarget?.mode !== 'NONE'
+      ? (marketIntelligence ?? livePattern?.marketIntelligence)?.newsTarget
+      : null;
+
   const activeDurationLabel =
     cyclePhase === 'LOCKED' && lockedCall
       ? formatDurationWordsEn(lockedCall.expirySeconds)
@@ -699,9 +714,13 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                       ? `تیار ہو جائیں (${cycleRemainingSec}s): ${assetName} پر ${tradeCycle.pending.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ لاک ہونے والی ہے!`
                       : `GET READY (${cycleRemainingSec}s): ${assetName} · ${tradeCycle.pending.direction} LOCKING NOW`
                     : cyclePhase === 'LOCKED' && lockedCall
-                      ? lang === 'ur'
-                        ? `لائیو ٹریڈ: ${assetName} · ${lockedCall.direction === 'UP' ? 'ابھی UP لگائیں' : 'ابھی DOWN لگائیں'} (${cycleRemainingSec}s)`
-                        : `ACTIVE TRADE: ${assetName} · TAKE ${lockedCall.direction} (${cycleRemainingSec}s)`
+                      ? startWindowLeftSec > 0
+                        ? lang === 'ur'
+                          ? `ویل! ابھی ٹریڈ سٹارٹ کریں (${startWindowLeftSec}s): ${assetName} · ${lockedCall.direction === 'UP' ? 'UP لگائیں' : 'DOWN لگائیں'} · ٹائم باقی ${cycleRemainingSec}s`
+                          : `WELL, START TRADE NOW! (${startWindowLeftSec}s) · ${assetName} · TAKE ${lockedCall.direction} · ${cycleRemainingSec}s left`
+                        : lang === 'ur'
+                          ? `لائیو ٹریڈ: ${assetName} · ${lockedCall.direction === 'UP' ? 'ابھی UP لگائیں' : 'ابھی DOWN لگائیں'} (${cycleRemainingSec}s)`
+                          : `ACTIVE TRADE: ${assetName} · TAKE ${lockedCall.direction} (${cycleRemainingSec}s)`
                       : spotlightPair
                         ? forexOnlyMode
                           ? lang === 'ur'
@@ -1315,22 +1334,47 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 : signal.macroCycle1mEn ?? mtfMatrix?.macroCycle1mEn}
             </p>
           )}
-          {(signal.newsAnalysisEn || marketIntelligence?.analystVerdictEn) && (
-            <p
+          {!otcOnlyMode && (signal.newsAnalysisEn || marketIntelligence?.analystVerdictEn || activeNewsTarget) && (
+            <div
               data-testid="top-news-brain-line"
               dir={lang === 'ur' ? 'rtl' : 'ltr'}
-              className={`text-[11px] text-amber-200/90 ${lang === 'ur' ? 'urdu-text' : ''}`}
+              className={`text-[11px] text-amber-200/90 flex flex-wrap items-center gap-1.5 ${lang === 'ur' ? 'urdu-text' : ''}`}
             >
-              <span className="font-bold text-amber-300 mr-1.5">
+              <span className="font-bold text-amber-300">
                 {lang === 'ur' ? 'نیوز برین:' : 'News Brain:'}
               </span>
-              {lang === 'ur'
-                ? signal.newsAnalysisUr ??
-                  marketIntelligence?.analystVerdictUr ??
-                  signal.newsAnalysisEn ??
-                  marketIntelligence?.analystVerdictEn
-                : signal.newsAnalysisEn ?? marketIntelligence?.analystVerdictEn}
-            </p>
+              {activeNewsTarget && (
+                <span
+                  data-testid="news-target-badge"
+                  className={`inline-flex items-center px-1.5 py-0.5 rounded border font-mono text-[10px] font-bold ${
+                    activeNewsTarget.mode === 'LIVE_TARGET'
+                      ? activeNewsTarget.direction === 'UP'
+                        ? 'border-emerald-500/50 bg-emerald-950/60 text-emerald-200'
+                        : 'border-red-500/50 bg-red-950/60 text-red-200'
+                      : activeNewsTarget.mode === 'PRE_RELEASE_FREEZE'
+                        ? 'border-amber-500/50 bg-amber-950/60 text-amber-200'
+                        : 'border-sky-500/45 bg-sky-950/50 text-sky-200'
+                  }`}
+                >
+                  {activeNewsTarget.mode === 'LIVE_TARGET'
+                    ? `LIVE TARGET ${activeNewsTarget.direction}`
+                    : activeNewsTarget.mode === 'PRE_RELEASE_FREEZE'
+                      ? `PRE-RELEASE · ${activeNewsTarget.direction}`
+                      : `UPCOMING TARGET ${activeNewsTarget.direction}`}
+                </span>
+              )}
+              <span>
+                {lang === 'ur'
+                  ? activeNewsTarget?.headlineUr ??
+                    signal.newsAnalysisUr ??
+                    marketIntelligence?.analystVerdictUr ??
+                    signal.newsAnalysisEn ??
+                    marketIntelligence?.analystVerdictEn
+                  : activeNewsTarget?.headlineEn ??
+                    signal.newsAnalysisEn ??
+                    marketIntelligence?.analystVerdictEn}
+              </span>
+            </div>
           )}
           {!isMarketClosed && (activeTargetWindow || activeExitRule) && (
             <div
@@ -1563,20 +1607,44 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               </p>
             )}
 
-            {(marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictEn && (
-              <p
+            {!otcOnlyMode && ((marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictEn || activeNewsTarget) && (
+              <div
                 data-testid="top-news-brain-line"
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                className={`text-[11px] text-amber-200/90 ${lang === 'ur' ? 'urdu-text' : ''}`}
+                className={`text-[11px] text-amber-200/90 flex flex-wrap items-center gap-1.5 ${lang === 'ur' ? 'urdu-text' : ''}`}
               >
-                <span className="font-bold text-amber-300 mr-1.5">
+                <span className="font-bold text-amber-300">
                   {lang === 'ur' ? 'نیوز برین:' : 'News Brain:'}
                 </span>
-                {lang === 'ur'
-                  ? (marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictUr ??
-                    (marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictEn
-                  : (marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictEn}
-              </p>
+                {activeNewsTarget && (
+                  <span
+                    data-testid="news-target-badge"
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded border font-mono text-[10px] font-bold ${
+                      activeNewsTarget.mode === 'LIVE_TARGET'
+                        ? activeNewsTarget.direction === 'UP'
+                          ? 'border-emerald-500/50 bg-emerald-950/60 text-emerald-200'
+                          : 'border-red-500/50 bg-red-950/60 text-red-200'
+                        : activeNewsTarget.mode === 'PRE_RELEASE_FREEZE'
+                          ? 'border-amber-500/50 bg-amber-950/60 text-amber-200'
+                          : 'border-sky-500/45 bg-sky-950/50 text-sky-200'
+                    }`}
+                  >
+                    {activeNewsTarget.mode === 'LIVE_TARGET'
+                      ? `LIVE TARGET ${activeNewsTarget.direction}`
+                      : activeNewsTarget.mode === 'PRE_RELEASE_FREEZE'
+                        ? `PRE-RELEASE · ${activeNewsTarget.direction}`
+                        : `UPCOMING TARGET ${activeNewsTarget.direction}`}
+                  </span>
+                )}
+                <span>
+                  {lang === 'ur'
+                    ? activeNewsTarget?.headlineUr ??
+                      (marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictUr ??
+                      (marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictEn
+                    : activeNewsTarget?.headlineEn ??
+                      (marketIntelligence ?? livePattern?.marketIntelligence)?.analystVerdictEn}
+                </span>
+              </div>
             )}
 
             {!isMarketClosed && (activeTargetWindow || activeExitRule) && (

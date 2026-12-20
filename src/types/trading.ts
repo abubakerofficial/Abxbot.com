@@ -153,7 +153,24 @@ export interface ForexFactoryEvent {
   status: 'UPCOMING' | 'LIVE_WINDOW' | 'RECENT';
   forecast: string;
   previous: string;
+  actual?: string;
   eventBias: 'UP' | 'DOWN' | 'NEUTRAL';
+}
+
+export interface NewsTargetPlan {
+  mode: 'LIVE_TARGET' | 'PRE_RELEASE_FREEZE' | 'UPCOMING_TARGET' | 'NONE';
+  direction: 'UP' | 'DOWN' | 'NEUTRAL';
+  eventTitle?: string;
+  country?: string;
+  impact?: 'HIGH' | 'MEDIUM' | 'LOW';
+  minutesUntil?: number;
+  pktTimeLabel?: string;
+  actual?: string;
+  forecast?: string;
+  previous?: string;
+  headlineEn: string;
+  headlineUr: string;
+  confidenceBoost: number;
 }
 
 export interface HorizonSnapshot {
@@ -202,6 +219,7 @@ export interface MarketIntelligenceReport {
   economicCalendar?: ForexFactoryEvent[];
   nextHighImpactEvent?: ForexFactoryEvent | null;
   newsFreezeActive?: boolean;
+  newsTarget?: NewsTargetPlan;
   analystVerdictEn?: string;
   analystVerdictUr?: string;
   summaryEn: string;

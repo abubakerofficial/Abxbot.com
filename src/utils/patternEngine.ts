@@ -707,7 +707,29 @@ export function evaluateLivePattern(
       );
     }
 
-    if (effectiveIntel.newsBias === 'UP') {
+    const nt = effectiveIntel.newsTarget;
+    if (nt && nt.mode === 'LIVE_TARGET' && nt.direction !== 'NEUTRAL') {
+      const boost = Math.max(14, nt.confidenceBoost || 18);
+      if (nt.direction === 'UP') {
+        bullScore += boost;
+        if (effectiveIntel.consensusDirection !== 'UP') bullChecks++;
+        bullReasons.unshift(`LIVE News Target UP${nt.eventTitle ? `: ${nt.eventTitle.slice(0, 32)}` : ''}`);
+      } else {
+        bearScore += boost;
+        if (effectiveIntel.consensusDirection !== 'DOWN') bearChecks++;
+        bearReasons.unshift(`LIVE News Target DOWN${nt.eventTitle ? `: ${nt.eventTitle.slice(0, 32)}` : ''}`);
+      }
+    } else if (nt && nt.mode === 'UPCOMING_TARGET' && nt.direction !== 'NEUTRAL' && nt.confidenceBoost > 0) {
+      if (nt.direction === 'UP') {
+        bullScore += nt.confidenceBoost;
+        if (effectiveIntel.consensusDirection !== 'UP') bullChecks++;
+        bullReasons.unshift(`Upcoming News Target UP${nt.eventTitle ? `: ${nt.eventTitle.slice(0, 28)}` : ''}`);
+      } else {
+        bearScore += nt.confidenceBoost;
+        if (effectiveIntel.consensusDirection !== 'DOWN') bearChecks++;
+        bearReasons.unshift(`Upcoming News Target DOWN${nt.eventTitle ? `: ${nt.eventTitle.slice(0, 28)}` : ''}`);
+      }
+    } else if (effectiveIntel.newsBias === 'UP') {
       bullScore += highImpactCount > 0 ? 18 : 11;
       if (effectiveIntel.consensusDirection !== 'UP') bullChecks++;
       bullReasons.unshift(`News Brain UP${highImpactCount > 0 ? ' (High-Impact Catalyst)' : ''}`);
@@ -1079,12 +1101,17 @@ export function evaluateLivePattern(
   const blockedByForexFactoryFreeze = Boolean(
     !isOtcMode && effectiveIntel?.newsFreezeActive && effectiveIntel?.nextHighImpactEvent
   );
+  const liveNewsTarget = !isOtcMode ? effectiveIntel?.newsTarget : undefined;
   const blockedByNewsShock = Boolean(
     !isScalpHorizon &&
-      hasHighImpactNews &&
       effectiveIntel &&
-      ((isCandidateUp && effectiveIntel.newsBias === 'DOWN') ||
-        (!isCandidateUp && effectiveIntel.newsBias === 'UP'))
+      ((liveNewsTarget?.mode === 'LIVE_TARGET' &&
+        liveNewsTarget.direction !== 'NEUTRAL' &&
+        ((isCandidateUp && liveNewsTarget.direction === 'DOWN') ||
+          (!isCandidateUp && liveNewsTarget.direction === 'UP'))) ||
+        (hasHighImpactNews &&
+          ((isCandidateUp && effectiveIntel.newsBias === 'DOWN') ||
+            (!isCandidateUp && effectiveIntel.newsBias === 'UP'))))
   );
 
   const closedBarOpposesCandidate = Boolean(
@@ -1295,8 +1322,8 @@ export function evaluateLivePattern(
     },
     {
       id: 'news',
-      labelEn: 'Upcoming News Freeze (Ignores Past)',
-      labelUr: 'آنے والی نیوز فریز (پرانی نیوز اگنور)',
+      labelEn: 'News Brain Target (Live & Tomorrow)',
+      labelUr: 'نیوز برین ٹارگٹ (ابھی اور کل کی نیوز)',
       status: isOtcMode
         ? 'OFF'
         : blockedByForexFactoryFreeze || blockedByNewsShock
@@ -1304,15 +1331,27 @@ export function evaluateLivePattern(
           : 'PASS',
       detailEn: isOtcMode
         ? 'AUTO-OFF in OTC'
-        : upcomingHighNews
-          ? `${upcomingHighNews.country} ${upcomingHighNews.title.slice(0, 28)} (${upcomingHighNews.minutesUntil}m)`
-          : 'No upcoming high-impact shock',
+        : liveNewsTarget && liveNewsTarget.mode === 'LIVE_TARGET' && liveNewsTarget.direction !== 'NEUTRAL'
+          ? `LIVE TARGET ${liveNewsTarget.direction}: ${(liveNewsTarget.eventTitle ?? 'News').slice(0, 28)}`
+          : liveNewsTarget && liveNewsTarget.mode === 'PRE_RELEASE_FREEZE'
+            ? `PRE-RELEASE WAIT (${liveNewsTarget.minutesUntil ?? 0}m) · Target ${liveNewsTarget.direction}`
+            : liveNewsTarget && liveNewsTarget.mode === 'UPCOMING_TARGET'
+              ? `${liveNewsTarget.direction !== 'NEUTRAL' ? `TARGET ${liveNewsTarget.direction}` : 'WATCH'}: ${(liveNewsTarget.eventTitle ?? '').slice(0, 24)} (${liveNewsTarget.pktTimeLabel ?? ''})`
+              : upcomingHighNews
+                ? `${upcomingHighNews.country} ${upcomingHighNews.title.slice(0, 28)} (${upcomingHighNews.minutesUntil}m)`
+                : 'No upcoming or live news target',
       detailUr: isOtcMode
         ? 'OTC میں خودکار بند'
-        : upcomingHighNews
-          ? `${upcomingHighNews.country} ${upcomingHighNews.title.slice(0, 24)} (${upcomingHighNews.minutesUntil}m بعد)`
-          : 'کوئی آنے والی بڑی نیوز نہیں',
-      sourceNote: 'Donnelly Alpha Trader / Harris',
+        : liveNewsTarget && liveNewsTarget.mode === 'LIVE_TARGET' && liveNewsTarget.direction !== 'NEUTRAL'
+          ? `لائیو ٹارگٹ ${liveNewsTarget.direction === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'}: ${(liveNewsTarget.eventTitle ?? 'نیوز').slice(0, 24)}`
+          : liveNewsTarget && liveNewsTarget.mode === 'PRE_RELEASE_FREEZE'
+            ? `ریلیز سے پہلے احتیاط (${liveNewsTarget.minutesUntil ?? 0}m) · ٹارگٹ ${liveNewsTarget.direction}`
+            : liveNewsTarget && liveNewsTarget.mode === 'UPCOMING_TARGET'
+              ? `${liveNewsTarget.direction === 'UP' ? 'کل/آنے والا ٹارگٹ UP' : liveNewsTarget.direction === 'DOWN' ? 'کل/آنے والا ٹارگٹ DOWN' : 'نیوز الرٹ'}: ${(liveNewsTarget.eventTitle ?? '').slice(0, 20)}`
+              : upcomingHighNews
+                ? `${upcomingHighNews.country} ${upcomingHighNews.title.slice(0, 24)} (${upcomingHighNews.minutesUntil}m)`
+                : 'کوئی ابھی یا کل کی بڑی نیوز نہیں',
+      sourceNote: 'Donnelly Alpha Trader / Forex Factory',
     },
     {
       id: 'multisource',

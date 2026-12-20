@@ -102,3 +102,78 @@ test('evaluateLivePattern populates 12-item filterAudit and isolates OTC AUTO-OF
   assert.equal(otcMulti?.status, 'OFF');
   assert.equal(otcSpread?.status, 'OFF');
 });
+
+test('parseForexFactoryCalendar targets just-released news using ACTUAL vs FORECAST surprise and plans tomorrow news', () => {
+  const nowMs = Date.UTC(2026, 11, 21, 13, 35, 0);
+  const justReleasedIso = new Date(nowMs - 5 * 60_000).toISOString();
+  const tomorrowIso = new Date(nowMs + 18 * 3600_000).toISOString();
+
+  // Case 1: Just-released USD CPI came BELOW forecast (actual 2.8% vs forecast 3.2%) => weaker USD => EUR/USD UP!
+  const live = parseForexFactoryCalendar(
+    [
+      {
+        title: 'CPI m/m',
+        country: 'USD',
+        date: justReleasedIso,
+        impact: 'High',
+        actual: '2.8%',
+        forecast: '3.2%',
+        previous: '3.1%',
+      },
+    ],
+    'EURUSDT',
+    'EUR/USD',
+    nowMs
+  );
+  assert.equal(live.newsFreezeActive, false, 'released news should switch to LIVE_TARGET instead of blind freeze');
+  assert.equal(live.newsTarget.mode, 'LIVE_TARGET');
+  assert.equal(live.newsTarget.direction, 'UP');
+  assert.ok(live.newsTarget.confidenceBoost >= 20);
+  assert.match(live.newsTarget.headlineEn, /LIVE NEWS TARGET UP/i);
+
+  // Case 2: Tomorrow High-Impact NFP stronger USD forecast => EUR/USD DOWN target plan
+  const tomorrow = parseForexFactoryCalendar(
+    [
+      {
+        title: 'Non-Farm Employment Change',
+        country: 'USD',
+        date: tomorrowIso,
+        impact: 'High',
+        forecast: '260K',
+        previous: '180K',
+      },
+    ],
+    'EURUSDT',
+    'EUR/USD',
+    nowMs
+  );
+  assert.equal(tomorrow.newsFreezeActive, false);
+  assert.equal(tomorrow.newsTarget.mode, 'UPCOMING_TARGET');
+  assert.equal(tomorrow.newsTarget.direction, 'DOWN');
+  assert.match(tomorrow.newsTarget.headlineEn, /TOMORROW\/UPCOMING NEWS TARGET DOWN/i);
+});
+
+test('buildVoiceAnnouncement announces Well, start trade now! on locked ENTRY in EN and UR', async () => {
+  const { buildVoiceAnnouncement } = await import('./pipWidget');
+  const enFx = buildVoiceAnnouncement({
+    event: 'ENTRY',
+    assetName: 'EUR/USD',
+    direction: 'UP',
+    confidence: 88,
+    expiryLabel: '5m',
+    marketMode: 'forex',
+    lang: 'en',
+  });
+  const urOtc = buildVoiceAnnouncement({
+    event: 'ENTRY',
+    assetName: 'EUR/USD (OTC)',
+    direction: 'DOWN',
+    confidence: 85,
+    expiryLabel: '5m',
+    marketMode: 'otc',
+    lang: 'ur',
+  });
+  assert.match(enFx, /Well, start trade now!/i);
+  assert.match(urOtc, /Well, start trade now!/i);
+});
+

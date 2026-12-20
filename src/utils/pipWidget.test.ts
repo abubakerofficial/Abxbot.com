@@ -225,7 +225,7 @@ test('buildVoiceAnnouncement names exact pair, direction, WIN/LOSS outcome, and 
     expiryLabel: '1m',
     lang: 'en',
   });
-  assert.match(entryMsg, /Let's take next trade/i);
+  assert.match(entryMsg, /Well, start trade now!/i);
   assert.match(entryMsg, /USDC USDT/);
   assert.match(entryMsg, /UP/);
 

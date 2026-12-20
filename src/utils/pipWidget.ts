@@ -741,12 +741,12 @@ export function buildVoiceAnnouncement(params: {
     if (params.marketMode === 'forex') {
       const pipNote = params.pipSummary ? ` ${params.pipSummary}` : '';
       return params.lang === 'ur'
-        ? `Forex entry confirm! Ab ${spokenAsset} par ${forexDir} trade lein, ${dur}${conf}.${pipNote}`
-        : `Forex trade confirmed! Take ${forexDir} on ${spokenAsset} for ${dur}${conf}.${pipNote}`;
+        ? `Well, start trade now! Forex entry confirm! Ab ${spokenAsset} par ${forexDir} trade lagayein, ${dur}${conf}.${pipNote}`
+        : `Well, start trade now! Forex trade confirmed! Take ${forexDir} on ${spokenAsset} for ${dur}${conf}.${pipNote}`;
     }
     return params.lang === 'ur'
-      ? `Ab ${dir} trade lein! ${spokenAsset}, ${dur}${conf}. ${dur} baad profit par trade end aur close karein.`
-      : `Let's take next trade! Take ${dir} on ${spokenAsset} for ${dur}${conf}. End trade after ${dur} on profit target.`;
+      ? `Well, start trade now! Ab ${spokenAsset} par ${dir} trade lagayein, ${dur}${conf}. ${dur} baad profit par trade close karein.`
+      : `Well, start trade now! Take ${dir} on ${spokenAsset} for ${dur}${conf}. End trade after ${dur} on profit target.`;
   }
 
   // SETTLED
@@ -1279,6 +1279,61 @@ export function playConfirmedEntryAlert(
     'ENTRY',
     `ENTRY:${marketMode ?? 'auto'}:${assetName}:${direction}`
   );
+}
+
+/**
+ * Fires during the first 6 seconds after a trade LOCKS on the board so the trader
+ * unmistakably hears the trade has started and sees the initial back-countdown even while multitasking.
+ */
+export function playTradeStartCountdownTick(
+  secondsLeftInStartWindow: number,
+  direction: 'UP' | 'DOWN',
+  soundEnabled: boolean,
+  speakVoice: boolean,
+  lang: Language = 'en'
+): void {
+  if (typeof window === 'undefined') return;
+  const sec = Math.max(0, Math.min(6, Math.round(secondsLeftInStartWindow)));
+  if (sec <= 0) return;
+
+  if (soundEnabled) {
+    // Crisp, distinct ascending/descending tick tone each second of the 6s start window
+    const freq =
+      sec === 1
+        ? direction === 'UP'
+          ? 1046.5
+          : 783.99
+        : 620 + (6 - sec) * 55;
+    playToneSequence([
+      { freq, start: 0, duration: sec === 1 ? 0.16 : 0.08, type: 'triangle', gain: sec === 1 ? 0.12 : 0.075 },
+    ]);
+    if (sec === 6 || sec === 3 || sec === 1) {
+      triggerMobileVibration([sec === 1 ? 140 : 60]);
+    }
+  }
+
+  // Only speak the remaining back-countdown seconds if the initial "Well, start trade now!" sentence isn't still mid-word
+  if (speakVoice && 'speechSynthesis' in window) {
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth.speaking && !activeAudioEl) {
+        const text =
+          sec === 1
+            ? lang === 'ur'
+              ? '1 second — trade live!'
+              : '1 — trade live!'
+            : `${sec}`;
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = lang === 'ur' ? 'en-US' : 'en-US';
+        utter.rate = 1.15;
+        utter.pitch = 1.05;
+        utter.volume = 0.95;
+        synth.speak(utter);
+      }
+    } catch {
+      // Never block live trade countdown on TTS exceptions
+    }
+  }
 }
 
 export function playCycleSettledAlert(

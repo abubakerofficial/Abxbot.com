@@ -47,6 +47,7 @@ import {
   playMarketClosedAlert,
   playMarketStatusVoiceBriefing,
   playSignalSoundAndVoice,
+  playTradeStartCountdownTick,
   renderPipWidgetCanvas,
   setVoiceActiveTradeLock,
   speakTradeVoice,
@@ -362,6 +363,7 @@ export default function App() {
   const lastPreAlertAtRef = useRef<number>(0);
   const lastReadyAtRef = useRef<number>(0);
   const lastLockedCycleIdRef = useRef<string>('');
+  const lastStartTickKeyRef = useRef<string>('');
   const lastSettledCycleIdRef = useRef<string>('');
   const lastClosedAnnouncedKeyRef = useRef<string>('');
   const lastBriefedPairRef = useRef<string>('');
@@ -373,6 +375,24 @@ export default function App() {
   useEffect(() => {
     tradesRef.current = trades;
   }, [trades]);
+
+  // First 6 seconds after a trade LOCKS on the board: emit rhythmic audible/spoken back-countdown (6 → 5 → 4 → 3 → 2 → 1)
+  useEffect(() => {
+    if (tradeCycle.phase !== 'LOCKED' || !tradeCycle.locked) return;
+    const locked = tradeCycle.locked;
+    if (!soundAlerts && !voiceAlerts) return;
+    const checkStartWindow = () => {
+      const elapsedSec = Math.floor((Date.now() - locked.lockedAt) / 1000);
+      if (elapsedSec < 1 || elapsedSec > 6) return;
+      const startLeft = Math.max(1, 7 - elapsedSec); // 6,5,4,3,2,1
+      const tickKey = `${locked.id}:${startLeft}`;
+      if (lastStartTickKeyRef.current === tickKey) return;
+      lastStartTickKeyRef.current = tickKey;
+      playTradeStartCountdownTick(startLeft, locked.direction, soundAlerts, voiceAlerts, lang);
+    };
+    const timer = window.setInterval(checkStartWindow, 250);
+    return () => window.clearInterval(timer);
+  }, [tradeCycle.phase, tradeCycle.locked, soundAlerts, voiceAlerts, lang]);
 
   useEffect(() => {
     candlesRef.current = candles;

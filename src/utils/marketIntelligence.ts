@@ -5,6 +5,7 @@ import type {
   MarketIntelligenceReport,
   MarketIntelligenceSource,
   NewsCatalystEvent,
+  NewsTargetPlan,
 } from '../types/trading.ts';
 import { fetchSwissquoteQuote } from './marketFeed.ts';
 
@@ -33,6 +34,7 @@ export interface RawForexFactoryItem {
   impact?: string;
   forecast?: string;
   previous?: string;
+  actual?: string;
 }
 
 let ffCalendarCache: { fetchedAt: number; items: RawForexFactoryItem[] } | null = null;
@@ -96,6 +98,26 @@ function getRelevantCurrencies(symbol: string, displayName: string): Set<string>
  * Computes exact PKT time, countdown in minutes, impact tier, directional forecast bias,
  * and pre/post-news freeze window around High-Impact releases.
  */
+export function formatNewsCountdown(minutesUntil: number): string {
+  if (minutesUntil === 0) return 'NOW';
+  const abs = Math.abs(minutesUntil);
+  const label =
+    abs >= 120
+      ? `${Math.floor(abs / 60)}h ${abs % 60}m`
+      : `${abs}m`;
+  return minutesUntil > 0 ? `in ${label}` : `${label} ago`;
+}
+
+export function buildEmptyNewsTarget(displayName: string): NewsTargetPlan {
+  return {
+    mode: 'NONE',
+    direction: 'NEUTRAL',
+    headlineEn: `No major upcoming or just-released news target on ${displayName}.`,
+    headlineUr: `${displayName} پر ابھی یا کل کی کوئی بڑی ٹارگٹ نیوز نہیں۔`,
+    confidenceBoost: 0,
+  };
+}
+
 export function parseForexFactoryCalendar(
   rawItems: RawForexFactoryItem[],
   symbol: string,
@@ -106,9 +128,16 @@ export function parseForexFactoryCalendar(
   nextHighImpactEvent: ForexFactoryEvent | null;
   newsFreezeActive: boolean;
   calendarBias: 'UP' | 'DOWN' | 'NEUTRAL';
+  newsTarget: NewsTargetPlan;
 } {
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
-    return { events: [], nextHighImpactEvent: null, newsFreezeActive: false, calendarBias: 'NEUTRAL' };
+    return {
+      events: [],
+      nextHighImpactEvent: null,
+      newsFreezeActive: false,
+      calendarBias: 'NEUTRAL',
+      newsTarget: buildEmptyNewsTarget(displayName),
+    };
   }
 
   const relevantCurrencies = getRelevantCurrencies(symbol, displayName);
@@ -135,34 +164,50 @@ export function parseForexFactoryCalendar(
     const eventMs = Date.parse(dateIso);
     if (!Number.isFinite(eventMs)) continue;
     const minutesUntil = Math.round((eventMs - nowMs) / 60_000);
-    // Focus strictly on UPCOMING news (keep only a brief 5-minute active release dust-settling window, ignore past news!)
-    if (minutesUntil < -5 || minutesUntil > 2160) continue;
+    // Keep: just-released LIVE momentum window (-20m..0m), pre-release guard (0..+10m), and upcoming/tomorrow (+10m..+36h)
+    if (minutesUntil < -20 || minutesUntil > 2160) continue;
 
     const status: ForexFactoryEvent['status'] =
-      minutesUntil >= -5 && minutesUntil <= 12
-        ? 'LIVE_WINDOW'
-        : 'UPCOMING';
+      minutesUntil < 0
+        ? 'RECENT'
+        : minutesUntil <= 12
+          ? 'LIVE_WINDOW'
+          : 'UPCOMING';
 
     const forecast = String(item.forecast ?? '').trim();
     const previous = String(item.previous ?? '').trim();
+    const actual = String(item.actual ?? '').trim();
 
-    // Directional expectation when numeric forecast differs from previous
+    // Directional expectation:
+    // Priority 1: ACTUAL vs FORECAST (true institutional news surprise on live release!)
+    // Priority 2: FORECAST vs PREVIOUS (upcoming / tomorrow expectation)
     let eventBias: ForexFactoryEvent['eventBias'] = 'NEUTRAL';
+    const aVal = parseNumericMetric(actual);
     const fVal = parseNumericMetric(forecast);
     const pVal = parseNumericMetric(previous);
-    if (fVal !== null && pVal !== null && Math.abs(fVal - pVal) > 1e-6) {
-      const lowerTitle = title.toLowerCase();
-      // Unemployment rate / jobless claims: lower number = stronger currency
-      const inverseMetric = /(unemployment|jobless|claims)/.test(lowerTitle);
-      const currencyBullish = inverseMetric ? fVal < pVal : fVal > pVal;
+    const lowerTitle = title.toLowerCase();
+    // Unemployment rate / jobless claims: lower number = stronger currency
+    const inverseMetric = /(unemployment|jobless|claims)/.test(lowerTitle);
 
+    const resolvePairBias = (currencyBullish: boolean): 'UP' | 'DOWN' | 'NEUTRAL' => {
       if (country === 'USD' && isGoldCryptoOrQuoteUsd) {
-        eventBias = currencyBullish ? 'DOWN' : 'UP';
-      } else if (country === baseCurr) {
-        eventBias = currencyBullish ? 'UP' : 'DOWN';
-      } else if (country === quoteCurr) {
-        eventBias = currencyBullish ? 'DOWN' : 'UP';
+        return currencyBullish ? 'DOWN' : 'UP';
       }
+      if (country === baseCurr) {
+        return currencyBullish ? 'UP' : 'DOWN';
+      }
+      if (country === quoteCurr) {
+        return currencyBullish ? 'DOWN' : 'UP';
+      }
+      return 'NEUTRAL';
+    };
+
+    if (aVal !== null && fVal !== null && Math.abs(aVal - fVal) > 1e-6) {
+      const currencyBullish = inverseMetric ? aVal < fVal : aVal > fVal;
+      eventBias = resolvePairBias(currencyBullish);
+    } else if (fVal !== null && pVal !== null && Math.abs(fVal - pVal) > 1e-6) {
+      const currencyBullish = inverseMetric ? fVal < pVal : fVal > pVal;
+      eventBias = resolvePairBias(currencyBullish);
     }
 
     parsed.push({
@@ -177,14 +222,15 @@ export function parseForexFactoryCalendar(
       status,
       forecast,
       previous,
+      actual: actual || undefined,
       eventBias,
     });
   }
 
-  // Sort LIVE_WINDOW first, then nearest upcoming HIGH impact, then chronological
+  // Sort LIVE_WINDOW & JUST-RELEASED (RECENT) first, then nearest UPCOMING
   parsed.sort((a, b) => {
     const rank = (e: ForexFactoryEvent) =>
-      e.status === 'LIVE_WINDOW' ? 0 : e.status === 'UPCOMING' ? 1 : 2;
+      e.status === 'LIVE_WINDOW' ? 0 : e.status === 'RECENT' ? 1 : 2;
     const ra = rank(a);
     const rb = rank(b);
     if (ra !== rb) return ra - rb;
@@ -194,16 +240,28 @@ export function parseForexFactoryCalendar(
   const events = parsed.slice(0, 6);
   const nextHighImpactEvent =
     events.find((e) => e.impact === 'HIGH' && (e.status === 'LIVE_WINDOW' || e.status === 'UPCOMING')) ??
+    events.find((e) => e.impact === 'HIGH' && e.status === 'RECENT') ??
     null;
-  const newsFreezeActive = Boolean(
-    events.some((e) => e.impact === 'HIGH' && e.minutesUntil >= -5 && e.minutesUntil <= 12)
-  );
 
-  // Near-term UPCOMING (within next 120 min) bias across high/medium events — ignores past releases
+  // Strict pre-release whipsaw guard (0..+12m before HIGH impact drop).
+  // Once news has ACTUALLY released (minutesUntil < 0), we switch to LIVE_TARGET momentum mode instead of blindly freezing!
+  const preReleaseHigh = events.find(
+    (e) => e.impact === 'HIGH' && e.minutesUntil > 0 && e.minutesUntil <= 12
+  );
+  const justReleasedDirectional = events.find(
+    (e) =>
+      e.minutesUntil <= 0 &&
+      e.minutesUntil >= -20 &&
+      (e.impact === 'HIGH' || e.impact === 'MEDIUM') &&
+      e.eventBias !== 'NEUTRAL'
+  );
+  const newsFreezeActive = Boolean(preReleaseHigh);
+
+  // Near-term bias across just-released (-20..0) and upcoming (0..+120m) events
   let biasPts = 0;
   for (const e of events) {
-    if (e.minutesUntil >= -5 && e.minutesUntil <= 120) {
-      const w = e.impact === 'HIGH' ? 2 : 1;
+    if (e.minutesUntil >= -20 && e.minutesUntil <= 120) {
+      const w = e.impact === 'HIGH' ? (e.actual ? 3 : 2) : 1;
       if (e.eventBias === 'UP') biasPts += w;
       else if (e.eventBias === 'DOWN') biasPts -= w;
     }
@@ -211,7 +269,90 @@ export function parseForexFactoryCalendar(
   const calendarBias: 'UP' | 'DOWN' | 'NEUTRAL' =
     biasPts >= 2 ? 'UP' : biasPts <= -2 ? 'DOWN' : 'NEUTRAL';
 
-  return { events, nextHighImpactEvent, newsFreezeActive, calendarBias };
+  // Build explicit NewsTargetPlan covering LIVE released news, PRE-RELEASE guard, and TOMORROW/UPCOMING news!
+  let newsTarget: NewsTargetPlan = buildEmptyNewsTarget(displayName);
+  if (justReleasedDirectional) {
+    const dir = justReleasedDirectional.eventBias;
+    const isActualSurprise = Boolean(justReleasedDirectional.actual && justReleasedDirectional.forecast);
+    const whenText = formatNewsCountdown(justReleasedDirectional.minutesUntil);
+    const nums = isActualSurprise
+      ? `Actual ${justReleasedDirectional.actual} vs Forecast ${justReleasedDirectional.forecast}`
+      : justReleasedDirectional.forecast
+        ? `Forecast ${justReleasedDirectional.forecast} vs Prev ${justReleasedDirectional.previous || '—'}`
+        : '';
+    newsTarget = {
+      mode: 'LIVE_TARGET',
+      direction: dir,
+      eventTitle: justReleasedDirectional.title,
+      country: justReleasedDirectional.country,
+      impact: justReleasedDirectional.impact,
+      minutesUntil: justReleasedDirectional.minutesUntil,
+      pktTimeLabel: justReleasedDirectional.pktTimeLabel,
+      actual: justReleasedDirectional.actual,
+      forecast: justReleasedDirectional.forecast,
+      previous: justReleasedDirectional.previous,
+      confidenceBoost: justReleasedDirectional.impact === 'HIGH' ? (isActualSurprise ? 24 : 20) : 14,
+      headlineEn: `LIVE NEWS TARGET ${dir}: ${justReleasedDirectional.country} ${justReleasedDirectional.title} (${whenText})${nums ? ` · ${nums}` : ''} — follow post-release ${dir} momentum.`,
+      headlineUr: `لائیو نیوز ٹارگٹ ${dir === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'}: ${justReleasedDirectional.country} ${justReleasedDirectional.title} (${whenText})${nums ? ` · ${nums}` : ''} — نیوز کے مطابق مارکیٹ ${dir === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹارگٹ ہے۔`,
+    };
+  } else if (preReleaseHigh) {
+    const dir = preReleaseHigh.eventBias;
+    const whenText = formatNewsCountdown(preReleaseHigh.minutesUntil);
+    const planHintEn =
+      dir !== 'NEUTRAL'
+        ? ` Expected target after drop: ${dir} (Forecast ${preReleaseHigh.forecast || '—'} vs Prev ${preReleaseHigh.previous || '—'}).`
+        : '';
+    const planHintUr =
+      dir !== 'NEUTRAL'
+        ? ` ریلیز کے بعد متوقع ٹارگٹ: ${dir === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'}۔`
+        : '';
+    newsTarget = {
+      mode: 'PRE_RELEASE_FREEZE',
+      direction: dir,
+      eventTitle: preReleaseHigh.title,
+      country: preReleaseHigh.country,
+      impact: preReleaseHigh.impact,
+      minutesUntil: preReleaseHigh.minutesUntil,
+      pktTimeLabel: preReleaseHigh.pktTimeLabel,
+      forecast: preReleaseHigh.forecast,
+      previous: preReleaseHigh.previous,
+      confidenceBoost: 0,
+      headlineEn: `PRE-RELEASE GUARD (${whenText}): ${preReleaseHigh.country} ${preReleaseHigh.title} at ${preReleaseHigh.pktTimeLabel}.${planHintEn}`,
+      headlineUr: `نیوز ریلیز سے پہلے احتیاط (${whenText}): ${preReleaseHigh.country} ${preReleaseHigh.title} (${preReleaseHigh.pktTimeLabel})۔${planHintUr}`,
+    };
+  } else {
+    const upcomingDirectional =
+      events.find((e) => e.minutesUntil > 12 && e.impact === 'HIGH' && e.eventBias !== 'NEUTRAL') ??
+      events.find((e) => e.minutesUntil > 12 && e.minutesUntil <= 180 && e.eventBias !== 'NEUTRAL') ??
+      events.find((e) => e.minutesUntil > 12 && e.impact === 'HIGH') ??
+      null;
+    if (upcomingDirectional) {
+      const dir = upcomingDirectional.eventBias;
+      const whenText = formatNewsCountdown(upcomingDirectional.minutesUntil);
+      const isTomorrow = upcomingDirectional.minutesUntil >= 360;
+      const nums = upcomingDirectional.forecast
+        ? `Forecast ${upcomingDirectional.forecast} vs Prev ${upcomingDirectional.previous || '—'}`
+        : '';
+      const prefixEn = isTomorrow ? 'TOMORROW/UPCOMING NEWS' : 'UPCOMING NEWS';
+      const prefixUr = isTomorrow ? 'کل / آنے والی نیوز' : 'آنے والی نیوز';
+      newsTarget = {
+        mode: 'UPCOMING_TARGET',
+        direction: dir,
+        eventTitle: upcomingDirectional.title,
+        country: upcomingDirectional.country,
+        impact: upcomingDirectional.impact,
+        minutesUntil: upcomingDirectional.minutesUntil,
+        pktTimeLabel: upcomingDirectional.pktTimeLabel,
+        forecast: upcomingDirectional.forecast,
+        previous: upcomingDirectional.previous,
+        confidenceBoost: upcomingDirectional.minutesUntil <= 120 && dir !== 'NEUTRAL' ? 12 : 0,
+        headlineEn: `${prefixEn} ${dir !== 'NEUTRAL' ? `TARGET ${dir}` : 'WATCH'}: ${upcomingDirectional.country} ${upcomingDirectional.title} (${whenText} · ${upcomingDirectional.pktTimeLabel})${nums ? ` · ${nums}` : ''}.`,
+        headlineUr: `${prefixUr} ${dir === 'UP' ? 'ٹارگٹ اوپر (UP)' : dir === 'DOWN' ? 'ٹارگٹ نیچے (DOWN)' : 'الرٹ'}: ${upcomingDirectional.country} ${upcomingDirectional.title} (${upcomingDirectional.pktTimeLabel} · ${whenText})${nums ? ` · ${nums}` : ''}۔`,
+      };
+    }
+  }
+
+  return { events, nextHighImpactEvent, newsFreezeActive, calendarBias, newsTarget };
 }
 
 async function fetchForexFactoryCalendar(): Promise<RawForexFactoryItem[]> {
@@ -495,6 +636,7 @@ export interface ConsensusInput {
   economicCalendar?: ForexFactoryEvent[];
   nextHighImpactEvent?: ForexFactoryEvent | null;
   newsFreezeActive?: boolean;
+  newsTarget?: NewsTargetPlan;
   analystVerdictEn?: string;
   analystVerdictUr?: string;
   citations: Array<{ title: string; url: string }>;
@@ -589,6 +731,7 @@ export function computeMultiSourceConsensus(input: ConsensusInput): MarketIntell
     economicCalendar: input.economicCalendar,
     nextHighImpactEvent: input.nextHighImpactEvent,
     newsFreezeActive: input.newsFreezeActive,
+    newsTarget: input.newsTarget,
     analystVerdictEn: input.analystVerdictEn,
     analystVerdictUr: input.analystVerdictUr,
     summaryEn,
@@ -1145,18 +1288,13 @@ export async function fetchLiveMarketIntelligence(
   const ffParsed = parseForexFactoryCalendar(ffRawCalendar, asset.symbol, asset.displayName, Date.now());
   if (ffParsed.events.length > 0) {
     const nextEv = ffParsed.nextHighImpactEvent ?? ffParsed.events[0];
-    const minsText =
-      nextEv.minutesUntil === 0
-        ? 'NOW'
-        : nextEv.minutesUntil > 0
-          ? `in ${nextEv.minutesUntil}m`
-          : `${Math.abs(nextEv.minutesUntil)}m ago`;
+    const minsText = formatNewsCountdown(nextEv.minutesUntil);
     sources.push({
       source: 'Forex Factory Calendar',
       category: 'macro',
       status: 'live',
-      bias: ffParsed.calendarBias,
-      metricText: `${nextEv.country} ${nextEv.impact} · ${minsText}`,
+      bias: ffParsed.newsTarget.direction !== 'NEUTRAL' ? ffParsed.newsTarget.direction : ffParsed.calendarBias,
+      metricText: `${nextEv.country} ${nextEv.impact} · ${minsText}${ffParsed.newsTarget.direction !== 'NEUTRAL' ? ` (${ffParsed.newsTarget.direction})` : ''}`,
       url: 'https://www.forexfactory.com/calendar',
     });
   }
@@ -1217,15 +1355,34 @@ export async function fetchLiveMarketIntelligence(
     if (!citations.some((x) => x.url === c.url)) citations.push(c);
   }
 
+  let resolvedNewsTarget: NewsTargetPlan = ffParsed.newsTarget;
+  if (
+    resolvedNewsTarget.mode === 'NONE' &&
+    newsBias !== 'NEUTRAL'
+  ) {
+    const topNews = catalystReport.events[0];
+    resolvedNewsTarget = {
+      mode: 'LIVE_TARGET',
+      direction: newsBias,
+      eventTitle: topNews?.title ?? `Live News Catalyst (${newsBias})`,
+      impact: topNews?.impact ?? 'MEDIUM',
+      headlineEn: `LIVE NEWS TARGET ${newsBias}: ${topNews?.title ?? `Breaking wire favors ${newsBias}`}`,
+      headlineUr: `لائیو نیوز ٹارگٹ ${newsBias === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'}: ${topNews?.title ?? `تازہ خبریں ${newsBias === 'UP' ? 'اوپر' : 'نیچے'} کا اشارہ دے رہی ہیں`}`,
+      confidenceBoost: topNews?.impact === 'HIGH' ? 18 : 11,
+    };
+  } else if (resolvedNewsTarget.mode === 'LIVE_TARGET' && resolvedNewsTarget.direction !== 'NEUTRAL') {
+    newsBias = resolvedNewsTarget.direction;
+  }
+
   const ffWarningEn = ffParsed.newsFreezeActive && ffParsed.nextHighImpactEvent
-    ? ` ⚠️ Forex Factory HIGH-IMPACT: ${ffParsed.nextHighImpactEvent.country} ${ffParsed.nextHighImpactEvent.title} (${ffParsed.nextHighImpactEvent.pktTimeLabel}).`
-    : ffParsed.nextHighImpactEvent
-      ? ` Next Forex Factory Event: ${ffParsed.nextHighImpactEvent.country} ${ffParsed.nextHighImpactEvent.title} (${ffParsed.nextHighImpactEvent.pktTimeLabel}).`
+    ? ` ⚠️ Forex Factory PRE-RELEASE GUARD: ${ffParsed.nextHighImpactEvent.country} ${ffParsed.nextHighImpactEvent.title} (${ffParsed.nextHighImpactEvent.pktTimeLabel}).`
+    : resolvedNewsTarget.mode !== 'NONE'
+      ? ` ${resolvedNewsTarget.headlineEn}`
       : '';
   const ffWarningUr = ffParsed.newsFreezeActive && ffParsed.nextHighImpactEvent
-    ? ` ⚠️ فوریکس فیکٹری ہائی امپیکٹ نیوز: ${ffParsed.nextHighImpactEvent.country} ${ffParsed.nextHighImpactEvent.title} (${ffParsed.nextHighImpactEvent.pktTimeLabel}) — جھٹکے کا خطرہ!`
-    : ffParsed.nextHighImpactEvent
-      ? ` اگلی فوریکس فیکٹری نیوز: ${ffParsed.nextHighImpactEvent.country} ${ffParsed.nextHighImpactEvent.title} (${ffParsed.nextHighImpactEvent.pktTimeLabel})۔`
+    ? ` ⚠️ فوریکس فیکٹری نیوز ریلیز سے پہلے احتیاط: ${ffParsed.nextHighImpactEvent.country} ${ffParsed.nextHighImpactEvent.title} (${ffParsed.nextHighImpactEvent.pktTimeLabel})!`
+    : resolvedNewsTarget.mode !== 'NONE'
+      ? ` ${resolvedNewsTarget.headlineUr}`
       : '';
 
   const report = computeMultiSourceConsensus({
@@ -1240,6 +1397,7 @@ export async function fetchLiveMarketIntelligence(
     economicCalendar: ffParsed.events,
     nextHighImpactEvent: ffParsed.nextHighImpactEvent,
     newsFreezeActive: ffParsed.newsFreezeActive,
+    newsTarget: resolvedNewsTarget,
     analystVerdictEn: `${catalystReport.analystVerdictEn}${ffWarningEn}`.trim(),
     analystVerdictUr: `${catalystReport.analystVerdictUr}${ffWarningUr}`.trim(),
     citations: citations.slice(0, 4),
