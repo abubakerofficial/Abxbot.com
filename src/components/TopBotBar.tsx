@@ -60,6 +60,7 @@ const EXPIRY_HORIZONS = [
   { label: '1m', seconds: 60 },
   { label: '2m', seconds: 120 },
   { label: '5m', seconds: 300 },
+  { label: '10m', seconds: 600 },
   { label: '15m', seconds: 900 },
 ];
 
@@ -314,17 +315,32 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
     (signal && !scanError ? signal.nextCandleForecastEn : undefined) ??
     livePattern?.nextCandleForecastEn;
   const activeTradeSetup =
-    signal && !scanError
-      ? signal.signal !== 'SKIP' && signal.shouldTrade
-        ? signal.tradeSetup
-        : undefined
-      : !scanError &&
-          cyclePhase !== 'NEXT_READY' &&
-          livePattern &&
-          livePattern.direction !== 'SKIP' &&
-          livePattern.confirmed
-        ? livePattern.tradeSetup
-        : undefined;
+    cyclePhase === 'LOCKED' &&
+    lockedCall &&
+    typeof lockedCall.stopLoss === 'number' &&
+    typeof lockedCall.takeProfit === 'number'
+      ? {
+          entryPrice: lockedCall.entryPrice,
+          stopLoss: lockedCall.stopLoss,
+          takeProfit1: lockedCall.takeProfit,
+          takeProfit2: lockedCall.takeProfit2 ?? lockedCall.takeProfit,
+          riskRewardRatio: (() => {
+            const risk = Math.abs(lockedCall.entryPrice - lockedCall.stopLoss);
+            const rew = Math.abs((lockedCall.takeProfit2 ?? lockedCall.takeProfit) - lockedCall.entryPrice);
+            return risk > 0 ? `1:${(rew / risk).toFixed(1)}` : '1:2.0';
+          })(),
+        }
+      : signal && !scanError
+        ? signal.signal !== 'SKIP' && signal.shouldTrade
+          ? signal.tradeSetup
+          : undefined
+        : !scanError &&
+            cyclePhase !== 'NEXT_READY' &&
+            livePattern &&
+            livePattern.direction !== 'SKIP' &&
+            livePattern.confirmed
+          ? livePattern.tradeSetup
+          : undefined;
 
   return (
     <section
@@ -465,9 +481,11 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           /\(OTC\)|_OTC/i.test(assetName);
         const consensus = livePattern?.weightedConsensus;
         const scoreVal =
-          signal && !scanError && typeof signal.weightedScore === 'number'
-            ? signal.weightedScore
-            : consensus?.score;
+          cyclePhase === 'LOCKED' && lockedCall && typeof lockedCall.weightedScore === 'number'
+            ? lockedCall.weightedScore
+            : signal && !scanError && typeof signal.weightedScore === 'number'
+              ? signal.weightedScore
+              : consensus?.score;
         const tierVal =
           signal && !scanError && signal.setupTier
             ? signal.setupTier
@@ -1204,12 +1222,25 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1 max-w-3xl">
-              {signal.summaryUr && (
-                <p dir="rtl" className="urdu-text text-slate-100">
-                  {signal.summaryUr}
-                </p>
+              {cyclePhase === 'LOCKED' && lockedCall ? (
+                <>
+                  {lockedCall.reasonUr && (
+                    <p dir="rtl" className="urdu-text text-slate-100">
+                      {lockedCall.reasonUr}
+                    </p>
+                  )}
+                  <p className="text-slate-300">{lockedCall.reasonEn}</p>
+                </>
+              ) : (
+                <>
+                  {signal.summaryUr && (
+                    <p dir="rtl" className="urdu-text text-slate-100">
+                      {signal.summaryUr}
+                    </p>
+                  )}
+                  <p className="text-slate-400">{signal.summaryEn}</p>
+                </>
               )}
-              <p className="text-slate-400">{signal.summaryEn}</p>
               {(activeNextCandleUr || activeNextCandleEn) && (
                 <p
                   data-testid="candlestick-book-forecast"
@@ -1237,17 +1268,17 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   </span>
                   <span className="text-red-300">
                     <strong>SL:</strong> {formatPrice(activeTradeSetup.stopLoss, decimals)}
-                    {livePattern?.tradePlan ? ` (-${livePattern.tradePlan.slPips}p)` : ''}
+                    {cyclePhase !== 'LOCKED' && livePattern?.tradePlan ? ` (-${livePattern.tradePlan.slPips}p)` : ''}
                   </span>
                   <span className="text-emerald-300">
                     <strong>TP1:</strong> {formatPrice(activeTradeSetup.takeProfit1, decimals)}
-                    {livePattern?.tradePlan ? ` (+${livePattern.tradePlan.tp1Pips}p)` : ''}
+                    {cyclePhase !== 'LOCKED' && livePattern?.tradePlan ? ` (+${livePattern.tradePlan.tp1Pips}p)` : ''}
                   </span>
                   <span className="text-emerald-400">
                     <strong>TP2:</strong> {formatPrice(activeTradeSetup.takeProfit2, decimals)}
-                    {livePattern?.tradePlan ? ` (+${livePattern.tradePlan.tp2Pips}p)` : ''}
+                    {cyclePhase !== 'LOCKED' && livePattern?.tradePlan ? ` (+${livePattern.tradePlan.tp2Pips}p)` : ''}
                   </span>
-                  {livePattern?.tradePlan && (
+                  {cyclePhase !== 'LOCKED' && livePattern?.tradePlan && (
                     <span className="text-cyan-300">
                       <strong>TP3:</strong> {formatPrice(livePattern.tradePlan.tp3Price, decimals)} (+{livePattern.tradePlan.tp3Pips}p)
                     </span>
@@ -1255,7 +1286,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   <span className="text-sky-300 font-semibold">
                     R:R {activeTradeSetup.riskRewardRatio}
                   </span>
-                  {livePattern?.tradePlan && (
+                  {cyclePhase !== 'LOCKED' && livePattern?.tradePlan && (
                     <span className="text-amber-200 font-semibold">
                       {lang === 'ur'
                         ? `سیف مارجن: ${livePattern.tradePlan.safeMarginPct}% · لاٹ ${livePattern.tradePlan.recommendedLotSize.toFixed(2)} · کلوز: ${livePattern.tradePlan.endTimePkt}`

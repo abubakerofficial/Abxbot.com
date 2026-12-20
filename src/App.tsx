@@ -46,7 +46,6 @@ import {
   playGetReadyHornAlert,
   playMarketClosedAlert,
   playMarketStatusVoiceBriefing,
-  playPreAlertChimeAndVoice,
   playSignalSoundAndVoice,
   renderPipWidgetCanvas,
   setVoiceActiveTradeLock,
@@ -1088,17 +1087,8 @@ export default function App() {
             nextCycle.preAlert &&
             lastPreAlertAtRef.current !== nextCycle.preAlert.startedAt
           ) {
+            // Track transition without firing panic voice/alarm for unconfirmed setups that may abort
             lastPreAlertAtRef.current = nextCycle.preAlert.startedAt;
-            playPreAlertChimeAndVoice(
-              nextCycle.preAlert.direction,
-              asset.displayName,
-              nextCycle.preAlert.leadSeconds,
-              lang,
-              soundAlerts || pipActive,
-              voiceAlerts,
-              formatExpiryLabel(effectiveExpirySeconds),
-              voiceMarketMode
-            );
           }
 
           if (
@@ -1108,12 +1098,13 @@ export default function App() {
             lastReadyAtRef.current !== nextCycle.pending.startedAt
           ) {
             lastReadyAtRef.current = nextCycle.pending.startedAt;
+            // Subtle chime only during 2s verification — voice fires ONCE when trade is truly LOCKED
             playGetReadyHornAlert(
               nextCycle.pending.direction,
               asset.displayName,
               lang,
               soundAlerts,
-              voiceAlerts,
+              false,
               voiceMarketMode
             );
           }
@@ -1164,6 +1155,11 @@ export default function App() {
               });
               forexPipVoice = lang === 'ur' ? plan.voiceSummaryUr : plan.voiceSummaryEn;
             }
+            const lockedTargetVoice =
+              forexPipVoice ??
+              (lang === 'ur'
+                ? nextCycle.locked.targetWindowUr ?? nextCycle.locked.targetWindowEn
+                : nextCycle.locked.targetWindowEn ?? nextCycle.locked.targetWindowUr);
             playConfirmedEntryAlert(
               nextCycle.locked.direction,
               nextCycle.locked.asset,
@@ -1173,7 +1169,7 @@ export default function App() {
               voiceAlerts,
               formatExpiryLabel(nextCycle.locked.expirySeconds),
               voiceMarketMode,
-              forexPipVoice
+              lockedTargetVoice
             );
           }
 
@@ -2168,17 +2164,8 @@ export default function App() {
       result.enteredPreAlert &&
       lastPreAlertAtRef.current !== result.enteredPreAlert.startedAt
     ) {
+      // Quietly track PRE_ALERT without speaking unconfirmed incoming warnings
       lastPreAlertAtRef.current = result.enteredPreAlert.startedAt;
-      playPreAlertChimeAndVoice(
-        result.enteredPreAlert.direction,
-        asset.displayName,
-        result.enteredPreAlert.leadSeconds,
-        lang,
-        soundAlerts || pipActive,
-        voiceAlerts,
-        formatExpiryLabel(effectiveExpirySeconds),
-        voiceMarketMode
-      );
     }
 
     if (
@@ -2187,18 +2174,23 @@ export default function App() {
       lastReadyAtRef.current !== result.enteredGetReady.startedAt
     ) {
       lastReadyAtRef.current = result.enteredGetReady.startedAt;
+      // Subtle chime only during 2s verification — voice fires ONCE when trade is truly LOCKED
       playGetReadyHornAlert(
         result.enteredGetReady.direction,
         asset.displayName,
         lang,
         soundAlerts,
-        voiceAlerts,
+        false,
         voiceMarketMode
       );
     }
 
     if (result.newlyLocked && lastLockedCycleIdRef.current !== result.newlyLocked.id) {
       lastLockedCycleIdRef.current = result.newlyLocked.id;
+      const lockedTargetVoice =
+        lang === 'ur'
+          ? result.newlyLocked.targetWindowUr ?? result.newlyLocked.targetWindowEn
+          : result.newlyLocked.targetWindowEn ?? result.newlyLocked.targetWindowUr;
       playConfirmedEntryAlert(
         result.newlyLocked.direction,
         result.newlyLocked.asset,
@@ -2207,7 +2199,8 @@ export default function App() {
         soundAlerts || pipActive,
         voiceAlerts,
         formatExpiryLabel(result.newlyLocked.expirySeconds),
-        voiceMarketMode
+        voiceMarketMode,
+        lockedTargetVoice
       );
     }
 
@@ -2483,11 +2476,14 @@ export default function App() {
           voiceAlerts,
           formatExpiryLabel(lockedState.locked.expirySeconds),
           voiceMarketMode,
-          forexPipVoice
+          forexPipVoice ??
+            (lang === 'ur'
+              ? lockedState.locked.targetWindowUr ?? lockedState.locked.targetWindowEn
+              : lockedState.locked.targetWindowEn ?? lockedState.locked.targetWindowUr)
         );
-      } else if ((voiceAlerts || pipActive) && (!isAuto || nextSignal.signal === 'SKIP')) {
+      } else if ((voiceAlerts || pipActive) && !isAuto) {
         playSignalSoundAndVoice(nextSignal, lang, voiceAlerts, {
-          manual: !isAuto,
+          manual: true,
           soundEnabled: soundAlerts || pipActive,
           marketMode: voiceMarketMode,
         });
@@ -2496,9 +2492,9 @@ export default function App() {
       const localSignal = buildClientBrainSignal();
       if (localSignal) {
         setLiveSignal(localSignal);
-        if (!isAuto || localSignal.signal !== 'SKIP') {
+        if (!isAuto) {
           playSignalSoundAndVoice(localSignal, lang, voiceAlerts, {
-            manual: !isAuto,
+            manual: true,
             soundEnabled: soundAlerts || pipActive,
             marketMode: voiceMarketMode,
           });

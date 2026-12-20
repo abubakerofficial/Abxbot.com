@@ -248,6 +248,60 @@ export function formatExpiryLabelUr(seconds: number): string {
   return `${mins} منٹ`;
 }
 
+/**
+ * Drops the top 20% freak-wick / flash-crash outlier true ranges from recent bars
+ * so a single abnormal spike candle (like a -$68 ETH crash wick) never inflates ATR
+ * or produces unreachable short-horizon targets.
+ */
+export function computeRobustTrimmedAtr(
+  candles: Candle[],
+  fallbackAtr?: number
+): number {
+  const window = candles.slice(-30);
+  const ranges: number[] = [];
+  for (let i = 0; i < window.length; i++) {
+    const c = window[i];
+    if (!Number.isFinite(c.high) || !Number.isFinite(c.low) || c.high < c.low) continue;
+    const prevClose = i > 0 && Number.isFinite(window[i - 1].close) ? window[i - 1].close : c.open;
+    const tr = Math.max(
+      c.high - c.low,
+      Math.abs(c.high - prevClose),
+      Math.abs(c.low - prevClose)
+    );
+    if (Number.isFinite(tr) && tr > 0) ranges.push(tr);
+  }
+  const hasFallback = typeof fallbackAtr === 'number' && Number.isFinite(fallbackAtr) && fallbackAtr > 0;
+  if (ranges.length === 0) return hasFallback ? fallbackAtr! : 0;
+
+  ranges.sort((a, b) => a - b);
+  const trimCount = ranges.length >= 5 ? Math.max(1, Math.floor(ranges.length * 0.2)) : 0;
+  const kept = trimCount > 0 ? ranges.slice(0, ranges.length - trimCount) : ranges;
+  const trimmedMean = kept.reduce((acc, v) => acc + v, 0) / Math.max(1, kept.length);
+
+  if (hasFallback) {
+    return Math.min(fallbackAtr!, trimmedMean);
+  }
+  return trimmedMean;
+}
+
+/**
+ * Realistic maximum percentage move for TP1 within the selected trade expiry.
+ * Prevents fantasy targets like -1.26% in 15 minutes on ETH or -0.50% in 5 minutes on FX.
+ */
+export function getRealisticMaxTp1Pct(assetName: string, expirySeconds: number): number {
+  const isCrypto = /\b(BTC|ETH|SOL|BNB|XRP|DOGE|LTC|ADA|TRX|TON|AVAX|LINK|MATIC|DOT|SHIB|PEPE|UNI|ATOM|SUI)\b/i.test(
+    assetName
+  );
+  if (expirySeconds <= 60) return isCrypto ? 0.22 : 0.12;
+  if (expirySeconds <= 120) return isCrypto ? 0.28 : 0.16;
+  if (expirySeconds <= 300) return isCrypto ? 0.38 : 0.24;
+  if (expirySeconds <= 600) return isCrypto ? 0.48 : 0.32;
+  if (expirySeconds <= 900) return isCrypto ? 0.55 : 0.38;
+  if (expirySeconds <= 3600) return isCrypto ? 1.2 : 0.75;
+  if (expirySeconds <= 14400) return isCrypto ? 2.4 : 1.5;
+  return isCrypto ? 4.5 : 3.0;
+}
+
 export function formatDurationWordsEn(seconds: number): string {
   if (seconds < 60) return `${seconds} seconds`;
   if (seconds >= 86400) {
@@ -940,20 +994,22 @@ export function evaluateLivePattern(
       orderflow.orderflowBias !== (isCandidateUp ? 'UP' : 'DOWN') &&
       (!strategyConsensus || strategyConsensus.consensusBias !== (isCandidateUp ? 'UP' : 'DOWN'))
   );
+  const minOppOrderflowScore = expirySeconds >= 300 ? 58 : 68;
   const blockedByOrderflowOpposition = Boolean(
     !isScalpHorizon &&
       !hasVerifiedReversal &&
       orderflow &&
-      orderflow.orderflowScore >= 68 &&
+      orderflow.orderflowScore >= minOppOrderflowScore &&
       ((isCandidateUp && orderflow.orderflowBias === 'DOWN') ||
         (!isCandidateUp && orderflow.orderflowBias === 'UP'))
   );
+  const oppVoteMargin = expirySeconds >= 300 ? 2 : 3;
   const blockedByStrategyOpposition = Boolean(
     !isScalpHorizon &&
       !hasVerifiedReversal &&
       strategyConsensus &&
-      ((isCandidateUp && strategyConsensus.bearVotes >= strategyConsensus.bullVotes + 3) ||
-        (!isCandidateUp && strategyConsensus.bullVotes >= strategyConsensus.bearVotes + 3))
+      ((isCandidateUp && strategyConsensus.bearVotes >= strategyConsensus.bullVotes + oppVoteMargin) ||
+        (!isCandidateUp && strategyConsensus.bullVotes >= strategyConsensus.bearVotes + oppVoteMargin))
   );
 
   // Full 7-Timeframe Top-Down Matrix Guard (1D -> 4H -> 1H -> 15m -> 5m -> 2m -> 1m)
@@ -991,7 +1047,13 @@ export function evaluateLivePattern(
       (effectiveIntel.consensusDirection === 'UP' ||
         (effectiveIntel.orderbookBuyPct !== null && effectiveIntel.orderbookBuyPct >= 66))
   );
-  const blockedByIntelligenceConflict = intelOpposesUp || intelOpposesDown;
+  const intelHasDivergence = Boolean(
+    hasIntel &&
+      effectiveIntel &&
+      (effectiveIntel.consensusDirection === 'CONFLICT' ||
+        /divergence/i.test(effectiveIntel.summaryEn ?? ''))
+  );
+  const blockedByIntelligenceConflict = intelOpposesUp || intelOpposesDown || intelHasDivergence;
 
   const hasHighImpactNews = Boolean(
     effectiveIntel?.newsEvents?.some((ev) => ev.impact === 'HIGH')
@@ -1095,8 +1157,9 @@ export function evaluateLivePattern(
     hasVeto: blockedByTrap || blockedByIndecision || blockedByLossShield,
     adjustedEdge,
   });
+  const minWeightedScore = expirySeconds >= 300 ? 72 : 70;
   const blockedByWeightedThreshold = Boolean(
-    recentCandles.length >= 16 && weightedConsensus.score < 62
+    recentCandles.length >= 16 && weightedConsensus.score < minWeightedScore
   );
 
   if (
@@ -1288,9 +1351,14 @@ export function evaluateLivePattern(
     const preAlertConf = Math.min(73, Math.max(58, 54 + Math.round(rawEdge * 0.45)));
     const canEarlyWarn =
       !isHardWrongTrade &&
+      !blockedByWeightedThreshold &&
+      !blockedByIntelligenceConflict &&
+      !blockedByOrderflowOpposition &&
+      !blockedByStrategyOpposition &&
+      weightedConsensus.score >= 68 &&
       candidateChecks >= 2 &&
-      rawEdge >= 12 &&
-      preAlertConf >= 58 &&
+      rawEdge >= 14 &&
+      preAlertConf >= 60 &&
       (!bookBrain || (!bookBrain.veto && !bookStrongOpposition));
     const earlyDir: 'UP' | 'DOWN' = isCandidateUp ? 'UP' : 'DOWN';
     const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 11 : 15;
@@ -1397,16 +1465,17 @@ export function evaluateLivePattern(
       ? `${primary.nameUr}: اگلی ${expiryLabelUr} کینڈل اوپر (UP) جانے کے مضبوط بک آثار (${confidence}%)۔`
       : `${primary.nameUr}: اگلی ${expiryLabelUr} کینڈل نیچے (DOWN) جانے کے مضبوط بک آثار (${confidence}%)۔`);
 
-  // Smart Capped Risk Management (realistic per-instrument, per-TF short pips — NEVER uncapped fantasy targets!)
+  // Smart Capped Risk Management (trimmed outlier-free ATR + realistic per-TF TP1 % cap — NEVER freak-wick fantasy targets!)
   const entryPrice = technical.currentPrice;
   const priceDec = inferPriceDecimals(entryPrice);
+  const robustAtr14 = computeRobustTrimmedAtr(recentCandles, technical.atr14);
   const smartPlan = computeSmartForexPipPlan({
     symbol: assetName,
     decimals: priceDec,
     timeframe,
     entryPrice,
     direction: isUp ? 'UP' : 'DOWN',
-    atr14: technical.atr14,
+    atr14: robustAtr14 > 0 ? robustAtr14 : technical.atr14,
     supportLevel: technical.supportLevel,
     resistanceLevel: technical.resistanceLevel,
     confidence,
@@ -1420,9 +1489,22 @@ export function evaluateLivePattern(
     mtfAligned: Boolean(mtfMatrix && mtfMatrix.alignedDirection === (isUp ? 'UP' : 'DOWN')),
     orderflowAligned: Boolean(orderflow && orderflow.orderflowBias === (isUp ? 'UP' : 'DOWN')),
     selectedLotSize: 0.1,
+    weightedScore: weightedConsensus.score,
   });
   const stopLoss = smartPlan.slPrice;
-  const takeProfit1 = smartPlan.tp1Price;
+  const maxTp1Pct = getRealisticMaxTp1Pct(assetName, expirySeconds);
+  const maxTp1Delta = entryPrice * (maxTp1Pct / 100);
+  const rawTp1Delta = Math.abs(smartPlan.tp1Price - entryPrice);
+  const clampedTp1Delta = rawTp1Delta > maxTp1Delta ? maxTp1Delta : rawTp1Delta;
+  const factor = Math.pow(10, priceDec);
+  const takeProfit1 =
+    rawTp1Delta > maxTp1Delta
+      ? Math.round((isUp ? entryPrice + clampedTp1Delta : entryPrice - clampedTp1Delta) * factor) / factor
+      : smartPlan.tp1Price;
+  const tp1PipsDisplay =
+    rawTp1Delta > maxTp1Delta && rawTp1Delta > 0
+      ? Math.max(0.1, Math.round((clampedTp1Delta / rawTp1Delta) * smartPlan.tp1Pips * 10) / 10)
+      : smartPlan.tp1Pips;
   const takeProfit2 = smartPlan.tp2Price;
   const tradeSetup = {
     entryPrice,
@@ -1445,7 +1527,7 @@ export function evaluateLivePattern(
   const projectedPktWindow = formatPktClockTime(nowMs + expirySeconds * 1000);
   const tradePlan: LivePatternReadout['tradePlan'] = {
     slPips: smartPlan.slPips,
-    tp1Pips: smartPlan.tp1Pips,
+    tp1Pips: tp1PipsDisplay,
     tp2Pips: smartPlan.tp2Pips,
     tp3Pips: smartPlan.tp3Pips,
     tp3Price: smartPlan.tp3Price,
@@ -1459,15 +1541,15 @@ export function evaluateLivePattern(
   };
   const barWindow = expirySeconds >= 3600 ? '1–2 bars' : '1–3 bars';
   const targetWindowEn = isUp
-    ? `Target ↑ ${tp1Str} (${moveDeltaStr} · ${barWindow} · ${durationWordsEn} · by ${projectedPktWindow})`
-    : `Target ↓ ${tp1Str} (${moveDeltaStr} · ${barWindow} · ${durationWordsEn} · by ${projectedPktWindow})`;
+    ? `Target ↑ ${tp1Str} (TP1 ${moveDeltaStr} · ${barWindow} · ${durationWordsEn} · by ${projectedPktWindow})`
+    : `Target ↓ ${tp1Str} (TP1 ${moveDeltaStr} · ${barWindow} · ${durationWordsEn} · by ${projectedPktWindow})`;
   const targetWindowUr = isUp
-    ? `ٹارگٹ اوپر ${tp1Str} (${moveDeltaStr} · ${expiryLabelUr} میں، ${projectedPktWindow} تک)`
-    : `ٹارگٹ نیچے ${tp1Str} (${moveDeltaStr} · ${expiryLabelUr} میں، ${projectedPktWindow} تک)`;
-  const projectedMoveEn = `${isUp ? 'Expected UP Move' : 'Expected DOWN Move'}: ${moveDeltaStr} in ${durationWordsEn} (${projectedPktWindow})`;
-  const projectedMoveUr = `${isUp ? 'متوقع اوپر موو' : 'متوقع نیچے موو'}: ${moveDeltaStr} · ${expiryLabelUr} میں (${projectedPktWindow})`;
-  const exitRuleEn = `TAKE ${isUp ? 'UP' : 'DOWN'} · Target ${moveDeltaStr} in ${durationWordsEn} — END trade by ${projectedPktWindow} or TP1`;
-  const exitRuleUr = `${isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ لیں · ${moveDeltaStr} پرافٹ (${expiryLabelUr} / ${projectedPktWindow}) پر بند کریں`;
+    ? `ٹارگٹ (TP1) اوپر ${tp1Str} (${moveDeltaStr} · ${expiryLabelUr} میں، ${projectedPktWindow} تک)`
+    : `ٹارگٹ (TP1) نیچے ${tp1Str} (${moveDeltaStr} · ${expiryLabelUr} میں، ${projectedPktWindow} تک)`;
+  const projectedMoveEn = `${isUp ? 'Realistic UP TP1' : 'Realistic DOWN TP1'}: ${moveDeltaStr} in ${durationWordsEn} (${projectedPktWindow})`;
+  const projectedMoveUr = `${isUp ? 'متوقع اوپر TP1' : 'متوقع نیچے TP1'}: ${moveDeltaStr} · ${expiryLabelUr} میں (${projectedPktWindow})`;
+  const exitRuleEn = `TAKE ${isUp ? 'UP' : 'DOWN'} · Realistic TP1 ${moveDeltaStr} in ${durationWordsEn} (TP2/TP3 extended runners) — END trade by ${projectedPktWindow}`;
+  const exitRuleUr = `${isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ لیں · محفوظ ٹارگٹ TP1 ${moveDeltaStr} (${expiryLabelUr} / ${projectedPktWindow}) پر بند کریں (TP2/TP3 اضافی ٹارگٹ)`;
 
   const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 10 : 15;
   const dirLabelUr = isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)';

@@ -95,6 +95,7 @@ const EXPIRY_OPTIONS = [
   { label: '1m', seconds: 60 },
   { label: '2m', seconds: 120 },
   { label: '5m', seconds: 300 },
+  { label: '10m', seconds: 600 },
   { label: '15m', seconds: 900 },
 ];
 const STAKE_PRESETS = [10, 25, 50, 100];

@@ -59,6 +59,7 @@ export interface LockedTradeCall {
   targetWindowUr?: string;
   exitRuleEn?: string;
   exitRuleUr?: string;
+  weightedScore?: number;
 }
 
 export interface CompletedCycleOutcome {
@@ -145,11 +146,14 @@ export function lockGeminiSignalCycle(
   candleTime: number,
   nowMs = Date.now()
 ): TradeCycleState {
+  const minWeightedScore = expirySeconds >= 300 ? 72 : 70;
   if (
     state.phase === 'LOCKED' ||
     state.phase === 'GET_READY' ||
     signal.signal === 'SKIP' ||
-    !signal.shouldTrade
+    !signal.shouldTrade ||
+    signal.tradeVerdictStatus === 'WRONG_TRADE' ||
+    (typeof signal.weightedScore === 'number' && signal.weightedScore < minWeightedScore)
   ) {
     return state;
   }
@@ -181,12 +185,16 @@ export function lockGeminiSignalCycle(
       experienceNoteEn: signal.experienceNote,
       experienceNoteUr: signal.experienceNote,
       source: 'gemini',
+      stopLoss: signal.tradeSetup?.stopLoss,
+      takeProfit: signal.tradeSetup?.takeProfit1,
+      takeProfit2: signal.tradeSetup?.takeProfit2,
       recommendedMinutes:
         signal.recommendedMinutes ?? Number((expirySeconds / 60).toFixed(expirySeconds < 60 ? 2 : 0)),
       targetWindowEn: signal.targetWindowEn,
       targetWindowUr: signal.targetWindowUr,
       exitRuleEn: signal.exitRuleEn,
       exitRuleUr: signal.exitRuleUr,
+      weightedScore: signal.weightedScore,
     },
     nextReadyUntil: 0,
   };
@@ -360,14 +368,20 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     };
   }
 
+  const minWeightedScore = expirySeconds >= 300 ? 72 : 70;
   // Stage 2: GET_READY — 2-second horn/vibration pre-alert + double-check verification (with OTC 3-4s candle-close sync!)
   if (state.phase === 'GET_READY' && state.pending) {
+    const weightedScoreOk =
+      typeof livePattern?.weightedConsensus?.score !== 'number' ||
+      livePattern.weightedConsensus.score >= minWeightedScore;
     const stillValid = Boolean(
       currentPrice > 0 &&
         livePattern &&
         !livePattern.cooldownStatus?.active &&
         livePattern.direction === state.pending.direction &&
         livePattern.confirmed &&
+        livePattern.tradeVerdictStatus !== 'WRONG_TRADE' &&
+        weightedScoreOk &&
         !livePattern.bookBrain?.veto &&
         livePattern.confidence >= 68
     );
@@ -444,6 +458,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       targetWindowUr: lp.targetWindowUr,
       exitRuleEn: lp.exitRuleEn,
       exitRuleUr: lp.exitRuleUr,
+      weightedScore: lp.weightedConsensus?.score,
     };
 
     return {
@@ -491,12 +506,17 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
   }
 
   // Stage 1B (and immediate promotion from WAITING/PRE_ALERT): confirmed A+ setup -> GET_READY
+  const liveWeightedOk =
+    typeof livePattern?.weightedConsensus?.score !== 'number' ||
+    livePattern.weightedConsensus.score >= minWeightedScore;
   if (
     currentPrice > 0 &&
     livePattern &&
     !livePattern.cooldownStatus?.active &&
     livePattern.direction !== 'SKIP' &&
     livePattern.confirmed &&
+    livePattern.tradeVerdictStatus !== 'WRONG_TRADE' &&
+    liveWeightedOk &&
     livePattern.checksPassed >= 3 &&
     livePattern.confidence >= 68
   ) {
@@ -567,11 +587,16 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     };
   }
 
+  const preWeightedOk =
+    typeof livePattern?.weightedConsensus?.score !== 'number' ||
+    livePattern.weightedConsensus.score >= 68;
   if (
     state.phase === 'WAITING' &&
     currentPrice > 0 &&
     livePattern &&
     activePre &&
+    preWeightedOk &&
+    livePattern.tradeVerdictStatus !== 'WRONG_TRADE' &&
     livePattern.checksPassed >= 2 &&
     !livePattern.bookBrain?.veto &&
     nowMs - state.waitStartedAt >= 600
