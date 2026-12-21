@@ -903,8 +903,8 @@ export function evaluateLivePattern(
     }
   }
 
-  const baseRequiredEdge = consecutiveLosses >= 2 ? 24 : experienceBoost < 0 ? 18 : isScalpHorizon ? 10 : 13;
-  const requiredEdge = Math.max(9, baseRequiredEdge + sessionContext.minEdgeAdjust);
+  const baseRequiredEdge = consecutiveLosses >= 2 ? 28 : experienceBoost < 0 ? 22 : isScalpHorizon ? 16 : 18;
+  const requiredEdge = Math.max(12, baseRequiredEdge + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
@@ -1229,7 +1229,7 @@ export function evaluateLivePattern(
     hasVeto: blockedByTrap || blockedByIndecision || blockedByLossShield,
     adjustedEdge,
   });
-  const minWeightedScore = expirySeconds >= 300 ? 60 : 57;
+  const minWeightedScore = expirySeconds >= 300 ? 68 : 65;
   const blockedByWeightedThreshold = Boolean(
     recentCandles.length >= 16 && weightedConsensus.score < minWeightedScore
   );
@@ -1628,10 +1628,10 @@ export function evaluateLivePattern(
       !blockedByIntelligenceConflict &&
       !blockedByOrderflowOpposition &&
       !blockedByStrategyOpposition &&
-      weightedConsensus.score >= Math.max(54, minWeightedScore - 4) &&
+      weightedConsensus.score >= Math.max(60, minWeightedScore - 5) &&
       candidateChecks >= 2 &&
-      rawEdge >= 9 &&
-      preAlertConf >= 56 &&
+      rawEdge >= 13 &&
+      preAlertConf >= 60 &&
       (!bookBrain || (!bookBrain.veto && !bookStrongOpposition));
     const earlyDir: 'UP' | 'DOWN' = isCandidateUp ? 'UP' : 'DOWN';
     const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 11 : 15;
@@ -1703,8 +1703,8 @@ export function evaluateLivePattern(
   const isUp = isCandidateUp;
   const checksPassed = candidateChecks;
   const confidence = Math.min(89, Math.max(66, 59 + Math.round(adjustedEdge * 0.6)));
-  const minConfirmedChecks = consecutiveLosses >= 2 ? 4 : isScalpHorizon ? 2 : 3;
-  const minConfirmedConfidence = isScalpHorizon ? 64 : 66;
+  const minConfirmedChecks = consecutiveLosses >= 2 ? 4 : 3;
+  const minConfirmedConfidence = isScalpHorizon ? 69 : 72;
   const isConfirmed = checksPassed >= minConfirmedChecks && confidence >= minConfirmedConfidence;
   const grade: LivePatternReadout['grade'] = isConfirmed ? 'A+ CONFIRMED' : 'STRONG';
   const topFactors = (isUp ? bullReasons : bearReasons).slice(0, 4);

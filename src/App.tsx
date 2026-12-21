@@ -83,6 +83,7 @@ import {
   ALL_FOREX_SYMBOLS,
   ALL_OTC_SYMBOLS,
   filterRadarItemsByMode,
+  getVipPriorityTier,
   isOtcSymbol,
   resolveForexPairSymbol,
   resolveOtcPairSymbol,
@@ -91,6 +92,15 @@ import {
   type MarketFilterMode,
   type PairRadarItem,
 } from './utils/pairRadar';
+import {
+  buildPickupAlertCopy,
+  getNotificationPermissionState,
+  releaseScreenWakeLock,
+  requestLockScreenNotificationPermission,
+  requestScreenWakeLock,
+  sendLockScreenTradeNotification,
+  type NotificationPermissionState,
+} from './utils/mobileAlerts';
 import { getMarketSessionStatus } from './utils/marketHours';
 import { getGlobalMarketSession } from './utils/marketSessions';
 import {
@@ -332,6 +342,10 @@ export default function App() {
       return true;
     }
   });
+  const [notifPermission, setNotifPermission] = useState<NotificationPermissionState>(() =>
+    getNotificationPermissionState()
+  );
+  const [wakeLockActive, setWakeLockActive] = useState(false);
   const [pipActive, setPipActive] = useState(false);
   const [pipNotice, setPipNotice] = useState<string | null>(null);
   const [pipStream, setPipStream] = useState<MediaStream | null>(null);
@@ -363,6 +377,7 @@ export default function App() {
   const lastPreAlertAtRef = useRef<number>(0);
   const lastReadyAtRef = useRef<number>(0);
   const lastLockedCycleIdRef = useRef<string>('');
+  const lastVipNotifiedKeyRef = useRef<string>('');
   const lastStartTickKeyRef = useRef<string>('');
   const lastSettledCycleIdRef = useRef<string>('');
   const lastClosedAnnouncedKeyRef = useRef<string>('');
@@ -644,19 +659,31 @@ export default function App() {
     anyActiveUserTrade || tradeCycle.phase === 'LOCKED' || tradeCycle.phase === 'GET_READY'
   );
 
-  const recommendedRadarItem = useMemo(
-    () =>
-      singleFocusTradeLocked
-        ? null
-        : effectiveRadarItems.find(
+  const recommendedRadarItem = useMemo(() => {
+    const vipOverride =
+      getVipPriorityTier(selectedSymbol) === null
+        ? effectiveRadarItems.find(
             (item) =>
               !item.isClosed &&
+              (!item.marketStatus || item.marketStatus.isOpen) &&
               item.confirmed &&
               item.symbol !== selectedSymbol &&
-              item.direction !== 'SKIP'
-          ) ?? null,
-    [effectiveRadarItems, selectedSymbol, singleFocusTradeLocked]
-  );
+              item.direction !== 'SKIP' &&
+              getVipPriorityTier(item.symbol) !== null
+          ) ?? null
+        : null;
+    if (vipOverride) return vipOverride;
+    if (singleFocusTradeLocked) return null;
+    return (
+      effectiveRadarItems.find(
+        (item) =>
+          !item.isClosed &&
+          item.confirmed &&
+          item.symbol !== selectedSymbol &&
+          item.direction !== 'SKIP'
+      ) ?? null
+    );
+  }, [effectiveRadarItems, selectedSymbol, singleFocusTradeLocked]);
 
   const otherPairAlerts = useMemo(
     () =>
@@ -672,6 +699,88 @@ export default function App() {
             .slice(0, 5),
     [effectiveRadarItems, selectedSymbol, singleFocusTradeLocked]
   );
+
+  const handleEnableLockScreenAlerts = useCallback(async () => {
+    unlockAlertAudio();
+    const perm = await requestLockScreenNotificationPermission();
+    setNotifPermission(perm);
+    if (perm === 'granted') {
+      const locked = await requestScreenWakeLock();
+      setWakeLockActive(locked);
+      await sendLockScreenTradeNotification({
+        title: lang === 'ur' ? 'AB Bot لاک سکرین الرٹ آن!' : 'AB Bot Lock-Screen Alerts Active!',
+        body:
+          lang === 'ur'
+            ? 'اب گولڈ، بی ٹی سی یا کسی بھی کنفرم ٹریڈ پر موبائل فوراً الرٹ دے گا۔'
+            : 'Your phone will alert you immediately when GOLD, BTC, or any confirmed trade arrives.',
+        tag: 'ab-bot-lock-alert-enabled',
+        urgent: false,
+      });
+    } else if (perm === 'denied') {
+      void releaseScreenWakeLock();
+      setWakeLockActive(false);
+    }
+  }, [lang]);
+
+  // Keep Screen Wake Lock alive while scanning & alerts are granted so mobile doesn't sleep mid-session
+  useEffect(() => {
+    if (!autoScan || notifPermission !== 'granted') return;
+    let active = true;
+    const acquire = () => {
+      if (document.visibilityState === 'visible') {
+        void requestScreenWakeLock().then((ok) => {
+          if (active) setWakeLockActive(ok);
+        });
+      }
+    };
+    acquire();
+    document.addEventListener('visibilitychange', acquire);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', acquire);
+    };
+  }, [autoScan, notifPermission]);
+
+  // VIP Priority Preemption Watcher: whenever ANY GOLD or BTC pair confirms, immediately alert & notify!
+  useEffect(() => {
+    const vipHit = effectiveRadarItems.find(
+      (item) =>
+        !item.isClosed &&
+        (!item.marketStatus || item.marketStatus.isOpen) &&
+        getVipPriorityTier(item.symbol) !== null &&
+        item.confirmed &&
+        item.direction !== 'SKIP'
+    );
+    if (!vipHit || vipHit.direction === 'SKIP') return;
+
+    const bucket = Math.floor(Date.now() / 120000);
+    const dedupeKey = `${vipHit.symbol}:${vipHit.direction}:${bucket}`;
+    if (lastVipNotifiedKeyRef.current === dedupeKey) return;
+    lastVipNotifiedKeyRef.current = dedupeKey;
+
+    const vipTier = getVipPriorityTier(vipHit.symbol);
+    const copy = buildPickupAlertCopy({
+      assetName: vipHit.displayName,
+      direction: vipHit.direction,
+      confidence: vipHit.confidence,
+      lang,
+      vipTier,
+    });
+
+    void sendLockScreenTradeNotification({
+      title: copy.title,
+      body: copy.body,
+      tag: `ab-bot-vip-${vipHit.symbol}`,
+      urgent: true,
+    });
+
+    if (soundAlerts || pipActive) {
+      playGetReadyHornAlert(vipHit.direction, vipHit.displayName, lang, soundAlerts || pipActive, false, marketFilter === 'forex' ? 'forex' : 'otc');
+    }
+    if (voiceAlerts) {
+      speakTradeVoice(copy.speechText, lang, 'ENTRY');
+    }
+  }, [effectiveRadarItems, lang, soundAlerts, voiceAlerts, pipActive, marketFilter]);
 
   const handleSelectAsset = useCallback(
     (nextSymbol: string) => {
@@ -1019,7 +1128,14 @@ export default function App() {
         }
 
         if (snap.marketStatus) {
-          setServerMarketStatus({ symbol: snap.symbol, status: snap.marketStatus });
+          setServerMarketStatus((prev) =>
+            prev &&
+            prev.symbol === snap.symbol &&
+            prev.status.isOpen === snap.marketStatus.isOpen &&
+            prev.status.statusLabelEn === snap.marketStatus.statusLabelEn
+              ? prev
+              : { symbol: snap.symbol, status: snap.marketStatus }
+          );
         }
 
         const snapIsOpen = snap.marketStatus ? snap.marketStatus.isOpen : true;
@@ -1191,6 +1307,19 @@ export default function App() {
               voiceMarketMode,
               lockedTargetVoice
             );
+            const pickup = buildPickupAlertCopy({
+              assetName: nextCycle.locked.asset,
+              direction: nextCycle.locked.direction,
+              confidence: nextCycle.locked.confidence,
+              lang,
+              vipTier: getVipPriorityTier(asset.symbol),
+            });
+            void sendLockScreenTradeNotification({
+              title: pickup.title,
+              body: pickup.body,
+              tag: `ab-bot-locked-${nextCycle.locked.id}`,
+              urgent: true,
+            });
           }
 
           if (
@@ -1319,6 +1448,7 @@ export default function App() {
     let ws: WebSocket | null = null;
     let wsConnected = false;
     let sse: EventSource | null = null;
+    let sseReconnectTimer: number | null = null;
     let fallbackPollId: number | null = null;
     let flushId: number | null = null;
     let otcTickId: number | null = null;
@@ -1334,6 +1464,7 @@ export default function App() {
       let lastSqMid = 0;
       let lastSqAt = 0;
       let lastSseSqAt = 0;
+      let lastWsTickAt = 0;
       let lastHalfSpread = 0;
       let lastFapiRaw = 0;
       let metalBasis = 0;
@@ -1344,7 +1475,9 @@ export default function App() {
       };
 
       // For Metals (Gold / Silver), ALWAYS stream authoritative real Swissquote Interbank Bid/Ask/Mid via SSE
-      if (isFapi && typeof EventSource !== 'undefined') {
+      // Auto-reconnect on Vercel 8.5s serverless stream rotation instead of killing SSE permanently!
+      const connectMetalsSse = () => {
+        if (cancelled || !isFapi || typeof EventSource === 'undefined') return;
         try {
           sse = new EventSource(`/api/market/stream?symbol=${encodeURIComponent(selectedSymbol)}`);
           sse.onmessage = (ev) => {
@@ -1362,7 +1495,14 @@ export default function App() {
                 marketStatus?: MarketSessionStatus;
               };
               if (payload.marketStatus) {
-                setServerMarketStatus({ symbol: selectedSymbol, status: payload.marketStatus });
+                setServerMarketStatus((prev) =>
+                  prev &&
+                  prev.symbol === selectedSymbol &&
+                  prev.status.isOpen === payload.marketStatus?.isOpen &&
+                  prev.status.statusLabelEn === payload.marketStatus?.statusLabelEn
+                    ? prev
+                    : { symbol: selectedSymbol, status: payload.marketStatus! }
+                );
               }
               if (
                 payload.marketStatus?.isOpen &&
@@ -1393,8 +1533,9 @@ export default function App() {
                   if (bidVal !== undefined && askVal !== undefined && askVal >= bidVal) {
                     lastHalfSpread = (askVal - bidVal) / 2;
                   }
-                  if (lastFapiRaw > 0) {
-                    metalBasis = sqMid - lastFapiRaw;
+                  if (lastFapiRaw > 0 && lastWsTickAt > 0 && lastSqAt - lastWsTickAt < 2500) {
+                    const freshBasis = sqMid - lastFapiRaw;
+                    metalBasis = hasBasis ? metalBasis * 0.65 + freshBasis * 0.35 : freshBasis;
                     hasBasis = true;
                   }
                   liveQuoteRef.current = {
@@ -1423,18 +1564,27 @@ export default function App() {
           sse.onerror = () => {
             sse?.close();
             sse = null;
-            if (!cancelled && marketStatus.isOpen) triggerRestFallback();
+            if (!cancelled && marketStatus.isOpen) {
+              triggerRestFallback();
+              if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
+              sseReconnectTimer = window.setTimeout(() => {
+                sseReconnectTimer = null;
+                connectMetalsSse();
+              }, 120);
+            }
           };
         } catch {
           window.setTimeout(() => {
             if (!cancelled && marketStatus.isOpen) triggerRestFallback();
           }, 0);
         }
-      }
+      };
+      connectMetalsSse();
 
       if (!marketStatus.isOpen) {
         return () => {
           cancelled = true;
+          if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
           sse?.close();
         };
       }
@@ -1486,7 +1636,6 @@ export default function App() {
             },
           ];
       let endpointIdx = 0;
-      let lastWsTickAt = 0;
 
       const startRestFallback = () => {
         if (fallbackPollId !== null || cancelled) return;
@@ -1607,18 +1756,21 @@ export default function App() {
                     metalBasis = lastSqMid - rawPrice;
                     hasBasis = true;
                   }
-                  // Blend sub-second WS ticks strictly anchored to real Swissquote Interbank Spot!
-                  if (hasBasis && wallNow - lastSqAt < 12_000) {
+                  // Keep fast WS micro-ticks STRICTLY anchored to Exness-matched Swissquote Spot (never snap to raw perp!)
+                  if (hasBasis && lastSqMid > 0) {
                     const anchored = rawPrice + metalBasis;
-                    liveQuoteRef.current = {
-                      symbol: selectedSymbol,
-                      price: Number(anchored.toFixed(decimals)),
-                      bid: lastHalfSpread > 0 ? anchored - lastHalfSpread : undefined,
-                      ask: lastHalfSpread > 0 ? anchored + lastHalfSpread : undefined,
-                      timeMs: syncedNow,
-                      feedSource: 'SWISSQUOTE_BBO',
-                    };
-                  } else if (wallNow - lastSqAt >= 12_000) {
+                    // Safety clamp: ignore wild unanchored basis drift > 0.6% from last Swissquote spot
+                    if (Math.abs(anchored - lastSqMid) / lastSqMid < 0.006) {
+                      liveQuoteRef.current = {
+                        symbol: selectedSymbol,
+                        price: Number(anchored.toFixed(decimals)),
+                        bid: lastHalfSpread > 0 ? anchored - lastHalfSpread : undefined,
+                        ask: lastHalfSpread > 0 ? anchored + lastHalfSpread : undefined,
+                        timeMs: syncedNow,
+                        feedSource: 'SWISSQUOTE_BBO',
+                      };
+                    }
+                  } else if (lastSqMid === 0) {
                     liveQuoteRef.current = {
                       symbol: selectedSymbol,
                       price: Number(rawPrice.toFixed(decimals)),
@@ -1677,10 +1829,11 @@ export default function App() {
           );
           setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: quote.price }]);
         }
-      }, 180);
+      }, 80);
 
       return () => {
         cancelled = true;
+        if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
         sse?.close();
         if (ws) {
           const closingWs = ws;
@@ -1769,7 +1922,11 @@ export default function App() {
       };
 
       let lastSseStateFlush = 0;
-      if (typeof EventSource !== 'undefined') {
+      const connectForexSse = () => {
+        if (cancelled || typeof EventSource === 'undefined') {
+          startTickRestFallback();
+          return;
+        }
         try {
           sse = new EventSource(`/api/market/stream?symbol=${encodeURIComponent(selectedSymbol)}`);
           sse.onmessage = (ev) => {
@@ -1819,8 +1976,8 @@ export default function App() {
                   spreadPips: payload.spreadPips ?? null,
                   latencyMs: payload.latencyMs ?? null,
                 };
-                // Throttle React state flush to 180ms so scrolling stays silky-smooth
-                if (now - lastSseStateFlush >= 180) {
+                // Fast 80ms React state flush so scanner & candles keep near-instant parity
+                if (now - lastSseStateFlush >= 80) {
                   lastSseStateFlush = now;
                   setLiveTickQuote({ symbol: selectedSymbol, price });
                   setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));
@@ -1834,17 +1991,24 @@ export default function App() {
           sse.onerror = () => {
             sse?.close();
             sse = null;
-            startTickRestFallback();
+            if (!cancelled) {
+              startTickRestFallback();
+              if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
+              sseReconnectTimer = window.setTimeout(() => {
+                sseReconnectTimer = null;
+                connectForexSse();
+              }, 120);
+            }
           };
         } catch {
           startTickRestFallback();
         }
-      } else {
-        startTickRestFallback();
-      }
+      };
+      connectForexSse();
 
       return () => {
         cancelled = true;
+        if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
         sse?.close();
         if (fallbackPollId !== null) window.clearInterval(fallbackPollId);
       };
@@ -2222,6 +2386,19 @@ export default function App() {
         voiceMarketMode,
         lockedTargetVoice
       );
+      const pickup = buildPickupAlertCopy({
+        assetName: result.newlyLocked.asset,
+        direction: result.newlyLocked.direction,
+        confidence: result.newlyLocked.confidence,
+        lang,
+        vipTier: getVipPriorityTier(asset.symbol),
+      });
+      void sendLockScreenTradeNotification({
+        title: pickup.title,
+        body: pickup.body,
+        tag: `ab-bot-locked-${result.newlyLocked.id}`,
+        urgent: true,
+      });
     }
 
     if (result.newlySettled && lastSettledCycleIdRef.current !== result.newlySettled.id) {
@@ -2501,6 +2678,19 @@ export default function App() {
               ? lockedState.locked.targetWindowUr ?? lockedState.locked.targetWindowEn
               : lockedState.locked.targetWindowEn ?? lockedState.locked.targetWindowUr)
         );
+        const pickup = buildPickupAlertCopy({
+          assetName: lockedState.locked.asset,
+          direction: lockedState.locked.direction,
+          confidence: lockedState.locked.confidence,
+          lang,
+          vipTier: getVipPriorityTier(asset.symbol),
+        });
+        void sendLockScreenTradeNotification({
+          title: pickup.title,
+          body: pickup.body,
+          tag: `ab-bot-locked-${lockedState.locked.id}`,
+          urgent: true,
+        });
       } else if ((voiceAlerts || pipActive) && !isAuto) {
         playSignalSoundAndVoice(nextSignal, lang, voiceAlerts, {
           manual: true,
@@ -3273,6 +3463,9 @@ export default function App() {
                 effectiveCurrentPrice
               )}
               feedTelemetry={feedTelemetry}
+              notifPermission={notifPermission}
+              wakeLockActive={wakeLockActive}
+              onEnableLockScreenAlerts={handleEnableLockScreenAlerts}
               lang={lang}
             />
           )}

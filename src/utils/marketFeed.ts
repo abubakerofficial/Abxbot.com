@@ -27,7 +27,7 @@ export interface SwissquoteBboQuote {
 const upstreamAgeCache = new Map<string, { ageMs: number; recordedAt: number }>();
 const swissquoteCache = new Map<string, { fetchedAt: number; quote: SwissquoteBboQuote }>();
 const swissquoteInFlight = new Map<string, Promise<SwissquoteBboQuote | null>>();
-const SWISSQUOTE_TTL_MS = 100;
+const SWISSQUOTE_TTL_MS = 50;
 
 export function recordUpstreamQuoteAge(symbolOrPair: string, ageMs: number): void {
   if (!Number.isFinite(ageMs) || ageMs < 0) return;
@@ -172,7 +172,7 @@ export async function fetchBinanceFapiKlines(
 ): Promise<Candle[]> {
   const key = `${fapiSymbol}:${binanceInterval}:${limit}`;
   const cached = fapiKlineCache.get(key);
-  if (cached && Date.now() - cached.fetchedAt < 900 && cached.candles.length >= 10) {
+  if (cached && Date.now() - cached.fetchedAt < 350 && cached.candles.length >= 10) {
     return cached.candles;
   }
   const controller = new AbortController();
@@ -860,14 +860,33 @@ const marketCandlesInFlight = new Map<
   string,
   Promise<{ source: 'live' | 'simulated'; candles: Candle[] }>
 >();
-const MARKET_CANDLES_TTL_MS = 250;
+const MARKET_CANDLES_TTL_MS = 150;
 
-function rescaleCandlesToSpot(candles: Candle[], spot: number, decimals: number): Candle[] {
+/**
+ * Aligns futures/proxy candles to an authoritative broker spot price (e.g. Exness / Swissquote BBO).
+ * Uses exact additive offset when spot is within 3% so every candle's dollar/pip wick height stays untouched.
+ */
+export function alignCandlesToBrokerSpot(
+  candles: Candle[],
+  spot: number,
+  decimals: number
+): Candle[] {
   if (candles.length === 0 || !Number.isFinite(spot) || spot <= 0) return candles;
   const lastClose = candles[candles.length - 1].close;
   if (!Number.isFinite(lastClose) || lastClose <= 0) return candles;
+  const relDiff = Math.abs((spot - lastClose) / lastClose);
+  if (relDiff > 0.25) return candles;
+  if (relDiff <= 0.03) {
+    const delta = spot - lastClose;
+    return candles.map((c) => ({
+      ...c,
+      open: Number((c.open + delta).toFixed(decimals)),
+      high: Number((c.high + delta).toFixed(decimals)),
+      low: Number((c.low + delta).toFixed(decimals)),
+      close: Number((c.close + delta).toFixed(decimals)),
+    }));
+  }
   const factor = spot / lastClose;
-  if (factor < 0.75 || factor > 1.35) return candles;
   return candles.map((c) => ({
     ...c,
     open: Number((c.open * factor).toFixed(decimals)),
@@ -875,6 +894,10 @@ function rescaleCandlesToSpot(candles: Candle[], spot: number, decimals: number)
     low: Number((c.low * factor).toFixed(decimals)),
     close: Number((c.close * factor).toFixed(decimals)),
   }));
+}
+
+function rescaleCandlesToSpot(candles: Candle[], spot: number, decimals: number): Candle[] {
+  return alignCandlesToBrokerSpot(candles, spot, decimals);
 }
 
 async function fetchBtcGoldRatioCandles(interval: string, limit: number, decimals: number): Promise<Candle[]> {

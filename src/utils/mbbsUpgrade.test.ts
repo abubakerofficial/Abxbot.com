@@ -387,5 +387,123 @@ test('tradeCycle verification delay is responsive (<= 1.5s)', async () => {
   assert.ok(GET_READY_VERIFY_MS <= 1500);
 });
 
+test('getVipPriorityTier classifies Gold and BTC pairs across Forex and OTC', async () => {
+  const { getVipPriorityTier } = await import('./pairRadar');
+  assert.equal(getVipPriorityTier('PAXGUSDT'), 'GOLD');
+  assert.equal(getVipPriorityTier('XAUUSD247'), 'GOLD');
+  assert.equal(getVipPriorityTier('XAUUSD_OTC'), 'GOLD');
+  assert.equal(getVipPriorityTier('XAUEUR'), 'GOLD');
+  assert.equal(getVipPriorityTier('BTCUSDT'), 'BTC');
+  assert.equal(getVipPriorityTier('BTCUSD_OTC'), 'BTC');
+  assert.equal(getVipPriorityTier('BTCJPY'), 'BTC');
+  assert.equal(getVipPriorityTier('EURUSDT'), null);
+  assert.equal(getVipPriorityTier('GBPUSD_OTC'), null);
+});
+
+test('sortRadarItemsForexPriority and sortRadarItemsOtcFirst always place confirmed Gold/BTC above non-VIP pairs', async () => {
+  const { sortRadarItemsForexPriority, sortRadarItemsOtcFirst } = await import('./pairRadar');
+  const base = {
+    payout: 88,
+    checksPassed: 4,
+    totalChecks: 5,
+    htfTrend: 'UPTREND' as const,
+    price: 1.08,
+    decimals: 5,
+    isClosed: false,
+  };
+  const items = [
+    { ...base, symbol: 'EURUSDT', displayName: 'EUR/USD', isOtc: false, isForex: true, direction: 'UP' as const, confirmed: true, confidence: 92 },
+    { ...base, symbol: 'GBPUSD_OTC', displayName: 'GBP/USD (OTC)', isOtc: true, isForex: false, direction: 'UP' as const, confirmed: true, confidence: 95 },
+    { ...base, symbol: 'BTCUSDT', displayName: 'BTC/USD', isOtc: false, isForex: true, direction: 'DOWN' as const, confirmed: true, confidence: 76 },
+    { ...base, symbol: 'PAXGUSDT', displayName: 'GOLD (XAU/USD)', isOtc: false, isForex: true, direction: 'UP' as const, confirmed: true, confidence: 74 },
+  ];
+
+  const fxSorted = sortRadarItemsForexPriority(items.filter((i) => !i.isOtc));
+  assert.equal(fxSorted[0].symbol, 'PAXGUSDT');
+  assert.equal(fxSorted[1].symbol, 'BTCUSDT');
+  assert.equal(fxSorted[2].symbol, 'EURUSDT');
+
+  const otcSorted = sortRadarItemsOtcFirst(items);
+  assert.equal(otcSorted[0].symbol, 'PAXGUSDT');
+  assert.equal(otcSorted[1].symbol, 'BTCUSDT');
+  assert.equal(otcSorted[2].symbol, 'GBPUSD_OTC');
+});
+
+test('buildPickupAlertCopy generates urgent Urdu and English pickup messages naming GOLD/BTC/USDT', async () => {
+  const { buildPickupAlertCopy } = await import('./mobileAlerts');
+  const goldUr = buildPickupAlertCopy({
+    assetName: 'XAU/USD',
+    direction: 'UP',
+    confidence: 82,
+    lang: 'ur',
+    vipTier: 'GOLD',
+  });
+  assert.match(goldUr.title, /گولڈ/);
+  assert.match(goldUr.body, /اٹھا لو/);
+
+  const btcEn = buildPickupAlertCopy({
+    assetName: 'BTC/USD',
+    direction: 'DOWN',
+    confidence: 79,
+    lang: 'en',
+    vipTier: 'BTC',
+  });
+  assert.match(btcEn.title, /VIP PRIORITY: BTC/i);
+  assert.match(btcEn.body, /Pick it up now/i);
+
+  const usdtUr = buildPickupAlertCopy({
+    assetName: 'EURUSDT',
+    direction: 'UP',
+    confidence: 75,
+    lang: 'ur',
+    vipTier: null,
+  });
+  assert.match(usdtUr.title, /EURUSDT/);
+  assert.match(usdtUr.body, /اٹھا لو/);
+});
+
+test('lockGeminiSignalCycle enforces tightened accuracy threshold (rejects weak score 60, accepts strong score 74)', async () => {
+  const { createInitialTradeCycle, lockGeminiSignalCycle } = await import('./tradeCycle');
+  const init = createInitialTradeCycle('EUR/USD', 300, 1000, 'forex');
+  const weakSig = {
+    id: 'test-sig-1',
+    asset: 'EUR/USD',
+    timeframe: '5m',
+    sourceMode: 'live-chart' as const,
+    signal: 'UP' as const,
+    confidence: 72,
+    shouldTrade: true,
+    suggestedExpiry: '5m',
+    patternDetected: 'Test Setup',
+    shortVerdictEn: 'UP',
+    shortVerdictUr: 'اپ',
+    summaryEn: 'Weak test setup',
+    summaryUr: 'کمزور ٹیسٹ',
+    experienceNote: 'None',
+    riskWarning: 'None',
+    weightedScore: 60,
+    timestamp: 1000,
+  };
+  const rejected = lockGeminiSignalCycle(init, weakSig, 1.08, 300, 1000, 1000);
+  assert.equal(rejected.phase, 'WAITING');
+
+  const strongSig = { ...weakSig, weightedScore: 74, confidence: 82 };
+  const accepted = lockGeminiSignalCycle(init, strongSig, 1.08, 300, 1000, 1000);
+  assert.equal(accepted.phase, 'LOCKED');
+});
+
+test('alignCandlesToBrokerSpot preserves exact wick height via additive shift on Gold and Silver', async () => {
+  const { alignCandlesToBrokerSpot } = await import('./marketFeed');
+  const bars = [
+    { time: 1000, open: 42.100, high: 42.200, low: 42.050, close: 42.150, volume: 100 },
+    { time: 1900, open: 42.150, high: 42.170, low: 42.110, close: 42.120, volume: 80 },
+  ];
+  const aligned = alignCandlesToBrokerSpot(bars, 42.049, 3);
+  assert.equal(aligned[1].close, 42.049);
+  // Exact wick range preserved: 42.200 - 42.050 = 0.150
+  assert.ok(Math.abs((aligned[0].high - aligned[0].low) - 0.150) < 0.0005);
+  assert.ok(Math.abs((aligned[1].high - aligned[1].low) - 0.060) < 0.0005);
+});
+
 
 

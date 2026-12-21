@@ -38,7 +38,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   if (typeof res.flushHeaders === 'function') {
     res.flushHeaders();
   }
-  res.write('retry: 150\n\n');
+  res.write('retry: 100\n\n');
 
   let closed = false;
   let lastExnessPushAt = 0;
@@ -75,10 +75,9 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     unsubscribeExness();
   });
 
-  // Short-lived SSE burst (max ~8s) to stay safely inside Vercel Serverless timeouts
-  const deadlineMs = Date.now() + 8000;
+  // Short-lived SSE burst (max ~8.5s) to stay safely inside Vercel Serverless timeouts
+  const deadlineMs = Date.now() + 8500;
   let lastClosedSentAt = 0;
-
   while (!closed && Date.now() < deadlineMs) {
     if (Date.now() - lastExnessPushAt > 1200) {
       try {
@@ -99,7 +98,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       }
     }
     if (closed || Date.now() >= deadlineMs) break;
-    await new Promise((resolve) => setTimeout(resolve, 140));
+    await new Promise((resolve) => setTimeout(resolve, 75));
   }
 
   unsubscribeExness();

@@ -17,6 +17,7 @@ import {
   RefreshCw,
   ScanLine,
   ShieldAlert,
+  Smartphone,
   TrendingUp,
   Volume2,
   VolumeX,
@@ -52,7 +53,8 @@ import {
   getCycleRemainingSeconds,
   type TradeCycleState,
 } from '../utils/tradeCycle';
-import type { PairRadarItem } from '../utils/pairRadar';
+import { getVipPriorityTier, type PairRadarItem } from '../utils/pairRadar';
+import type { NotificationPermissionState } from '../utils/mobileAlerts';
 
 const EXPIRY_HORIZONS = [
   { label: '5s', seconds: 5 },
@@ -118,6 +120,9 @@ interface TopBotBarProps {
   hasActiveUserTrade?: boolean;
   multiHorizon?: MultiHorizonReport | null;
   feedTelemetry?: ChartFeedTelemetry | null;
+  notifPermission?: NotificationPermissionState;
+  wakeLockActive?: boolean;
+  onEnableLockScreenAlerts?: () => void;
   lang: Language;
 }
 
@@ -165,6 +170,9 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   hasActiveUserTrade = false,
   multiHorizon,
   feedTelemetry,
+  notifPermission = 'default',
+  wakeLockActive = false,
+  onEnableLockScreenAlerts,
   lang,
 }) => {
   const [mobileDetailsOpen, setMobileDetailsOpen] = React.useState(false);
@@ -273,8 +281,32 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   const openOtherPairAlerts = (otherPairAlerts ?? []).filter(
     (p) => !p.isClosed && (!p.marketStatus || p.marketStatus.isOpen)
   );
-  const spotlightPair: PairRadarItem | null =
-    hasActiveCycleFocus || hasOpenTradeLock
+  const vipSpotlightPair: PairRadarItem | null =
+    (recommendedPair &&
+      !recommendedPair.isClosed &&
+      (!recommendedPair.marketStatus || recommendedPair.marketStatus.isOpen) &&
+      recommendedPair.confirmed &&
+      recommendedPair.direction !== 'SKIP' &&
+      getVipPriorityTier(recommendedPair.symbol) !== null
+      ? recommendedPair
+      : null) ??
+    openOtherPairAlerts.find(
+      (p) =>
+        p.confirmed &&
+        p.direction !== 'SKIP' &&
+        getVipPriorityTier(p.symbol) !== null
+    ) ??
+    null;
+
+  const isCurrentAssetVip = getVipPriorityTier(assetName) !== null;
+  const vipPreemptingCurrent = Boolean(
+    vipSpotlightPair &&
+      !(cyclePhase === 'LOCKED' && isCurrentAssetVip)
+  );
+
+  const spotlightPair: PairRadarItem | null = vipPreemptingCurrent
+    ? vipSpotlightPair
+    : hasActiveCycleFocus || hasOpenTradeLock
       ? null
       : (recommendedPair &&
         !recommendedPair.isClosed &&
@@ -286,10 +318,11 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         null;
 
   const showSpotlight = Boolean(
-    (!isMarketClosed &&
-      (cyclePhase === 'PRE_ALERT' ||
-        cyclePhase === 'GET_READY' ||
-        cyclePhase === 'LOCKED')) ||
+    vipPreemptingCurrent ||
+      (!isMarketClosed &&
+        (cyclePhase === 'PRE_ALERT' ||
+          cyclePhase === 'GET_READY' ||
+          cyclePhase === 'LOCKED')) ||
       spotlightPair
   );
 
@@ -755,26 +788,30 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         );
       })()}
 
-      {/* Prominent Big Top Incoming / Active Trade Banner (compact single-row on mobile so chart stays above the fold) */}
+      {/* Prominent Big Top Incoming / Active / VIP PRIORITY GOLD & BTC Trade Banner */}
       {showSpotlight && (
         <div
-          data-testid="prominent-upcoming-signal"
+          data-testid={vipPreemptingCurrent ? 'vip-priority-banner' : 'prominent-upcoming-signal'}
           dir={lang === 'ur' ? 'rtl' : 'ltr'}
           className={`px-2 sm:px-4 py-1 sm:py-2 border-b flex flex-row items-center justify-between gap-1.5 sm:gap-2 ${
-            cyclePhase === 'LOCKED' && lockedCall
-              ? lockedCall.direction === 'UP'
-                ? 'border-emerald-500/50 bg-emerald-950/45 text-emerald-100'
-                : 'border-red-500/50 bg-red-950/45 text-red-100'
-              : cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY'
-                ? 'border-sky-500/55 bg-sky-950/55 text-sky-100'
-                : spotlightPair?.confirmed
-                  ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-100'
-                  : 'border-sky-700/45 bg-[#0C192C] text-sky-100'
+            vipPreemptingCurrent
+              ? 'border-amber-400/85 bg-amber-950/70 text-amber-100 animate-pulse'
+              : cyclePhase === 'LOCKED' && lockedCall
+                ? lockedCall.direction === 'UP'
+                  ? 'border-emerald-500/50 bg-emerald-950/45 text-emerald-100'
+                  : 'border-red-500/50 bg-red-950/45 text-red-100'
+                : cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY'
+                  ? 'border-sky-500/55 bg-sky-950/55 text-sky-100'
+                  : spotlightPair?.confirmed
+                    ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-100'
+                    : 'border-sky-700/45 bg-[#0C192C] text-sky-100'
           }`}
         >
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
-            <span className="inline-flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 rounded-md bg-white/10 shrink-0">
-              {cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' ? (
+            <span className={`inline-flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 rounded-md shrink-0 ${vipPreemptingCurrent ? 'bg-amber-500/30' : 'bg-white/10'}`}>
+              {vipPreemptingCurrent ? (
+                <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
+              ) : cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' ? (
                 <ArrowUpRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-300" />
               ) : cyclePhase === 'LOCKED' && lockedCall?.direction === 'DOWN' ? (
                 <ArrowDownRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-red-300" />
@@ -789,31 +826,35 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   lang === 'ur' ? 'urdu-text' : ''
                 }`}
               >
-                {cyclePhase === 'PRE_ALERT' && tradeCycle.preAlert
+                {vipPreemptingCurrent && spotlightPair
                   ? lang === 'ur'
-                    ? `نیکسٹ ٹریڈ آنے والی ہے (~${cycleRemainingSec}s): ${assetName} · ${tradeCycle.preAlert.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے لیے تیار ہو جائیں!`
-                    : `NEXT TRADE INCOMING IN ~${cycleRemainingSec}s: ${assetName} · PREPARE ${tradeCycle.preAlert.direction}`
-                  : cyclePhase === 'GET_READY' && tradeCycle.pending
+                    ? `★ VIP ترجیح (${getVipPriorityTier(spotlightPair.symbol) === 'GOLD' ? 'گولڈ' : 'بی ٹی سی'}): ${spotlightPair.displayName} · ${spotlightPair.direction === 'UP' ? 'UP اٹھا لو!' : 'DOWN اٹھا لو!'} (${spotlightPair.confidence}%)`
+                    : `★ VIP PRIORITY ${getVipPriorityTier(spotlightPair.symbol)}: ${spotlightPair.displayName} · ${spotlightPair.direction} NOW (${spotlightPair.confidence}%)`
+                  : cyclePhase === 'PRE_ALERT' && tradeCycle.preAlert
                     ? lang === 'ur'
-                      ? `تیار ہو جائیں (${cycleRemainingSec}s): ${assetName} پر ${tradeCycle.pending.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ لاک ہونے والی ہے!`
-                      : `GET READY (${cycleRemainingSec}s): ${assetName} · ${tradeCycle.pending.direction} LOCKING NOW`
-                    : cyclePhase === 'LOCKED' && lockedCall
-                      ? startWindowLeftSec > 0
-                        ? lang === 'ur'
-                          ? `ویل! ابھی ٹریڈ سٹارٹ کریں (${startWindowLeftSec}s): ${assetName} · ${lockedCall.direction === 'UP' ? 'UP لگائیں' : 'DOWN لگائیں'} · ٹائم باقی ${cycleRemainingSec}s`
-                          : `WELL, START TRADE NOW! (${startWindowLeftSec}s) · ${assetName} · TAKE ${lockedCall.direction} · ${cycleRemainingSec}s left`
-                        : lang === 'ur'
-                          ? `لائیو ٹریڈ: ${assetName} · ${lockedCall.direction === 'UP' ? 'ابھی UP لگائیں' : 'ابھی DOWN لگائیں'} (${cycleRemainingSec}s)`
-                          : `ACTIVE TRADE: ${assetName} · TAKE ${lockedCall.direction} (${cycleRemainingSec}s)`
-                      : spotlightPair
-                        ? forexOnlyMode
+                      ? `نیکسٹ ٹریڈ آنے والی ہے (~${cycleRemainingSec}s): ${assetName} · ${tradeCycle.preAlert.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} کے لیے تیار ہو جائیں!`
+                      : `NEXT TRADE INCOMING IN ~${cycleRemainingSec}s: ${assetName} · PREPARE ${tradeCycle.preAlert.direction}`
+                    : cyclePhase === 'GET_READY' && tradeCycle.pending
+                      ? lang === 'ur'
+                        ? `تیار ہو جائیں (${cycleRemainingSec}s): ${assetName} پر ${tradeCycle.pending.direction === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ لاک ہونے والی ہے!`
+                        : `GET READY (${cycleRemainingSec}s): ${assetName} · ${tradeCycle.pending.direction} LOCKING NOW`
+                      : cyclePhase === 'LOCKED' && lockedCall
+                        ? startWindowLeftSec > 0
                           ? lang === 'ur'
-                            ? `نیکسٹ فوریکس الرٹ: ${spotlightPair.displayName} · ${spotlightPair.direction === 'UP' ? 'اپ (UP)' : spotlightPair.direction === 'DOWN' ? 'ڈاؤن (DOWN)' : 'تیاری'} (${spotlightPair.confidence}%)`
-                            : `NEXT FOREX ALERT: ${spotlightPair.displayName} · ${spotlightPair.direction === 'SKIP' ? 'FORMING' : spotlightPair.direction} (${spotlightPair.confidence}%)`
+                            ? `ویل! ابھی ٹریڈ سٹارٹ کریں (${startWindowLeftSec}s): ${assetName} · ${lockedCall.direction === 'UP' ? 'UP لگائیں' : 'DOWN لگائیں'} · ٹائم باقی ${cycleRemainingSec}s`
+                            : `WELL, START TRADE NOW! (${startWindowLeftSec}s) · ${assetName} · TAKE ${lockedCall.direction} · ${cycleRemainingSec}s left`
                           : lang === 'ur'
-                            ? `نیکسٹ OTC الرٹ: ${spotlightPair.displayName} · ${spotlightPair.direction === 'UP' ? 'اپ (UP)' : spotlightPair.direction === 'DOWN' ? 'ڈاؤن (DOWN)' : 'تیاری'} (${spotlightPair.confidence}%)`
-                            : `NEXT OTC ALERT: ${spotlightPair.displayName} · ${spotlightPair.direction === 'SKIP' ? 'FORMING' : spotlightPair.direction} (${spotlightPair.confidence}%)`
-                        : ''}
+                            ? `لائیو ٹریڈ: ${assetName} · ${lockedCall.direction === 'UP' ? 'ابھی UP لگائیں' : 'ابھی DOWN لگائیں'} (${cycleRemainingSec}s)`
+                            : `ACTIVE TRADE: ${assetName} · TAKE ${lockedCall.direction} (${cycleRemainingSec}s)`
+                        : spotlightPair
+                          ? forexOnlyMode
+                            ? lang === 'ur'
+                              ? `نیکسٹ فوریکس الرٹ: ${spotlightPair.displayName} · ${spotlightPair.direction === 'UP' ? 'اپ (UP)' : spotlightPair.direction === 'DOWN' ? 'ڈاؤن (DOWN)' : 'تیاری'} (${spotlightPair.confidence}%)`
+                              : `NEXT FOREX ALERT: ${spotlightPair.displayName} · ${spotlightPair.direction === 'SKIP' ? 'FORMING' : spotlightPair.direction} (${spotlightPair.confidence}%)`
+                            : lang === 'ur'
+                              ? `نیکسٹ OTC الرٹ: ${spotlightPair.displayName} · ${spotlightPair.direction === 'UP' ? 'اپ (UP)' : spotlightPair.direction === 'DOWN' ? 'ڈاؤن (DOWN)' : 'تیاری'} (${spotlightPair.confidence}%)`
+                              : `NEXT OTC ALERT: ${spotlightPair.displayName} · ${spotlightPair.direction === 'SKIP' ? 'FORMING' : spotlightPair.direction} (${spotlightPair.confidence}%)`
+                          : ''}
               </div>
               <p
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
@@ -821,29 +862,37 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   lang === 'ur' ? 'urdu-text' : ''
                 }`}
               >
-                {cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY'
+                {vipPreemptingCurrent && spotlightPair
                   ? lang === 'ur'
-                    ? `کوٹیکس پر جلدی سے ${assetName} سیکشن اوپن کر لیں تاکہ عین کینڈل پر ٹریڈ مس نہ ہو`
-                    : `Open ${assetName} on Quotex now so you never miss the exact candle open`
-                  : spotlightPair
-                    ? forexOnlyMode
-                      ? lang === 'ur'
-                        ? 'دوسرے لائیو فوریکس پیئر پر کنفرم / آنے والی ٹریڈ تیار ہے — کھولنے کے لیے کلک کریں'
-                        : 'Confirmed / forming live Forex opportunity — tap to open on desk'
-                      : lang === 'ur'
-                        ? 'دوسری OTC مارکیٹ پر کنفرم / آنے والی ٹریڈ تیار ہے — کھولنے کے لیے کلک کریں'
-                        : 'Confirmed / forming Quotex OTC opportunity — tap to switch desk & copy pair'
-                    : ''}
+                    ? 'باقی تمام ٹریڈز چھوڑ کر سب سے پہلے گولڈ / بی ٹی سی کی کنفرم ٹریڈ کھولیں!'
+                    : 'Preempting other pairs — confirmed Gold / BTC setup jumps straight to #1!'
+                  : cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY'
+                    ? lang === 'ur'
+                      ? `کوٹیکس پر جلدی سے ${assetName} سیکشن اوپن کر لیں تاکہ عین کینڈل پر ٹریڈ مس نہ ہو`
+                      : `Open ${assetName} on Quotex now so you never miss the exact candle open`
+                    : spotlightPair
+                      ? forexOnlyMode
+                        ? lang === 'ur'
+                          ? 'دوسرے لائیو فوریکس پیئر پر کنفرم / آنے والی ٹریڈ تیار ہے — کھولنے کے لیے کلک کریں'
+                          : 'Confirmed / forming live Forex opportunity — tap to open on desk'
+                        : lang === 'ur'
+                          ? 'دوسری OTC مارکیٹ پر کنفرم / آنے والی ٹریڈ تیار ہے — کھولنے کے لیے کلک کریں'
+                          : 'Confirmed / forming Quotex OTC opportunity — tap to switch desk & copy pair'
+                      : ''}
               </p>
             </div>
           </div>
 
-          {spotlightPair && onSelectRecommendedPair && cyclePhase !== 'LOCKED' && (
+          {spotlightPair && onSelectRecommendedPair && (vipPreemptingCurrent || cyclePhase !== 'LOCKED') && (
             <button
               type="button"
               data-testid="spotlight-open-pair-btn"
               onClick={() => onSelectRecommendedPair(spotlightPair.symbol)}
-              className="px-2 sm:px-3 py-1 sm:py-1.5 text-[10px] sm:text-xs font-bold rounded-md sm:rounded-lg bg-blue-600 hover:bg-blue-500 text-white cursor-pointer whitespace-nowrap shrink-0 text-center"
+              className={`px-2 sm:px-3 py-1 sm:py-1.5 text-[10px] sm:text-xs font-bold rounded-md sm:rounded-lg text-white cursor-pointer whitespace-nowrap shrink-0 text-center ${
+                vipPreemptingCurrent
+                  ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                  : 'bg-blue-600 hover:bg-blue-500'
+              }`}
             >
               <span className="sm:hidden">{lang === 'ur' ? 'کھولیں' : 'Open'}</span>
               <span className="hidden sm:inline">
@@ -1202,6 +1251,47 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                     : 'Voice OFF'}
               </span>
             </button>
+
+            {onEnableLockScreenAlerts && (
+              <button
+                type="button"
+                data-testid="lockscreen-alert-btn"
+                onClick={onEnableLockScreenAlerts}
+                title={
+                  notifPermission === 'granted'
+                    ? wakeLockActive
+                      ? 'Lock-Screen Alerts & Wake Lock ON'
+                      : 'Lock-Screen Alerts ON'
+                    : 'Enable mobile lock-screen notifications & screen wake lock'
+                }
+                className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  notifPermission === 'granted'
+                    ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-300'
+                    : notifPermission === 'denied'
+                      ? 'bg-rose-950/50 border-rose-700/60 text-rose-300'
+                      : 'bg-amber-600/15 border-amber-500/45 text-amber-200 hover:bg-amber-600/25'
+                }`}
+              >
+                <Smartphone className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span className="hidden xl:inline">
+                  {notifPermission === 'granted'
+                    ? lang === 'ur'
+                      ? 'لاک الرٹ آن'
+                      : 'Lock Alert ON'
+                    : notifPermission === 'denied'
+                      ? lang === 'ur'
+                        ? 'الرٹ بلاک'
+                        : 'Blocked'
+                      : notifPermission === 'unsupported'
+                        ? lang === 'ur'
+                          ? 'PWA انسٹال'
+                          : 'Install PWA'
+                        : lang === 'ur'
+                          ? 'لاک الرٹ آن کریں'
+                          : 'Enable Lock Alert'}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

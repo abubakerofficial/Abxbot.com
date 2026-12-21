@@ -134,6 +134,51 @@ export function filterRadarItemsByMode(
   return items.filter((item) => item.symbol !== 'BTCXAU' && item.symbol !== 'BTCXAU_OTC');
 }
 
+export type VipPriorityTier = 'GOLD' | 'BTC' | null;
+
+const GOLD_VIP_SYMBOLS = new Set([
+  'PAXGUSDT',
+  'XAUUSD247',
+  'XAUUSD_OTC',
+  'XAUEUR',
+  'XAUGBP',
+  'XAUAUD',
+  'XAUUSD',
+]);
+
+const BTC_VIP_SYMBOLS = new Set([
+  'BTCUSDT',
+  'BTCUSDT_LIVE',
+  'BTCUSD_OTC',
+  'BTCJPY',
+  'BTCTHB',
+  'BTCXAG',
+  'BTCXAU',
+  'BTCZAR',
+  'BTCUSD',
+]);
+
+export function getVipPriorityTier(symbolOrName: string): VipPriorityTier {
+  const s = (symbolOrName || '').toUpperCase().replace(/[^A-Z0-9_]/g, '');
+  if (!s) return null;
+  if (
+    GOLD_VIP_SYMBOLS.has(s) ||
+    s.includes('PAXG') ||
+    s.startsWith('XAU') ||
+    s.includes('GOLD')
+  ) {
+    return 'GOLD';
+  }
+  if (
+    BTC_VIP_SYMBOLS.has(s) ||
+    s.startsWith('BTC') ||
+    s.includes('BITCOIN')
+  ) {
+    return 'BTC';
+  }
+  return null;
+}
+
 const FEATURED_FOREX_PRIORITY = new Map<string, number>([
   ['PAXGUSDT', 0],
   ['BTCUSDT', 1],
@@ -155,9 +200,36 @@ export function sortRadarItemsForexPriority(items: PairRadarItem[]): PairRadarIt
     const aClosed = a.isClosed ? 1 : 0;
     const bClosed = b.isClosed ? 1 : 0;
     if (aClosed !== bClosed) return aClosed - bClosed;
-    const aReady = a.confirmed && a.direction !== 'SKIP' ? 0 : a.upcomingStatus === 'INCOMING' ? 1 : 2;
-    const bReady = b.confirmed && b.direction !== 'SKIP' ? 0 : b.upcomingStatus === 'INCOMING' ? 1 : 2;
-    if (aReady !== bReady) return aReady - bReady;
+
+    const aReady = a.confirmed && a.direction !== 'SKIP';
+    const bReady = b.confirmed && b.direction !== 'SKIP';
+    const aIncoming = !aReady && a.upcomingStatus === 'INCOMING';
+    const bIncoming = !bReady && b.upcomingStatus === 'INCOMING';
+
+    const aVip = getVipPriorityTier(a.symbol);
+    const bVip = getVipPriorityTier(b.symbol);
+
+    // Tier order:
+    // 0: Confirmed VIP GOLD/BTC
+    // 1: Confirmed Non-VIP
+    // 2: Incoming VIP GOLD/BTC
+    // 3: Incoming Non-VIP
+    // 4: Wait/Other
+    const rank = (ready: boolean, incoming: boolean, vip: VipPriorityTier): number => {
+      if (ready && vip) return 0;
+      if (ready) return 1;
+      if (incoming && vip) return 2;
+      if (incoming) return 3;
+      return 4;
+    };
+    const rDiff = rank(aReady, aIncoming, aVip) - rank(bReady, bIncoming, bVip);
+    if (rDiff !== 0) return rDiff;
+
+    // Within confirmed/incoming VIP, put GOLD slightly ahead of BTC on ties, or sort by confidence
+    if (aReady && bReady && aVip && bVip && aVip !== bVip) {
+      return aVip === 'GOLD' ? -1 : 1;
+    }
+
     const aFeat = FEATURED_FOREX_PRIORITY.get(a.symbol) ?? 99;
     const bFeat = FEATURED_FOREX_PRIORITY.get(b.symbol) ?? 99;
     if (aFeat !== bFeat) return aFeat - bFeat;
@@ -198,26 +270,34 @@ const FEATURED_OTC_PRIORITY = new Map<string, number>([
 ]);
 
 /**
- * Ranks scanned pairs with OTC markets (Crypto OTC + Forex OTC) prioritized first at every confirmation tier:
- * 1) Confirmed OTC -> 2) Confirmed Real -> 3) Incoming OTC -> 4) Incoming Real -> 5) Wait OTC -> 6) Wait Real
+ * Ranks scanned pairs with VIP GOLD/BTC confirmed trades jumping straight to #1 above everything else,
+ * then OTC markets ahead of non-OTC within every remaining confirmation tier.
  */
 export function sortRadarItemsOtcFirst(items: PairRadarItem[]): PairRadarItem[] {
   const tierRank = (item: PairRadarItem): number => {
-    if (item.isClosed || (item.marketStatus && !item.marketStatus.isOpen)) return 6;
+    if (item.isClosed || (item.marketStatus && !item.marketStatus.isOpen)) return 8;
     const otc = item.isOtc || isOtcSymbol(item.symbol);
+    const vip = getVipPriorityTier(item.symbol);
     const isReady = item.confirmed && item.direction !== 'SKIP';
     const isIncoming = !isReady && item.upcomingStatus === 'INCOMING';
-    if (isReady && otc) return 0;
-    if (isReady) return 1;
-    if (isIncoming && otc) return 2;
-    if (isIncoming) return 3;
-    if (otc) return 4;
-    return 5;
+    if (isReady && vip) return 0;
+    if (isReady && otc) return 1;
+    if (isReady) return 2;
+    if (isIncoming && vip) return 3;
+    if (isIncoming && otc) return 4;
+    if (isIncoming) return 5;
+    if (otc) return 6;
+    return 7;
   };
 
   return [...items].sort((a, b) => {
     const rankDiff = tierRank(a) - tierRank(b);
     if (rankDiff !== 0) return rankDiff;
+    const aVip = getVipPriorityTier(a.symbol);
+    const bVip = getVipPriorityTier(b.symbol);
+    if (a.confirmed && b.confirmed && aVip && bVip && aVip !== bVip) {
+      return aVip === 'GOLD' ? -1 : 1;
+    }
     if (b.confidence !== a.confidence) return b.confidence - a.confidence;
     const aOtcFeat = FEATURED_OTC_PRIORITY.get(a.symbol) ?? 99;
     const bOtcFeat = FEATURED_OTC_PRIORITY.get(b.symbol) ?? 99;

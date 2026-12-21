@@ -91,7 +91,7 @@ export interface TradeCycleState {
   nextReadyUntil: number;
 }
 
-export const GET_READY_VERIFY_MS = 1200;
+export const GET_READY_VERIFY_MS = 1500;
 
 export function createInitialTradeCycle(
   asset: string,
@@ -146,7 +146,7 @@ export function lockGeminiSignalCycle(
   candleTime: number,
   nowMs = Date.now()
 ): TradeCycleState {
-  const minWeightedScore = expirySeconds >= 300 ? 60 : 57;
+  const minWeightedScore = expirySeconds >= 300 ? 68 : 65;
   if (
     state.phase === 'LOCKED' ||
     state.phase === 'GET_READY' ||
@@ -368,7 +368,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     };
   }
 
-  const minWeightedScore = expirySeconds >= 300 ? 60 : 57;
+  const minWeightedScore = expirySeconds >= 300 ? 68 : 65;
   // Stage 2: GET_READY — fast double-check verification (with brief OTC candle-close sync!)
   if (state.phase === 'GET_READY' && state.pending) {
     const weightedScoreOk =
@@ -382,8 +382,9 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
         livePattern.confirmed &&
         livePattern.tradeVerdictStatus !== 'WRONG_TRADE' &&
         weightedScoreOk &&
+        livePattern.checksPassed >= 3 &&
         !livePattern.bookBrain?.veto &&
-        livePattern.confidence >= 64
+        livePattern.confidence >= 69
     );
 
     // If candle whipsaws or setup disappears during double-check -> abort safely to WAITING!
@@ -517,8 +518,8 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     livePattern.confirmed &&
     livePattern.tradeVerdictStatus !== 'WRONG_TRADE' &&
     liveWeightedOk &&
-    livePattern.checksPassed >= (expirySeconds <= 60 ? 2 : 3) &&
-    livePattern.confidence >= 64
+    livePattern.checksPassed >= 3 &&
+    livePattern.confidence >= 69
   ) {
     const waitedEnough = state.phase === 'PRE_ALERT' || nowMs - state.waitStartedAt >= 300;
     if (waitedEnough) {
@@ -589,7 +590,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
 
   const preWeightedOk =
     typeof livePattern?.weightedConsensus?.score !== 'number' ||
-    livePattern.weightedConsensus.score >= Math.max(54, minWeightedScore - 4);
+    livePattern.weightedConsensus.score >= Math.max(60, minWeightedScore - 5);
   if (
     state.phase === 'WAITING' &&
     currentPrice > 0 &&
