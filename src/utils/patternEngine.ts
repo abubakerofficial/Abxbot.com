@@ -939,9 +939,9 @@ export function evaluateLivePattern(
 
   // Only accelerate trigger slightly when >=5 of 6 candle timeframes truly agree (fast + accurate!)
   const strongChainAlign = chainDir !== 'CONFLICT' && chainMaxAligned >= 5;
-  const chainEdgeRelief = strongChainAlign ? 4 : chainBonus >= 4 ? 2 : 0;
-  const baseRequiredEdge = consecutiveLosses >= 2 ? 28 : experienceBoost < 0 ? 22 : isScalpHorizon ? 16 : 18;
-  const requiredEdge = Math.max(10, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
+  const chainEdgeRelief = strongChainAlign ? 2 : chainBonus >= 4 ? 1 : 0;
+  const baseRequiredEdge = consecutiveLosses >= 2 ? 28 : experienceBoost < 0 ? 22 : isScalpHorizon ? 17 : 19;
+  const requiredEdge = Math.max(15, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
@@ -1266,8 +1266,8 @@ export function evaluateLivePattern(
     hasVeto: blockedByTrap || blockedByIndecision || blockedByLossShield,
     adjustedEdge,
   });
-  const chainScoreRelief = strongChainAlign ? 3 : 0;
-  const minWeightedScore = (expirySeconds >= 300 ? 68 : 65) - chainScoreRelief;
+  const chainScoreRelief = strongChainAlign ? 2 : 0;
+  const minWeightedScore = (expirySeconds >= 300 ? 69 : 66) - chainScoreRelief;
   const blockedByWeightedThreshold = Boolean(
     recentCandles.length >= 16 && weightedConsensus.score < minWeightedScore
   );

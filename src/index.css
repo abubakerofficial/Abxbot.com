@@ -2,18 +2,19 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* =========================================================
-   AB BOT BY ABUBAKAR — HACKER & ROBOTIC CYBER-TERMINAL THEME
-   (Safe Visual-Only CSS: Zero logic or functionality changes)
+   AB BOT BY ABUBAKAR — HEAVY HACKER & ROBOTIC CYBER-TERMINAL
+   (Visual-Only CSS: Zero logic, API, or trading changes)
    ========================================================= */
 
 @layer base {
   :root {
-    --bg-obsidian: #050a0c;
-    --bg-grid: rgba(0, 229, 255, 0.035);
-    --surface-steel: #0b1418;
-    --surface-card: #0f1b21;
-    --surface-recessed: #070e12;
-    --border-metal: #1e353f;
+    --bg-obsidian: #04080a;
+    --bg-grid-cyan: rgba(0, 229, 255, 0.055);
+    --bg-grid-green: rgba(0, 255, 156, 0.03);
+    --surface-steel: #070e12;
+    --surface-card: #0e1a20;
+    --surface-recessed: #050a0d;
+    --border-metal: #26414e;
     --border-bright: #2c4d5b;
 
     --neon-green: #00ff9c;
@@ -22,15 +23,6 @@
     --neon-red: #ff3b5c;
     --text-main: #e6f4f9;
     --text-muted: #7ea0b0;
-
-    --ink: var(--text-main);
-    --ink-muted: var(--text-muted);
-    --panel: var(--surface-steel);
-    --glass-fill: rgba(11, 20, 24, 0.92);
-    --glass-fill-deep: rgba(7, 14, 18, 0.95);
-    --glass-line: var(--border-metal);
-    --glass-line-strong: var(--border-bright);
-    --accent-violet: var(--neon-cyan);
 
     --font-display: 'Inter', 'Plus Jakarta Sans', 'Noto Sans Arabic', system-ui, -apple-system, sans-serif;
     --font-body: 'Inter', system-ui, -apple-system, sans-serif;
@@ -49,25 +41,22 @@
     -webkit-overflow-scrolling: touch;
   }
 
-  /* 1. App Background — Tactical Cyber Grid & Subtle Scanlines */
+  /* 1. Deep Cyber-Black Tactical Grid Background */
   body {
     background-color: var(--bg-obsidian);
     background-image:
-      linear-gradient(var(--bg-grid) 1px, transparent 1px),
-      linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px),
-      radial-gradient(circle at top center, rgba(0, 229, 255, 0.07), transparent 55%);
+      linear-gradient(var(--bg-grid-cyan) 1px, transparent 1px),
+      linear-gradient(90deg, var(--bg-grid-green) 1px, transparent 1px),
+      radial-gradient(ellipse 75% 45% at 50% 0%, rgba(0, 229, 255, 0.11), transparent 60%);
     background-size: 24px 24px, 24px 24px, 100% 100%;
     color: var(--text-main);
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+    font-family: var(--font-body);
     overflow-x: clip;
     overscroll-behavior-y: auto;
     touch-action: pan-y;
     min-height: 100vh;
   }
 
-  /* Snappy, zero-delay touch response on all buttons and interactive controls */
   button,
   a,
   select,
@@ -75,10 +64,8 @@
     touch-action: manipulation;
   }
 
-  /* 3. Robotic / Hardware Buttons */
   button {
-    border-radius: 5px;
-    transition: transform 0.12s ease, box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.16s ease, color 0.16s ease;
+    transition: transform 0.11s ease, box-shadow 0.18s ease, border-color 0.18s ease, background-color 0.16s ease, color 0.16s ease;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -91,13 +78,12 @@
     text-wrap: balance;
   }
 
-  /* Monospace Terminal Feel for Prices, Clocks, Pips & Badges */
   .font-mono,
   .tabular-nums,
   [class*="clock"],
   [class*="badge"],
   [class*="pill"] {
-    font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, monospace;
+    font-family: var(--font-mono);
     letter-spacing: 0.02em;
     font-variant-numeric: tabular-nums;
   }
@@ -113,7 +99,7 @@
   }
 }
 
-/* ─── Tactical Cyber Grid Background Stage (Replaces Purple Globe Tint) ─── */
+/* ─── Tactical Cyber-Black Grid Stage (Zero Purple Tint) ─── */
 .sellix-bg-stage {
   position: fixed;
   inset: 0;
@@ -122,9 +108,9 @@
   pointer-events: none;
   background-color: var(--bg-obsidian);
   background-image:
-    linear-gradient(var(--bg-grid) 1px, transparent 1px),
-    linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px),
-    radial-gradient(circle at top center, rgba(0, 229, 255, 0.09), transparent 55%);
+    linear-gradient(var(--bg-grid-cyan) 1px, transparent 1px),
+    linear-gradient(90deg, var(--bg-grid-green) 1px, transparent 1px),
+    radial-gradient(ellipse 80% 45% at 50% 0%, rgba(0, 229, 255, 0.10), transparent 62%);
   background-size: 24px 24px, 24px 24px, 100% 100%;
   transform: translate3d(0, 0, 0);
   contain: strict;
@@ -142,11 +128,11 @@
   pointer-events: none;
   will-change: opacity;
   transform: translate3d(0, 0, 0);
-  filter: hue-rotate(120deg) saturate(0.45) brightness(0.45);
+  filter: hue-rotate(135deg) saturate(0.35) brightness(0.28);
 }
 
 .sellix-bg-video.is-active {
-  opacity: 0.16;
+  opacity: 0.10;
 }
 
 .sellix-bg-scrim {
@@ -156,112 +142,162 @@
   background:
     repeating-linear-gradient(
       0deg,
-      rgba(0, 229, 255, 0.014) 0px,
-      rgba(0, 229, 255, 0.014) 1px,
+      rgba(0, 229, 255, 0.018) 0px,
+      rgba(0, 229, 255, 0.018) 1px,
       transparent 1px,
-      transparent 3px
+      transparent 4px
     ),
-    radial-gradient(ellipse 85% 65% at 50% 0%, rgba(0, 229, 255, 0.08) 0%, rgba(5, 10, 12, 0.72) 58%, rgba(5, 10, 12, 0.94) 100%);
+    radial-gradient(ellipse 85% 65% at 50% 0%, rgba(0, 229, 255, 0.08) 0%, rgba(4, 8, 10, 0.78) 55%, rgba(4, 8, 10, 0.96) 100%);
 }
 
-/* 2. Tactical Hardware Panels / Cards (Chamfered Robotic Look) */
+/* 2. Heavy Robotic Metal Cards */
+.cyber-panel,
 .ab-card,
 .panel,
 .card {
-  background: linear-gradient(160deg, var(--surface-card) 0%, var(--surface-steel) 100%);
-  border: 1px solid var(--border-metal);
-  border-radius: 6px;
+  background: linear-gradient(160deg, #0e1a20 0%, #070e12 100%) !important;
+  border: 1px solid #26414e !important;
+  border-radius: 4px !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.65),
-    0 8px 24px rgba(0, 0, 0, 0.55);
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.8),
+    0 8px 20px rgba(0, 0, 0, 0.75) !important;
   position: relative;
 }
 
-/* Optional HUD Corner Brackets for Key Cards */
+/* Glowing L-Shaped HUD Corner Brackets */
+.cyber-hud,
 .ab-hud-frame {
   position: relative;
 }
+.cyber-hud::before,
+.cyber-hud::after,
 .ab-hud-frame::before,
 .ab-hud-frame::after {
   content: "";
   position: absolute;
-  width: 10px;
-  height: 10px;
-  border-color: var(--neon-cyan);
+  width: 14px;
+  height: 14px;
   pointer-events: none;
-  z-index: 2;
+  z-index: 4;
 }
+.cyber-hud::before,
 .ab-hud-frame::before {
   top: -1px;
   left: -1px;
   border-top: 2px solid var(--neon-cyan);
   border-left: 2px solid var(--neon-cyan);
+  box-shadow: -2px -2px 8px rgba(0, 229, 255, 0.4);
 }
+.cyber-hud::after,
 .ab-hud-frame::after {
   bottom: -1px;
   right: -1px;
-  border-bottom: 2px solid var(--neon-cyan);
-  border-right: 2px solid var(--neon-cyan);
+  border-bottom: 2px solid var(--neon-green);
+  border-right: 2px solid var(--neon-green);
+  box-shadow: 2px 2px 8px rgba(0, 255, 156, 0.35);
 }
 
-/* Apply Robotic Steel Surface & Metal Borders to Existing App Cards */
+/* 3. Tactile Hardware Buttons & Strong Neon Glows */
+.cyber-btn-green {
+  background: linear-gradient(180deg, rgba(0, 255, 156, 0.20) 0%, rgba(0, 120, 74, 0.32) 100%) !important;
+  border: 1.5px solid #00ff9c !important;
+  border-radius: 4px !important;
+  color: #baffdf !important;
+  box-shadow: 0 0 12px rgba(0, 255, 156, 0.35), inset 0 1px 0 rgba(0, 255, 156, 0.45) !important;
+  font-family: var(--font-mono);
+}
+.cyber-btn-green:hover:not(:disabled) {
+  box-shadow: 0 0 18px rgba(0, 255, 156, 0.5), inset 0 1px 0 rgba(0, 255, 156, 0.6) !important;
+}
+
+.cyber-btn-cyan {
+  background: linear-gradient(180deg, rgba(0, 229, 255, 0.22) 0%, rgba(0, 108, 156, 0.34) 100%) !important;
+  border: 1.5px solid #00e5ff !important;
+  border-radius: 4px !important;
+  color: #d8fbff !important;
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.35), inset 0 1px 0 rgba(0, 229, 255, 0.48) !important;
+  font-family: var(--font-mono);
+}
+.cyber-btn-cyan:hover:not(:disabled) {
+  box-shadow: 0 0 18px rgba(0, 229, 255, 0.52), inset 0 1px 0 rgba(0, 229, 255, 0.62) !important;
+}
+
+.cyber-btn-amber {
+  background: linear-gradient(180deg, rgba(255, 184, 0, 0.20) 0%, rgba(138, 86, 0, 0.34) 100%) !important;
+  border: 1.5px solid #ffb800 !important;
+  border-radius: 4px !important;
+  color: #ffe49c !important;
+  box-shadow: 0 0 12px rgba(255, 184, 0, 0.35), inset 0 1px 0 rgba(255, 184, 0, 0.45) !important;
+  font-family: var(--font-mono);
+}
+.cyber-btn-amber:hover:not(:disabled) {
+  box-shadow: 0 0 18px rgba(255, 184, 0, 0.5), inset 0 1px 0 rgba(255, 184, 0, 0.6) !important;
+}
+
+.cyber-btn-red {
+  background-color: rgba(255, 59, 92, 0.14) !important;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 59, 92, 0.14),
+    rgba(255, 59, 92, 0.14) 6px,
+    rgba(10, 14, 18, 0.4) 6px,
+    rgba(10, 14, 18, 0.4) 12px
+  ) !important;
+  border: 1.5px solid #ff3b5c !important;
+  border-radius: 4px !important;
+  color: #ffc2ce !important;
+  box-shadow: 0 0 12px rgba(255, 59, 92, 0.32), inset 0 1px 0 rgba(255, 59, 92, 0.38) !important;
+  font-family: var(--font-mono);
+}
+
+.cyber-btn-metal {
+  background: linear-gradient(180deg, #13222a 0%, #091217 100%) !important;
+  border: 1px solid #2c4d5b !important;
+  border-radius: 4px !important;
+  color: #c2dae4 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), inset 0 -1px 0 rgba(0, 0, 0, 0.7) !important;
+}
+.cyber-btn-metal:hover:not(:disabled) {
+  border-color: rgba(0, 229, 255, 0.55) !important;
+  color: #e6f4f9 !important;
+}
+
+/* 4. Diagonal Hazard Stripe Banner (Risk / Down / Blocked) */
+.cyber-hazard,
+.ab-risk-banner {
+  background-color: rgba(255, 59, 92, 0.10) !important;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 59, 92, 0.12),
+    rgba(255, 59, 92, 0.12) 8px,
+    rgba(4, 8, 10, 0.35) 8px,
+    rgba(4, 8, 10, 0.35) 16px
+  ) !important;
+  border: 1.5px solid #ff3b5c !important;
+  border-radius: 4px !important;
+  color: #ffb3c2 !important;
+  box-shadow: 0 0 14px rgba(255, 59, 92, 0.25) !important;
+}
+
+/* Also upgrade legacy rounded cards across the shell */
 .sellix-app-shell .bg-\[\#0B0F17\],
 .sellix-app-shell .bg-\[\#0B0F17\]\/95,
 .sellix-app-shell .bg-\[\#0D121D\],
-.sellix-app-shell .bg-\[\#0D121D\]\/95 {
-  background: linear-gradient(160deg, var(--surface-card) 0%, var(--surface-steel) 100%) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.05),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.65),
-    0 8px 24px rgba(0, 0, 0, 0.5);
-}
-
+.sellix-app-shell .bg-\[\#0D121D\]\/95,
 .sellix-app-shell .bg-\[\#0A101B\],
 .sellix-app-shell .bg-\[\#0A0F1A\],
 .sellix-app-shell .bg-\[\#0C121E\],
 .sellix-app-shell .bg-\[\#0E1525\],
-.sellix-app-shell .bg-\[\#0F172A\] {
-  background-color: var(--surface-steel) !important;
-}
-
+.sellix-app-shell .bg-\[\#0F172A\],
 .sellix-app-shell .bg-\[\#111827\],
 .sellix-app-shell .bg-\[\#101726\],
 .sellix-app-shell .bg-\[\#0D131F\] {
-  background-color: var(--surface-recessed) !important;
+  background: linear-gradient(160deg, #0e1a20 0%, #070e12 100%) !important;
+  border-color: #26414e !important;
 }
 
-.sellix-app-shell main section[aria-label="AB Bot Top Signal Bar"] {
-  position: relative;
-  border-color: var(--border-bright) !important;
-  border-radius: 6px;
-}
-
-.sellix-app-shell main section[aria-label="AB Bot Top Signal Bar"]::before,
-.sellix-app-shell main section[aria-label="AB Bot Top Signal Bar"]::after {
-  content: "";
-  position: absolute;
-  width: 12px;
-  height: 12px;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.sellix-app-shell main section[aria-label="AB Bot Top Signal Bar"]::before {
-  top: -1px;
-  left: -1px;
-  border-top: 2px solid var(--neon-cyan);
-  border-left: 2px solid var(--neon-cyan);
-}
-
-.sellix-app-shell main section[aria-label="AB Bot Top Signal Bar"]::after {
-  bottom: -1px;
-  right: -1px;
-  border-bottom: 2px solid var(--neon-cyan);
-  border-right: 2px solid var(--neon-cyan);
-}
-
-/* Disable heavy Tailwind blur classes inside scrolling workspace cards */
+/* Disable heavy nested blur classes inside scrolling cards */
 .sellix-app-shell main .backdrop-blur-sm,
 .sellix-app-shell main .backdrop-blur-md,
 .sellix-app-shell main .backdrop-blur-lg {
@@ -269,66 +305,7 @@
   backdrop-filter: none !important;
 }
 
-.sellix-app-shell .border-slate-800,
-.sellix-app-shell .border-slate-800\/90,
-.sellix-app-shell .border-slate-800\/80,
-.sellix-app-shell .border-slate-700\/80,
-.sellix-app-shell .border-slate-700\/70 {
-  border-color: var(--border-metal) !important;
-}
-
-.sellix-app-shell .border-slate-700 {
-  border-color: var(--border-bright) !important;
-}
-
-/* Active / Green / Auto / Pass Glow */
-.btn-cyber-green,
-.status-pass,
-.bg-emerald-600,
-.bg-green-600 {
-  background: linear-gradient(180deg, rgba(0, 255, 156, 0.18), rgba(0, 140, 88, 0.25)) !important;
-  border: 1px solid var(--neon-green) !important;
-  color: var(--neon-green) !important;
-  box-shadow: 0 0 12px rgba(0, 255, 156, 0.25), inset 0 1px 0 rgba(0, 255, 156, 0.35);
-}
-
-/* Scan / Sync / Active Timeframe Glow */
-.btn-cyber-cyan,
-.bg-blue-600,
-.bg-cyan-600 {
-  background: linear-gradient(180deg, rgba(0, 229, 255, 0.2), rgba(0, 118, 168, 0.28)) !important;
-  border: 1px solid var(--neon-cyan) !important;
-  color: #d8fbff !important;
-  box-shadow: 0 0 12px rgba(0, 229, 255, 0.28), inset 0 1px 0 rgba(0, 229, 255, 0.4);
-}
-
-/* OTC Mode / Scanning / Amber Warning Glow */
-.btn-cyber-amber,
-.status-wait,
-.border-amber-500 {
-  background: linear-gradient(180deg, rgba(255, 184, 0, 0.18), rgba(145, 95, 0, 0.26)) !important;
-  border: 1px solid var(--neon-amber) !important;
-  color: var(--neon-amber) !important;
-  box-shadow: 0 0 12px rgba(255, 184, 0, 0.24), inset 0 1px 0 rgba(255, 184, 0, 0.3);
-}
-
-/* 4. Risk / Block Banner (Diagonal Hazard Stripes) */
-.ab-risk-banner,
-.border-red-500 {
-  background-color: rgba(255, 59, 92, 0.08) !important;
-  background-image: repeating-linear-gradient(
-    -45deg,
-    rgba(255, 59, 92, 0.08),
-    rgba(255, 59, 92, 0.08) 8px,
-    transparent 8px,
-    transparent 16px
-  );
-  border: 1px solid var(--neon-red) !important;
-  color: #ff9eb0 !important;
-  box-shadow: 0 0 14px rgba(255, 59, 92, 0.2);
-}
-
-/* 5. Recessed Inputs & Dropdowns */
+/* Recessed Metal Inputs & Dropdowns */
 input[type="text"],
 input[type="search"],
 input[type="number"],
@@ -336,45 +313,57 @@ select {
   background-color: var(--surface-recessed) !important;
   border: 1px solid var(--border-metal) !important;
   color: var(--text-main) !important;
-  border-radius: 5px;
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);
+  border-radius: 4px !important;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.85) !important;
+  font-family: var(--font-mono);
 }
 
 input:focus,
 select:focus {
   outline: none;
   border-color: var(--neon-cyan) !important;
-  box-shadow: 0 0 8px rgba(0, 229, 255, 0.28), inset 0 2px 6px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.35), inset 0 2px 6px rgba(0, 0, 0, 0.85) !important;
 }
 
-/* Keep native select menus opaque so options stay razor-sharp */
 .sellix-app-shell select option,
 .sellix-app-shell select optgroup {
-  background-color: #070e12 !important;
+  background-color: #050a0d !important;
   color: var(--text-main) !important;
 }
 
-/* Chrome Surfaces: Sticky Header, Sidebar & Bottom Navigation Dock */
+/* Header & Sidebar Steel Chrome */
 .sellix-app-shell header {
-  background: linear-gradient(180deg, rgba(12, 23, 29, 0.94) 0%, rgba(5, 10, 12, 0.94) 100%) !important;
-  border-bottom: 1px solid var(--border-bright) !important;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  background: linear-gradient(180deg, #0f1d24 0%, #060c10 100%) !important;
+  border-bottom: 2px solid #2c4d5b !important;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.78), 0 1px 0 rgba(0, 229, 255, 0.14) !important;
 }
 
 .sellix-app-shell aside {
-  background: linear-gradient(180deg, rgba(11, 20, 24, 0.94) 0%, rgba(5, 10, 12, 0.96) 100%) !important;
-  border-right: 1px solid var(--border-bright) !important;
+  background: linear-gradient(180deg, #0c171d 0%, #04080a 100%) !important;
+  border-right: 2px solid #26414e !important;
 }
 
-/* 6. Bottom Navigation Dock */
+/* 5. Bottom Navigation Dock — Solid Dark Metallic + Glowing Cyan Active Indicator */
 nav[aria-label="Mobile navigation"] {
-  background: linear-gradient(180deg, #0c171d 0%, #050a0c 100%) !important;
-  border-top: 1px solid var(--border-bright) !important;
-  box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.7);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  background: #0a1318 !important;
+  border-top: 2px solid #2c4d5b !important;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.85) !important;
+}
+
+.cyber-dock-active {
+  position: relative;
+  color: #00e5ff !important;
+  background: linear-gradient(180deg, rgba(0, 229, 255, 0.14) 0%, transparent 100%);
+}
+.cyber-dock-active::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: 16%;
+  right: 16%;
+  height: 2.5px;
+  background: #00e5ff;
+  box-shadow: 0 0 10px #00e5ff, 0 0 18px rgba(0, 229, 255, 0.7);
 }
 
 .sellix-app-shell nav[aria-label="Primary workspace navigation"] {
@@ -383,29 +372,24 @@ nav[aria-label="Mobile navigation"] {
   box-shadow: none !important;
 }
 
-/* Subtle horizontal touch-scrolling polish for pill/radar strips */
 .overflow-x-auto {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
 }
 
-/* 7. Minimal Cyber Scrollbar */
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;
 }
-
 ::-webkit-scrollbar-track {
-  background: var(--bg-obsidian);
+  background: #04080a;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: var(--border-bright);
-  border-radius: 3px;
+  background: #2c4d5b;
+  border-radius: 2px;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--neon-cyan);
+  background: #00e5ff;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -814,7 +814,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
       {/* Quotex-Style Trading Viewport Below the Top Bot Bar */}
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-2.5 sm:gap-4 items-start">
         {/* Left: Live Candlestick Chart + Indicators */}
-        <div className="border border-slate-800/90 rounded-xl bg-[#0D131F] overflow-hidden">
+        <div className="cyber-panel cyber-hud rounded-[4px] overflow-hidden">
           {isLoadingCandles && candles.length === 0 ? (
             <div className="h-[234px] min-[390px]:h-[290px] sm:h-[420px] flex items-center justify-center text-xs sm:text-sm text-slate-400">
               Loading market candles...
@@ -1743,7 +1743,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         </div>
 
         {/* Right: Quotex Binary Options OR Institutional Forex BUY/SELL SL-TP Order Ticket */}
-        <div className="border border-slate-800/90 rounded-xl bg-[#101726] p-4 space-y-4">
+        <div className="cyber-panel cyber-hud rounded-[4px] p-4 space-y-4">
           <div className="flex items-center justify-between pb-2.5 border-b border-slate-800/90">
             <span className="text-sm font-bold text-slate-100 font-display">
               {asset.displayName}

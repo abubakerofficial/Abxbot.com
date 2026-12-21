@@ -299,8 +299,8 @@ test('buildVoiceAnnouncement names exact pair, direction, WIN/LOSS outcome, and 
   assert.doesNotMatch(forexEntryEn, /Quotex/i);
 });
 
-test('selectNaturalFemaleVoice ranks neural female voices above robotic/male system voices', async () => {
-  const { selectNaturalFemaleVoice } = await import('./pipWidget');
+test('selectNaturalFemaleVoice is permanently locked to male-only voices (zero female voice ever)', async () => {
+  const { selectNaturalFemaleVoice, isVerifiedMaleVoiceName } = await import('./pipWidget');
   const voices = [
     { name: 'eSpeak David English', lang: 'en-US' },
     { name: 'Microsoft Daniel', lang: 'en-GB' },
@@ -308,13 +308,16 @@ test('selectNaturalFemaleVoice ranks neural female voices above robotic/male sys
     { name: 'Compact English', lang: 'en-US' },
   ];
   const selected = selectNaturalFemaleVoice(voices, 'en');
-  assert.equal(selected?.name, 'Microsoft Ava Online (Natural) - English (United States)');
+  assert.equal(selected?.name, 'Microsoft Daniel');
+  assert.equal(isVerifiedMaleVoiceName('Microsoft Daniel'), true);
+  assert.equal(isVerifiedMaleVoiceName('Samantha'), false);
+  assert.equal(isVerifiedMaleVoiceName('Microsoft Ava Online (Natural) - English (United States)'), false);
 
   const safariVoices = [
     { name: 'Alex', lang: 'en-US' },
     { name: 'Samantha', lang: 'en-US' },
   ];
-  assert.equal(selectNaturalFemaleVoice(safariVoices, 'en')?.name, 'Samantha');
+  assert.equal(selectNaturalFemaleVoice(safariVoices, 'en')?.name, 'Alex');
 });
 
 test('buildPipWidgetModel formats PRE_ALERT phase clearly with sky-blue highlight', () => {

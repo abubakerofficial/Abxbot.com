@@ -434,16 +434,16 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       aria-label="AB Bot Top Signal Bar"
       data-testid="top-bot-bar"
       data-cycle-phase={cyclePhase}
-      className={`border rounded-xl bg-[#0F172A] overflow-hidden transition-colors ${
+      className={`cyber-panel cyber-hud rounded-[4px] overflow-hidden transition-colors ${
         cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY'
-          ? 'border-sky-400/80 bg-sky-950/20'
+          ? '!border-[#00e5ff]'
           : cyclePhase === 'LOCKED' && lockedCall
             ? lockedCall.direction === 'UP'
-              ? 'border-emerald-500/60'
-              : 'border-red-500/60'
+              ? '!border-[#00ff9c]'
+              : '!border-[#ff3b5c] cyber-hazard'
             : cyclePhase === 'NEXT_READY'
-              ? 'border-blue-500/60'
-              : 'border-slate-700/90'
+              ? '!border-[#00e5ff]'
+              : '!border-[#26414e]'
       }`}
     >
       {/* Institutional Global Market Sessions & Live Pakistan Time (PKT) Bar */}
@@ -475,10 +475,10 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           {effectiveSession.killZoneLabelEn && (
             <span
               data-testid="kill-zone-badge"
-              className={`px-1.5 py-0.5 rounded font-bold text-[9px] sm:text-[10px] ${
+              className={`px-1.5 py-0.5 rounded-[3px] font-mono font-bold text-[9px] sm:text-[10px] ${
                 effectiveSession.killZoneActive
-                  ? 'bg-emerald-950/90 border border-emerald-500/60 text-emerald-300'
-                  : 'bg-slate-800/80 text-slate-300'
+                  ? 'cyber-btn-green'
+                  : 'cyber-btn-metal text-slate-300'
               }`}
             >
               {lang === 'ur'
@@ -532,10 +532,10 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             return (
               <span
                 data-testid="top-feed-status-badge"
-                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-bold text-[9px] sm:text-[10px] ${
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] font-mono font-bold text-[9px] sm:text-[10px] ${
                   badge.tone === 'otc'
-                    ? 'bg-sky-950/80 border border-sky-500/50 text-sky-300'
-                    : 'bg-emerald-950/90 border border-emerald-500/60 text-emerald-300'
+                    ? 'cyber-btn-amber'
+                    : 'cyber-btn-green'
                 }`}
               >
                 <span
@@ -1188,10 +1188,10 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               onClick={onToggleOtcOnly}
               aria-pressed={otcOnlyMode}
               title="Scan and display strictly Quotex OTC markets only"
-              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap ${
                 otcOnlyMode
-                  ? 'bg-amber-500/20 border-amber-400/75 text-amber-200'
-                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                  ? 'cyber-btn-amber'
+                  : 'cyber-btn-metal'
               }`}
             >
               <Layers className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
@@ -1207,10 +1207,10 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 onClick={onToggleForexOnly}
                 aria-pressed={forexOnlyMode}
                 title="Scan and display complete live Forex markets only"
-                className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap ${
                   forexOnlyMode
-                    ? 'bg-emerald-500/20 border-emerald-400/75 text-emerald-200'
-                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                    ? 'cyber-btn-green'
+                    : 'cyber-btn-metal'
                 }`}
               >
                 <TrendingUp className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
@@ -1230,10 +1230,10 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 onClick={onTogglePcWindow}
                 aria-pressed={pcWindowMode}
                 title="Display full PC Window controls across mobile & desktop"
-                className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   pcWindowMode
-                    ? 'bg-blue-600/20 border-blue-500/55 text-blue-200'
-                    : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
+                    ? 'cyber-btn-cyan'
+                    : 'cyber-btn-metal'
                 }`}
               >
                 <Monitor className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
@@ -1250,10 +1250,10 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               aria-pressed={soundAlerts}
               aria-label={soundAlerts ? 'Horn and vibration alerts ON' : 'Horn and vibration alerts OFF'}
               title="Sound horn + mobile vibration alert for Get Ready and Confirmed trades"
-              className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 soundAlerts
-                  ? 'bg-sky-600/20 border-sky-500/50 text-sky-300'
-                  : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
+                  ? 'cyber-btn-cyan'
+                  : 'cyber-btn-metal'
               }`}
             >
               {soundAlerts ? <Bell className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> : <BellOff className="w-3 h-3 sm:w-3.5 sm:h-3.5" />}
@@ -1275,10 +1275,10 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               aria-pressed={voiceAlerts}
               aria-label={voiceAlerts ? 'Trade Voice Announcements ON' : 'Trade Voice Announcements OFF'}
               title="Speak pair name, direction, WIN/LOSS result, and Let's Start Next Trade"
-              className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 voiceAlerts
-                  ? 'bg-violet-600/25 border-violet-500/50 text-violet-200'
-                  : 'bg-slate-900 border-slate-700 text-slate-400 hover:bg-slate-800'
+                  ? 'cyber-btn-green'
+                  : 'cyber-btn-metal'
               }`}
             >
               {voiceAlerts ? <Volume2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> : <VolumeX className="w-3 h-3 sm:w-3.5 sm:h-3.5" />}
@@ -1305,12 +1305,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                       : 'Lock-Screen Alerts ON'
                     : 'Enable mobile lock-screen notifications & screen wake lock'
                 }
-                className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   notifPermission === 'granted'
-                    ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-300'
+                    ? 'cyber-btn-green'
                     : notifPermission === 'denied'
-                      ? 'bg-rose-950/50 border-rose-700/60 text-rose-300'
-                      : 'bg-amber-600/15 border-amber-500/45 text-amber-200 hover:bg-amber-600/25'
+                      ? 'cyber-btn-red'
+                      : 'cyber-btn-amber'
                 }`}
               >
                 <Smartphone className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
@@ -1338,10 +1338,10 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               type="button"
               onClick={onToggleAutoScan}
               aria-pressed={autoScan}
-              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap ${
                 autoScan
-                  ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-300'
-                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                  ? 'cyber-btn-green'
+                  : 'cyber-btn-metal'
               }`}
             >
               <Power className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
@@ -1353,7 +1353,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               type="button"
               onClick={onScanNow}
               disabled={isScanning}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-md sm:rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold cyber-btn-cyan disabled:opacity-50 rounded-[4px] transition-all cursor-pointer whitespace-nowrap"
             >
               {isScanning ? (
                 <RefreshCw className="w-3 h-3 sm:w-3.5 sm:h-3.5 animate-spin shrink-0" />
@@ -1368,7 +1368,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               type="button"
               onClick={onLaunchFloatBar}
               title="Float compact AB Bot bar on top of your Quotex window"
-              className="inline-flex items-center justify-center gap-1 px-1.5 sm:px-2.5 min-h-[26px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-md sm:rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1 px-1.5 sm:px-2.5 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold cyber-btn-metal rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <PictureInPicture2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
               <span className="hidden sm:inline">{t(lang, 'floatOverQuotex')}</span>

@@ -51,7 +51,7 @@ export const FilterTransparencyPanel: React.FC<FilterTransparencyPanelProps> = (
     <div
       data-testid="filter-transparency-panel"
       dir={lang === 'ur' ? 'rtl' : 'ltr'}
-      className={`border-t border-slate-800/90 bg-[#080C14]/95 text-[11px] ${
+      className={`cyber-panel cyber-hud rounded-[4px] border-t border-[#26414e] text-[11px] ${
         lang === 'ur' ? 'urdu-text' : ''
       }`}
     >
@@ -60,20 +60,20 @@ export const FilterTransparencyPanel: React.FC<FilterTransparencyPanelProps> = (
         onClick={() => setOpen((prev) => !prev)}
         data-testid="filter-transparency-toggle"
         aria-expanded={open}
-        className="w-full px-2 sm:px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-900/60 transition-colors cursor-pointer text-left"
+        className="w-full px-2 sm:px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 hover:bg-[#10222a]/70 transition-colors cursor-pointer text-left"
       >
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-          <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-          <span className="font-bold text-slate-200 whitespace-nowrap">
+          <Layers className="w-3.5 h-3.5 text-[#00e5ff] shrink-0" />
+          <span className="font-bold font-mono text-[#e6f4f9] whitespace-nowrap">
             {lang === 'ur'
               ? `لائیو فلٹرز، سٹریٹجیز اور ${TRADING_BOOKS.length} کتابوں کا برین`
               : `Live Filters, Strategies & ${TRADING_BOOKS.length}-Book MBBS Brain`}
           </span>
           <span
-            className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold ${
+            className={`px-1.5 py-0.5 rounded-[3px] font-mono text-[10px] font-bold ${
               isOtc
-                ? 'bg-amber-950/70 border border-amber-500/40 text-amber-300'
-                : 'bg-emerald-950/70 border border-emerald-500/40 text-emerald-300'
+                ? 'cyber-btn-amber'
+                : 'cyber-btn-green'
             }`}
           >
             {isOtc ? '16 OTC' : '16 FOREX'}

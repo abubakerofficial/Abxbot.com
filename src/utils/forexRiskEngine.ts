@@ -71,63 +71,63 @@ export interface ForexPipPlan {
 }
 
 const DEFAULT_FX_CAPS: Record<Timeframe, number> = {
-  '1m': 10,
-  '2m': 12,
-  '5m': 16,
-  '15m': 26,
-  '1h': 45,
-  '4h': 85,
-  '1d': 140,
+  '1m': 14,
+  '2m': 18,
+  '5m': 24,
+  '15m': 40,
+  '1h': 65,
+  '4h': 110,
+  '1d': 180,
 };
 
 const GOLD_CAPS: Record<Timeframe, number> = {
-  '1m': 22,
-  '2m': 28,
-  '5m': 38,
-  '15m': 60,
-  '1h': 110,
-  '4h': 220,
-  '1d': 350,
+  '1m': 55,
+  '2m': 70,
+  '5m': 95,
+  '15m': 150,
+  '1h': 260,
+  '4h': 450,
+  '1d': 750,
 };
 
 const SILVER_CAPS: Record<Timeframe, number> = {
-  '1m': 10,
-  '2m': 13,
-  '5m': 18,
-  '15m': 30,
-  '1h': 55,
-  '4h': 95,
-  '1d': 160,
+  '1m': 28,
+  '2m': 35,
+  '5m': 48,
+  '15m': 75,
+  '1h': 120,
+  '4h': 200,
+  '1d': 320,
 };
 
 const OIL_CAPS: Record<Timeframe, number> = {
-  '1m': 18,
-  '2m': 22,
-  '5m': 30,
-  '15m': 50,
-  '1h': 95,
-  '4h': 180,
-  '1d': 280,
+  '1m': 35,
+  '2m': 45,
+  '5m': 65,
+  '15m': 105,
+  '1h': 180,
+  '4h': 320,
+  '1d': 520,
 };
 
 const BTC_CAPS: Record<Timeframe, number> = {
-  '1m': 110,
-  '2m': 140,
-  '5m': 190,
-  '15m': 320,
-  '1h': 620,
-  '4h': 1150,
-  '1d': 1900,
+  '1m': 260,
+  '2m': 340,
+  '5m': 480,
+  '15m': 780,
+  '1h': 1400,
+  '4h': 2400,
+  '1d': 4000,
 };
 
 const ETH_CAPS: Record<Timeframe, number> = {
-  '1m': 90,
-  '2m': 110,
-  '5m': 150,
-  '15m': 250,
-  '1h': 480,
-  '4h': 880,
-  '1d': 1500,
+  '1m': 220,
+  '2m': 280,
+  '5m': 380,
+  '15m': 600,
+  '1h': 1100,
+  '4h': 1900,
+  '1d': 3200,
 };
 
 export function getInstrumentPipSpec(symbol: string, entryPrice: number): InstrumentPipSpec {
@@ -137,7 +137,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize: 0.1,
       pipValuePerStdLot: 10,
-      minSlPips: 6,
+      minSlPips: 25,
       maxSafeSlPips: GOLD_CAPS,
       label: 'Gold (10 pts = 1 pip)',
     };
@@ -146,7 +146,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize: 0.01,
       pipValuePerStdLot: 50,
-      minSlPips: 3,
+      minSlPips: 12,
       maxSafeSlPips: SILVER_CAPS,
       label: 'Silver',
     };
@@ -155,7 +155,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize: 0.01,
       pipValuePerStdLot: 10,
-      minSlPips: 5,
+      minSlPips: 15,
       maxSafeSlPips: OIL_CAPS,
       label: 'Crude Oil',
     };
@@ -164,7 +164,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize: 0.1,
       pipValuePerStdLot: 10,
-      minSlPips: 10,
+      minSlPips: 20,
       maxSafeSlPips: OIL_CAPS,
       label: sym.includes('XPT') ? 'Platinum' : 'Palladium',
     };
@@ -173,15 +173,15 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize: 1.0,
       pipValuePerStdLot: 1,
-      minSlPips: 10,
+      minSlPips: 15,
       maxSafeSlPips: {
-        '1m': 30,
-        '2m': 45,
-        '5m': 75,
-        '15m': 140,
-        '1h': 250,
-        '4h': 420,
-        '1d': 700,
+        '1m': 45,
+        '2m': 60,
+        '5m': 95,
+        '15m': 160,
+        '1h': 280,
+        '4h': 480,
+        '1d': 800,
       },
       label: 'Industrial Metal ($1 = 1 pip)',
     };
@@ -199,15 +199,15 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize: 1.0,
       pipValuePerStdLot: 1,
-      minSlPips: 15,
+      minSlPips: 30,
       maxSafeSlPips: {
-        '1m': 45,
-        '2m': 60,
-        '5m': 90,
-        '15m': 160,
-        '1h': 280,
-        '4h': 480,
-        '1d': 800,
+        '1m': 70,
+        '2m': 95,
+        '5m': 140,
+        '15m': 240,
+        '1h': 420,
+        '4h': 720,
+        '1d': 1200,
       },
       label: 'Index (1 pt = 1 pip)',
     };
@@ -216,7 +216,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize: 0.0001,
       pipValuePerStdLot: 10,
-      minSlPips: 3,
+      minSlPips: 6,
       maxSafeSlPips: OIL_CAPS,
       label: 'ETH/BTC Ratio',
     };
@@ -225,7 +225,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize: 1.0,
       pipValuePerStdLot: 1,
-      minSlPips: 25,
+      minSlPips: 140,
       maxSafeSlPips: BTC_CAPS,
       label: 'Bitcoin ($1 = 1 pip)',
     };
@@ -234,7 +234,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize: 0.1,
       pipValuePerStdLot: 1,
-      minSlPips: 18,
+      minSlPips: 90,
       maxSafeSlPips: ETH_CAPS,
       label: 'Ethereum',
     };
@@ -243,7 +243,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize: 0.01,
       pipValuePerStdLot: 6.7,
-      minSlPips: 3,
+      minSlPips: 6,
       maxSafeSlPips: DEFAULT_FX_CAPS,
       label: 'JPY FX Pair',
     };
@@ -263,15 +263,15 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize,
       pipValuePerStdLot: 1,
-      minSlPips: 5,
+      minSlPips: 12,
       maxSafeSlPips: {
-        '1m': 35,
-        '2m': 45,
-        '5m': 65,
-        '15m': 110,
-        '1h': 200,
-        '4h': 360,
-        '1d': 600,
+        '1m': 55,
+        '2m': 70,
+        '5m': 100,
+        '15m': 170,
+        '1h': 300,
+        '4h': 520,
+        '1d': 850,
       },
       label: 'Crypto Pair',
     };
@@ -280,7 +280,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
   return {
     pipSize: 0.0001,
     pipValuePerStdLot: 10,
-    minSlPips: 3,
+    minSlPips: 6,
     maxSafeSlPips: DEFAULT_FX_CAPS,
     label: 'FX Standard Pair',
   };
@@ -336,32 +336,40 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
   const fallbackAtr = Math.max(entryPrice * 0.0009, spec.pipSize * spec.minSlPips * 1.4);
   const atrUnit = typeof atr14 === 'number' && atr14 > 0 ? atr14 : fallbackAtr;
 
-  // Structure-aware SL anchored slightly beyond nearby S/R or Order Block + ATR noise buffer + live Exness spread
-  let rawSlDistance = atrUnit * 1.25 + spreadPriceBuffer;
+  // Structure-aware SL anchored slightly beyond nearby S/R or Order Block + generous ATR noise buffer + 1.5x live Exness spread
+  const spreadFloorPips = spreadPipsUsed * 3.5;
+  let rawSlDistance = atrUnit * 1.65 + spreadPriceBuffer * 1.5;
   if (isUp && typeof orderBlockPrice === 'number' && orderBlockPrice > 0 && orderBlockPrice < entryPrice) {
-    rawSlDistance = Math.max(rawSlDistance, Math.min(entryPrice - orderBlockPrice + atrUnit * 0.2 + spreadPriceBuffer, atrUnit * 2.1 + spreadPriceBuffer));
+    rawSlDistance = Math.max(
+      rawSlDistance,
+      Math.min(entryPrice - orderBlockPrice + atrUnit * 0.35 + spreadPriceBuffer * 1.5, atrUnit * 2.4 + spreadPriceBuffer * 1.5)
+    );
   } else if (!isUp && typeof orderBlockPrice === 'number' && orderBlockPrice > 0 && orderBlockPrice > entryPrice) {
-    rawSlDistance = Math.max(rawSlDistance, Math.min(orderBlockPrice - entryPrice + atrUnit * 0.2 + spreadPriceBuffer, atrUnit * 2.1 + spreadPriceBuffer));
+    rawSlDistance = Math.max(
+      rawSlDistance,
+      Math.min(orderBlockPrice - entryPrice + atrUnit * 0.35 + spreadPriceBuffer * 1.5, atrUnit * 2.4 + spreadPriceBuffer * 1.5)
+    );
   }
   if (isUp && typeof supportLevel === 'number' && supportLevel > 0 && supportLevel < entryPrice) {
-    const structDist = entryPrice - supportLevel + atrUnit * 0.25 + spreadPriceBuffer;
-    rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * 2.2 + spreadPriceBuffer));
+    const structDist = entryPrice - supportLevel + atrUnit * 0.35 + spreadPriceBuffer * 1.5;
+    rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * 2.5 + spreadPriceBuffer * 1.5));
   } else if (
     !isUp &&
     typeof resistanceLevel === 'number' &&
     resistanceLevel > 0 &&
     resistanceLevel > entryPrice
   ) {
-    const structDist = resistanceLevel - entryPrice + atrUnit * 0.25 + spreadPriceBuffer;
-    rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * 2.2 + spreadPriceBuffer));
+    const structDist = resistanceLevel - entryPrice + atrUnit * 0.35 + spreadPriceBuffer * 1.5;
+    rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * 2.5 + spreadPriceBuffer * 1.5));
   }
 
   const rawSlPips = rawSlDistance / spec.pipSize;
+  const effectiveMinSlPips = Math.max(spec.minSlPips, spreadFloorPips);
   const wasSlCapped = rawSlPips > maxSafeSl;
-  const clampedSlPips = Math.max(spec.minSlPips, Math.min(maxSafeSl, rawSlPips));
+  const clampedSlPips = Math.max(effectiveMinSlPips, Math.min(maxSafeSl, rawSlPips));
   const slDistance = clampedSlPips * spec.pipSize;
 
-  // Strategy + 32-Book + 0-100 Weighted Score confluence determines TP2/TP3 runner targets
+  // Strategy + 40-Book + 0-100 Weighted Score confluence determines TP1/TP2/TP3 targets
   let edgeScore = 0;
   if (confidence >= 80) edgeScore += 32;
   else if (confidence >= 70) edgeScore += 22;
@@ -382,24 +390,24 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
   else if (netVotes >= 1) edgeScore += 5;
 
   let runnerTier: ForexPipPlan['runnerTier'] = 'BASE';
-  let tp1Mult = 1.0; // ~1:1 R:R safe Break-Even target
-  let tp2Mult = 2.0; // ~1:2 R:R main target
-  let tp3Mult = 3.0; // ~1:3 R:R runner target
-  let runnerTierLabelEn = 'Valid Setup (1:1 / 1:2 / 1:3)';
-  let runnerTierLabelUr = 'مناسب سیٹ اپ (1:1 / 1:2 / 1:3)';
+  let tp1Mult = 1.2; // 1:1.2 safe Break-Even target
+  let tp2Mult = 2.2; // 1:2.2 main institutional target
+  let tp3Mult = 3.2; // 1:3.2 runner target
+  let runnerTierLabelEn = 'Valid Setup (1:1.2 / 1:2.2 / 1:3.2)';
+  let runnerTierLabelUr = 'مناسب سیٹ اپ (1:1.2 / 1:2.2 / 1:3.2)';
 
   if (edgeScore >= 72) {
     runnerTier = 'A_PLUS_RUNNER';
-    tp1Mult = 1.2;
-    tp2Mult = 2.5;
+    tp1Mult = 1.5;
+    tp2Mult = 2.8;
     tp3Mult = 4.5;
     runnerTierLabelEn = 'A+ Big Runner';
     runnerTierLabelUr = 'A+ لانگ رنر ٹریڈ';
   } else if (edgeScore >= 46) {
     runnerTier = 'STRONG';
-    tp1Mult = 1.2;
-    tp2Mult = 2.2;
-    tp3Mult = 3.4;
+    tp1Mult = 1.4;
+    tp2Mult = 2.4;
+    tp3Mult = 3.6;
     runnerTierLabelEn = 'Strong Swing';
     runnerTierLabelUr = 'مضبوط سوئنگ ٹریڈ';
   }

@@ -708,40 +708,25 @@ export function selectNaturalMaleVoice<T extends MinimalVoiceInfo>(
   return best;
 }
 
+export function isFemaleVoiceName(name: string): boolean {
+  const n = (name || '').toLowerCase();
+  if (n.includes('female') || n.includes('woman')) return true;
+  return FEMALE_NEURAL_NAMES.some((f) => f !== 'female' && n.includes(f));
+}
+
+export function isVerifiedMaleVoiceName(name: string): boolean {
+  const n = (name || '').toLowerCase();
+  if (!n || isFemaleVoiceName(n)) return false;
+  if (n.includes('male') && !n.includes('female')) return true;
+  return MALE_VOICE_NAMES.some((k) => k !== 'male' && k !== 'man' && n.includes(k));
+}
+
 export function selectNaturalFemaleVoice<T extends MinimalVoiceInfo>(
   voices: T[],
   lang: Language = 'en'
 ): T | null {
-  if (!Array.isArray(voices) || voices.length === 0) return null;
-
-  let best: T | null = null;
-  let bestScore = -Infinity;
-
-  for (const voice of voices) {
-    const lowerName = (voice.name || '').toLowerCase();
-    const lowerLang = (voice.lang || '').toLowerCase();
-    let score = 0;
-
-    if (FEMALE_NEURAL_NAMES.some((k) => lowerName.includes(k))) score += 50;
-    if (lowerName.includes('natural') || lowerName.includes('online')) score += 30;
-    if (lowerName.includes('google')) score += 16;
-    if (lowerName.includes('apple') || lowerName.includes('enhanced') || lowerName.includes('premium')) score += 12;
-    if (MALE_VOICE_NAMES.some((m) => lowerName.includes(m))) score -= 70;
-    if (lowerName.includes('espeak') || lowerName.includes('compact')) score -= 35;
-
-    if (lang === 'ur' && (lowerLang.startsWith('ur') || lowerLang.startsWith('hi') || lowerLang.includes('en-in'))) {
-      score += 18;
-    } else if (lowerLang.startsWith('en-us') || lowerLang.startsWith('en-gb') || lowerLang.startsWith('en')) {
-      score += 12;
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      best = voice;
-    }
-  }
-
-  return best;
+  // PERMANENT MALE-ONLY LOCK: Never select or return a female voice anywhere in the app.
+  return selectNaturalMaleVoice(voices, lang);
 }
 
 export type VoiceMarketMode = 'forex' | 'otc';
@@ -1089,34 +1074,66 @@ function finishActiveVoiceAndFlush(): void {
   }
 }
 
+let isVoiceFetchInFlight = false;
+
+function stopAllSpeechOverlap(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  } catch {
+    // Ignore synth cancel errors
+  }
+  if (activeAudioEl) {
+    try {
+      activeAudioEl.onended = null;
+      activeAudioEl.onerror = null;
+      activeAudioEl.pause();
+    } catch {
+      // Ignore audio pause errors
+    }
+    activeAudioEl = null;
+  }
+}
+
 function speakWithPermanentMaleVoice(text: string, lang: Language = 'en', forceCancel = false): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     finishActiveVoiceAndFlush();
     return;
   }
+  // Single-channel mutex: never speak browser TTS while studio male audio is playing or fetching
+  if (!forceCancel && (activeAudioEl || isVoiceFetchInFlight)) {
+    finishActiveVoiceAndFlush();
+    return;
+  }
   try {
     const synth = window.speechSynthesis;
+    const voices = ensureSpeechVoicesLoaded();
+    const chosen = selectNaturalMaleVoice(voices, lang);
+
+    // STRICT PERMANENT MALE-ONLY GUARD:
+    // If browser has NO verified male voice (e.g., iOS Safari only loaded Samantha/Siri Female or returned []),
+    // NEVER speak in a female voice! Abort silently so zero female audio can EVER come out.
+    if (!chosen || !isVerifiedMaleVoiceName(chosen.name)) {
+      finishActiveVoiceAndFlush();
+      return;
+    }
+
     const doSpeak = () => {
       try {
+        if (activeAudioEl) {
+          finishActiveVoiceAndFlush();
+          return;
+        }
         if (typeof synth.resume === 'function') {
           synth.resume();
         }
         const utter = new SpeechSynthesisUtterance(text);
-        const voices = ensureSpeechVoicesLoaded();
-        const chosen = selectNaturalMaleVoice(voices, lang);
-        const chosenLower = (chosen?.name || '').toLowerCase();
-        const looksFemaleFallback =
-          !chosen ||
-          chosenLower.includes('female') ||
-          FEMALE_NEURAL_NAMES.some((f) => f !== 'female' && chosenLower.includes(f));
-        if (chosen) {
-          utter.voice = chosen;
-          utter.lang = chosen.lang;
-        } else {
-          utter.lang = 'en-GB';
-        }
+        utter.voice = chosen;
+        utter.lang = chosen.lang;
         utter.rate = PERMANENT_VOICE_PROFILE.browserRate;
-        utter.pitch = looksFemaleFallback ? 0.65 : PERMANENT_VOICE_PROFILE.browserPitch;
+        utter.pitch = PERMANENT_VOICE_PROFILE.browserPitch;
         utter.volume = 1.0;
         // Retain utterance reference to prevent Chromium garbage-collection dropping audio mid-sentence
         activeUtterances.add(utter);
@@ -1136,9 +1153,9 @@ function speakWithPermanentMaleVoice(text: string, lang: Language = 'en', forceC
       }
     };
 
-    if (forceCancel && (synth.speaking || synth.pending)) {
+    if (synth.speaking || synth.pending) {
       synth.cancel();
-      window.setTimeout(doSpeak, 60);
+      window.setTimeout(doSpeak, 70);
     } else {
       doSpeak();
     }
@@ -1158,18 +1175,17 @@ export function resolveStaticMaleClipUrl(text: string): string | null {
   if (lower.startsWith('well, start trade now')) {
     return '/audio/start-trade-now.mp3';
   }
+  if (lower.startsWith('get ready') || lower.startsWith('bas tayar rahein')) {
+    return '/audio/get-ready.mp3';
+  }
   return null;
 }
 
-function playAudioUrl(url: string, forceCancel = false, finishQueue = true): Promise<boolean> {
+function playAudioUrl(url: string, _forceCancel = false, finishQueue = true): Promise<boolean> {
   return new Promise((resolve) => {
     try {
-      if (forceCancel && activeAudioEl) {
-        activeAudioEl.onended = null;
-        activeAudioEl.onerror = null;
-        activeAudioEl.pause();
-        activeAudioEl = null;
-      }
+      // HARD SINGLE-CHANNEL LOCK: Always kill ANY running speechSynthesis or previous Audio before starting!
+      stopAllSpeechOverlap();
       const audio = new Audio(url);
       activeAudioEl = audio;
       let resolved = false;
@@ -1210,16 +1226,21 @@ function playWavBase64(base64: string, forceCancel = false): Promise<boolean> {
 
 function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolean): void {
   if (typeof window === 'undefined') return;
+  if (forceCancel) {
+    stopAllSpeechOverlap();
+  }
   const key = text.trim().toLowerCase();
   const staticClip = resolveStaticMaleClipUrl(text);
-  const isPureToggleClip =
-    staticClip === '/audio/voice-on-ab.mp3' || staticClip === '/audio/voice-on-forex.mp3';
+  const isInstantStaticClip =
+    staticClip === '/audio/voice-on-ab.mp3' ||
+    staticClip === '/audio/voice-on-forex.mp3' ||
+    staticClip === '/audio/get-ready.mp3';
 
-  // Instant, zero-quota genuine studio male Charon clip on Voice ON (works everywhere: Vercel, GitHub, iOS, Android)
-  if (isPureToggleClip && staticClip) {
+  // Instant, zero-quota genuine studio male Charon clip (works everywhere: Vercel, GitHub, iOS, Android)
+  if (isInstantStaticClip && staticClip) {
     scheduleFollowUpCompletion(text);
-    void playAudioUrl(staticClip, forceCancel, true).then((ok) => {
-      if (!ok) speakWithPermanentMaleVoice(text, lang, forceCancel);
+    void playAudioUrl(staticClip, true, true).then((ok) => {
+      if (!ok) speakWithPermanentMaleVoice(text, lang, true);
     });
     return;
   }
@@ -1227,26 +1248,25 @@ function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolea
   const cached = clientAudioUrlCache.get(key);
   if (cached) {
     scheduleFollowUpCompletion(text);
-    void playWavBase64(cached, forceCancel).then((ok) => {
-      if (!ok) speakWithPermanentMaleVoice(text, lang, forceCancel);
+    void playWavBase64(cached, true).then((ok) => {
+      if (!ok) speakWithPermanentMaleVoice(text, lang, true);
     });
     return;
   }
 
-  // Always prefer the permanent studio-quality deep male voice ('Charon') from /api/voice
-  // Wait up to 5.5s so mobile networks & flash-tts cold starts never bail out early!
   const fallbackWithStaticIntro = () => {
     if (staticClip) {
       scheduleFollowUpCompletion(text);
-      void playAudioUrl(staticClip, forceCancel, true).then((ok) => {
-        if (!ok) speakWithPermanentMaleVoice(text, lang, forceCancel);
+      void playAudioUrl(staticClip, true, true).then((ok) => {
+        if (!ok) speakWithPermanentMaleVoice(text, lang, true);
       });
       return;
     }
-    speakWithPermanentMaleVoice(text, lang, forceCancel);
+    speakWithPermanentMaleVoice(text, lang, true);
   };
 
   if (Date.now() >= serverVoiceCooldownUntil) {
+    isVoiceFetchInFlight = true;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 5500);
     fetch('/api/voice', {
@@ -1258,6 +1278,7 @@ function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolea
     })
       .then(async (resp) => {
         window.clearTimeout(timer);
+        isVoiceFetchInFlight = false;
         if (!resp.ok) throw new Error('voice unavailable');
         const json = (await resp.json()) as { available?: boolean; audioBase64?: string };
         if (json.available && json.audioBase64) {
@@ -1267,16 +1288,17 @@ function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolea
           }
           clientAudioUrlCache.set(key, json.audioBase64);
           scheduleFollowUpCompletion(text);
-          const ok = await playWavBase64(json.audioBase64, forceCancel);
+          const ok = await playWavBase64(json.audioBase64, true);
           if (!ok) fallbackWithStaticIntro();
           return;
         }
-        serverVoiceCooldownUntil = Date.now() + 15_000;
+        serverVoiceCooldownUntil = Date.now() + 30_000;
         fallbackWithStaticIntro();
       })
       .catch(() => {
         window.clearTimeout(timer);
-        serverVoiceCooldownUntil = Date.now() + 12_000;
+        isVoiceFetchInFlight = false;
+        serverVoiceCooldownUntil = Date.now() + 30_000;
         fallbackWithStaticIntro();
       });
     return;
@@ -1463,35 +1485,29 @@ export function playTradeStartCountdownTick(
     }
   }
 
-  // Only speak the remaining back-countdown seconds if the initial "Well, start trade now!" sentence isn't still mid-word
-  if (speakVoice && 'speechSynthesis' in window) {
+  // Only speak the remaining back-countdown seconds when NO audio is playing/fetching AND browser has a VERIFIED male voice.
+  // Never risk overlapping a studio Charon clip OR falling back to a phone female voice during countdown!
+  if (speakVoice && 'speechSynthesis' in window && !activeAudioEl && !isVoiceFetchInFlight) {
     try {
       const synth = window.speechSynthesis;
-      if (!synth.speaking && !activeAudioEl) {
-        const text =
-          sec === 1
-            ? lang === 'ur'
-              ? '1 second — trade live!'
-              : '1 — trade live!'
-            : `${sec}`;
-        const utter = new SpeechSynthesisUtterance(text);
+      if (!synth.speaking && !synth.pending) {
         const voices = ensureSpeechVoicesLoaded();
         const chosen = selectNaturalMaleVoice(voices, lang);
-        const chosenLower = (chosen?.name || '').toLowerCase();
-        const looksFemaleFallback =
-          !chosen ||
-          chosenLower.includes('female') ||
-          FEMALE_NEURAL_NAMES.some((f) => f !== 'female' && chosenLower.includes(f));
-        if (chosen) {
+        if (chosen && isVerifiedMaleVoiceName(chosen.name)) {
+          const text =
+            sec === 1
+              ? lang === 'ur'
+                ? '1 second — trade live!'
+                : '1 — trade live!'
+              : `${sec}`;
+          const utter = new SpeechSynthesisUtterance(text);
           utter.voice = chosen;
           utter.lang = chosen.lang;
-        } else {
-          utter.lang = 'en-GB';
+          utter.rate = PERMANENT_VOICE_PROFILE.countdownRate;
+          utter.pitch = PERMANENT_VOICE_PROFILE.countdownPitch;
+          utter.volume = 0.95;
+          synth.speak(utter);
         }
-        utter.rate = PERMANENT_VOICE_PROFILE.countdownRate;
-        utter.pitch = looksFemaleFallback ? 0.68 : PERMANENT_VOICE_PROFILE.countdownPitch;
-        utter.volume = 0.95;
-        synth.speak(utter);
       }
     } catch {
       // Never block live trade countdown on TTS exceptions

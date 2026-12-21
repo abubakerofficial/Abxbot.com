@@ -35,10 +35,10 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ lang, compac
         type="button"
         onClick={handleClick}
         data-testid="download-app-btn"
-        className={`flex items-center gap-1.5 rounded-lg border font-bold transition-all whitespace-nowrap cursor-pointer ${
+        className={`flex items-center gap-1.5 rounded-[4px] font-bold transition-all whitespace-nowrap cursor-pointer ${
           isInstalled
-            ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300'
-            : 'bg-sky-600/20 hover:bg-sky-600/35 border-sky-400/50 text-sky-200 shadow-sm shadow-sky-500/15'
+            ? 'cyber-btn-green'
+            : 'cyber-btn-cyan'
         } ${compact ? 'px-2.5 py-1.5 text-[11px]' : 'px-3 py-1.5 text-xs'}`}
         title={
           lang === 'ur'

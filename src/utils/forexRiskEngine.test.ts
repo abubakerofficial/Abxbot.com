@@ -24,7 +24,7 @@ test('computeSmartForexPipPlan caps extreme volatility SL to prevent account was
   });
 
   assert.equal(plan.wasSlCapped, true);
-  assert.ok(plan.slPips <= 26, `expected SL capped <= 26 pips, got ${plan.slPips}`);
+  assert.ok(plan.slPips <= 40, `expected SL capped <= 40 pips, got ${plan.slPips}`);
   assert.equal(plan.isSelectedLotOverRisk, true);
   assert.ok(plan.recommendedLotSize <= 0.04, `expected safe lot <= 0.04, got ${plan.recommendedLotSize}`);
   assert.ok(plan.slPrice < plan.entryPrice);
@@ -90,7 +90,7 @@ test('computeSmartForexPipPlan calculates clean BTC/USDT pip distances and safe 
     selectedLotSize: 0.1,
   });
 
-  assert.ok(btc.slPips >= 25 && btc.slPips <= 110);
+  assert.ok(btc.slPips >= 140 && btc.slPips <= 260, `expected realistic BTC 1m SL 140-260 pips, got ${btc.slPips}`);
   assert.ok(btc.tp3Pips > btc.tp2Pips && btc.tp2Pips > btc.tp1Pips);
   assert.match(btc.voiceSummaryEn, /Safe stop loss/i);
   assert.match(btc.breakEvenRuleUr, /زیرو رسک/);

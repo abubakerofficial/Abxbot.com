@@ -3388,10 +3388,10 @@ export default function App() {
               data-testid="header-news-alerts-btn"
               onClick={() => setNewsPanelOpen(true)}
               aria-label="Open live news and Forex Factory calendar alerts"
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-semibold rounded-md sm:rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 effectiveMarketIntelligence?.newsFreezeActive
-                  ? 'border-red-500/70 bg-red-950/70 text-red-200 animate-pulse'
-                  : 'border-amber-500/45 bg-amber-950/35 hover:bg-amber-900/45 text-amber-200'
+                  ? 'cyber-btn-red animate-pulse'
+                  : 'cyber-btn-amber'
               }`}
             >
               <Newspaper className="w-3.5 h-3.5 shrink-0" />
@@ -3570,7 +3570,7 @@ export default function App() {
       {/* Slim 3-Tab Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[44px] grid grid-cols-3 border-t border-slate-800 bg-[#0D121D]/95 backdrop-blur-sm"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[48px] grid grid-cols-3 border-t-2 border-[#2c4d5b] bg-[#0a1318]"
       >
         {navItems.map((item) => {
           const active = activeView === item.id;
@@ -3579,8 +3579,8 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveView(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer leading-none ${
-                active ? 'text-blue-400' : 'text-slate-400'
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-mono font-bold cursor-pointer leading-none transition-colors ${
+                active ? 'cyber-dock-active text-[#00e5ff]' : 'text-[#7ea0b0]'
               }`}
             >
               {item.icon}

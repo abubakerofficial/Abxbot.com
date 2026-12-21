@@ -101,7 +101,7 @@ test('Exness tick ingest broadcasts to subscribers, reports EXNESS_MT5 telemetry
   resetExnessBridgeStateForTesting();
 });
 
-test('analyzeMultiHorizons returns 4D/2D/1D/20m/5m badges, regime, and synthesized 20m context', () => {
+test('analyzeMultiHorizons returns 4D/2D/1D/1H/30m/20m/15m/5m/1m badges, regime, and synthesized 20m context', () => {
   const baseT = Math.floor(Date.now() / 1000) - 400 * 300;
   const c5m = makeSeries(40, 1.1000, 0.0002, baseT, 300);
   const c1h = makeSeries(100, 1.0900, 0.0003, baseT, 3600);
@@ -115,7 +115,7 @@ test('analyzeMultiHorizons returns 4D/2D/1D/20m/5m badges, regime, and synthesiz
   assert.ok(report);
   assert.deepEqual(
     report.mtfBadges?.map((b) => b.label),
-    ['4D', '2D', '1D', '20m', '5m']
+    ['4D', '2D', '1D', '1H', '30m', '20m', '15m', '5m', '1m']
   );
   assert.equal(report.macroBias, 'UP');
   assert.equal(report.executionBias, 'UP');
