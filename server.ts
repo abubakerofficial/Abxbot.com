@@ -301,7 +301,7 @@ async function startServer() {
               {
                 type: 'speech_metadata',
                 style:
-                  'Natural, calm, confident young male trader talking to a friend — real human tone, clear pacing, relaxed warmth, never robotic',
+                  'Deep, rich, warm, authoritative senior male technical trading analyst — smooth confident baritone voice, calm commanding studio broadcast clarity, relaxed precision, never high-pitched or robotic',
               },
             ],
           },
@@ -329,10 +329,10 @@ async function startServer() {
         res.json({ available: true, mimeType: 'audio/wav', audioBase64: data });
         return;
       }
-      voiceServiceBackoffUntil = Date.now() + 60_000;
+      voiceServiceBackoffUntil = Date.now() + 15_000;
       res.json({ available: false });
     } catch {
-      voiceServiceBackoffUntil = Date.now() + 60_000;
+      voiceServiceBackoffUntil = Date.now() + 15_000;
       res.json({ available: false });
     }
   });

@@ -509,6 +509,15 @@ export interface MinimalVoiceInfo {
   localService?: boolean;
 }
 
+export const PERMANENT_VOICE_PROFILE = {
+  gender: 'male' as const,
+  serverVoice: 'Charon' as const,
+  browserPitch: 0.78,
+  browserRate: 0.94,
+  countdownPitch: 0.78,
+  countdownRate: 1.04,
+};
+
 const FEMALE_NEURAL_NAMES = [
   'aria',
   'jenny',
@@ -517,6 +526,7 @@ const FEMALE_NEURAL_NAMES = [
   'allison',
   'samantha',
   'google uk english female',
+  'google us english female',
   'google हिन्दी',
   'neerja',
   'swara',
@@ -533,6 +543,47 @@ const FEMALE_NEURAL_NAMES = [
   'emma',
   'libby',
   'kore',
+  'lekha',
+  'veena',
+  'nicky',
+  'shelley',
+  'sandy',
+  'flo',
+  'martha',
+  'catherine',
+  'marie',
+  'zoe',
+  'kate',
+  'fiona',
+  'susan',
+  'melina',
+  'joelle',
+  'stephanie',
+  'meera',
+  'isha',
+  'kavya',
+  'heera',
+  'raveena',
+  'aditi',
+  'kajal',
+  'ananya',
+  'priya',
+  'nisha',
+  'amira',
+  'sara',
+  'hannah',
+  'linda',
+  'amy',
+  'joanna',
+  'salli',
+  'kimberly',
+  'kendra',
+  'ivy',
+  'rachel',
+  'emily',
+  'hazel',
+  'siri female',
+  'woman',
 ];
 
 const MALE_VOICE_NAMES = [
@@ -565,7 +616,34 @@ const MALE_VOICE_NAMES = [
   'prabhat',
   'salman',
   'asad',
+  'gordon',
+  'reed',
+  'rocko',
+  'fred',
+  'martin',
+  'albert',
+  'ralph',
+  'eddy',
+  'bruce',
+  'matthew',
+  'joey',
+  'justin',
+  'kevin',
+  'russell',
+  'liam',
+  'william',
+  'nathan',
+  'evan',
+  'evan (enhanced)',
+  'lee',
+  'jamie',
+  'malcolm',
+  'omar',
+  'hamza',
+  'bilal',
+  'siri male',
   'male',
+  'man',
 ];
 
 export function selectNaturalMaleVoice<T extends MinimalVoiceInfo>(
@@ -574,26 +652,51 @@ export function selectNaturalMaleVoice<T extends MinimalVoiceInfo>(
 ): T | null {
   if (!Array.isArray(voices) || voices.length === 0) return null;
 
+  const isFemaleVoice = (v: T): boolean => {
+    const n = (v.name || '').toLowerCase();
+    // Avoid matching 'female' inside 'male'
+    if (n.includes('female') || n.includes('woman')) return true;
+    return FEMALE_NEURAL_NAMES.some((f) => f !== 'female' && n.includes(f));
+  };
+
+  // Hard filter: prefer ANY non-female voice over a female voice so iPhone never defaults to Samantha/Lekha
+  const nonFemalePool = voices.filter((v) => !isFemaleVoice(v));
+  const pool = nonFemalePool.length > 0 ? nonFemalePool : voices;
+
   let best: T | null = null;
   let bestScore = -Infinity;
 
-  for (const voice of voices) {
+  for (const voice of pool) {
     const lowerName = (voice.name || '').toLowerCase();
     const lowerLang = (voice.lang || '').toLowerCase();
     let score = 0;
 
-    if (MALE_VOICE_NAMES.some((k) => lowerName.includes(k))) score += 55;
+    const explicitlyMale =
+      (lowerName.includes('male') && !lowerName.includes('female')) ||
+      MALE_VOICE_NAMES.some((k) => k !== 'male' && k !== 'man' && lowerName.includes(k));
+    if (explicitlyMale) score += 75;
     if (lowerName.includes('natural') || lowerName.includes('online')) score += 32;
-    if (lowerName.includes('google uk english male') || lowerName.includes('andrew') || lowerName.includes('brian') || lowerName.includes('ryan')) score += 20;
+    if (
+      lowerName.includes('google uk english male') ||
+      lowerName.includes('daniel') ||
+      lowerName.includes('andrew') ||
+      lowerName.includes('brian') ||
+      lowerName.includes('ryan') ||
+      lowerName.includes('rishi') ||
+      lowerName.includes('aaron') ||
+      lowerName.includes('arthur')
+    ) {
+      score += 24;
+    }
     if (lowerName.includes('google')) score += 14;
-    if (lowerName.includes('apple') || lowerName.includes('enhanced') || lowerName.includes('premium')) score += 12;
-    if (FEMALE_NEURAL_NAMES.some((f) => lowerName.includes(f))) score -= 75;
-    if (lowerName.includes('espeak') || lowerName.includes('compact') || lowerName.includes('robot')) score -= 40;
+    if (lowerName.includes('apple') || lowerName.includes('enhanced') || lowerName.includes('premium')) score += 16;
+    if (isFemaleVoice(voice)) score -= 200;
+    if (lowerName.includes('espeak') || lowerName.includes('compact') || lowerName.includes('robot')) score -= 45;
 
     if (lang === 'ur' && (lowerLang.startsWith('ur') || lowerLang.startsWith('hi') || lowerLang.includes('en-in'))) {
-      score += 18;
+      score += explicitlyMale ? 22 : 8;
     } else if (lowerLang.startsWith('en-gb') || lowerLang.startsWith('en-us') || lowerLang.startsWith('en')) {
-      score += 12;
+      score += 14;
     }
 
     if (score > bestScore) {
@@ -931,7 +1034,6 @@ export function completeCalmVoiceAlert(state: CalmAlertQueueState): {
 }
 
 const clientAudioUrlCache = new Map<string, string>();
-let serverVoiceUnavailable = false;
 let serverVoiceCooldownUntil = 0;
 let activeAudioEl: HTMLAudioElement | null = null;
 let calmQueueState = createCalmAlertQueueState();
@@ -987,7 +1089,7 @@ function finishActiveVoiceAndFlush(): void {
   }
 }
 
-function speakWithBrowserFemaleVoice(text: string, lang: Language = 'en', forceCancel = false): void {
+function speakWithPermanentMaleVoice(text: string, lang: Language = 'en', forceCancel = false): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     finishActiveVoiceAndFlush();
     return;
@@ -1002,14 +1104,19 @@ function speakWithBrowserFemaleVoice(text: string, lang: Language = 'en', forceC
         const utter = new SpeechSynthesisUtterance(text);
         const voices = ensureSpeechVoicesLoaded();
         const chosen = selectNaturalMaleVoice(voices, lang);
+        const chosenLower = (chosen?.name || '').toLowerCase();
+        const looksFemaleFallback =
+          !chosen ||
+          chosenLower.includes('female') ||
+          FEMALE_NEURAL_NAMES.some((f) => f !== 'female' && chosenLower.includes(f));
         if (chosen) {
           utter.voice = chosen;
           utter.lang = chosen.lang;
         } else {
-          utter.lang = lang === 'ur' ? 'en-IN' : 'en-GB';
+          utter.lang = 'en-GB';
         }
-        utter.rate = 0.98;
-        utter.pitch = 0.94;
+        utter.rate = PERMANENT_VOICE_PROFILE.browserRate;
+        utter.pitch = looksFemaleFallback ? 0.68 : PERMANENT_VOICE_PROFILE.browserPitch;
         utter.volume = 1.0;
         // Retain utterance reference to prevent Chromium garbage-collection dropping audio mid-sentence
         activeUtterances.add(utter);
@@ -1090,19 +1197,21 @@ function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolea
   if (cached) {
     scheduleFollowUpCompletion(text);
     void playWavBase64(cached, forceCancel).then((ok) => {
-      if (!ok) speakWithBrowserFemaleVoice(text, lang, forceCancel);
+      if (!ok) speakWithPermanentMaleVoice(text, lang, forceCancel);
     });
     return;
   }
 
-  if (!serverVoiceUnavailable && Date.now() >= serverVoiceCooldownUntil) {
+  // Always prefer the permanent studio-quality deep male voice ('Charon') from /api/voice
+  // Wait up to 4.8s so mobile networks never abort Charon early into a phone female voice!
+  if (Date.now() >= serverVoiceCooldownUntil) {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 1600);
+    const timer = window.setTimeout(() => controller.abort(), 4800);
     fetch('/api/voice', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, lang }),
+      body: JSON.stringify({ text, lang, voice: PERMANENT_VOICE_PROFILE.serverVoice }),
       signal: controller.signal,
     })
       .then(async (resp) => {
@@ -1117,21 +1226,22 @@ function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolea
           clientAudioUrlCache.set(key, json.audioBase64);
           scheduleFollowUpCompletion(text);
           const ok = await playWavBase64(json.audioBase64, forceCancel);
-          if (!ok) speakWithBrowserFemaleVoice(text, lang, forceCancel);
+          if (!ok) speakWithPermanentMaleVoice(text, lang, forceCancel);
           return;
         }
-        serverVoiceUnavailable = true;
-        speakWithBrowserFemaleVoice(text, lang, forceCancel);
+        // Only cool down briefly (15s) instead of permanently disabling deep male studio voice!
+        serverVoiceCooldownUntil = Date.now() + 15_000;
+        speakWithPermanentMaleVoice(text, lang, forceCancel);
       })
       .catch(() => {
         window.clearTimeout(timer);
-        serverVoiceCooldownUntil = Date.now() + 60_000;
-        speakWithBrowserFemaleVoice(text, lang, forceCancel);
+        serverVoiceCooldownUntil = Date.now() + 12_000;
+        speakWithPermanentMaleVoice(text, lang, forceCancel);
       });
     return;
   }
 
-  speakWithBrowserFemaleVoice(text, lang, forceCancel);
+  speakWithPermanentMaleVoice(text, lang, forceCancel);
 }
 
 export function speakTradeVoice(
@@ -1324,9 +1434,21 @@ export function playTradeStartCountdownTick(
               : '1 — trade live!'
             : `${sec}`;
         const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = lang === 'ur' ? 'en-US' : 'en-US';
-        utter.rate = 1.15;
-        utter.pitch = 1.05;
+        const voices = ensureSpeechVoicesLoaded();
+        const chosen = selectNaturalMaleVoice(voices, lang);
+        const chosenLower = (chosen?.name || '').toLowerCase();
+        const looksFemaleFallback =
+          !chosen ||
+          chosenLower.includes('female') ||
+          FEMALE_NEURAL_NAMES.some((f) => f !== 'female' && chosenLower.includes(f));
+        if (chosen) {
+          utter.voice = chosen;
+          utter.lang = chosen.lang;
+        } else {
+          utter.lang = 'en-GB';
+        }
+        utter.rate = PERMANENT_VOICE_PROFILE.countdownRate;
+        utter.pitch = looksFemaleFallback ? 0.68 : PERMANENT_VOICE_PROFILE.countdownPitch;
         utter.volume = 0.95;
         synth.speak(utter);
       }

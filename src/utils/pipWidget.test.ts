@@ -565,3 +565,22 @@ test('selectNaturalMaleVoice prefers natural neural male voices over female and 
   assert.match(chosen.name, /Andrew/i);
 });
 
+test('PERMANENT_VOICE_PROFILE locks deep baritone male voice and blocks iOS Safari female voices', async () => {
+  const { PERMANENT_VOICE_PROFILE, selectNaturalMaleVoice } = await import('./pipWidget');
+  assert.equal(PERMANENT_VOICE_PROFILE.gender, 'male');
+  assert.equal(PERMANENT_VOICE_PROFILE.serverVoice, 'Charon');
+  assert.ok(PERMANENT_VOICE_PROFILE.browserPitch <= 0.82);
+
+  const iosSafariVoices = [
+    { name: 'Samantha', lang: 'en-US' },
+    { name: 'Lekha', lang: 'hi-IN' },
+    { name: 'Karen', lang: 'en-AU' },
+    { name: 'Zoe', lang: 'en-US' },
+    { name: 'Daniel', lang: 'en-GB' },
+  ];
+  const chosenEn = selectNaturalMaleVoice(iosSafariVoices, 'en');
+  const chosenUr = selectNaturalMaleVoice(iosSafariVoices, 'ur');
+  assert.equal(chosenEn?.name, 'Daniel');
+  assert.equal(chosenUr?.name, 'Daniel');
+});
+

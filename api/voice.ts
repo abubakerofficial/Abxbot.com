@@ -72,7 +72,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
             {
               type: 'speech_metadata',
               style:
-                'Natural, calm, confident young male trader talking to a friend — real human tone, clear pacing, relaxed warmth, never robotic',
+                'Deep, rich, warm, authoritative senior male technical trading analyst — smooth confident baritone voice, calm commanding studio broadcast clarity, relaxed precision, never high-pitched or robotic',
             },
           ],
         },
