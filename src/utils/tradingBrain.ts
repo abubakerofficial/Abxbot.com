@@ -9,7 +9,7 @@ import type { GlobalSessionContext } from './marketSessions';
 
 export type MarketRegime = 'STRONG_TREND' | 'TRENDING' | 'CHOPPY';
 export type DivergenceKind = 'BULLISH' | 'BEARISH' | 'NONE';
-export type ScanTimeframeKey = '1d' | '4h' | '1h' | '15m' | '5m' | '2m' | '1m';
+export type ScanTimeframeKey = '1d' | '4h' | '1h' | '30m' | '20m' | '15m' | '5m' | '2m' | '1m';
 export type BookPlaybookId =
   | 'SR_FLIP_RETEST'
   | 'TURTLE_SOUP_SWEEP'
@@ -1064,6 +1064,8 @@ const MTF_ORDER: Array<{ key: ScanTimeframeKey; label: string; weight: number }>
   { key: '1d', label: '1D', weight: 3.0 },
   { key: '4h', label: '4H', weight: 2.3 },
   { key: '1h', label: '1H', weight: 2.5 },
+  { key: '30m', label: '30M', weight: 2.2 },
+  { key: '20m', label: '20M', weight: 2.1 },
   { key: '15m', label: '15M', weight: 2.1 },
   { key: '5m', label: '5M', weight: 2.0 },
   { key: '2m', label: '2M', weight: 1.5 },

@@ -903,8 +903,45 @@ export function evaluateLivePattern(
     }
   }
 
+  // 6-Candle Multi-Timeframe Chain Confluence (1m -> 5m -> 15m -> 20m -> 30m -> 1H)
+  const CHAIN_KEYS = ['1m', '5m', '15m', '20m', '30m', '1h'] as const;
+  const chainSnaps = (mtfMatrix?.snapshots ?? []).filter((s) =>
+    (CHAIN_KEYS as readonly string[]).includes(s.timeframe)
+  );
+  const chainUpCount = chainSnaps.filter((s) => s.bias === 'UP').length;
+  const chainDnCount = chainSnaps.filter((s) => s.bias === 'DOWN').length;
+  const chainMaxAligned = Math.max(chainUpCount, chainDnCount);
+  const chainDir: 'UP' | 'DOWN' | 'CONFLICT' =
+    chainUpCount >= 4 && chainUpCount > chainDnCount
+      ? 'UP'
+      : chainDnCount >= 4 && chainDnCount > chainUpCount
+        ? 'DOWN'
+        : chainUpCount >= 3 && chainDnCount === 0
+          ? 'UP'
+          : chainDnCount >= 3 && chainUpCount === 0
+            ? 'DOWN'
+            : 'CONFLICT';
+  const chainBonus =
+    chainDir === 'CONFLICT'
+      ? 0
+      : chainMaxAligned >= 5
+        ? 7
+        : chainMaxAligned >= 4
+          ? 4
+          : 0;
+  if (chainBonus > 0 && chainDir === 'UP') {
+    bullScore += chainBonus;
+    bullReasons.push(`1m–1H Chain ${chainUpCount}/${chainSnaps.length || 6} UP`);
+  } else if (chainBonus > 0 && chainDir === 'DOWN') {
+    bearScore += chainBonus;
+    bearReasons.push(`1m–1H Chain ${chainDnCount}/${chainSnaps.length || 6} DOWN`);
+  }
+
+  // Only accelerate trigger slightly when >=5 of 6 candle timeframes truly agree (fast + accurate!)
+  const strongChainAlign = chainDir !== 'CONFLICT' && chainMaxAligned >= 5;
+  const chainEdgeRelief = strongChainAlign ? 4 : chainBonus >= 4 ? 2 : 0;
   const baseRequiredEdge = consecutiveLosses >= 2 ? 28 : experienceBoost < 0 ? 22 : isScalpHorizon ? 16 : 18;
-  const requiredEdge = Math.max(12, baseRequiredEdge + sessionContext.minEdgeAdjust);
+  const requiredEdge = Math.max(10, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
@@ -1229,7 +1266,8 @@ export function evaluateLivePattern(
     hasVeto: blockedByTrap || blockedByIndecision || blockedByLossShield,
     adjustedEdge,
   });
-  const minWeightedScore = expirySeconds >= 300 ? 68 : 65;
+  const chainScoreRelief = strongChainAlign ? 3 : 0;
+  const minWeightedScore = (expirySeconds >= 300 ? 68 : 65) - chainScoreRelief;
   const blockedByWeightedThreshold = Boolean(
     recentCandles.length >= 16 && weightedConsensus.score < minWeightedScore
   );
@@ -1253,6 +1291,21 @@ export function evaluateLivePattern(
       detailEn: `${weightedConsensus.score}/100 (min ${minWeightedScore}) · ${weightedConsensus.tier}`,
       detailUr: `${weightedConsensus.score}/100 (حد ${minWeightedScore}) · ${weightedConsensus.tier}`,
       sourceNote: `${fortyBookAudit.mappedBooksCount}/${fortyBookAudit.totalLibraryBooks} Live · ${weightedConsensus.dominantBooks.slice(0, 2).join(', ') || '40 Books Active'}`,
+    },
+    {
+      id: 'chain-1m-1h',
+      labelEn: '1s–1H Candle Chain',
+      labelUr: '1s تا 1H کینڈل چین',
+      status: chainDir === 'CONFLICT' ? 'WAIT' : 'PASS',
+      detailEn:
+        chainSnaps.length > 0
+          ? `${chainMaxAligned}/${chainSnaps.length} ${chainDir}${strongChainAlign ? ' (FAST A+ BOOST)' : ''}`
+          : 'Scanning 1m / 5m / 15m / 20m / 30m / 1H',
+      detailUr:
+        chainSnaps.length > 0
+          ? `${chainMaxAligned}/${chainSnaps.length} ${chainDir === 'UP' ? 'اپ (UP)' : chainDir === 'DOWN' ? 'ڈاؤن (DOWN)' : 'متضاد'}${strongChainAlign ? ' (تیز A+ بوسٹ)' : ''}`
+          : '1m / 5m / 15m / 20m / 30m / 1H سکین جاری',
+      sourceNote: chainSnaps.map((s) => `${s.label}:${s.bias === 'UP' ? '▲' : s.bias === 'DOWN' ? '▼' : '•'}`).join(' '),
     },
     {
       id: 'trend',

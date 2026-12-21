@@ -1116,7 +1116,7 @@ function speakWithPermanentMaleVoice(text: string, lang: Language = 'en', forceC
           utter.lang = 'en-GB';
         }
         utter.rate = PERMANENT_VOICE_PROFILE.browserRate;
-        utter.pitch = looksFemaleFallback ? 0.68 : PERMANENT_VOICE_PROFILE.browserPitch;
+        utter.pitch = looksFemaleFallback ? 0.65 : PERMANENT_VOICE_PROFILE.browserPitch;
         utter.volume = 1.0;
         // Retain utterance reference to prevent Chromium garbage-collection dropping audio mid-sentence
         activeUtterances.add(utter);
@@ -1147,7 +1147,21 @@ function speakWithPermanentMaleVoice(text: string, lang: Language = 'en', forceC
   }
 }
 
-function playWavBase64(base64: string, forceCancel = false): Promise<boolean> {
+export function resolveStaticMaleClipUrl(text: string): string | null {
+  const lower = text.trim().toLowerCase();
+  if (lower.includes('forex voice alerts enabled') || lower.includes('forex voice alerts chalu')) {
+    return '/audio/voice-on-forex.mp3';
+  }
+  if (lower.includes('ab bot voice alerts enabled') || lower.includes('ab bot voice alerts chalu')) {
+    return '/audio/voice-on-ab.mp3';
+  }
+  if (lower.startsWith('well, start trade now')) {
+    return '/audio/start-trade-now.mp3';
+  }
+  return null;
+}
+
+function playAudioUrl(url: string, forceCancel = false, finishQueue = true): Promise<boolean> {
   return new Promise((resolve) => {
     try {
       if (forceCancel && activeAudioEl) {
@@ -1156,12 +1170,12 @@ function playWavBase64(base64: string, forceCancel = false): Promise<boolean> {
         activeAudioEl.pause();
         activeAudioEl = null;
       }
-      const audio = new Audio(`data:audio/wav;base64,${base64}`);
+      const audio = new Audio(url);
       activeAudioEl = audio;
       let resolved = false;
       const done = () => {
         if (activeAudioEl === audio) activeAudioEl = null;
-        finishActiveVoiceAndFlush();
+        if (finishQueue) finishActiveVoiceAndFlush();
       };
       audio.onended = done;
       audio.onerror = done;
@@ -1190,9 +1204,26 @@ function playWavBase64(base64: string, forceCancel = false): Promise<boolean> {
   });
 }
 
+function playWavBase64(base64: string, forceCancel = false): Promise<boolean> {
+  return playAudioUrl(`data:audio/wav;base64,${base64}`, forceCancel, true);
+}
+
 function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolean): void {
   if (typeof window === 'undefined') return;
   const key = text.trim().toLowerCase();
+  const staticClip = resolveStaticMaleClipUrl(text);
+  const isPureToggleClip =
+    staticClip === '/audio/voice-on-ab.mp3' || staticClip === '/audio/voice-on-forex.mp3';
+
+  // Instant, zero-quota genuine studio male Charon clip on Voice ON (works everywhere: Vercel, GitHub, iOS, Android)
+  if (isPureToggleClip && staticClip) {
+    scheduleFollowUpCompletion(text);
+    void playAudioUrl(staticClip, forceCancel, true).then((ok) => {
+      if (!ok) speakWithPermanentMaleVoice(text, lang, forceCancel);
+    });
+    return;
+  }
+
   const cached = clientAudioUrlCache.get(key);
   if (cached) {
     scheduleFollowUpCompletion(text);
@@ -1203,10 +1234,21 @@ function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolea
   }
 
   // Always prefer the permanent studio-quality deep male voice ('Charon') from /api/voice
-  // Wait up to 4.8s so mobile networks never abort Charon early into a phone female voice!
+  // Wait up to 5.5s so mobile networks & flash-tts cold starts never bail out early!
+  const fallbackWithStaticIntro = () => {
+    if (staticClip) {
+      scheduleFollowUpCompletion(text);
+      void playAudioUrl(staticClip, forceCancel, true).then((ok) => {
+        if (!ok) speakWithPermanentMaleVoice(text, lang, forceCancel);
+      });
+      return;
+    }
+    speakWithPermanentMaleVoice(text, lang, forceCancel);
+  };
+
   if (Date.now() >= serverVoiceCooldownUntil) {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 4800);
+    const timer = window.setTimeout(() => controller.abort(), 5500);
     fetch('/api/voice', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1226,22 +1268,21 @@ function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolea
           clientAudioUrlCache.set(key, json.audioBase64);
           scheduleFollowUpCompletion(text);
           const ok = await playWavBase64(json.audioBase64, forceCancel);
-          if (!ok) speakWithPermanentMaleVoice(text, lang, forceCancel);
+          if (!ok) fallbackWithStaticIntro();
           return;
         }
-        // Only cool down briefly (15s) instead of permanently disabling deep male studio voice!
         serverVoiceCooldownUntil = Date.now() + 15_000;
-        speakWithPermanentMaleVoice(text, lang, forceCancel);
+        fallbackWithStaticIntro();
       })
       .catch(() => {
         window.clearTimeout(timer);
         serverVoiceCooldownUntil = Date.now() + 12_000;
-        speakWithPermanentMaleVoice(text, lang, forceCancel);
+        fallbackWithStaticIntro();
       });
     return;
   }
 
-  speakWithPermanentMaleVoice(text, lang, forceCancel);
+  fallbackWithStaticIntro();
 }
 
 export function speakTradeVoice(

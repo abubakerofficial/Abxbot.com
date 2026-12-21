@@ -9,7 +9,7 @@ import {
   type FeedSourceType,
 } from './exnessBridge.ts';
 
-export const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '20m', '1h', '4h', '1d']);
+export const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '20m', '30m', '1h', '4h', '1d']);
 
 interface FxRateCache {
   fetchedAt: number;
@@ -541,6 +541,10 @@ export function getIntervalStepSeconds(interval: string): number {
       return 300;
     case '15m':
       return 900;
+    case '20m':
+      return 1200;
+    case '30m':
+      return 1800;
     case '1h':
       return 3600;
     case '4h':
@@ -949,13 +953,15 @@ async function fetchMarketCandlesDataUncached(
     return { source: 'live', candles: exnessBars };
   }
 
-  // Synthesize exact 20m bars from live 5m candles when upstream lacks native 20m interval
-  if (interval === '20m') {
-    const raw5m = await fetchMarketCandlesDataUncached(symbol, '5m', Math.min(400, limit * 4 + 8));
-    if (raw5m.candles.length >= 8) {
+  // Synthesize exact 20m or 30m bars from live 5m candles when upstream lacks native interval
+  if (interval === '20m' || interval === '30m') {
+    const stepSec = interval === '20m' ? 1200 : 1800;
+    const mult = interval === '20m' ? 4 : 6;
+    const raw5m = await fetchMarketCandlesDataUncached(symbol, '5m', Math.min(480, limit * mult + 8));
+    if (raw5m.candles.length >= mult * 2) {
       return {
         source: raw5m.source,
-        candles: aggregateCandlesToInterval(raw5m.candles, 1200).slice(-limit),
+        candles: aggregateCandlesToInterval(raw5m.candles, stepSec).slice(-limit),
       };
     }
   }
@@ -1432,6 +1438,7 @@ export async function fetchMarketCandlesData(
 
 export type MultiTimeframeCandleBundle = Record<'1d' | '1h' | '5m' | '2m' | '1m', Candle[]> & {
   '4h'?: Candle[];
+  '30m'?: Candle[];
   '20m'?: Candle[];
   '15m'?: Candle[];
 };
@@ -1471,6 +1478,10 @@ export async function fetchServerMultiTimeframeBundle(
         m5.candles.length >= 20
           ? aggregateCandlesToInterval(m5.candles, 1200).slice(-48)
           : (await fetchMarketCandlesData(symbol, '20m', 48)).candles;
+      const candles30m =
+        m5.candles.length >= 24
+          ? aggregateCandlesToInterval(m5.candles, 1800).slice(-48)
+          : (await fetchMarketCandlesData(symbol, '30m', 48)).candles;
       const candles4h =
         h1.candles.length >= 24
           ? aggregateCandlesToInterval(h1.candles, 14400).slice(-45)
@@ -1480,6 +1491,7 @@ export async function fetchServerMultiTimeframeBundle(
         '1d': d1.candles,
         '4h': candles4h,
         '1h': h1.candles.slice(-60),
+        '30m': candles30m,
         '20m': candles20m,
         '15m': candles15m,
         '5m': m5.candles.slice(-60),

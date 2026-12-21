@@ -83,18 +83,20 @@ test('parseForexFactoryCalendar strictly ignores past news and focuses only on u
   assert.equal(parsed.calendarBias, 'UP', 'upcoming weaker USD forecast should bias EUR/USD UP');
 });
 
-test('evaluateLivePattern populates 12-item filterAudit and isolates OTC AUTO-OFF flags', () => {
+test('evaluateLivePattern populates 13-item filterAudit (including 1m-1H chain) and isolates OTC AUTO-OFF flags', () => {
   const forexRes = evaluateLivePattern(makeBullTech(), 'EUR/USD', '5m', [], 300, [], [], 'UPTREND', null, null, Date.now(), undefined, {
     operatingMode: 'forex',
   });
-  assert.ok(forexRes?.filterAudit && forexRes.filterAudit.length === 12);
+  assert.ok(forexRes?.filterAudit && forexRes.filterAudit.length === 13);
   const fxNews = forexRes.filterAudit.find((f) => f.id === 'news');
   assert.equal(fxNews?.status, 'PASS');
+  const fxChain = forexRes.filterAudit.find((f) => f.id === 'chain-1m-1h');
+  assert.ok(fxChain, 'Expected chain-1m-1h entry in filterAudit');
 
   const otcRes = evaluateLivePattern(makeBullTech(), 'EUR/USD (OTC)', '5m', [], 300, [], [], 'UPTREND', null, null, Date.now(), undefined, {
     operatingMode: 'otc',
   });
-  assert.ok(otcRes?.filterAudit && otcRes.filterAudit.length === 12);
+  assert.ok(otcRes?.filterAudit && otcRes.filterAudit.length === 13);
   const otcNews = otcRes.filterAudit.find((f) => f.id === 'news');
   const otcMulti = otcRes.filterAudit.find((f) => f.id === 'multisource');
   const otcSpread = otcRes.filterAudit.find((f) => f.id === 'spread');
@@ -505,5 +507,81 @@ test('alignCandlesToBrokerSpot preserves exact wick height via additive shift on
   assert.ok(Math.abs((aligned[1].high - aligned[1].low) - 0.060) < 0.0005);
 });
 
+test('marketFeed supports 20m and 30m intervals with exact step seconds', async () => {
+  const { ALLOWED_INTERVALS, getIntervalStepSeconds } = await import('./marketFeed');
+  assert.equal(ALLOWED_INTERVALS.has('30m'), true);
+  assert.equal(getIntervalStepSeconds('20m'), 1200);
+  assert.equal(getIntervalStepSeconds('30m'), 1800);
+});
 
+test('analyzeMultiHorizons builds 6-candle 1m-1H chain with full confluence bonus on aligned uptrend', async () => {
+  const { analyzeMultiHorizons } = await import('./multiHorizonBrain');
+  const makeUpSeries = (count: number, start: number, stepSeconds: number) =>
+    Array.from({ length: count }, (_, i) => {
+      const open = start + i * 0.0012;
+      const close = open + 0.001;
+      return {
+        time: 1700000000 + i * stepSeconds,
+        open,
+        high: close + 0.0002,
+        low: open - 0.0002,
+        close,
+        volume: 100 + i,
+      };
+    });
 
+  const bundle = {
+    '1m': makeUpSeries(12, 1.08, 60),
+    '5m': makeUpSeries(12, 1.07, 300),
+    '15m': makeUpSeries(10, 1.06, 900),
+    '20m': makeUpSeries(10, 1.055, 1200),
+    '30m': makeUpSeries(10, 1.05, 1800),
+    '1h': makeUpSeries(10, 1.04, 3600),
+  };
+
+  const report = analyzeMultiHorizons(bundle, bundle['5m'], 1.094);
+  assert.ok(report);
+  assert.equal(report.candleChain?.length, 6);
+  assert.deepEqual(
+    report.candleChain?.map((c) => c.label),
+    ['1m', '5m', '15m', '20m', '30m', '1H']
+  );
+  assert.equal(report.chainAlignedCount, 6);
+  assert.equal(report.chainTotalCount, 6);
+  assert.equal(report.chainDirection, 'UP');
+  assert.equal(report.chainConfluenceBonus, 8);
+  assert.equal(report.mtfBadges?.length, 9);
+});
+
+test('analyzeMultiTimeframeMatrix includes 30m and 20m snapshots when candle arrays are supplied', async () => {
+  const { analyzeMultiTimeframeMatrix } = await import('./tradingBrain');
+  const makeSeries = (count: number, start: number, stepSeconds: number) =>
+    Array.from({ length: count }, (_, i) => {
+      const open = start + i * 0.001;
+      const close = open + 0.0008;
+      return {
+        time: 1700000000 + i * stepSeconds,
+        open,
+        high: close + 0.0002,
+        low: open - 0.0002,
+        close,
+        volume: 120,
+      };
+    });
+
+  const matrix = analyzeMultiTimeframeMatrix({
+    '1m': makeSeries(30, 1.08, 60),
+    '5m': makeSeries(30, 1.07, 300),
+    '15m': makeSeries(30, 1.06, 900),
+    '20m': makeSeries(30, 1.055, 1200),
+    '30m': makeSeries(30, 1.05, 1800),
+    '1h': makeSeries(30, 1.04, 3600),
+  });
+  const tfKeys = matrix.snapshots.map((s) => s.timeframe);
+  assert.ok(tfKeys.includes('30m'), 'Expected 30m snapshot in MTF matrix');
+  assert.ok(tfKeys.includes('20m'), 'Expected 20m snapshot in MTF matrix');
+  assert.ok(tfKeys.includes('15m'), 'Expected 15m snapshot in MTF matrix');
+  assert.ok(tfKeys.includes('5m'), 'Expected 5m snapshot in MTF matrix');
+  assert.ok(tfKeys.includes('1m'), 'Expected 1m snapshot in MTF matrix');
+  assert.ok(tfKeys.includes('1h'), 'Expected 1h snapshot in MTF matrix');
+});

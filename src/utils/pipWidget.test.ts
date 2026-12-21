@@ -584,3 +584,11 @@ test('PERMANENT_VOICE_PROFILE locks deep baritone male voice and blocks iOS Safa
   assert.equal(chosenUr?.name, 'Daniel');
 });
 
+test('resolveStaticMaleClipUrl maps Voice ON and trade start phrases to permanent studio Charon MP3 files', async () => {
+  const { resolveStaticMaleClipUrl } = await import('./pipWidget');
+  assert.equal(resolveStaticMaleClipUrl('AB Bot voice alerts enabled.'), '/audio/voice-on-ab.mp3');
+  assert.equal(resolveStaticMaleClipUrl('AB Bot voice alerts chalu ho gaye hain.'), '/audio/voice-on-ab.mp3');
+  assert.equal(resolveStaticMaleClipUrl('Forex voice alerts enabled.'), '/audio/voice-on-forex.mp3');
+  assert.equal(resolveStaticMaleClipUrl('Well, start trade now! Take UP on EUR/USD for 1 minute.'), '/audio/start-trade-now.mp3');
+  assert.equal(resolveStaticMaleClipUrl('Random dynamic readout'), null);
+});

@@ -269,7 +269,8 @@ async function startServer() {
     res.json(report);
   });
 
-  let voiceServiceBackoffUntil = 0;
+  const maleTtsModels = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'] as const;
+  const maleTtsCooldownUntil = new Map<string, number>();
 
   app.post('/api/voice', async (req, res) => {
     const rawText =
@@ -280,61 +281,69 @@ async function startServer() {
       res.status(400).json({ available: false, error: 'Invalid voice phrase.' });
       return;
     }
-    if (!audioAi || Date.now() < voiceServiceBackoffUntil) {
-      res.json({ available: false });
+    if (!audioAi) {
+      res.json({ available: false, reason: 'missing_key' });
       return;
     }
     const cacheKey = `male:${rawText.toLowerCase()}`;
     const cached = voiceClipCache.get(cacheKey);
     if (cached) {
-      res.json({ available: true, mimeType: 'audio/wav', audioBase64: cached });
+      res.json({ available: true, mimeType: 'audio/wav', voice: 'Charon', audioBase64: cached });
       return;
     }
-    try {
-      const ttsPromise = audioAi.interactions.create({
-        model: 'gemini-3.8-flash-lite-tts',
-        input: [
-          {
-            type: 'text',
-            text: rawText,
-            annotations: [
+    for (const model of maleTtsModels) {
+      if (Date.now() < (maleTtsCooldownUntil.get(model) ?? 0)) continue;
+      try {
+        const ttsPromise = audioAi.interactions.create({
+          model,
+          input: [
+            {
+              type: 'text',
+              text: rawText,
+              annotations: [
+                {
+                  type: 'speech_metadata',
+                  style:
+                    'Deep, rich, warm, authoritative senior male technical trading analyst — smooth confident baritone voice, calm commanding studio broadcast clarity, relaxed precision, never high-pitched or robotic',
+                },
+              ],
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [
               {
-                type: 'speech_metadata',
-                style:
-                  'Deep, rich, warm, authoritative senior male technical trading analyst — smooth confident baritone voice, calm commanding studio broadcast clarity, relaxed precision, never high-pitched or robotic',
+                language: 'en-US',
+                voice: 'Charon',
               },
             ],
           },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [
-            {
-              language: 'en-US',
-              voice: 'Charon',
-            },
-          ],
-        },
-        store: false,
-      });
-      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500));
-      const interaction = await Promise.race([ttsPromise, timeoutPromise]);
-      const data = interaction?.output_audio?.data;
-      if (data) {
-        if (voiceClipCache.size >= 60) {
-          const oldest = voiceClipCache.keys().next().value;
-          if (oldest) voiceClipCache.delete(oldest);
+          store: false,
+        });
+        const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000));
+        const interaction = await Promise.race([ttsPromise, timeoutPromise]);
+        const data = interaction?.output_audio?.data;
+        if (data) {
+          if (voiceClipCache.size >= 60) {
+            const oldest = voiceClipCache.keys().next().value;
+            if (oldest) voiceClipCache.delete(oldest);
+          }
+          voiceClipCache.set(cacheKey, data);
+          res.json({ available: true, mimeType: 'audio/wav', voice: 'Charon', model, audioBase64: data });
+          return;
         }
-        voiceClipCache.set(cacheKey, data);
-        res.json({ available: true, mimeType: 'audio/wav', audioBase64: data });
-        return;
+        maleTtsCooldownUntil.set(model, Date.now() + 10_000);
+      } catch (err) {
+        const msg = String((err as { message?: unknown })?.message ?? '');
+        const status = (err as { status?: number })?.status;
+        if (status === 429 || /rate limit|quota/i.test(msg)) {
+          maleTtsCooldownUntil.set(model, Date.now() + 120_000);
+        } else {
+          maleTtsCooldownUntil.set(model, Date.now() + 15_000);
+        }
       }
-      voiceServiceBackoffUntil = Date.now() + 15_000;
-      res.json({ available: false });
-    } catch {
-      voiceServiceBackoffUntil = Date.now() + 15_000;
-      res.json({ available: false });
     }
+    res.json({ available: false });
   });
 
   app.post('/api/analyze', async (req, res) => {

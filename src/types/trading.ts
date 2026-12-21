@@ -196,7 +196,19 @@ export interface MultiHorizonReport {
   midTermBias?: 'UP' | 'DOWN' | 'RANGE';
   executionBias?: 'UP' | 'DOWN' | 'RANGE';
   marketRegime?: 'TRENDING' | 'RANGING';
-  mtfBadges?: Array<{ label: '4D' | '2D' | '1D' | '20m' | '5m'; bias: 'UP' | 'DOWN' | 'RANGE' }>;
+  mtfBadges?: Array<{
+    label: '4D' | '2D' | '1D' | '1H' | '30m' | '20m' | '15m' | '5m' | '1m';
+    bias: 'UP' | 'DOWN' | 'RANGE';
+  }>;
+  candleChain?: Array<{
+    label: '1m' | '5m' | '15m' | '20m' | '30m' | '1H';
+    bias: 'UP' | 'DOWN' | 'RANGE';
+    changePct: number;
+  }>;
+  chainAlignedCount?: number;
+  chainTotalCount?: number;
+  chainDirection?: 'UP' | 'DOWN' | 'CONFLICT';
+  chainConfluenceBonus?: number;
   zone: 'DISCOUNT' | 'EQUILIBRIUM' | 'PREMIUM';
   sweep: 'BULL_SWEEP' | 'BEAR_SWEEP' | 'NONE';
   summaryEn: string;

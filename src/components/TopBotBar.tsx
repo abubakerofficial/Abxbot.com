@@ -512,7 +512,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             </div>
           )}
         </div>
-        <div className="flex items-center gap-x-1.5 sm:gap-x-2 text-slate-400 shrink-0 min-w-0">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-x-2 text-slate-400 min-w-0 w-full sm:w-auto">
           {/* Live Browser-Native Exchange / Swissquote BBO / OTC Feed Status */}
           {(() => {
             const isOtcBar = otcOnlyMode || /\(OTC\)|_OTC/i.test(assetName);
@@ -550,39 +550,80 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             );
           })()}
 
-          {/* Always-visible 1s | 5m | 1D Live Horizon Pulse Strip (Mobile + Desktop) */}
+          {/* Always-visible 1s | 1m | 5m | 15m | 20m | 30m | 1H Live Horizon Pulse Strip (Mobile + Desktop) */}
           <div
             data-testid="live-horizon-pulse"
-            className="inline-flex items-center gap-1"
+            className="inline-flex flex-wrap items-center gap-1 max-w-full"
           >
-            {[
-              { label: '1s', bias: effective1sBias },
-              { label: '5m', bias: badge5m },
-              { label: '1D', bias: badge1d },
-            ].map((item) => (
-              <span
-                key={item.label}
-                className={`px-1 py-0.5 rounded text-[9px] font-bold leading-none ${
-                  item.bias === 'UP'
-                    ? 'bg-emerald-950/90 text-emerald-300 border border-emerald-500/45'
-                    : item.bias === 'DOWN'
-                      ? 'bg-red-950/90 text-red-300 border border-red-500/45'
-                      : 'bg-slate-800/80 text-slate-400 border border-slate-700/60'
-                }`}
-              >
-                {item.label} {item.bias === 'UP' ? '▲' : item.bias === 'DOWN' ? '▼' : '•'}
-              </span>
-            ))}
+            {(() => {
+              const chain = multiHorizon?.candleChain;
+              const chainItems = [
+                { label: '1s', bias: effective1sBias },
+                {
+                  label: '1m',
+                  bias: chain?.find((c) => c.label === '1m')?.bias ?? effective1sBias,
+                },
+                {
+                  label: '5m',
+                  bias: chain?.find((c) => c.label === '5m')?.bias ?? badge5m,
+                },
+                {
+                  label: '15m',
+                  bias: chain?.find((c) => c.label === '15m')?.bias ?? badge5m,
+                },
+                {
+                  label: '20m',
+                  bias: chain?.find((c) => c.label === '20m')?.bias ?? badge5m,
+                },
+                {
+                  label: '30m',
+                  bias: chain?.find((c) => c.label === '30m')?.bias ?? badge1d,
+                },
+                {
+                  label: '1H',
+                  bias: chain?.find((c) => c.label === '1H')?.bias ?? badge1d,
+                },
+              ];
+              return chainItems.map((item) => (
+                <span
+                  key={item.label}
+                  className={`px-1 py-0.5 rounded text-[9px] font-bold leading-none whitespace-nowrap shrink-0 ${
+                    item.bias === 'UP'
+                      ? 'bg-emerald-950/90 text-emerald-300 border border-emerald-500/45'
+                      : item.bias === 'DOWN'
+                        ? 'bg-red-950/90 text-red-300 border border-red-500/45'
+                        : 'bg-slate-800/80 text-slate-400 border border-slate-700/60'
+                  }`}
+                >
+                  {item.label} {item.bias === 'UP' ? '▲' : item.bias === 'DOWN' ? '▼' : '•'}
+                </span>
+              ));
+            })()}
+            {typeof multiHorizon?.chainAlignedCount === 'number' &&
+              multiHorizon.chainDirection &&
+              multiHorizon.chainDirection !== 'CONFLICT' && (
+                <span
+                  data-testid="chain-confluence-chip"
+                  className={`px-1 py-0.5 rounded text-[9px] font-extrabold leading-none whitespace-nowrap shrink-0 ${
+                    multiHorizon.chainDirection === 'UP'
+                      ? 'bg-emerald-600/30 text-emerald-200 border border-emerald-400/60'
+                      : 'bg-red-600/30 text-red-200 border border-red-400/60'
+                  }`}
+                >
+                  {multiHorizon.chainAlignedCount}/{multiHorizon.chainTotalCount ?? 6}{' '}
+                  {multiHorizon.chainDirection === 'UP' ? '▲' : '▼'}
+                </span>
+              )}
           </div>
 
-          {/* Multi-Timeframe 4D | 2D | 20m Extended Badges (Desktop) */}
+          {/* Macro 4D | 2D | 1D Extended Badges (Desktop) */}
           {multiHorizon?.mtfBadges && multiHorizon.mtfBadges.length > 0 && (
             <div
               data-testid="top-mtf-badges"
               className="hidden xl:inline-flex items-center gap-1"
             >
               {multiHorizon.mtfBadges
-                .filter((b) => b.label !== '1D' && b.label !== '5m')
+                .filter((b) => b.label === '4D' || b.label === '2D' || b.label === '1D')
                 .map((b) => (
                   <span
                     key={b.label}

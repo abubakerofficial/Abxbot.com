@@ -1,9 +1,11 @@
 import type { Candle, HorizonSnapshot, MultiHorizonReport } from '../types/trading.ts';
 
 export interface MultiHorizonBundleInput {
+  '1m'?: Candle[];
   '5m'?: Candle[];
   '15m'?: Candle[];
   '20m'?: Candle[];
+  '30m'?: Candle[];
   '1h'?: Candle[];
   '4h'?: Candle[];
   '1d'?: Candle[];
@@ -27,19 +29,23 @@ function computeWindowMetrics(
   const changePct = open > 0 ? ((close - open) / open) * 100 : 0;
   const range = Math.max(high - low, 1e-9);
   const pos = (close - low) / range;
+
+  // Read both multi-bar trend AND latest live candle body direction for crisp candle-by-candle awareness
+  const lastBar = slice[slice.length - 1];
+  const lastBodyPct = lastBar.open > 0 ? ((lastBar.close - lastBar.open) / lastBar.open) * 100 : 0;
   let bias: 'UP' | 'DOWN' | 'RANGE' = 'RANGE';
-  if (changePct >= 0.08 && pos >= 0.52) bias = 'UP';
-  else if (changePct <= -0.08 && pos <= 0.48) bias = 'DOWN';
-  else if (changePct >= 0.18) bias = 'UP';
-  else if (changePct <= -0.18) bias = 'DOWN';
+  if (changePct >= 0.05 && pos >= 0.50) bias = 'UP';
+  else if (changePct <= -0.05 && pos <= 0.50) bias = 'DOWN';
+  else if (changePct >= 0.14 || (lastBodyPct >= 0.03 && pos >= 0.56)) bias = 'UP';
+  else if (changePct <= -0.14 || (lastBodyPct <= -0.03 && pos <= 0.44)) bias = 'DOWN';
   return { high, low, changePct, bias };
 }
 
-function synthesize20mFrom5m(bars5m: Candle[]): Candle[] {
-  if (!bars5m || bars5m.length < 4) return [];
+function synthesizeBarsFrom5m(bars5m: Candle[], stepSeconds: number): Candle[] {
+  if (!bars5m || bars5m.length < 3) return [];
   const buckets = new Map<number, Candle>();
   for (const b of bars5m) {
-    const bucket = Math.floor(b.time / 1200) * 1200;
+    const bucket = Math.floor(b.time / stepSeconds) * stepSeconds;
     const cur = buckets.get(bucket);
     if (!cur) {
       buckets.set(bucket, { ...b, time: bucket });
@@ -62,31 +68,42 @@ function dominantOf(biases: Array<'UP' | 'DOWN' | 'RANGE'>): 'UP' | 'DOWN' | 'RA
 }
 
 /**
- * Computes institutional multi-horizon market structure across the full hierarchy:
+ * Computes institutional multi-horizon market structure across the FULL hierarchy:
+ * - Fast Execution Chain: 1m -> 5m -> 15m -> 20m -> 30m -> 1H (candleChain)
  * - Macro History: 4-Day (4D), 2-Day (2D), and 1-Day (1D + PDH/PDL liquidity pools)
- * - Mid-Term Structure: 4H / 1H and 20m / 15m
- * - Execution Confirmation: 5m
- * Also outputs regime (TRENDING vs RANGING), Discount/Equilibrium/Premium zone,
- * and PDH/PDL stop-hunt sweep detection.
+ * Outputs regime (TRENDING vs RANGING), confluence bonus for aligned setups,
+ * Discount/Equilibrium/Premium zone, and PDH/PDL stop-hunt sweep detection.
  */
 export function analyzeMultiHorizons(
   bundle: MultiHorizonBundleInput | null | undefined,
   fallbackCandles: Candle[],
   currentPrice: number
 ): MultiHorizonReport | null {
+  const c1m = bundle?.['1m']?.length ? bundle['1m'] : fallbackCandles;
   const c5m = bundle?.['5m']?.length ? bundle['5m'] : fallbackCandles;
+  const c15m = bundle?.['15m']?.length
+    ? bundle['15m']
+    : bundle?.['5m']?.length
+      ? synthesizeBarsFrom5m(bundle['5m'], 900)
+      : fallbackCandles;
   const c20m = bundle?.['20m']?.length
     ? bundle['20m']
     : bundle?.['5m']?.length
-      ? synthesize20mFrom5m(bundle['5m'])
-      : bundle?.['15m']?.length
-        ? bundle['15m']
-        : fallbackCandles;
+      ? synthesizeBarsFrom5m(bundle['5m'], 1200)
+      : c15m;
+  const c30m = bundle?.['30m']?.length
+    ? bundle['30m']
+    : bundle?.['5m']?.length
+      ? synthesizeBarsFrom5m(bundle['5m'], 1800)
+      : c20m;
   const c1h = bundle?.['1h']?.length ? bundle['1h'] : fallbackCandles;
   const c1d = bundle?.['1d']?.length ? bundle['1d'] : c1h;
 
-  const m5 = computeWindowMetrics(c5m, 12);
-  const m20 = computeWindowMetrics(c20m, 12);
+  const m1 = computeWindowMetrics(c1m, 6);
+  const m5 = computeWindowMetrics(c5m, 8);
+  const m15 = computeWindowMetrics(c15m, 6);
+  const m20 = computeWindowMetrics(c20m, 6);
+  const m30 = computeWindowMetrics(c30m, 6);
   const m1h = computeWindowMetrics(c1h, 6);
   const m1d = c1h.length >= 24 ? computeWindowMetrics(c1h, 24) : computeWindowMetrics(c1d, 2);
   const m2d = c1h.length >= 48 ? computeWindowMetrics(c1h, 48) : computeWindowMetrics(c1d, 3);
@@ -97,7 +114,7 @@ export function analyzeMultiHorizons(
         ? computeWindowMetrics(c1d, 4)
         : m2d;
 
-  if (!m5 && !m20 && !m1h && !m1d && !m2d && !m4d) return null;
+  if (!m1 && !m5 && !m15 && !m20 && !m30 && !m1h && !m1d && !m2d && !m4d) return null;
 
   const refPrice = currentPrice > 0 ? currentPrice : (c5m[c5m.length - 1]?.close ?? 0);
   const pdhCandle = c1d.length >= 2 ? c1d[c1d.length - 2] : c1d[c1d.length - 1];
@@ -125,16 +142,55 @@ export function analyzeMultiHorizons(
     sweep = 'BULL_SWEEP';
   }
 
-  // Primary badge hierarchy: 4D | 2D | 1D | 20m | 5m
+  // Full 6-candle execution chain requested by trader: 1m | 5m | 15m | 20m | 30m | 1H
+  const candleChain: NonNullable<MultiHorizonReport['candleChain']> = [
+    { label: '1m', bias: m1?.bias ?? 'RANGE', changePct: m1?.changePct ?? 0 },
+    { label: '5m', bias: m5?.bias ?? 'RANGE', changePct: m5?.changePct ?? 0 },
+    { label: '15m', bias: m15?.bias ?? 'RANGE', changePct: m15?.changePct ?? 0 },
+    { label: '20m', bias: m20?.bias ?? 'RANGE', changePct: m20?.changePct ?? 0 },
+    { label: '30m', bias: m30?.bias ?? 'RANGE', changePct: m30?.changePct ?? 0 },
+    { label: '1H', bias: m1h?.bias ?? 'RANGE', changePct: m1h?.changePct ?? 0 },
+  ];
+
+  const chainUp = candleChain.filter((c) => c.bias === 'UP').length;
+  const chainDn = candleChain.filter((c) => c.bias === 'DOWN').length;
+  const chainAlignedCount = Math.max(chainUp, chainDn);
+  const chainTotalCount = candleChain.length;
+  const chainDirection: MultiHorizonReport['chainDirection'] =
+    chainUp >= 4 && chainUp > chainDn
+      ? 'UP'
+      : chainDn >= 4 && chainDn > chainUp
+        ? 'DOWN'
+        : chainUp >= 3 && chainDn === 0
+          ? 'UP'
+          : chainDn >= 3 && chainUp === 0
+            ? 'DOWN'
+            : 'CONFLICT';
+  const chainConfluenceBonus =
+    chainDirection === 'CONFLICT'
+      ? 0
+      : chainAlignedCount >= 6
+        ? 8
+        : chainAlignedCount >= 5
+          ? 6
+          : chainAlignedCount >= 4
+            ? 3
+            : 0;
+
+  // Extended badge hierarchy: 4D | 2D | 1D | 1H | 30m | 20m | 15m | 5m | 1m
   const mtfBadges: NonNullable<MultiHorizonReport['mtfBadges']> = [
     { label: '4D', bias: m4d?.bias ?? 'RANGE' },
     { label: '2D', bias: m2d?.bias ?? 'RANGE' },
     { label: '1D', bias: m1d?.bias ?? 'RANGE' },
+    { label: '1H', bias: m1h?.bias ?? 'RANGE' },
+    { label: '30m', bias: m30?.bias ?? 'RANGE' },
     { label: '20m', bias: m20?.bias ?? 'RANGE' },
+    { label: '15m', bias: m15?.bias ?? 'RANGE' },
     { label: '5m', bias: m5?.bias ?? 'RANGE' },
+    { label: '1m', bias: m1?.bias ?? 'RANGE' },
   ];
 
-  // Keep backwards-compatible 4 core horizon snapshots; full 4D/2D/1D/20m/5m hierarchy lives in mtfBadges
+  // Keep backwards-compatible 4 core horizon snapshots
   const horizons: HorizonSnapshot[] = [];
   if (m5) horizons.push({ key: '5m', label: '5M', ...m5 });
   if (m1h) horizons.push({ key: '1h', label: '1H', ...m1h });
@@ -142,21 +198,24 @@ export function analyzeMultiHorizons(
   if (m2d) horizons.push({ key: '2d', label: '2D', ...m2d });
 
   const macroBias = dominantOf([m4d?.bias ?? 'RANGE', m2d?.bias ?? 'RANGE', m1d?.bias ?? 'RANGE']);
-  const midTermBias = dominantOf([m1h?.bias ?? 'RANGE', m20?.bias ?? 'RANGE']);
-  const executionBias = m5?.bias ?? 'RANGE';
+  const midTermBias = dominantOf([m1h?.bias ?? 'RANGE', m30?.bias ?? 'RANGE', m20?.bias ?? 'RANGE', m15?.bias ?? 'RANGE']);
+  const executionBias = dominantOf([m1?.bias ?? 'RANGE', m5?.bias ?? 'RANGE']);
 
   const upCount = horizons.filter((h) => h.bias === 'UP').length;
   const downCount = horizons.filter((h) => h.bias === 'DOWN').length;
   const alignedCount = Math.max(upCount, downCount);
   const dominantDirection: MultiHorizonReport['dominantDirection'] =
-    upCount >= 2 && upCount > downCount
-      ? 'UP'
-      : downCount >= 2 && downCount > upCount
-        ? 'DOWN'
-        : 'CONFLICT';
+    chainDirection !== 'CONFLICT' && chainAlignedCount >= 5
+      ? chainDirection
+      : upCount >= 2 && upCount > downCount
+        ? 'UP'
+        : downCount >= 2 && downCount > upCount
+          ? 'DOWN'
+          : 'CONFLICT';
 
   const marketRegime: MultiHorizonReport['marketRegime'] =
-    alignedCount >= 3 && Math.abs(m4d?.changePct ?? m2d?.changePct ?? 0) >= 0.2
+    (alignedCount >= 3 || chainAlignedCount >= 5) &&
+    Math.abs(m4d?.changePct ?? m2d?.changePct ?? m1h?.changePct ?? 0) >= 0.16
       ? 'TRENDING'
       : 'RANGING';
 
@@ -173,8 +232,8 @@ export function analyzeMultiHorizons(
         ? ' · PDL پر بلش لیکویڈیٹی سویپ!'
         : '';
 
-  const summaryEn = `4D–5m Brain (${marketRegime}): ${alignedCount}/${horizons.length} ${dominantDirection} · ${zone} zone${sweepNoteEn}`;
-  const summaryUr = `4D تا 5m برین (${marketRegime === 'TRENDING' ? 'ٹرینڈنگ' : 'رینجنگ'}): ${alignedCount}/${horizons.length} ${dominantDirection} · ${
+  const summaryEn = `1m–1H Chain (${chainAlignedCount}/${chainTotalCount} ${chainDirection}) · 4D–1D (${marketRegime}) · ${zone} zone${sweepNoteEn}`;
+  const summaryUr = `1m تا 1H چین (${chainAlignedCount}/${chainTotalCount} ${chainDirection}) · ${marketRegime === 'TRENDING' ? 'ٹرینڈنگ' : 'رینجنگ'} · ${
     zone === 'DISCOUNT' ? 'ڈسکاؤنٹ زون' : zone === 'PREMIUM' ? 'پریمیم زون' : 'توازن زون'
   }${sweepNoteUr}`;
 
@@ -193,6 +252,11 @@ export function analyzeMultiHorizons(
     executionBias,
     marketRegime,
     mtfBadges,
+    candleChain,
+    chainAlignedCount,
+    chainTotalCount,
+    chainDirection,
+    chainConfluenceBonus,
     zone,
     sweep,
     summaryEn,
