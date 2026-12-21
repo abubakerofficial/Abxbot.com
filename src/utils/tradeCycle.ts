@@ -91,7 +91,7 @@ export interface TradeCycleState {
   nextReadyUntil: number;
 }
 
-export const GET_READY_VERIFY_MS = 2000;
+export const GET_READY_VERIFY_MS = 1200;
 
 export function createInitialTradeCycle(
   asset: string,
@@ -146,7 +146,7 @@ export function lockGeminiSignalCycle(
   candleTime: number,
   nowMs = Date.now()
 ): TradeCycleState {
-  const minWeightedScore = expirySeconds >= 300 ? 66 : 62;
+  const minWeightedScore = expirySeconds >= 300 ? 60 : 57;
   if (
     state.phase === 'LOCKED' ||
     state.phase === 'GET_READY' ||
@@ -314,7 +314,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       settledCandleTime: latestCandleTime,
     };
 
-    const cooldownMs = expirySeconds <= 15 ? 3000 : 5000;
+    const cooldownMs = expirySeconds <= 15 ? 1500 : 2000;
     return {
       nextState: {
         ...state,
@@ -340,7 +340,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       latestCandleTime > 0 && settledCandleTime > 0 && latestCandleTime > settledCandleTime;
     const cooldownDone = nowMs >= state.nextReadyUntil;
 
-    if (cooldownDone && (newCandleOpened || expirySeconds <= 30 || nowMs >= state.nextReadyUntil + 4000)) {
+    if (cooldownDone && (newCandleOpened || expirySeconds <= 60 || nowMs >= state.nextReadyUntil + 1500)) {
       return {
         nextState: {
           ...state,
@@ -368,8 +368,8 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     };
   }
 
-  const minWeightedScore = expirySeconds >= 300 ? 66 : 62;
-  // Stage 2: GET_READY — 2-second horn/vibration pre-alert + double-check verification (with OTC 3-4s candle-close sync!)
+  const minWeightedScore = expirySeconds >= 300 ? 60 : 57;
+  // Stage 2: GET_READY — fast double-check verification (with brief OTC candle-close sync!)
   if (state.phase === 'GET_READY' && state.pending) {
     const weightedScoreOk =
       typeof livePattern?.weightedConsensus?.score !== 'number' ||
@@ -383,7 +383,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
         livePattern.tradeVerdictStatus !== 'WRONG_TRADE' &&
         weightedScoreOk &&
         !livePattern.bookBrain?.veto &&
-        livePattern.confidence >= 68
+        livePattern.confidence >= 64
     );
 
     // If candle whipsaws or setup disappears during double-check -> abort safely to WAITING!
@@ -412,8 +412,8 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
         livePattern?.operatingMode === 'otc' &&
         expirySeconds >= 15 &&
         !syncWindowReady &&
-        (livePattern.otcCandleSync?.secondsToClose ?? 99) <= 9 &&
-        nowMs < state.pending.verifyUntil + 5500
+        (livePattern.otcCandleSync?.secondsToClose ?? 99) <= 4 &&
+        nowMs < state.pending.verifyUntil + 2500
     );
 
     if (nowMs < state.pending.verifyUntil || shouldHoldForOtcCandleClose) {
@@ -517,10 +517,10 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     livePattern.confirmed &&
     livePattern.tradeVerdictStatus !== 'WRONG_TRADE' &&
     liveWeightedOk &&
-    livePattern.checksPassed >= 3 &&
-    livePattern.confidence >= 68
+    livePattern.checksPassed >= (expirySeconds <= 60 ? 2 : 3) &&
+    livePattern.confidence >= 64
   ) {
-    const waitedEnough = state.phase === 'PRE_ALERT' || nowMs - state.waitStartedAt >= 1000;
+    const waitedEnough = state.phase === 'PRE_ALERT' || nowMs - state.waitStartedAt >= 300;
     if (waitedEnough) {
       const pendingSetup: PendingTradeSetup = {
         direction: livePattern.direction,
@@ -589,7 +589,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
 
   const preWeightedOk =
     typeof livePattern?.weightedConsensus?.score !== 'number' ||
-    livePattern.weightedConsensus.score >= 68;
+    livePattern.weightedConsensus.score >= Math.max(54, minWeightedScore - 4);
   if (
     state.phase === 'WAITING' &&
     currentPrice > 0 &&
@@ -599,7 +599,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     livePattern.tradeVerdictStatus !== 'WRONG_TRADE' &&
     livePattern.checksPassed >= 2 &&
     !livePattern.bookBrain?.veto &&
-    nowMs - state.waitStartedAt >= 600
+    nowMs - state.waitStartedAt >= 300
   ) {
     const leadSec = Math.min(20, Math.max(5, activePre.leadSeconds));
     const preSetup: PreAlertSetup = {

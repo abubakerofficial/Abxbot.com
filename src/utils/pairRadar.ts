@@ -41,9 +41,12 @@ export function isCryptoOtcSymbol(symbol: string): boolean {
 export function isForexSymbol(symbol: string): boolean {
   if (symbol === 'BTCXAU' || isOtcSymbol(symbol)) return false;
   const asset = getAssetBySymbol(symbol);
+  if (asset.symbol !== symbol) return false;
   return (
-    asset.symbol === symbol &&
-    (asset.category === 'Forex' || asset.category === 'Commodities' || asset.category === 'Crypto')
+    asset.category === 'Forex' ||
+    asset.category === 'Commodities' ||
+    asset.category === 'Crypto' ||
+    (asset.category === 'Stocks & Indices' && !symbol.toUpperCase().includes('_OTC'))
   );
 }
 
@@ -133,16 +136,18 @@ export function filterRadarItemsByMode(
 
 const FEATURED_FOREX_PRIORITY = new Map<string, number>([
   ['PAXGUSDT', 0],
-  ['BTCUSDT_LIVE', 1],
-  ['BTCUSDT', 2],
+  ['BTCUSDT', 1],
+  ['BTCUSDT_LIVE', 2],
   ['XAGUSD', 3],
-  ['EURUSDT', 4],
-  ['GBPUSDT', 5],
+  ['ETHUSDT', 4],
+  ['USCRUDE', 5],
   ['USDJPY', 6],
-  ['AUDUSDT', 7],
-  ['EURJPY', 8],
-  ['USCRUDE', 9],
-  ['ETHUSDT', 10],
+  ['EURUSDT', 7],
+  ['USTEC', 8],
+  ['XAUUSD247', 9],
+  ['XPTUSD', 10],
+  ['GBPUSDT', 11],
+  ['US30', 12],
 ]);
 
 export function sortRadarItemsForexPriority(items: PairRadarItem[]): PairRadarItem[] {
@@ -468,7 +473,7 @@ interface CachedRadarEntry {
 
 const backendRadarCache = new Map<string, CachedRadarEntry>();
 const backendRadarInFlight = new Map<string, Promise<CachedRadarEntry>>();
-const BACKEND_RADAR_TTL_MS = 4_200;
+const BACKEND_RADAR_TTL_MS = 2_800;
 let workerTimer: ReturnType<typeof setInterval> | null = null;
 const activeTimeframes = new Set<Timeframe>(['1m', '2m', '5m']);
 

@@ -945,6 +945,65 @@ async function fetchMarketCandlesDataUncached(
     }
   }
 
+  // Derived Exness live crosses (Gold/Silver vs EUR/GBP/AUD, BTC vs XAG/THB/ZAR)
+  const DERIVED_FX_CROSS: Record<string, { base: string; currency: string; op: 'div' | 'mul' }> = {
+    XAUEUR: { base: 'PAXGUSDT', currency: 'EUR', op: 'div' },
+    XAUGBP: { base: 'PAXGUSDT', currency: 'GBP', op: 'div' },
+    XAUAUD: { base: 'PAXGUSDT', currency: 'AUD', op: 'div' },
+    XAGEUR: { base: 'XAGUSD', currency: 'EUR', op: 'div' },
+    XAGGBP: { base: 'XAGUSD', currency: 'GBP', op: 'div' },
+    XAGAUD: { base: 'XAGUSD', currency: 'AUD', op: 'div' },
+    BTCTHB: { base: 'BTCUSDT', currency: 'THB', op: 'mul' },
+    BTCZAR: { base: 'BTCUSDT', currency: 'ZAR', op: 'mul' },
+  };
+  const crossDef = DERIVED_FX_CROSS[symbol];
+  if (crossDef) {
+    const [baseRes, rates] = await Promise.all([
+      fetchMarketCandlesDataUncached(crossDef.base, interval, limit),
+      fetchLiveUsdFxRates(),
+    ]);
+    const unitsPerUsd = rates?.[crossDef.currency];
+    if (baseRes.candles.length >= 10 && unitsPerUsd && unitsPerUsd > 0) {
+      const factor = crossDef.op === 'mul' ? unitsPerUsd : 1 / unitsPerUsd;
+      // For EUR/GBP/AUD in ER-API, rates[EUR] is EUR per 1 USD, so Gold/EUR = Gold_USD * (EUR per USD)!
+      // Wait: if op === 'div' (Gold quoted in EUR), 1 EUR = 1/rates[EUR] USD => XAU/EUR = XAU/USD * rates[EUR].
+      // If op === 'mul' (BTC/THB), 1 USD = rates[THB] THB => BTC/THB = BTC/USD * rates[THB].
+      // Both multiply by unitsPerUsd! Keep factor explicit:
+      const effFactor = Number.isFinite(unitsPerUsd) && unitsPerUsd > 0 ? unitsPerUsd : factor;
+      const converted = baseRes.candles.map((c) => ({
+        time: c.time,
+        open: Number((c.open * effFactor).toFixed(asset.decimals)),
+        high: Number((c.high * effFactor).toFixed(asset.decimals)),
+        low: Number((c.low * effFactor).toFixed(asset.decimals)),
+        close: Number((c.close * effFactor).toFixed(asset.decimals)),
+        volume: c.volume,
+      }));
+      return { source: baseRes.source, candles: converted.slice(-limit) };
+    }
+  }
+  if (symbol === 'BTCXAG') {
+    const [btcRes, xagRes] = await Promise.all([
+      fetchMarketCandlesDataUncached('BTCUSDT', interval, limit),
+      fetchMarketCandlesDataUncached('XAGUSD', interval, limit),
+    ]);
+    if (btcRes.candles.length >= 10 && xagRes.candles.length >= 10) {
+      const xagByTime = new Map<number, Candle>();
+      for (const s of xagRes.candles) xagByTime.set(s.time, s);
+      const latestXag = xagRes.candles[xagRes.candles.length - 1];
+      const out: Candle[] = [];
+      for (const b of btcRes.candles) {
+        const s = xagByTime.get(b.time) ?? latestXag;
+        if (!s || s.close <= 0 || s.open <= 0) continue;
+        const open = Number((b.open / s.open).toFixed(asset.decimals));
+        const close = Number((b.close / s.close).toFixed(asset.decimals));
+        const high = Number(Math.max(open, close, b.high / Math.max(s.low, 0.1)).toFixed(asset.decimals));
+        const low = Number(Math.min(open, close, b.low / Math.max(s.high, 0.1)).toFixed(asset.decimals));
+        out.push({ time: b.time, open, high, low, close, volume: b.volume });
+      }
+      if (out.length >= 10) return { source: 'live', candles: out.slice(-limit) };
+    }
+  }
+
   // 0. Real-Time Exness-Matched Metals Perpetual Futures (Binance FAPI XAUUSDT / XAGUSDT) + Swissquote Spot Status
   if (asset.binanceFapiSymbol) {
     const sqPromise = asset.swissquotePair
@@ -1129,6 +1188,18 @@ async function fetchMarketCandlesDataUncached(
         ? aggregateCandlesToInterval(rawYahoo, 14400).slice(-limit)
         : rawYahoo;
     if (yahooCandles.length >= 10) {
+      // Yahoo HG=F Copper futures are $/lb; Exness XCU/USD is $/metric ton (1 metric ton = 2204.6226 lb)
+      const scaledYahoo =
+        symbol === 'XCUUSD' && yahooCandles[yahooCandles.length - 1].close < 50
+          ? yahooCandles.map((c) => ({
+              time: c.time,
+              open: Number((c.open * 2204.6226).toFixed(asset.decimals)),
+              high: Number((c.high * 2204.6226).toFixed(asset.decimals)),
+              low: Number((c.low * 2204.6226).toFixed(asset.decimals)),
+              close: Number((c.close * 2204.6226).toFixed(asset.decimals)),
+              volume: c.volume,
+            }))
+          : yahooCandles;
       const sessionStatus = getMarketSessionStatus(symbol, Date.now(), getUpstreamQuoteAgeMs(symbol));
       if (sessionStatus.isOpen && asset.fxBase && asset.fxQuote) {
         const rates = await fetchLiveUsdFxRates();
@@ -1138,7 +1209,7 @@ async function fetchMarketCandlesDataUncached(
           return {
             source: 'live',
             candles: foldLiveSpotAndBuffer(
-              yahooCandles,
+              scaledYahoo,
               symbol,
               liveCross,
               interval,
@@ -1148,7 +1219,7 @@ async function fetchMarketCandlesDataUncached(
           };
         }
       }
-      return { source: 'live', candles: yahooCandles };
+      return { source: 'live', candles: scaledYahoo };
     }
   }
 

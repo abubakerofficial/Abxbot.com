@@ -15,9 +15,18 @@ export type SessionRegime =
   | 'LOW_LIQUIDITY'
   | 'CONTINUOUS_24X7';
 
+export interface WorldSessionStatus {
+  code: 'SYD' | 'TKY' | 'LDN' | 'NY' | 'CRYPTO' | 'OTC';
+  nameEn: string;
+  nameUr: string;
+  isOpen: boolean;
+  hoursPkt: string;
+}
+
 export interface GlobalSessionContext {
   sessionId: GlobalSessionId;
   activeHubs: Array<'London' | 'Europe' | 'New York' | 'Tokyo' | 'Sydney' | 'Quotex OTC' | 'Crypto'>;
+  allSessions?: WorldSessionStatus[];
   sessionNameEn: string;
   sessionNameUr: string;
   regime: SessionRegime;
@@ -171,9 +180,28 @@ export function getGlobalMarketSession(
     (utcDayIndex === 5 && utcHour >= 22) ||
     (utcDayIndex === 0 && utcHour < 22);
 
+  // Live open/closed status for EVERY global market hub (exact UTC windows mapped to PKT UTC+5)
+  const sydOpen = !isWeekendFxPaused && (utcHour >= 21 || utcHour < 6); // 02:00 AM–11:00 AM PKT
+  const tkyOpen = !isWeekendFxPaused && utcHour >= 0 && utcHour < 9; // 05:00 AM–02:00 PM PKT
+  const ldnOpen = !isWeekendFxPaused && utcHour >= 7 && utcHour < 16; // 12:00 PM–09:00 PM PKT
+  const nyOpen = !isWeekendFxPaused && utcHour >= 12 && utcHour < 21; // 05:00 PM–02:00 AM PKT
+  const allSessions: WorldSessionStatus[] = [
+    { code: 'SYD', nameEn: 'Sydney', nameUr: 'سڈنی', isOpen: sydOpen, hoursPkt: '2AM–11AM PKT' },
+    { code: 'TKY', nameEn: 'Tokyo', nameUr: 'ٹوکیو', isOpen: tkyOpen, hoursPkt: '5AM–2PM PKT' },
+    { code: 'LDN', nameEn: 'London', nameUr: 'لندن', isOpen: ldnOpen, hoursPkt: '12PM–9PM PKT' },
+    { code: 'NY', nameEn: 'New York', nameUr: 'نیویارک', isOpen: nyOpen, hoursPkt: '5PM–2AM PKT' },
+    { code: 'CRYPTO', nameEn: 'Crypto 24/7', nameUr: 'کرپٹو 24/7', isOpen: true, hoursPkt: '24/7 Live' },
+    { code: 'OTC', nameEn: 'OTC 24/7', nameUr: 'OTC 24/7', isOpen: true, hoursPkt: '24/7 Live' },
+  ];
+
+  const commonMeta = {
+    ...commonClock,
+    allSessions,
+  };
+
   if (bucket === 'otc') {
-    const londonWindow = utcHour >= 7 && utcHour < 16;
-    const nyWindow = utcHour >= 12 && utcHour < 21;
+    const londonWindow = ldnOpen;
+    const nyWindow = nyOpen;
     const activeHubs: GlobalSessionContext['activeHubs'] = ['Quotex OTC'];
     if (londonWindow) activeHubs.push('London', 'Europe');
     if (nyWindow) activeHubs.push('New York');
@@ -189,7 +217,7 @@ export function getGlobalMarketSession(
       regimeLabelUr: 'کلوزڈ کینڈل S/R اور مومنٹم',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
-      ...commonClock,
+      ...commonMeta,
       sessionRemainingLabel: '24/7 Open',
       utcHour: clk.utcHour,
       pktHour: clk.pktHour,
@@ -230,7 +258,7 @@ export function getGlobalMarketSession(
       regimeLabelUr: inOverlap ? 'تیز بریک آؤٹ اور والیوم' : '24/7 ٹرینڈ اور آرڈر فلو',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
-      ...commonClock,
+      ...commonMeta,
       sessionRemainingLabel: inOverlap
         ? formatRemainingToUtcHour(utcHour, utcMinute, 16)
         : '24/7 Open',
@@ -262,7 +290,7 @@ export function getGlobalMarketSession(
       regimeLabelUr: 'انٹربینک مارکیٹ بند',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
-      ...commonClock,
+      ...commonMeta,
       sessionRemainingLabel: 'Weekend Pause',
       utcHour: clk.utcHour,
       pktHour: clk.pktHour,
@@ -290,7 +318,7 @@ export function getGlobalMarketSession(
       regimeLabelUr: 'ہائی والیوم بریک آؤٹ اور تیز ٹرینڈ',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
-      ...commonClock,
+      ...commonMeta,
       sessionRemainingLabel: formatRemainingToUtcHour(utcHour, utcMinute, 16),
       utcHour: clk.utcHour,
       pktHour: clk.pktHour,
@@ -306,20 +334,25 @@ export function getGlobalMarketSession(
     };
   }
 
-  // 07:00 - 11:59 UTC (12:00 PM - 04:59 PM PKT): London & European Session
+  // 07:00 - 11:59 UTC (12:00 PM - 04:59 PM PKT): Tokyo+London Overlap (07-09) & London/Europe (09-12)
   if (utcHour >= 7 && utcHour < 12) {
+    const tkyLdnOverlap = utcHour < 9;
     return {
       sessionId: 'LONDON_EUROPE',
-      activeHubs: ['London', 'Europe'],
-      sessionNameEn: 'London & Europe Session Active',
-      sessionNameUr: 'لندن اور یورپ سیشن فعال',
+      activeHubs: tkyLdnOverlap ? ['Tokyo', 'London', 'Europe'] : ['London', 'Europe'],
+      sessionNameEn: tkyLdnOverlap
+        ? 'Tokyo + London + Europe Overlap'
+        : 'London & Europe Session Active',
+      sessionNameUr: tkyLdnOverlap
+        ? 'ٹوکیو + لندن + یورپ اوورلیپ'
+        : 'لندن اور یورپ سیشن فعال',
       regime: 'TREND_MOMENTUM',
-      regimeLabelEn: 'European Breakout & S/R Flip',
-      regimeLabelUr: 'یورپین بریک آؤٹ اور ٹرینڈ مومنٹم',
+      regimeLabelEn: tkyLdnOverlap ? 'Asia-to-Europe Breakout' : 'European Breakout & S/R Flip',
+      regimeLabelUr: tkyLdnOverlap ? 'ایشیا ٹو یورپ بریک آؤٹ' : 'یورپین بریک آؤٹ اور ٹرینڈ مومنٹم',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
-      ...commonClock,
-      sessionRemainingLabel: formatRemainingToUtcHour(utcHour, utcMinute, 12),
+      ...commonMeta,
+      sessionRemainingLabel: formatRemainingToUtcHour(utcHour, utcMinute, tkyLdnOverlap ? 9 : 12),
       utcHour: clk.utcHour,
       pktHour: clk.pktHour,
       pktMinute: clk.pktMinute,
@@ -327,10 +360,12 @@ export function getGlobalMarketSession(
       scoreModifier: 4,
       minEdgeAdjust: 0,
       bestPairsHint: 'EUR/USD · GBP/USD · EUR/JPY · XAU/USD Gold',
-      guidanceEn:
-        'London/Europe hours (12–5 PM PKT): watch Asian range sweeps (Turtle Soup) and S/R polarity flip trends.',
-      guidanceUr:
-        'دوپہر 12 سے شام 5 پاکستان ٹائم میں لندن/یورپ مارکیٹ ٹرینڈ بناتی ہے — S/R فلپ اور بریک آؤٹ فالو کریں۔',
+      guidanceEn: tkyLdnOverlap
+        ? 'Tokyo + London overlap (12–2 PM PKT): JPY/EUR/Gold liquidity expands rapidly.'
+        : 'London/Europe hours (2–5 PM PKT): watch Asian range sweeps (Turtle Soup) and S/R polarity flip trends.',
+      guidanceUr: tkyLdnOverlap
+        ? 'دوپہر 12 سے 2 پاکستان ٹائم میں ٹوکیو اور لندن دونوں ایک ساتھ کھلتے ہیں — تیز مووز بنتی ہیں۔'
+        : 'دوپہر 2 سے شام 5 پاکستان ٹائم میں لندن/یورپ مارکیٹ ٹرینڈ بناتی ہے — S/R فلپ اور بریک آؤٹ فالو کریں۔',
     };
   }
 
@@ -346,7 +381,7 @@ export function getGlobalMarketSession(
       regimeLabelUr: 'امریکی سیشن ٹرینڈ اور نیوز موو',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
-      ...commonClock,
+      ...commonMeta,
       sessionRemainingLabel: formatRemainingToUtcHour(utcHour, utcMinute, 21),
       utcHour: clk.utcHour,
       pktHour: clk.pktHour,
@@ -376,6 +411,7 @@ export function getGlobalMarketSession(
       regimeLabelUr: 'اسپریڈ زیادہ · صرف مضبوط کنفرم ٹریڈ',
       pktTimeLabel: clk.pktTimeLabel,
       pktDayHourLabel: clk.pktDayHourLabel,
+      ...commonMeta,
       utcHour: clk.utcHour,
       pktHour: clk.pktHour,
       pktMinute: clk.pktMinute,
@@ -401,7 +437,7 @@ export function getGlobalMarketSession(
     regimeLabelUr: 'رینج سپورٹ / ریزسٹنس اور ریورسل',
     pktTimeLabel: clk.pktTimeLabel,
     pktDayHourLabel: clk.pktDayHourLabel,
-    ...commonClock,
+    ...commonMeta,
     sessionRemainingLabel: formatRemainingToUtcHour(utcHour, utcMinute, 7),
     utcHour: clk.utcHour,
     pktHour: clk.pktHour,

@@ -308,4 +308,84 @@ test('evaluateFortyBookKnowledge detects Kangaroo Tail, Z-Score mean reversion, 
   assert.equal(readout?.fortyBookAudit?.checks.length, 8);
 });
 
+test('All Exness pairs from user screenshots exist in QUOTEX_ASSETS with proper Exness mapping & 24/7 Gold support', async () => {
+  const { QUOTEX_ASSETS } = await import('../data/assets');
+  const { mapToExnessSymbol } = await import('./exnessBridge');
+  const { getMarketSessionStatus } = await import('./marketHours');
+
+  const requiredSymbols = [
+    'BTCUSDT',
+    'BTCUSDT_LIVE',
+    'ETHUSDT',
+    'ETHBTC',
+    'BTCJPY',
+    'BTCTHB',
+    'BTCXAG',
+    'BTCXAU',
+    'BTCZAR',
+    'PAXGUSDT',
+    'XAUUSD247',
+    'XAGUSD',
+    'XAUAUD',
+    'XAUGBP',
+    'XAUEUR',
+    'XAGEUR',
+    'XAGGBP',
+    'XAGAUD',
+    'XPTUSD',
+    'XPDUSD',
+    'XCUUSD',
+    'XNIUSD',
+    'XPBUSD',
+    'XALUSD',
+    'XZNUSD',
+    'USCRUDE',
+    'USDJPY',
+    'EURUSDT',
+    'USTEC',
+    'US30',
+    'US500',
+    'DE30',
+    'UK100',
+    'JP225',
+  ];
+  const symSet = new Set(QUOTEX_ASSETS.map((a) => a.symbol));
+  for (const sym of requiredSymbols) {
+    assert.ok(symSet.has(sym), `Missing Exness pair ${sym} in QUOTEX_ASSETS`);
+    assert.ok(mapToExnessSymbol(sym).endsWith('m'), `Exness mapping missing for ${sym}`);
+  }
+
+  // XAUUSD247 must remain OPEN even on Saturday afternoon!
+  const saturdayMs = Date.UTC(2026, 11, 19, 15, 0, 0);
+  const gold247Status = getMarketSessionStatus('XAUUSD247', saturdayMs);
+  assert.equal(gold247Status.isOpen, true);
+  assert.equal(gold247Status.marketType, '24/7');
+
+  // USTEC global index should be OPEN on weekday overnight (24/5 CFD hours)
+  const monEarlyNyMs = Date.UTC(2026, 11, 21, 9, 0, 0); // Mon 04:00 NY
+  const ustecStatus = getMarketSessionStatus('USTEC', monEarlyNyMs);
+  assert.equal(ustecStatus.isOpen, true);
+});
+
+test('getGlobalMarketSession returns all 6 world session statuses and detects Tokyo + London overlap accurately', async () => {
+  const { getGlobalMarketSession } = await import('./marketSessions');
+  // Wed 08:00 UTC = 1:00 PM PKT -> Tokyo (5AM-2PM PKT) AND London (12PM-9PM PKT) are BOTH open!
+  const overlapTkyLdnMs = Date.UTC(2026, 11, 23, 8, 0, 0);
+  const session = getGlobalMarketSession(overlapTkyLdnMs, 'EURUSDT');
+  assert.ok(session.allSessions && session.allSessions.length === 6);
+  assert.ok(session.activeHubs.includes('Tokyo'));
+  assert.ok(session.activeHubs.includes('London'));
+  assert.equal(session.allSessions.find((s) => s.code === 'TKY')?.isOpen, true);
+  assert.equal(session.allSessions.find((s) => s.code === 'LDN')?.isOpen, true);
+  assert.equal(session.allSessions.find((s) => s.code === 'NY')?.isOpen, false);
+  assert.equal(session.allSessions.find((s) => s.code === 'CRYPTO')?.isOpen, true);
+  assert.equal(session.allSessions.find((s) => s.code === 'OTC')?.isOpen, true);
+});
+
+test('tradeCycle verification delay is responsive (<= 1.5s)', async () => {
+  const { GET_READY_VERIFY_MS } = await import('./tradeCycle');
+  assert.ok(GET_READY_VERIFY_MS <= 1500);
+});
+
+
 

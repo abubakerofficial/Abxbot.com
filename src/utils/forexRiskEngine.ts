@@ -160,7 +160,42 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
       label: 'Crude Oil',
     };
   }
-  if (sym.includes('US30') || sym.includes('NAS100') || sym.includes('NASDAQ') || sym.includes('USTEC')) {
+  if (sym.includes('XPT') || sym.includes('XPD')) {
+    return {
+      pipSize: 0.1,
+      pipValuePerStdLot: 10,
+      minSlPips: 10,
+      maxSafeSlPips: OIL_CAPS,
+      label: sym.includes('XPT') ? 'Platinum' : 'Palladium',
+    };
+  }
+  if (sym.includes('XCU') || sym.includes('XNI') || sym.includes('XPB') || sym.includes('XAL') || sym.includes('XZN')) {
+    return {
+      pipSize: 1.0,
+      pipValuePerStdLot: 1,
+      minSlPips: 10,
+      maxSafeSlPips: {
+        '1m': 30,
+        '2m': 45,
+        '5m': 75,
+        '15m': 140,
+        '1h': 250,
+        '4h': 420,
+        '1d': 700,
+      },
+      label: 'Industrial Metal ($1 = 1 pip)',
+    };
+  }
+  if (
+    sym.includes('US30') ||
+    sym.includes('US500') ||
+    sym.includes('DE30') ||
+    sym.includes('UK100') ||
+    sym.includes('JP225') ||
+    sym.includes('NAS100') ||
+    sym.includes('NASDAQ') ||
+    sym.includes('USTEC')
+  ) {
     return {
       pipSize: 1.0,
       pipValuePerStdLot: 1,
@@ -175,6 +210,15 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
         '1d': 800,
       },
       label: 'Index (1 pt = 1 pip)',
+    };
+  }
+  if (sym === 'ETHBTC') {
+    return {
+      pipSize: 0.0001,
+      pipValuePerStdLot: 10,
+      minSlPips: 3,
+      maxSafeSlPips: OIL_CAPS,
+      label: 'ETH/BTC Ratio',
     };
   }
   if (sym.includes('BTC')) {

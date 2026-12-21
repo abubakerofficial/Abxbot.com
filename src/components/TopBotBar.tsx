@@ -168,6 +168,44 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   lang,
 }) => {
   const [mobileDetailsOpen, setMobileDetailsOpen] = React.useState(false);
+  const prevTickRef = React.useRef<{ asset: string; price: number }>({
+    asset: assetName,
+    price: currentPrice,
+  });
+  const [tick1sBias, setTick1sBias] = React.useState<'UP' | 'DOWN' | 'RANGE'>('RANGE');
+  React.useEffect(() => {
+    if (currentPrice <= 0) return;
+    if (prevTickRef.current.asset !== assetName) {
+      prevTickRef.current = { asset: assetName, price: currentPrice };
+      setTick1sBias('RANGE');
+      return;
+    }
+    if (currentPrice > prevTickRef.current.price) {
+      setTick1sBias('UP');
+    } else if (currentPrice < prevTickRef.current.price) {
+      setTick1sBias('DOWN');
+    }
+    prevTickRef.current = { asset: assetName, price: currentPrice };
+  }, [assetName, currentPrice]);
+
+  const effective1sBias: 'UP' | 'DOWN' | 'RANGE' =
+    tick1sBias !== 'RANGE'
+      ? tick1sBias
+      : livePattern?.direction === 'UP' || livePattern?.direction === 'DOWN'
+        ? livePattern.direction
+        : 'RANGE';
+  const badge5m: 'UP' | 'DOWN' | 'RANGE' =
+    multiHorizon?.mtfBadges?.find((b) => b.label === '5m')?.bias ??
+    (livePattern?.direction === 'UP' || livePattern?.direction === 'DOWN'
+      ? livePattern.direction
+      : 'RANGE');
+  const badge1d: 'UP' | 'DOWN' | 'RANGE' =
+    multiHorizon?.mtfBadges?.find((b) => b.label === '1D')?.bias ??
+    (livePattern?.htfTrend === 'UPTREND'
+      ? 'UP'
+      : livePattern?.htfTrend === 'DOWNTREND'
+        ? 'DOWN'
+        : 'RANGE');
   const remainingSec = activeTrade
     ? Math.min(
         activeTrade.expirySeconds,
@@ -415,12 +453,31 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 : effectiveSession.killZoneLabelEn}
             </span>
           )}
-          <span className="hidden xl:inline text-slate-600" aria-hidden="true">
-            ·
-          </span>
-          <span className="hidden xl:inline text-slate-400 truncate">
-            {effectiveSession.activeHubs.join(' / ')}
-          </span>
+          {effectiveSession.allSessions && effectiveSession.allSessions.length > 0 && (
+            <div
+              data-testid="all-world-sessions"
+              className="inline-flex flex-wrap items-center gap-1"
+            >
+              {effectiveSession.allSessions.map((ws) => (
+                <span
+                  key={ws.code}
+                  title={`${ws.nameEn} (${ws.hoursPkt}) — ${ws.isOpen ? 'OPEN' : 'CLOSED'}`}
+                  className={`inline-flex items-center gap-0.5 px-1 py-0.5 rounded font-mono text-[8.5px] sm:text-[9.5px] font-bold leading-none ${
+                    ws.isOpen
+                      ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/45'
+                      : 'bg-slate-900/70 text-slate-500 border border-slate-800/80'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      ws.isOpen ? 'bg-emerald-400' : 'bg-slate-600'
+                    }`}
+                  />
+                  {ws.code}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-x-1.5 sm:gap-x-2 text-slate-400 shrink-0 min-w-0">
           {/* Live Browser-Native Exchange / Swissquote BBO / OTC Feed Status */}
@@ -460,26 +517,53 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             );
           })()}
 
-          {/* Multi-Timeframe 4D | 2D | 1D | 20m | 5m Bias Badges */}
+          {/* Always-visible 1s | 5m | 1D Live Horizon Pulse Strip (Mobile + Desktop) */}
+          <div
+            data-testid="live-horizon-pulse"
+            className="inline-flex items-center gap-1"
+          >
+            {[
+              { label: '1s', bias: effective1sBias },
+              { label: '5m', bias: badge5m },
+              { label: '1D', bias: badge1d },
+            ].map((item) => (
+              <span
+                key={item.label}
+                className={`px-1 py-0.5 rounded text-[9px] font-bold leading-none ${
+                  item.bias === 'UP'
+                    ? 'bg-emerald-950/90 text-emerald-300 border border-emerald-500/45'
+                    : item.bias === 'DOWN'
+                      ? 'bg-red-950/90 text-red-300 border border-red-500/45'
+                      : 'bg-slate-800/80 text-slate-400 border border-slate-700/60'
+                }`}
+              >
+                {item.label} {item.bias === 'UP' ? '▲' : item.bias === 'DOWN' ? '▼' : '•'}
+              </span>
+            ))}
+          </div>
+
+          {/* Multi-Timeframe 4D | 2D | 20m Extended Badges (Desktop) */}
           {multiHorizon?.mtfBadges && multiHorizon.mtfBadges.length > 0 && (
             <div
               data-testid="top-mtf-badges"
-              className="hidden md:inline-flex items-center gap-1"
+              className="hidden xl:inline-flex items-center gap-1"
             >
-              {multiHorizon.mtfBadges.map((b) => (
-                <span
-                  key={b.label}
-                  className={`px-1 py-0.5 rounded text-[9px] font-bold leading-none ${
-                    b.bias === 'UP'
-                      ? 'bg-emerald-950/90 text-emerald-300 border border-emerald-500/40'
-                      : b.bias === 'DOWN'
-                        ? 'bg-red-950/90 text-red-300 border border-red-500/40'
-                        : 'bg-slate-800/80 text-slate-400 border border-slate-700/60'
-                  }`}
-                >
-                  {b.label} {b.bias === 'UP' ? '▲' : b.bias === 'DOWN' ? '▼' : '•'}
-                </span>
-              ))}
+              {multiHorizon.mtfBadges
+                .filter((b) => b.label !== '1D' && b.label !== '5m')
+                .map((b) => (
+                  <span
+                    key={b.label}
+                    className={`px-1 py-0.5 rounded text-[9px] font-bold leading-none ${
+                      b.bias === 'UP'
+                        ? 'bg-emerald-950/90 text-emerald-300 border border-emerald-500/40'
+                        : b.bias === 'DOWN'
+                          ? 'bg-red-950/90 text-red-300 border border-red-500/40'
+                          : 'bg-slate-800/80 text-slate-400 border border-slate-700/60'
+                    }`}
+                  >
+                    {b.label} {b.bias === 'UP' ? '▲' : b.bias === 'DOWN' ? '▼' : '•'}
+                  </span>
+                ))}
             </div>
           )}
 

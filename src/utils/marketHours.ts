@@ -51,7 +51,7 @@ export function createClosedMarketStatus(
 
 export function isOtcOrCrypto24x7(symbol: string): boolean {
   const upper = symbol.toUpperCase();
-  if (upper.includes('_OTC')) return true;
+  if (upper.includes('_OTC') || upper === 'XAUUSD247') return true;
   const asset = getAssetBySymbol(symbol);
   if (asset.symbol !== upper) return false;
   return (
@@ -171,6 +171,37 @@ export function getMarketSessionStatus(
   }
 
   if (asset.category === 'Stocks & Indices') {
+    const isGlobalCfdIndex = /^(USTEC|US30|US500|DE30|UK100|JP225)$/.test(upper);
+    if (isGlobalCfdIndex) {
+      const isWeekendClosed =
+        weekday === 'Sat' ||
+        (weekday === 'Fri' && hour >= 17) ||
+        (weekday === 'Sun' && hour < 18);
+      const isDailyBreak = !isWeekendClosed && weekday !== 'Sun' && hour === 17;
+      if (isWeekendClosed || isDailyBreak) {
+        return {
+          isOpen: false,
+          marketType: 'equities',
+          statusLabelEn: 'Market is Closed',
+          statusLabelUr: 'مارکیٹ بند ہے',
+          reasonEn: isWeekendClosed
+            ? `${asset.displayName} global index market is closed for the weekend (reopens Sun 18:00 NY).`
+            : `${asset.displayName} daily rollover break (17:00–18:00 NY · reopens in ${60 - minute}m).`,
+          reasonUr: isWeekendClosed
+            ? `${asset.displayName} ویک اینڈ کی وجہ سے بند ہے۔`
+            : `${asset.displayName} روزانہ بریک (${60 - minute} منٹ میں دوبارہ کھلے گی)۔`,
+        };
+      }
+      return {
+        isOpen: true,
+        marketType: 'equities',
+        statusLabelEn: 'LIVE 24/5',
+        statusLabelUr: 'لائیو 24/5',
+        reasonEn: `${asset.displayName} global index CFD session is open.`,
+        reasonUr: `${asset.displayName} گلوبل انڈیکس مارکیٹ کھلی ہے۔`,
+      };
+    }
+
     const isOpen =
       weekday !== 'Sat' &&
       weekday !== 'Sun' &&
