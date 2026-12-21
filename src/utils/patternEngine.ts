@@ -237,6 +237,8 @@ export function timeframeToSeconds(tf: Timeframe): number {
       return 300;
     case '15m':
       return 900;
+    case '30m':
+      return 1800;
     case '1h':
       return 3600;
     case '4h':
@@ -776,7 +778,7 @@ export function evaluateLivePattern(
   if (strategyConsensus) {
     const stBoost = Math.min(14, Math.max(7, Math.round((strategyConsensus.consensusScore - 50) * 0.32)));
     const ict = strategyConsensus.ictSmc;
-    const isLongMove = expirySeconds >= 300 || timeframe === '5m' || timeframe === '15m' || timeframe === '1h';
+    const isLongMove = expirySeconds >= 300 || timeframe === '5m' || timeframe === '15m' || timeframe === '30m' || timeframe === '1h';
     if (strategyConsensus.consensusBias === 'UP') {
       bullScore += stBoost;
       bullChecks++;
@@ -937,11 +939,11 @@ export function evaluateLivePattern(
     bearReasons.push(`1m–1H Chain ${chainDnCount}/${chainSnaps.length || 6} DOWN`);
   }
 
-  // Only accelerate trigger slightly when >=5 of 6 candle timeframes truly agree (fast + accurate!)
+  // Accelerate clean aligned multi-TF triggers promptly while keeping anti-trap & risk shields locked
   const strongChainAlign = chainDir !== 'CONFLICT' && chainMaxAligned >= 5;
-  const chainEdgeRelief = strongChainAlign ? 2 : chainBonus >= 4 ? 1 : 0;
-  const baseRequiredEdge = consecutiveLosses >= 2 ? 28 : experienceBoost < 0 ? 22 : isScalpHorizon ? 17 : 19;
-  const requiredEdge = Math.max(15, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
+  const chainEdgeRelief = strongChainAlign ? 3 : chainBonus >= 4 ? 2 : 0;
+  const baseRequiredEdge = consecutiveLosses >= 2 ? 26 : experienceBoost < 0 ? 20 : isScalpHorizon ? 15 : 16;
+  const requiredEdge = Math.max(13, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;

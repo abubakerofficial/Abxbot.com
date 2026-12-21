@@ -146,7 +146,7 @@ export function lockGeminiSignalCycle(
   candleTime: number,
   nowMs = Date.now()
 ): TradeCycleState {
-  const minWeightedScore = expirySeconds >= 300 ? 68 : 65;
+  const minWeightedScore = expirySeconds >= 300 ? 67 : 64;
   if (
     state.phase === 'LOCKED' ||
     state.phase === 'GET_READY' ||

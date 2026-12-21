@@ -619,7 +619,7 @@ export function startBackgroundOtcRadarWorker(): void {
   // Warm 1m OTC + Forex scan immediately on server boot
   void getBackendOtcRadarSnapshot('1m', 60, 'all');
 
-  const cycleOrder: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '4h', '1d'];
+  const cycleOrder: Timeframe[] = ['1m', '2m', '5m', '15m', '30m', '1h', '4h', '1d'];
   let idx = 0;
   workerTimer = setInterval(() => {
     const tfPool = Array.from(activeTimeframes);

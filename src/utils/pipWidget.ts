@@ -1660,25 +1660,30 @@ export function playSignalSoundAndVoice(
     );
     return;
   }
+  // NEVER spam "Skip [pair] right now" while auto-scanning!
+  // Stay quiet until a confirmed UP/DOWN trade is locked.
+  if (!options?.manual) {
+    return;
+  }
   if (playSound && shouldPlayChime('SKIP')) {
-    playToneSequence([{ freq: 440, start: 0, duration: 0.2, type: 'sine', gain: 0.07 }]);
+    playToneSequence([{ freq: 440, start: 0, duration: 0.14, type: 'sine', gain: 0.05 }]);
   }
   if (speakVoice) {
     const spoken = formatSpokenAssetName(signal.asset);
     const msg =
       marketMode === 'forex'
         ? lang === 'ur'
-          ? `Forex ${spoken} par abhi trade ghalat hai. Confirm Forex setup ka intezar karein.`
-          : `Skip Forex ${spoken} right now. Waiting for confirmed Forex setup.`
+          ? `Forex ${spoken} scan ho raha hai. Confirm trade aate hi bata diya jayega.`
+          : `Scanning Forex ${spoken}. Waiting for a confirmed setup before entering.`
         : lang === 'ur'
-          ? `${spoken} par abhi trade ghalat hai. Confirm setup ka intezar karein.`
-          : `Skip ${spoken} right now. Waiting for confirmed candle setup.`;
+          ? `${spoken} scan ho raha hai. Confirm candle setup aate hi bata diya jayega.`
+          : `Scanning ${spoken}. Waiting for a confirmed candle setup before entering.`;
     speakTradeVoice(
       msg,
       lang,
-      options?.manual ? 'MARKET_UPDATE' : 'SKIP',
-      `SKIP:${marketMode ?? 'auto'}:${signal.asset}`,
-      { bypassTradeLock: Boolean(options?.manual), dedupeWindowMs: options?.manual ? 2000 : 6000 }
+      'MARKET_UPDATE',
+      `SCAN_WAIT:${marketMode ?? 'auto'}:${signal.asset}`,
+      { bypassTradeLock: true, dedupeWindowMs: 4000 }
     );
   }
 }

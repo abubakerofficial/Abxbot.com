@@ -65,16 +65,32 @@ const EXPIRY_HORIZONS = [
   { label: '5m', seconds: 300 },
   { label: '10m', seconds: 600 },
   { label: '15m', seconds: 900 },
+  { label: '30m', seconds: 1800 },
 ];
 
 const FOREX_TOP_TIMEFRAMES: ReadonlyArray<{ tf: Timeframe; label: string }> = [
   { tf: '1m', label: '1m' },
   { tf: '5m', label: '5m' },
   { tf: '15m', label: '15m' },
+  { tf: '30m', label: '30m' },
   { tf: '1h', label: '1H' },
   { tf: '4h', label: '4H' },
   { tf: '1d', label: '1D' },
 ];
+
+function formatPktTime(epochMs: number): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Karachi',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+    }).format(new Date(epochMs)) + ' PKT';
+  } catch {
+    return new Date(epochMs).toLocaleTimeString();
+  }
+}
 
 interface TopBotBarProps {
   assetName: string;
@@ -1055,6 +1071,100 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 </span>
               ) : null}
             </div>
+
+            {/* Always-Visible ENTRY / EXIT / END Clock Strip right under the live timer */}
+            {!isMarketClosed && (activeTrade || (cyclePhase === 'LOCKED' && lockedCall)) && (() => {
+              const entryVal = activeTrade ? activeTrade.entryPrice : lockedCall!.entryPrice;
+              const startMs = activeTrade ? activeTrade.entryTime : lockedCall!.lockedAt;
+              const endMs = activeTrade ? activeTrade.expiryTime : lockedCall!.expiresAt;
+              const leftSec = activeTrade ? remainingSec : cycleRemainingSec;
+              const slVal = activeTrade?.stopLoss ?? lockedCall?.stopLoss;
+              const tpVal = activeTrade?.takeProfit ?? lockedCall?.takeProfit;
+              const isPos = activeTrade ? isLiveProfit : lockedInProfit;
+              const isFlat = activeTrade ? isTie : lockedIsTie;
+              const livePx = currentPrice > 0 ? currentPrice : entryVal;
+              return (
+                <div
+                  data-testid="entry-exit-timer-strip"
+                  className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1.5 rounded-[4px] bg-[#060d11]/95 border border-[#00e5ff]/40 text-[10.5px] sm:text-[11.5px] font-mono tabular-nums"
+                >
+                  <span className="inline-flex items-center gap-1 text-slate-200">
+                    <span className="text-[#00e5ff] font-bold">
+                      {lang === 'ur' ? 'انٹری (ENTRY):' : 'ENTRY:'}
+                    </span>
+                    <strong className="text-white">{formatPrice(entryVal, decimals)}</strong>
+                    <span className="text-slate-400 text-[9.5px] sm:text-[10px]">
+                      ({formatPktTime(startMs)})
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-slate-200">
+                    <span className="text-amber-300 font-bold">
+                      {lang === 'ur' ? 'اینڈ (EXIT):' : 'END:'}
+                    </span>
+                    <strong className="text-amber-200">{formatPktTime(endMs)}</strong>
+                    <span className="px-1 py-0.2 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold text-[9.5px]">
+                      {leftSec}s
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-slate-300">
+                    <span className="text-slate-400">{lang === 'ur' ? 'اب:' : 'NOW:'}</span>
+                    <strong className={isFlat ? 'text-amber-300' : isPos ? 'text-emerald-400' : 'text-red-400'}>
+                      {formatPrice(livePx, decimals)}
+                    </strong>
+                  </span>
+                  {typeof tpVal === 'number' && typeof slVal === 'number' && (
+                    <span className="inline-flex items-center gap-1.5 text-[10px]">
+                      <span className="text-emerald-300">TP {formatPrice(tpVal, decimals)}</span>
+                      <span className="text-red-300">SL {formatPrice(slVal, decimals)}</span>
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Compact Scheduled Next Signal Window (PKT Clock + Multi-Source Consensus) when waiting */}
+            {!isMarketClosed && !activeTrade && (cyclePhase === 'WAITING' || cyclePhase === 'NEXT_READY') && (() => {
+              const stepSec = Math.max(60, expirySeconds >= 1800 ? 1800 : expirySeconds >= 900 ? 900 : expirySeconds >= 300 ? 300 : 60);
+              const nextCloseMs = (Math.floor(nowMs / (stepSec * 1000)) + 1) * stepSec * 1000;
+              const secToClose = Math.max(0, Math.ceil((nextCloseMs - nowMs) / 1000));
+              const tvBias =
+                livePattern?.direction === 'UP'
+                  ? 'BUY'
+                  : livePattern?.direction === 'DOWN'
+                    ? 'SELL'
+                    : 'SCAN';
+              const tvClass =
+                tvBias === 'BUY'
+                  ? 'text-emerald-300'
+                  : tvBias === 'SELL'
+                    ? 'text-red-300'
+                    : 'text-cyan-300';
+              return (
+                <div
+                  data-testid="next-signal-window-radar"
+                  className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[10.5px] font-mono tabular-nums text-slate-300"
+                >
+                  <span className="text-[#00e5ff] font-semibold">
+                    {lang === 'ur' ? 'اگلی کینڈل ونڈو:' : 'NEXT WINDOW:'}{' '}
+                    <span className="text-white">{formatPktTime(nextCloseMs)}</span> ({secToClose}s)
+                  </span>
+                  <span className={`font-semibold ${tvClass}`}>
+                    {lang === 'ur' ? 'انڈیکیٹر ووٹ:' : 'CONSENSUS:'} {tvBias}
+                    {livePattern ? ` (${livePattern.confidence}%)` : ''}
+                  </span>
+                  {effectiveSession.killZoneActive && (
+                    <span className="text-emerald-300 font-semibold">
+                      {effectiveSession.killZoneLabelEn ?? 'KILL ZONE LIVE'}
+                    </span>
+                  )}
+                  {activeNewsTarget && (
+                    <span className="text-amber-300 font-semibold">
+                      NEWS: {activeNewsTarget.direction}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="hidden 2xl:block h-8 w-px bg-slate-800 shrink-0" aria-hidden="true" />

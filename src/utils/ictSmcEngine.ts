@@ -474,7 +474,7 @@ export function evaluateIctSmcModels(params: {
         ? 'DOWN'
         : 'NEUTRAL';
 
-  const isLongTf = timeframe === '5m' || timeframe === '15m' || timeframe === '1h' || timeframe === '4h' || timeframe === '1d';
+  const isLongTf = timeframe === '5m' || timeframe === '15m' || timeframe === '30m' || timeframe === '1h' || timeframe === '4h' || timeframe === '1d';
   const longHorizonReady = Boolean(
     isLongTf &&
       ((bullCount >= 2 && bearCount === 0) || (bearCount >= 2 && bullCount === 0))

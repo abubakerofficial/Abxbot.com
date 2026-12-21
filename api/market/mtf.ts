@@ -13,7 +13,7 @@ interface VercelResponseLike {
 }
 
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=45');
   if (req.method && req.method !== 'GET') {
     res.status(405).json({ error: 'Method not allowed.' });
     return;
@@ -30,6 +30,6 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const bundle = await fetchServerMultiTimeframeBundle(rawSymbol);
     res.status(200).json({ symbol: rawSymbol, bundle });
   } catch {
-    res.status(502).json({ error: 'Multi-timeframe feed temporarily unavailable.' });
+    res.status(200).json({ symbol: rawSymbol, bundle: {}, degraded: true });
   }
 }

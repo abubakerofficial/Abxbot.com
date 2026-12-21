@@ -31,7 +31,8 @@ test('computeChartSliceRange clamps zoom visibleCount and horizontal panOffset c
 
 test('stepTimeframeOnZoom steps cleanly between 1m, 1h, 4h, and 1d charts and formats spans', () => {
   assert.equal(stepTimeframeOnZoom('1m', 'out'), '2m');
-  assert.equal(stepTimeframeOnZoom('15m', 'out'), '1h');
+  assert.equal(stepTimeframeOnZoom('15m', 'out'), '30m');
+  assert.equal(stepTimeframeOnZoom('30m', 'out'), '1h');
   assert.equal(stepTimeframeOnZoom('1h', 'out'), '4h');
   assert.equal(stepTimeframeOnZoom('4h', 'out'), '1d');
   assert.equal(stepTimeframeOnZoom('1d', 'out'), null);

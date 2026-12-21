@@ -15,7 +15,7 @@ interface VercelResponseLike {
 }
 
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Cache-Control', 'public, s-maxage=3, stale-while-revalidate=10');
   if (req.method && req.method !== 'GET') {
     res.status(405).json({ error: 'Method not allowed.' });
     return;
@@ -45,6 +45,12 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const snapshot = await getCanonicalSyncSnapshot(rawSymbol, tf, expiry, marketFilter);
     res.status(200).json(snapshot);
   } catch {
-    res.status(502).json({ error: 'Market sync snapshot temporarily unavailable.' });
+    res.status(200).json({
+      symbol: rawSymbol,
+      timeframe: tf,
+      serverNowMs: Date.now(),
+      candles: [],
+      degraded: true,
+    });
   }
 }

@@ -13,8 +13,7 @@ interface VercelResponseLike {
 }
 
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Cache-Control', 'public, s-maxage=2, stale-while-revalidate=6');
   if (req.method && req.method !== 'GET') {
     res.status(405).json({ error: 'Method not allowed.' });
     return;
@@ -31,6 +30,13 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const tick = await fetchLiveZeroLagQuote(rawSymbol);
     res.status(200).json(tick);
   } catch {
-    res.status(502).json({ error: 'Live quote feed temporarily unavailable.' });
+    res.status(200).json({
+      symbol: rawSymbol,
+      price: null,
+      bid: null,
+      ask: null,
+      timeMs: Date.now(),
+      unavailable: true,
+    });
   }
 }

@@ -233,7 +233,7 @@ function loadSavedPcWindow(): boolean {
   }
 }
 
-const VALID_URL_TIMEFRAMES = new Set<Timeframe>(['1m', '2m', '5m', '15m', '1h', '4h', '1d']);
+const VALID_URL_TIMEFRAMES = new Set<Timeframe>(['1m', '2m', '5m', '15m', '30m', '1h', '4h', '1d']);
 
 function readInitialSharedUrlState(): {
   symbol?: string;
@@ -1373,10 +1373,11 @@ export default function App() {
 
     void pullSync();
     const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (autoScan || hasOpenPositionOnPair || activeView !== 'journal') {
         void pullSync();
       }
-    }, 1200);
+    }, hasOpenPositionOnPair ? 2500 : 3800);
     return () => {
       cancelled = true;
       window.clearInterval(id);
@@ -1569,8 +1570,8 @@ export default function App() {
               if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
               sseReconnectTimer = window.setTimeout(() => {
                 sseReconnectTimer = null;
-                connectMetalsSse();
-              }, 120);
+                if (!document.hidden) connectMetalsSse();
+              }, 3500);
             }
           };
         } catch {
@@ -1699,8 +1700,9 @@ export default function App() {
         };
         void pollSpot();
         fallbackPollId = window.setInterval(() => {
+          if (typeof document !== 'undefined' && document.hidden) return;
           void pollSpot();
-        }, hasOpenPositionOnPair ? 300 : 450);
+        }, hasOpenPositionOnPair ? 2000 : 2800);
       };
       triggerRestFallback = startRestFallback;
       if (pendingRestFallback && !cancelled && marketStatus.isOpen) {
@@ -1862,7 +1864,7 @@ export default function App() {
           try {
             const resp = await fetch(
               `/api/market/tick?symbol=${encodeURIComponent(selectedSymbol)}`,
-              { credentials: 'same-origin', cache: 'no-store' }
+              { credentials: 'same-origin' }
             );
             if (!resp.ok || cancelled) return;
             const parsed = parseSafeJsonText<{
@@ -1917,8 +1919,9 @@ export default function App() {
         };
         void pollTick();
         fallbackPollId = window.setInterval(() => {
+          if (typeof document !== 'undefined' && document.hidden) return;
           void pollTick();
-        }, hasOpenPositionOnPair ? 220 : 320);
+        }, hasOpenPositionOnPair ? 2000 : 3000);
       };
 
       let lastSseStateFlush = 0;
@@ -1996,8 +1999,8 @@ export default function App() {
               if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
               sseReconnectTimer = window.setTimeout(() => {
                 sseReconnectTimer = null;
-                connectForexSse();
-              }, 120);
+                if (!document.hidden) connectForexSse();
+              }, 3500);
             }
           };
         } catch {

@@ -82,7 +82,7 @@ interface QuotexOverlayViewProps {
   lang: Language;
 }
 
-const TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '1d'];
+const TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m', '15m', '30m', '1h', '1d'];
 const MOBILE_EXPIRIES = [
   { label: '5s', seconds: 5 },
   { label: '15s', seconds: 15 },
@@ -90,6 +90,8 @@ const MOBILE_EXPIRIES = [
   { label: '1m', seconds: 60 },
   { label: '2m', seconds: 120 },
   { label: '5m', seconds: 300 },
+  { label: '15m', seconds: 900 },
+  { label: '30m', seconds: 1800 },
 ];
 
 function generateSampleQuotexChartDataUrl(): string {

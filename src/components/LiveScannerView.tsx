@@ -86,8 +86,8 @@ interface LiveScannerViewProps {
   onOpenNewsAlerts?: () => void;
 }
 
-const BINARY_TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m', '15m', '1h', '1d'];
-const FOREX_TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
+const BINARY_TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m', '15m', '30m', '1h', '1d'];
+const FOREX_TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d'];
 const EXPIRY_OPTIONS = [
   { label: '5s', seconds: 5 },
   { label: '15s', seconds: 15 },
@@ -97,6 +97,7 @@ const EXPIRY_OPTIONS = [
   { label: '5m', seconds: 300 },
   { label: '10m', seconds: 600 },
   { label: '15m', seconds: 900 },
+  { label: '30m', seconds: 1800 },
 ];
 const STAKE_PRESETS = [10, 25, 50, 100];
 const FOREX_LOT_PRESETS = [0.01, 0.05, 0.1, 0.5, 1.0];
@@ -434,7 +435,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           <div
             role="group"
             aria-label="Chart timeframe"
-            className="grid grid-cols-6 sm:inline-flex items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-md sm:rounded-lg w-full sm:w-auto"
+            className="grid grid-cols-7 sm:inline-flex items-center gap-0.5 p-0.5 bg-[#111827] border border-slate-800 rounded-md sm:rounded-lg w-full sm:w-auto"
           >
             {displayedTimeframes.map((tf) => (
               <button

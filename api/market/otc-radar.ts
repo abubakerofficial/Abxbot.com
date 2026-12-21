@@ -14,7 +14,7 @@ interface VercelResponseLike {
 }
 
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'public, s-maxage=8, stale-while-revalidate=24');
   if (req.method && req.method !== 'GET') {
     res.status(405).json({ error: 'Method not allowed.' });
     return;
@@ -38,6 +38,6 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const snapshot = await getBackendOtcRadarSnapshot(tf, expiry, marketFilter);
     res.status(200).json(snapshot);
   } catch {
-    res.status(502).json({ error: 'OTC/Forex radar temporarily unavailable.' });
+    res.status(200).json({ items: [], degraded: true });
   }
 }
