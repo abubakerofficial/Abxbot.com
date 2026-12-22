@@ -57,14 +57,28 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cacheId: 'ab-bot',
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-          globIgnores: ['**/version.json'],
+          globIgnores: ['**/version.json', '**/sw.js', '**/registerSW.js'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/version\.json$/],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/version\.json$/,
+            /^\/sw\.js$/,
+            /^\/registerSW\.js$/,
+          ],
           runtimeCaching: [
+            {
+              urlPattern: /\/(version\.json|sw\.js|registerSW\.js)(\?.*)?$/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /\/api\//i,
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
               handler: 'CacheFirst',
@@ -84,14 +98,23 @@ export default defineConfig(() => {
       }),
       {
         name: 'emit-version-manifest',
-        apply: 'build',
+        configureServer(server) {
+          server.middlewares.use('/version.json', (_req, res) => {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+            res.end(JSON.stringify({ buildId, builtAt: buildId }));
+          });
+        },
         closeBundle(error?: Error): void {
           if (error) return;
           const distDir = path.resolve(import.meta.dirname, 'dist');
           if (fs.existsSync(distDir)) {
             fs.writeFileSync(
               path.join(distDir, 'version.json'),
-              JSON.stringify({ buildId }, null, 2),
+              JSON.stringify({ buildId, builtAt: buildId }, null, 2),
               'utf8'
             );
           }

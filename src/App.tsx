@@ -14,7 +14,9 @@ import type { ChartFeedTelemetry, LiveQuoteSnapshot } from './components/Candles
 import type { FeedSourceType } from './utils/exnessBridge';
 import { LiveScannerView, type PlaceTradeOrderOptions } from './components/LiveScannerView';
 import { NewsAlertPanel } from './components/NewsAlertPanel';
+import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { setAutoUpdateTradeActive } from './utils/autoUpdate';
 import { QuotexOverlayView } from './components/QuotexOverlayView';
 import { TopBotBar } from './components/TopBotBar';
 import { TradeJournalView } from './components/TradeJournalView';
@@ -639,13 +641,13 @@ export default function App() {
   );
 
   useEffect(() => {
-    setVoiceActiveTradeLock(
-      Boolean(
-        anyActiveUserTrade ||
-          tradeCycle.phase === 'GET_READY' ||
-          tradeCycle.phase === 'LOCKED'
-      )
+    const isTradeLocked = Boolean(
+      anyActiveUserTrade ||
+        tradeCycle.phase === 'GET_READY' ||
+        tradeCycle.phase === 'LOCKED'
     );
+    setVoiceActiveTradeLock(isTradeLocked);
+    setAutoUpdateTradeActive(isTradeLocked);
   }, [anyActiveUserTrade, tradeCycle.phase]);
 
   const lastSettledTrade = useMemo(() => {
@@ -3542,6 +3544,7 @@ export default function App() {
         </header>
 
         <OfflineIndicator lang={lang} />
+        <AppUpdateBanner lang={lang} />
 
         {/* Main Workspace: Compact AB Bot Top Bar -> Trading Area Below */}
         <main className="flex-1 px-1.5 sm:px-6 py-1.5 sm:py-4 pb-[54px] lg:pb-8 max-w-[1440px] w-full mx-auto space-y-1.5 sm:space-y-4">
