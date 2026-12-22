@@ -423,13 +423,32 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
 
   let tp1Distance = slDistance * tp1Mult;
   let tp2Distance = slDistance * tp2Mult;
-  const tp3Distance = slDistance * tp3Mult;
+  let tp3Distance = slDistance * tp3Mult;
 
-  // Optionally tuck TP2 slightly ahead of an opposing major liquidity pool if between 1.5R and 2.5R
-  if (typeof liquidityPoolTarget === 'number' && liquidityPoolTarget > 0) {
-    const poolDist = isUp ? liquidityPoolTarget - entryPrice : entryPrice - liquidityPoolTarget;
-    if (poolDist > slDistance * 1.55 && poolDist < tp2Distance) {
-      tp2Distance = Math.max(tp1Distance * 1.2, poolDist - spec.pipSize * 1.5);
+  // True Market-Structure Target Expansion (fixes tiny TP1/TP2 on 15m/20m/30m swing charts!):
+  // Expand TP2 toward genuine opposing Resistance/Support or liquidityPoolTarget (up to 5.2R max)
+  // rather than artificially cutting targets short below where the chart actually moves.
+  const structTargetPrice =
+    typeof liquidityPoolTarget === 'number' && liquidityPoolTarget > 0
+      ? liquidityPoolTarget
+      : isUp
+        ? resistanceLevel
+        : supportLevel;
+  if (typeof structTargetPrice === 'number' && structTargetPrice > 0) {
+    const structDist = isUp ? structTargetPrice - entryPrice : entryPrice - structTargetPrice;
+    const frontRunBuffer = spec.pipSize * 1.5;
+    const usableStructDist = structDist - frontRunBuffer;
+    const isLongerTf = timeframe === '15m' || timeframe === '30m' || timeframe === '1h' || timeframe === '4h' || timeframe === '1d';
+    const maxStructTp2 = slDistance * (isLongerTf ? 5.2 : 3.8);
+    if (usableStructDist > tp2Distance && usableStructDist <= maxStructTp2) {
+      tp2Distance = usableStructDist;
+      tp1Distance = Math.max(tp1Distance, tp2Distance * 0.52);
+      tp3Distance = Math.max(tp3Distance, tp2Distance * 1.35);
+    } else if (usableStructDist > maxStructTp2) {
+      // Structure is very far out — step TP1/TP2 smoothly outward within realistic cap
+      tp2Distance = Math.max(tp2Distance, maxStructTp2 * 0.72);
+      tp1Distance = Math.max(tp1Distance, tp2Distance * 0.52);
+      tp3Distance = Math.max(tp3Distance, maxStructTp2);
     }
   }
 
@@ -438,10 +457,14 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
   const tp2Price = roundTo(isUp ? entryPrice + tp2Distance : entryPrice - tp2Distance, decimals);
   const tp3Price = roundTo(isUp ? entryPrice + tp3Distance : entryPrice - tp3Distance, decimals);
 
+  const effTp1Mult = tp1Distance / Math.max(slDistance, 1e-9);
+  const effTp2Mult = tp2Distance / Math.max(slDistance, 1e-9);
+  const effTp3Mult = tp3Distance / Math.max(slDistance, 1e-9);
+
   const slPips = formatPips(clampedSlPips);
-  const tp1Pips = formatPips(clampedSlPips * tp1Mult);
-  const tp2Pips = formatPips(clampedSlPips * tp2Mult);
-  const tp3Pips = formatPips(clampedSlPips * tp3Mult);
+  const tp1Pips = formatPips(clampedSlPips * effTp1Mult);
+  const tp2Pips = formatPips(clampedSlPips * effTp2Mult);
+  const tp3Pips = formatPips(clampedSlPips * effTp3Mult);
 
   const safeBalance = Math.max(50, accountBalanceUsd);
   const safeRiskPct = Math.max(0.25, Math.min(3.0, maxRiskPct));
@@ -459,9 +482,9 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
   const riskPctAtSelectedLot = roundTo((slUsd / safeBalance) * 100, 1);
   const isSelectedLotOverRisk = slUsd > maxSafeRiskUsd * 1.6;
 
-  const riskRewardTp1 = `1:${tp1Mult.toFixed(1)}`;
-  const riskRewardTp2 = `1:${tp2Mult.toFixed(1)}`;
-  const riskRewardTp3 = `1:${tp3Mult.toFixed(1)}`;
+  const riskRewardTp1 = `1:${effTp1Mult.toFixed(1)}`;
+  const riskRewardTp2 = `1:${effTp2Mult.toFixed(1)}`;
+  const riskRewardTp3 = `1:${effTp3Mult.toFixed(1)}`;
 
   const dirWord = isUp ? 'BUY' : 'SELL';
   const breakEvenRuleEn = `When TP1 (+${tp1Pips} pips) hits, book 50% profit & move SL to Entry (0 risk) while TP2/TP3 runs.`;

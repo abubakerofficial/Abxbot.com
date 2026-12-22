@@ -298,14 +298,19 @@ export function parseForexFactoryCalendar(
   } else if (preReleaseHigh) {
     const dir = preReleaseHigh.eventBias;
     const whenText = formatNewsCountdown(preReleaseHigh.minutesUntil);
+    const inSetupWindow = preReleaseHigh.minutesUntil >= 5 && preReleaseHigh.minutesUntil <= 10;
     const planHintEn =
       dir !== 'NEUTRAL'
-        ? ` Expected target after drop: ${dir} (Forecast ${preReleaseHigh.forecast || '—'} vs Prev ${preReleaseHigh.previous || '—'}).`
-        : '';
+        ? inSetupWindow
+          ? ` PRE-NEWS ${dir} SETUP (5–10m before release): Forecast ${preReleaseHigh.forecast || '—'} vs Prev ${preReleaseHigh.previous || '—'} — use strict SL (high spike risk on release).`
+          : ` Expected target after drop: ${dir} (Forecast ${preReleaseHigh.forecast || '—'} vs Prev ${preReleaseHigh.previous || '—'}).`
+        : ' Wait for Actual release direction — news spike risk is extreme.';
     const planHintUr =
       dir !== 'NEUTRAL'
-        ? ` ریلیز کے بعد متوقع ٹارگٹ: ${dir === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'}۔`
-        : '';
+        ? inSetupWindow
+          ? ` 5–10 منٹ پہلے نیوز سیٹ اپ (${dir === 'UP' ? 'اوپر UP' : 'نیچے DOWN'}): فورکاسٹ ${preReleaseHigh.forecast || '—'} بمقابلہ پچھلا ${preReleaseHigh.previous || '—'} — سخت SL لازمی رکھیں، ریلیز پر تیز اسپائک ہو سکتی ہے۔`
+          : ` ریلیز کے بعد متوقع ٹارگٹ: ${dir === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'}۔`
+        : ' ایکچوئل ریلیز ڈائریکشن کا انتظار کریں۔';
     newsTarget = {
       mode: 'PRE_RELEASE_FREEZE',
       direction: dir,
@@ -316,9 +321,9 @@ export function parseForexFactoryCalendar(
       pktTimeLabel: preReleaseHigh.pktTimeLabel,
       forecast: preReleaseHigh.forecast,
       previous: preReleaseHigh.previous,
-      confidenceBoost: 0,
-      headlineEn: `PRE-RELEASE GUARD (${whenText}): ${preReleaseHigh.country} ${preReleaseHigh.title} at ${preReleaseHigh.pktTimeLabel}.${planHintEn}`,
-      headlineUr: `نیوز ریلیز سے پہلے احتیاط (${whenText}): ${preReleaseHigh.country} ${preReleaseHigh.title} (${preReleaseHigh.pktTimeLabel})۔${planHintUr}`,
+      confidenceBoost: inSetupWindow && dir !== 'NEUTRAL' ? 10 : 0,
+      headlineEn: `${inSetupWindow ? 'PRE-NEWS SETUP' : 'PRE-RELEASE GUARD'} (${whenText}): ${preReleaseHigh.country} ${preReleaseHigh.title} at ${preReleaseHigh.pktTimeLabel}.${planHintEn}`,
+      headlineUr: `${inSetupWindow ? 'نیوز سے پہلے سیٹ اپ' : 'نیوز ریلیز سے پہلے احتیاط'} (${whenText}): ${preReleaseHigh.country} ${preReleaseHigh.title} (${preReleaseHigh.pktTimeLabel})۔${planHintUr}`,
     };
   } else {
     const upcomingDirectional =
@@ -334,7 +339,7 @@ export function parseForexFactoryCalendar(
         ? `Forecast ${upcomingDirectional.forecast} vs Prev ${upcomingDirectional.previous || '—'}`
         : '';
       const prefixEn = isTomorrow ? 'TOMORROW/UPCOMING NEWS' : 'UPCOMING NEWS';
-      const prefixUr = isTomorrow ? 'کل / آنے والی نیوز' : 'آنے والی نیوز';
+      const prefixUr = isTomorrow ? 'کل کی اہم نیوز الرٹ' : 'آنے والی نیوز';
       newsTarget = {
         mode: 'UPCOMING_TARGET',
         direction: dir,
@@ -346,8 +351,8 @@ export function parseForexFactoryCalendar(
         forecast: upcomingDirectional.forecast,
         previous: upcomingDirectional.previous,
         confidenceBoost: upcomingDirectional.minutesUntil <= 120 && dir !== 'NEUTRAL' ? 12 : 0,
-        headlineEn: `${prefixEn} ${dir !== 'NEUTRAL' ? `TARGET ${dir}` : 'WATCH'}: ${upcomingDirectional.country} ${upcomingDirectional.title} (${whenText} · ${upcomingDirectional.pktTimeLabel})${nums ? ` · ${nums}` : ''}.`,
-        headlineUr: `${prefixUr} ${dir === 'UP' ? 'ٹارگٹ اوپر (UP)' : dir === 'DOWN' ? 'ٹارگٹ نیچے (DOWN)' : 'الرٹ'}: ${upcomingDirectional.country} ${upcomingDirectional.title} (${upcomingDirectional.pktTimeLabel} · ${whenText})${nums ? ` · ${nums}` : ''}۔`,
+        headlineEn: `${prefixEn} ${dir !== 'NEUTRAL' ? `TARGET ${dir}` : 'WATCH'}: ${upcomingDirectional.country} ${upcomingDirectional.title} (${whenText} · ${upcomingDirectional.pktTimeLabel})${nums ? ` · ${nums}` : ''}. Pre-news alert activates 5–10m before release.`,
+        headlineUr: `${prefixUr} ${dir === 'UP' ? 'ٹارگٹ اوپر (UP)' : dir === 'DOWN' ? 'ٹارگٹ نیچے (DOWN)' : 'الرٹ'}: ${upcomingDirectional.country} ${upcomingDirectional.title} (${upcomingDirectional.pktTimeLabel} · ${whenText})${nums ? ` · ${nums}` : ''} — ریلیز سے 5–10 منٹ پہلے پری نیوز الرٹ ملے گا۔`,
       };
     }
   }

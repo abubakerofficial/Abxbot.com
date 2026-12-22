@@ -55,6 +55,8 @@ import {
 } from '../utils/tradeCycle';
 import { getVipPriorityTier, type PairRadarItem } from '../utils/pairRadar';
 import type { NotificationPermissionState } from '../utils/mobileAlerts';
+import type { ReversalAlertResult } from '../utils/reversalGuard';
+import { rankAndQueueIncomingSignals } from '../utils/signalQueue';
 
 const EXPIRY_HORIZONS = [
   { label: '5s', seconds: 5 },
@@ -139,6 +141,7 @@ interface TopBotBarProps {
   notifPermission?: NotificationPermissionState;
   wakeLockActive?: boolean;
   onEnableLockScreenAlerts?: () => void;
+  reversalAlert?: ReversalAlertResult | null;
   lang: Language;
 }
 
@@ -189,6 +192,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   notifPermission = 'default',
   wakeLockActive = false,
   onEnableLockScreenAlerts,
+  reversalAlert = null,
   lang,
 }) => {
   const [mobileDetailsOpen, setMobileDetailsOpen] = React.useState(false);
@@ -1122,6 +1126,64 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               );
             })()}
 
+            {/* Live Reversal / Early-Exit Warning Banner right below the Entry/End strip */}
+            {!isMarketClosed && (activeTrade || (cyclePhase === 'LOCKED' && lockedCall)) && reversalAlert && reversalAlert.level !== 'NONE' && (
+              <div
+                data-testid="live-reversal-alert"
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`mt-1.5 flex items-start gap-2 px-2.5 py-2 rounded-[4px] border text-[11px] sm:text-xs font-semibold ${
+                  reversalAlert.level === 'REVERSE_EXIT'
+                    ? 'bg-red-950/90 border-red-400 text-red-100 animate-pulse'
+                    : 'bg-amber-950/80 border-amber-400/70 text-amber-100'
+                }`}
+              >
+                <AlertTriangle className={`w-4 h-4 shrink-0 mt-0.5 ${reversalAlert.level === 'REVERSE_EXIT' ? 'text-red-400' : 'text-amber-300'}`} />
+                <span className={lang === 'ur' ? 'urdu-text leading-snug' : 'leading-snug'}>
+                  {lang === 'ur' ? reversalAlert.reasonUr : reversalAlert.reasonEn}
+                </span>
+              </div>
+            )}
+
+            {/* Simultaneous Dual-Trade Priority Queue Chips (zero collision when 2+ trades arrive together) */}
+            {!isMarketClosed && onSelectRecommendedPair && (() => {
+              const queueInput = openOtherPairAlerts
+                .filter((p) => p.confirmed && p.direction !== 'SKIP')
+                .map((p) => ({
+                  ...p,
+                  direction: p.direction === 'UP' ? ('UP' as const) : ('DOWN' as const),
+                  vipTier: getVipPriorityTier(p.symbol),
+                }));
+              const ranked = rankAndQueueIncomingSignals(queueInput);
+              if (ranked.queued.length === 0) return null;
+              return (
+                <div
+                  data-testid="queued-signals-bar"
+                  className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-mono"
+                >
+                  <span className="text-cyan-300 font-bold uppercase tracking-wider">
+                    {lang === 'ur' ? `قطار میں (${ranked.totalCount}):` : `QUEUE (${ranked.totalCount}):`}
+                  </span>
+                  {ranked.queued.slice(0, 3).map((q, idx) => (
+                    <button
+                      key={q.symbol}
+                      type="button"
+                      onClick={() => onSelectRecommendedPair(q.symbol)}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border cursor-pointer transition-colors ${
+                        q.direction === 'UP'
+                          ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200 hover:bg-emerald-900/70'
+                          : 'bg-red-950/70 border-red-500/50 text-red-200 hover:bg-red-900/70'
+                      }`}
+                    >
+                      <span className="text-slate-400">#{idx + 2}</span>
+                      <span className="font-bold">{q.displayName}</span>
+                      <span>{q.direction}</span>
+                      <span className="text-slate-300">{q.confidence}%</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
+
             {/* Compact Scheduled Next Signal Window (PKT Clock + Multi-Source Consensus) when waiting */}
             {!isMarketClosed && !activeTrade && (cyclePhase === 'WAITING' || cyclePhase === 'NEXT_READY') && (() => {
               const stepSec = Math.max(60, expirySeconds >= 1800 ? 1800 : expirySeconds >= 900 ? 900 : expirySeconds >= 300 ? 300 : 60);
@@ -1139,6 +1201,16 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   : tvBias === 'SELL'
                     ? 'text-red-300'
                     : 'text-cyan-300';
+              const newsMins = typeof activeNewsTarget?.minutesUntil === 'number' ? activeNewsTarget.minutesUntil : null;
+              const isPreNewsWindow =
+                activeNewsTarget?.mode === 'PRE_RELEASE_FREEZE' &&
+                newsMins !== null &&
+                newsMins >= 0 &&
+                newsMins <= 10;
+              const isTomorrowNews =
+                activeNewsTarget?.mode === 'UPCOMING_TARGET' &&
+                newsMins !== null &&
+                newsMins >= 360;
               return (
                 <div
                   data-testid="next-signal-window-radar"
@@ -1158,8 +1230,20 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                     </span>
                   )}
                   {activeNewsTarget && (
-                    <span className="text-amber-300 font-semibold">
-                      NEWS: {activeNewsTarget.direction}
+                    <span
+                      className={`font-bold px-1.5 py-0.5 rounded-[3px] border ${
+                        isPreNewsWindow
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200 animate-pulse'
+                          : isTomorrowNews
+                            ? 'bg-cyan-500/15 border-cyan-400/60 text-cyan-200'
+                            : 'border-transparent text-amber-300'
+                      }`}
+                    >
+                      {isPreNewsWindow && newsMins !== null
+                        ? `PRE-NEWS ${Math.ceil(newsMins)}m: ${activeNewsTarget.direction}`
+                        : isTomorrowNews
+                          ? `TOMORROW NEWS: ${activeNewsTarget.pktTimeLabel} (${activeNewsTarget.direction})`
+                          : `NEWS: ${activeNewsTarget.direction}`}
                     </span>
                   )}
                 </div>

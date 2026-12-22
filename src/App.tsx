@@ -108,6 +108,8 @@ import {
   type MultiTimeframeMatrix,
 } from './utils/tradingBrain';
 import type { CanonicalSyncSnapshot } from './utils/serverSync';
+import { evaluateOpenTradeReversal } from './utils/reversalGuard';
+import { rankAndQueueIncomingSignals } from './utils/signalQueue';
 
 const STORAGE_TRADES_KEY = 'ab_bot_trades_v2';
 const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
@@ -378,6 +380,8 @@ export default function App() {
   const lastReadyAtRef = useRef<number>(0);
   const lastLockedCycleIdRef = useRef<string>('');
   const lastVipNotifiedKeyRef = useRef<string>('');
+  const lastReversalAlertKeyRef = useRef<string>('');
+  const lastNewsNotifiedKeyRef = useRef<string>('');
   const lastStartTickKeyRef = useRef<string>('');
   const lastSettledCycleIdRef = useRef<string>('');
   const lastClosedAnnouncedKeyRef = useRef<string>('');
@@ -741,17 +745,24 @@ export default function App() {
     };
   }, [autoScan, notifPermission]);
 
-  // VIP Priority Preemption Watcher: whenever ANY GOLD or BTC pair confirms, immediately alert & notify!
+  // VIP Priority Preemption Watcher: deterministically ranks simultaneous signals so 2+ trades NEVER collide or glitch!
   useEffect(() => {
-    const vipHit = effectiveRadarItems.find(
-      (item) =>
-        !item.isClosed &&
-        (!item.marketStatus || item.marketStatus.isOpen) &&
-        getVipPriorityTier(item.symbol) !== null &&
-        item.confirmed &&
-        item.direction !== 'SKIP'
-    );
-    if (!vipHit || vipHit.direction === 'SKIP') return;
+    const vipCandidates = effectiveRadarItems
+      .filter(
+        (item) =>
+          !item.isClosed &&
+          (!item.marketStatus || item.marketStatus.isOpen) &&
+          getVipPriorityTier(item.symbol) !== null &&
+          item.confirmed &&
+          item.direction !== 'SKIP'
+      )
+      .map((item) => ({
+        ...item,
+        direction: item.direction === 'UP' ? ('UP' as const) : ('DOWN' as const),
+        vipTier: getVipPriorityTier(item.symbol),
+      }));
+    const { primary: vipHit, totalCount } = rankAndQueueIncomingSignals(vipCandidates);
+    if (!vipHit) return;
 
     const bucket = Math.floor(Date.now() / 120000);
     const dedupeKey = `${vipHit.symbol}:${vipHit.direction}:${bucket}`;
@@ -766,10 +777,11 @@ export default function App() {
       lang,
       vipTier,
     });
+    const queueSuffix = totalCount > 1 ? (lang === 'ur' ? ` (+${totalCount - 1} قطار میں)` : ` (+${totalCount - 1} queued)`) : '';
 
     void sendLockScreenTradeNotification({
       title: copy.title,
-      body: copy.body,
+      body: `${copy.body}${queueSuffix}`,
       tag: `ab-bot-vip-${vipHit.symbol}`,
       urgent: true,
     });
@@ -781,6 +793,102 @@ export default function App() {
       speakTradeVoice(copy.speechText, lang, 'ENTRY');
     }
   }, [effectiveRadarItems, lang, soundAlerts, voiceAlerts, pipActive, marketFilter]);
+
+  // Live Open-Trade Reversal / Early-Exit Guard (alerts immediately if market clearly flips against an active/locked trade!)
+  const liveReversalAlert = useMemo(() => {
+    const targetTrade = activeTrade
+      ? {
+          id: activeTrade.id,
+          assetName: activeTrade.asset,
+          direction: activeTrade.direction,
+          entryPrice: activeTrade.entryPrice,
+          stopLoss: activeTrade.stopLoss,
+          takeProfit: activeTrade.takeProfit,
+          startedAt: activeTrade.entryTime,
+          expirySeconds: activeTrade.expirySeconds,
+        }
+      : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
+        ? {
+            id: tradeCycle.locked.id,
+            assetName: tradeCycle.locked.asset,
+            direction: tradeCycle.locked.direction,
+            entryPrice: tradeCycle.locked.entryPrice,
+            stopLoss: tradeCycle.locked.stopLoss,
+            takeProfit: tradeCycle.locked.takeProfit,
+            startedAt: tradeCycle.locked.lockedAt,
+            expirySeconds: tradeCycle.locked.expirySeconds,
+          }
+        : null;
+    if (!targetTrade || effectiveCurrentPrice <= 0) return null;
+    return evaluateOpenTradeReversal({
+      assetName: targetTrade.assetName,
+      direction: targetTrade.direction,
+      entryPrice: targetTrade.entryPrice,
+      currentPrice: effectiveCurrentPrice,
+      stopLoss: targetTrade.stopLoss,
+      takeProfit: targetTrade.takeProfit,
+      recentCandles: candles.slice(-6),
+      atr14: technical.atr14,
+      elapsedMs: Math.max(0, nowMs - targetTrade.startedAt),
+      expirySeconds: targetTrade.expirySeconds,
+      decimals: asset.decimals,
+    });
+  }, [activeTrade, tradeCycle.phase, tradeCycle.locked, effectiveCurrentPrice, candles, technical.atr14, nowMs, asset.decimals]);
+
+  // One-shot male voice + lock-screen warning when a confirmed reversal hits
+  useEffect(() => {
+    if (!liveReversalAlert || liveReversalAlert.level !== 'REVERSE_EXIT') return;
+    const tradeId = activeTrade?.id ?? tradeCycle.locked?.id ?? '';
+    if (!tradeId) return;
+    const dedupeKey = `rev:${tradeId}`;
+    if (lastReversalAlertKeyRef.current === dedupeKey) return;
+    lastReversalAlertKeyRef.current = dedupeKey;
+
+    void sendLockScreenTradeNotification({
+      title: lang === 'ur' ? `الٹ الرٹ! ${asset.displayName}` : `REVERSAL ALERT! ${asset.displayName}`,
+      body: lang === 'ur' ? liveReversalAlert.reasonUr : liveReversalAlert.reasonEn,
+      tag: `ab-bot-reversal-${tradeId}`,
+      urgent: true,
+    });
+    if (voiceAlerts) {
+      speakTradeVoice(
+        lang === 'ur' ? liveReversalAlert.voiceUr : liveReversalAlert.voiceEn,
+        lang,
+        'MARKET_UPDATE',
+        dedupeKey,
+        { bypassTradeLock: true, dedupeWindowMs: 25_000 }
+      );
+    }
+  }, [liveReversalAlert, activeTrade?.id, tradeCycle.locked?.id, asset.displayName, lang, voiceAlerts]);
+
+  // One-shot lock-screen alert for Tomorrow's High-Impact News & 5-10m Pre-News Setup Window
+  useEffect(() => {
+    const nt = effectiveMarketIntelligence?.newsTarget;
+    if (!nt || nt.mode === 'NONE' || nt.impact !== 'HIGH') return;
+    const mins = typeof nt.minutesUntil === 'number' ? nt.minutesUntil : null;
+    if (mins === null) return;
+    const isPreNews5to10 = nt.mode === 'PRE_RELEASE_FREEZE' && mins >= 4 && mins <= 10;
+    const isTomorrowHigh = nt.mode === 'UPCOMING_TARGET' && mins >= 360;
+    if (!isPreNews5to10 && !isTomorrowHigh) return;
+
+    const bucket = isPreNews5to10 ? 'pre10' : 'tomorrow';
+    const dedupeKey = `${bucket}:${nt.country}:${nt.eventTitle}:${nt.pktTimeLabel}`;
+    if (lastNewsNotifiedKeyRef.current === dedupeKey) return;
+    lastNewsNotifiedKeyRef.current = dedupeKey;
+
+    void sendLockScreenTradeNotification({
+      title: isPreNews5to10
+        ? lang === 'ur'
+          ? `پری نیوز سیٹ اپ (5-10m): ${nt.country}`
+          : `PRE-NEWS SETUP (5-10m): ${nt.country}`
+        : lang === 'ur'
+          ? `کل کی اہم نیوز: ${nt.country}`
+          : `TOMORROW HIGH-IMPACT NEWS: ${nt.country}`,
+      body: lang === 'ur' ? nt.headlineUr : nt.headlineEn,
+      tag: `ab-bot-news-${bucket}-${nt.country}`,
+      urgent: isPreNews5to10,
+    });
+  }, [effectiveMarketIntelligence?.newsTarget, lang]);
 
   const handleSelectAsset = useCallback(
     (nextSymbol: string) => {
@@ -3469,6 +3577,7 @@ export default function App() {
               notifPermission={notifPermission}
               wakeLockActive={wakeLockActive}
               onEnableLockScreenAlerts={handleEnableLockScreenAlerts}
+              reversalAlert={liveReversalAlert}
               lang={lang}
             />
           )}

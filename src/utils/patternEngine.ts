@@ -310,14 +310,15 @@ export function getRealisticMaxTp1Pct(assetName: string, expirySeconds: number):
   const isCrypto = /\b(BTC|ETH|SOL|BNB|XRP|DOGE|LTC|ADA|TRX|TON|AVAX|LINK|MATIC|DOT|SHIB|PEPE|UNI|ATOM|SUI)\b/i.test(
     assetName
   );
-  if (expirySeconds <= 60) return isCrypto ? 0.22 : 0.12;
-  if (expirySeconds <= 120) return isCrypto ? 0.28 : 0.16;
-  if (expirySeconds <= 300) return isCrypto ? 0.38 : 0.24;
-  if (expirySeconds <= 600) return isCrypto ? 0.48 : 0.32;
-  if (expirySeconds <= 900) return isCrypto ? 0.55 : 0.38;
-  if (expirySeconds <= 3600) return isCrypto ? 1.2 : 0.75;
-  if (expirySeconds <= 14400) return isCrypto ? 2.4 : 1.5;
-  return isCrypto ? 4.5 : 3.0;
+  if (expirySeconds <= 60) return isCrypto ? 0.25 : 0.14;
+  if (expirySeconds <= 120) return isCrypto ? 0.34 : 0.20;
+  if (expirySeconds <= 300) return isCrypto ? 0.48 : 0.30;
+  if (expirySeconds <= 600) return isCrypto ? 0.65 : 0.42;
+  if (expirySeconds <= 900) return isCrypto ? 0.85 : 0.55;
+  if (expirySeconds <= 1800) return isCrypto ? 1.35 : 0.90;
+  if (expirySeconds <= 3600) return isCrypto ? 1.85 : 1.25;
+  if (expirySeconds <= 14400) return isCrypto ? 3.0 : 1.9;
+  return isCrypto ? 5.0 : 3.4;
 }
 
 export function formatDurationWordsEn(seconds: number): string {
