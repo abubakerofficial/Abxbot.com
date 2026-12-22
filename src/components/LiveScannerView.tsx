@@ -98,6 +98,8 @@ const EXPIRY_OPTIONS = [
   { label: '10m', seconds: 600 },
   { label: '15m', seconds: 900 },
   { label: '30m', seconds: 1800 },
+  { label: '1H', seconds: 3600 },
+  { label: '1D', seconds: 86400 },
 ];
 const STAKE_PRESETS = [10, 25, 50, 100];
 const FOREX_LOT_PRESETS = [0.01, 0.05, 0.1, 0.5, 1.0];
@@ -2089,7 +2091,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                       <span className="block text-[11px] font-medium text-slate-400">
                         {t(lang, 'expiry')}
                       </span>
-                      <div className="grid grid-cols-4 gap-1.5">
+                      <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
                         {EXPIRY_OPTIONS.map((opt) => (
                           <button
                             key={opt.seconds}

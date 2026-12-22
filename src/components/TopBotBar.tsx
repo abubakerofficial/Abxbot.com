@@ -68,6 +68,8 @@ const EXPIRY_HORIZONS = [
   { label: '10m', seconds: 600 },
   { label: '15m', seconds: 900 },
   { label: '30m', seconds: 1800 },
+  { label: '1H', seconds: 3600 },
+  { label: '1D', seconds: 86400 },
 ];
 
 const FOREX_TOP_TIMEFRAMES: ReadonlyArray<{ tf: Timeframe; label: string }> = [
@@ -318,9 +320,38 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
     ) ??
     null;
 
+  const lockedElapsedSec =
+    cyclePhase === 'LOCKED' && lockedCall
+      ? Math.max(0, Math.floor((nowMs - lockedCall.lockedAt) / 1000))
+      : 999;
+  const startWindowLeftSec =
+    cyclePhase === 'LOCKED' && lockedCall && lockedElapsedSec < 6
+      ? Math.max(1, 6 - lockedElapsedSec)
+      : 0;
+
+  const isCurrentConfirmedStarting = Boolean(
+    !isMarketClosed &&
+      ((cyclePhase === 'GET_READY' && tradeCycle.pending) ||
+        (cyclePhase === 'LOCKED' && lockedCall && startWindowLeftSec > 0))
+  );
+  const confirmedOtherPair: PairRadarItem | null =
+    (recommendedPair &&
+      !recommendedPair.isClosed &&
+      (!recommendedPair.marketStatus || recommendedPair.marketStatus.isOpen) &&
+      recommendedPair.confirmed &&
+      recommendedPair.direction !== 'SKIP' &&
+      recommendedPair.displayName !== assetName
+      ? recommendedPair
+      : null) ??
+    openOtherPairAlerts.find(
+      (p) => p.confirmed && p.direction !== 'SKIP' && p.displayName !== assetName
+    ) ??
+    null;
+
   const isCurrentAssetVip = getVipPriorityTier(assetName) !== null;
   const vipPreemptingCurrent = Boolean(
     vipSpotlightPair &&
+      !isCurrentConfirmedStarting &&
       !(cyclePhase === 'LOCKED' && isCurrentAssetVip)
   );
 
@@ -337,25 +368,19 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         openOtherPairAlerts[0] ??
         null;
 
+  const showSeparateConfirmedAlert = Boolean(
+    isCurrentConfirmedStarting || confirmedOtherPair
+  );
+
   const showSpotlight = Boolean(
-    vipPreemptingCurrent ||
-      (!isMarketClosed &&
-        (cyclePhase === 'PRE_ALERT' ||
-          cyclePhase === 'GET_READY' ||
-          cyclePhase === 'LOCKED')) ||
-      spotlightPair
+    !isCurrentConfirmedStarting &&
+      (vipPreemptingCurrent ||
+        (!isMarketClosed &&
+          (cyclePhase === 'PRE_ALERT' || cyclePhase === 'LOCKED')) ||
+        (spotlightPair && spotlightPair !== confirmedOtherPair))
   );
 
   const effectiveSession = sessionContext ?? getGlobalMarketSession(nowMs, assetName);
-
-  const lockedElapsedSec =
-    cyclePhase === 'LOCKED' && lockedCall
-      ? Math.max(0, Math.floor((nowMs - lockedCall.lockedAt) / 1000))
-      : 999;
-  const startWindowLeftSec =
-    cyclePhase === 'LOCKED' && lockedCall && lockedElapsedSec < 6
-      ? Math.max(1, 6 - lockedElapsedSec)
-      : 0;
   const activeNewsTarget =
     !otcOnlyMode &&
     (marketIntelligence ?? livePattern?.marketIntelligence)?.newsTarget &&
@@ -849,6 +874,103 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         );
       })()}
 
+      {/* Separate Dedicated CONFIRMED — STARTING NOW Alert Banner (distinct from WAITING / generic VIP radar) */}
+      {showSeparateConfirmedAlert && (() => {
+        const isLocalStart = isCurrentConfirmedStarting;
+        const dir = isLocalStart
+          ? cyclePhase === 'GET_READY'
+            ? tradeCycle.pending!.direction
+            : lockedCall!.direction
+          : confirmedOtherPair!.direction;
+        const pairLabel = isLocalStart ? assetName : confirmedOtherPair!.displayName;
+        const confVal = isLocalStart
+          ? cyclePhase === 'GET_READY'
+            ? tradeCycle.pending!.confidence
+            : lockedCall!.confidence
+          : confirmedOtherPair!.confidence;
+        const vipTag = getVipPriorityTier(isLocalStart ? assetName : confirmedOtherPair!.symbol);
+        const isUpDir = dir === 'UP';
+        const modeTag = forexOnlyMode && !/\(OTC\)/i.test(pairLabel)
+          ? 'FOREX'
+          : otcOnlyMode || /\(OTC\)/i.test(pairLabel)
+            ? 'QUOTEX OTC'
+            : 'LIVE';
+        return (
+          <div
+            data-testid="confirmed-starting-now-banner"
+            role="alert"
+            dir={lang === 'ur' ? 'rtl' : 'ltr'}
+            className={`px-2.5 sm:px-4 py-1.5 sm:py-2.5 border-b-2 flex flex-row items-center justify-between gap-2 ${
+              isUpDir
+                ? 'border-[#00ff9c] bg-emerald-950/90 text-emerald-50 shadow-[inset_0_0_24px_rgba(0,255,156,0.22)]'
+                : 'border-[#ff3b5c] bg-rose-950/90 text-rose-50 shadow-[inset_0_0_24px_rgba(255,59,92,0.22)]'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <span
+                className={`inline-flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-md shrink-0 animate-pulse ${
+                  isUpDir ? 'bg-emerald-500/35 text-[#00ff9c]' : 'bg-rose-500/35 text-[#ff3b5c]'
+                }`}
+              >
+                {isUpDir ? (
+                  <ArrowUpRight className="w-4 h-4 sm:w-5 sm:h-5" />
+                ) : (
+                  <ArrowDownRight className="w-4 h-4 sm:w-5 sm:h-5" />
+                )}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`px-1.5 py-0.5 rounded-[3px] text-[9px] sm:text-[10px] font-mono font-black tracking-wider uppercase ${
+                      isUpDir
+                        ? 'bg-[#00ff9c] text-[#050a0c]'
+                        : 'bg-[#ff3b5c] text-white'
+                    }`}
+                  >
+                    {lang === 'ur' ? 'کنفرم — ابھی سٹارٹ!' : 'CONFIRMED · STARTING NOW'}
+                  </span>
+                  <span className="px-1 py-0.5 rounded-[3px] text-[9px] font-mono font-bold bg-black/40 border border-white/20 text-white/90">
+                    {modeTag}
+                  </span>
+                  {vipTag && (
+                    <span className="px-1.5 py-0.5 rounded-[3px] text-[9px] font-mono font-black bg-amber-400 text-[#050a0c]">
+                      ★ VIP {vipTag}
+                    </span>
+                  )}
+                </div>
+                <div
+                  className={`mt-0.5 text-[11.5px] sm:text-base font-extrabold font-display tracking-tight leading-tight ${
+                    lang === 'ur' ? 'urdu-text' : ''
+                  }`}
+                >
+                  {isLocalStart
+                    ? cyclePhase === 'GET_READY'
+                      ? lang === 'ur'
+                        ? `${pairLabel} · ${isUpDir ? 'UP (خریدیں)' : 'DOWN (بیچیں)'} کنفرم ٹریڈ آدھے سیکنڈ میں سٹارٹ ہو رہی ہے (${confVal}%)`
+                        : `${pairLabel} · ${isUpDir ? 'UP / BUY' : 'DOWN / SELL'} CONFIRMED — STARTING IN ~${cycleRemainingSec}s (${confVal}%)`
+                      : lang === 'ur'
+                        ? `${pairLabel} · ابھی ${isUpDir ? 'UP (خریدیں)' : 'DOWN (بیچیں)'} ٹریڈ لگائیں! (${confVal}%) · ${cycleRemainingSec}s باقی`
+                        : `${pairLabel} · TAKE ${isUpDir ? 'UP / BUY' : 'DOWN / SELL'} NOW! (${confVal}%) · ${cycleRemainingSec}s left`
+                    : lang === 'ur'
+                      ? `${pairLabel} · ${isUpDir ? 'UP (خریدیں)' : 'DOWN (بیچیں)'} کنفرم ٹریڈ تیار ہے (${confVal}%) — انتظار میں نہیں!`
+                      : `${pairLabel} · ${isUpDir ? 'UP / BUY' : 'DOWN / SELL'} CONFIRMED — READY NOW (${confVal}%)`}
+                </div>
+              </div>
+            </div>
+            {!isLocalStart && confirmedOtherPair && onSelectRecommendedPair && (
+              <button
+                type="button"
+                data-testid="confirmed-switch-btn"
+                onClick={() => onSelectRecommendedPair(confirmedOtherPair.symbol)}
+                className="px-2.5 py-1.5 rounded-[4px] bg-white text-[#050a0c] hover:bg-emerald-200 font-mono font-black text-[10px] sm:text-xs cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {lang === 'ur' ? 'ابھی کھولیں' : 'OPEN NOW'}
+              </button>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Prominent Big Top Incoming / Active / VIP PRIORITY GOLD & BTC Trade Banner */}
       {showSpotlight && (
         <div
@@ -1015,14 +1137,14 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   role="group"
                   data-testid="binary-expiry-group"
                   aria-label="Forecast expiry horizon"
-                  className="inline-flex items-center gap-0.5 p-0.5 bg-[#0B0F17] border border-slate-800 rounded-md shrink-0"
+                  className="grid grid-cols-11 sm:inline-flex sm:flex-wrap items-center gap-0.5 p-0.5 bg-[#0B0F17] border border-slate-800 rounded-md w-full sm:w-auto max-w-full"
                 >
                   {EXPIRY_HORIZONS.map((opt) => (
                     <button
                       key={opt.seconds}
                       type="button"
                       onClick={() => onSelectExpiry(opt.seconds)}
-                      className={`px-1 sm:px-1.5 py-0 sm:py-0.5 text-[9.5px] sm:text-[10px] font-mono font-semibold rounded transition-colors cursor-pointer ${
+                      className={`px-0.5 sm:px-1.5 py-0.5 text-[9px] sm:text-[10px] font-mono font-semibold rounded transition-colors cursor-pointer text-center whitespace-nowrap ${
                         expirySeconds === opt.seconds
                           ? 'bg-blue-600 text-white'
                           : 'text-slate-400 hover:text-slate-200'

@@ -941,29 +941,47 @@ export function evaluateLivePattern(
   }
 
   // Accelerate clean aligned multi-TF triggers promptly while keeping anti-trap & risk shields locked
+  // Strictly isolate OTC threshold calibration so Forex institutional rules remain 100% untouched.
+  const isOtcFastScan = isScalpHorizon || (isOtcMode && expirySeconds <= 60);
   const strongChainAlign = chainDir !== 'CONFLICT' && chainMaxAligned >= 5;
   const chainEdgeRelief = strongChainAlign ? 3 : chainBonus >= 4 ? 2 : 0;
-  const baseRequiredEdge = consecutiveLosses >= 2 ? 26 : experienceBoost < 0 ? 20 : isScalpHorizon ? 15 : 16;
-  const requiredEdge = Math.max(13, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
+  const baseRequiredEdge = isOtcMode
+    ? consecutiveLosses >= 2
+      ? 18
+      : expirySeconds <= 30
+        ? 8
+        : expirySeconds <= 60
+          ? 10
+          : 13
+    : consecutiveLosses >= 2
+      ? 26
+      : experienceBoost < 0
+        ? 20
+        : isScalpHorizon
+          ? 15
+          : 16;
+  const requiredEdge = isOtcMode
+    ? Math.max(7, baseRequiredEdge - chainEdgeRelief)
+    : Math.max(13, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
   const candidateChecks = Math.min(totalChecks, isCandidateUp ? bullChecks : bearChecks);
-  const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < 26;
-  const blockedByLossShield = consecutiveLosses >= 2 && candidateChecks < 3;
+  const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < (isOtcMode ? 14 : 26);
+  const blockedByLossShield = consecutiveLosses >= 2 && candidateChecks < (isOtcMode ? 2 : 3);
 
   // 100-Year Anti-Trap Exhaustion Guards (Al Brooks / Wyckoff / RSI Mean-Reversion / 30d Range Floor-Ceiling)
   // Never sell into extreme oversold exhaustion or bottom 15% of 30d range; never buy into extreme ceiling >= 85%.
   const macroRangePct =
     typeof mtfMatrix?.macro1mRangePct === 'number' ? mtfMatrix.macro1mRangePct : null;
   const sellingIntoMacroFloor =
-    !isScalpHorizon &&
+    !isOtcFastScan &&
     !isCandidateUp &&
     macroRangePct !== null &&
     macroRangePct <= 15 &&
     !(technical.rsi14 >= 60 && posInRange >= 0.65);
   const buyingIntoMacroCeiling =
-    !isScalpHorizon &&
+    !isOtcFastScan &&
     isCandidateUp &&
     macroRangePct !== null &&
     macroRangePct >= 85 &&
@@ -988,7 +1006,7 @@ export function evaluateLivePattern(
       buyingIntoMacroCeiling);
 
   const lowerTfReversal =
-    !isScalpHorizon && timeframe !== '1m' && options?.lowerTfCandles?.length
+    !isOtcFastScan && timeframe !== '1m' && options?.lowerTfCandles?.length
       ? detectLowerTfReversalOpposition(options.lowerTfCandles, isCandidateUp)
       : { blocked: false, reasonEn: '', reasonUr: '' };
 
@@ -1001,20 +1019,20 @@ export function evaluateLivePattern(
     bookBrain?.srFlip !== 'NONE' ||
     bookBrain?.divergence !== 'NONE';
   const counterHtfConflict =
-    !isScalpHorizon &&
+    !isOtcFastScan &&
     ((isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)) ||
       (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)));
 
   // Candle-by-Candle Confirmation Guard (prevents entering when candle explicitly opposes or edge is weak!)
   const candleScan = bookBrain?.candleScan;
   const candleOpposes = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       candleScan &&
       ((isCandidateUp && candleScan.nextCandleBias === 'BEARISH') ||
         (!isCandidateUp && candleScan.nextCandleBias === 'BULLISH'))
   );
   const candleNeutralUnconfirmed = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       candleScan &&
       candleScan.nextCandleBias === 'NEUTRAL' &&
       primary.bias === 'NEUTRAL' &&
@@ -1055,7 +1073,7 @@ export function evaluateLivePattern(
       )
   );
   const blockedByPatternReversal = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       (opposingReversalPattern ||
         (primary.strength >= 70 &&
           primary.bias !== 'NEUTRAL' &&
@@ -1068,14 +1086,14 @@ export function evaluateLivePattern(
   const snap1m = mtfMatrix?.snapshots?.find((s) => s.timeframe === '1m');
   const snap1d = mtfMatrix?.snapshots?.find((s) => s.timeframe === '1d');
   const triggersBothOppose = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       snap2m &&
       snap1m &&
       ((isCandidateUp && snap2m.bias === 'DOWN' && snap1m.bias === 'DOWN') ||
         (!isCandidateUp && snap2m.bias === 'UP' && snap1m.bias === 'UP'))
   );
   const dailyOpposesCandidate = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       snap1d &&
       !hasVerifiedReversal &&
       rawEdge < 28 &&
@@ -1083,10 +1101,10 @@ export function evaluateLivePattern(
         (!isCandidateUp && snap1d.bias === 'UP'))
   );
   const mtfWeakAlignment = Boolean(
-    !isScalpHorizon && hasMtf && mtfMatrix && mtfMatrix.alignmentScore < 45
+    !isOtcFastScan && hasMtf && mtfMatrix && mtfMatrix.alignmentScore < 45
   );
   const blockedByDeadRange = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       recentCandles.length >= 16 &&
       bookBrain &&
       bookBrain.adx < 15 &&
@@ -1096,7 +1114,7 @@ export function evaluateLivePattern(
   );
   const minOppOrderflowScore = 68;
   const blockedByOrderflowOpposition = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       !hasVerifiedReversal &&
       orderflow &&
       orderflow.orderflowScore >= minOppOrderflowScore &&
@@ -1105,7 +1123,7 @@ export function evaluateLivePattern(
   );
   const oppVoteMargin = 3;
   const blockedByStrategyOpposition = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       !hasVerifiedReversal &&
       strategyConsensus &&
       ((isCandidateUp && strategyConsensus.bearVotes >= strategyConsensus.bullVotes + oppVoteMargin) ||
@@ -1117,8 +1135,9 @@ export function evaluateLivePattern(
     hasMtf &&
       mtfMatrix &&
       (isScalpHorizon
-        ? (isCandidateUp && mtfMatrix.intradayBias === 'DOWN') ||
-          (!isCandidateUp && mtfMatrix.intradayBias === 'UP')
+        ? !isOtcMode &&
+          ((isCandidateUp && mtfMatrix.intradayBias === 'DOWN') ||
+            (!isCandidateUp && mtfMatrix.intradayBias === 'UP'))
         : mtfMatrix.alignedDirection === 'CONFLICT' ||
           mtfWeakAlignment ||
           triggersBothOppose ||
@@ -1170,7 +1189,7 @@ export function evaluateLivePattern(
   );
   const liveNewsTarget = !isOtcMode ? effectiveIntel?.newsTarget : undefined;
   const blockedByNewsShock = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       effectiveIntel &&
       ((liveNewsTarget?.mode === 'LIVE_TARGET' &&
         liveNewsTarget.direction !== 'NEUTRAL' &&
@@ -1182,7 +1201,7 @@ export function evaluateLivePattern(
   );
 
   const closedBarOpposesCandidate = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       recentCandles.length >= 4 &&
       closedCandle &&
       !hasVerifiedReversal &&
@@ -1190,7 +1209,7 @@ export function evaluateLivePattern(
         (!isCandidateUp && clvBias === 'BULL' && closedCandle.close > closedCandle.open))
   );
   const twoClosedBarsOpposeCandidate = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       recentCandles.length >= 4 &&
       closedCandle &&
       priorClosedCandle &&
@@ -1205,13 +1224,13 @@ export function evaluateLivePattern(
           closedCandle.close > priorClosedCandle.close))
   );
   const counterPrimaryTrendGuard = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       !hasVerifiedReversal &&
       ((isCandidateUp && technical.trend === 'DOWNTREND' && rawEdge < 24) ||
         (!isCandidateUp && technical.trend === 'UPTREND' && rawEdge < 24))
   );
   const counter1mMacroGuard = Boolean(
-    !isScalpHorizon &&
+    !isOtcFastScan &&
       mtfMatrix?.macro1mBias &&
       !hasVerifiedReversal &&
       ((isCandidateUp && mtfMatrix.macro1mBias === 'DOWNTREND' && rawEdge < 24) ||
@@ -1270,7 +1289,9 @@ export function evaluateLivePattern(
     adjustedEdge,
   });
   const chainScoreRelief = strongChainAlign ? 2 : 0;
-  const minWeightedScore = (expirySeconds >= 300 ? 69 : 66) - chainScoreRelief;
+  const minWeightedScore = isOtcMode
+    ? Math.max(44, (expirySeconds <= 30 ? 48 : expirySeconds <= 60 ? 52 : 58) - chainScoreRelief)
+    : (expirySeconds >= 300 ? 69 : 66) - chainScoreRelief;
   const blockedByWeightedThreshold = Boolean(
     recentCandles.length >= 16 && weightedConsensus.score < minWeightedScore
   );
@@ -1684,10 +1705,11 @@ export function evaluateLivePattern(
       !blockedByIntelligenceConflict &&
       !blockedByOrderflowOpposition &&
       !blockedByStrategyOpposition &&
-      weightedConsensus.score >= Math.max(60, minWeightedScore - 5) &&
+      weightedConsensus.score >=
+        (isOtcMode ? Math.max(42, minWeightedScore - 6) : Math.max(60, minWeightedScore - 5)) &&
       candidateChecks >= 2 &&
-      rawEdge >= 13 &&
-      preAlertConf >= 60 &&
+      rawEdge >= (isOtcMode ? 7 : 13) &&
+      preAlertConf >= (isOtcMode ? 52 : 60) &&
       (!bookBrain || (!bookBrain.veto && !bookStrongOpposition));
     const earlyDir: 'UP' | 'DOWN' = isCandidateUp ? 'UP' : 'DOWN';
     const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 11 : 15;
@@ -1758,9 +1780,25 @@ export function evaluateLivePattern(
 
   const isUp = isCandidateUp;
   const checksPassed = candidateChecks;
-  const confidence = Math.min(89, Math.max(66, 59 + Math.round(adjustedEdge * 0.6)));
-  const minConfirmedChecks = consecutiveLosses >= 2 ? 4 : 3;
-  const minConfirmedConfidence = isScalpHorizon ? 69 : 72;
+  const confidence = isOtcMode
+    ? Math.min(88, Math.max(60, 56 + Math.round(adjustedEdge * 0.75)))
+    : Math.min(89, Math.max(66, 59 + Math.round(adjustedEdge * 0.6)));
+  const minConfirmedChecks = isOtcMode
+    ? consecutiveLosses >= 2
+      ? 3
+      : 2
+    : consecutiveLosses >= 2
+      ? 4
+      : 3;
+  const minConfirmedConfidence = isOtcMode
+    ? expirySeconds <= 30
+      ? 58
+      : expirySeconds <= 60
+        ? 60
+        : 65
+    : isScalpHorizon
+      ? 69
+      : 72;
   const isConfirmed = checksPassed >= minConfirmedChecks && confidence >= minConfirmedConfidence;
   const grade: LivePatternReadout['grade'] = isConfirmed ? 'A+ CONFIRMED' : 'STRONG';
   const topFactors = (isUp ? bullReasons : bearReasons).slice(0, 4);

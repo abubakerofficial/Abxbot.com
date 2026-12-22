@@ -742,6 +742,7 @@ export function buildVoiceAnnouncement(params: {
   trend?: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
   marketMode?: VoiceMarketMode;
   pipSummary?: string;
+  vipTier?: 'GOLD' | 'BTC' | null;
   lang: Language;
 }): string {
   const spokenAsset = formatSpokenAssetName(params.assetName);
@@ -826,15 +827,16 @@ export function buildVoiceAnnouncement(params: {
     const dir = params.direction === 'DOWN' ? 'DOWN' : 'UP';
     const conf = typeof params.confidence === 'number' ? `, ${params.confidence} percent` : '';
     const dur = spokenDuration || '1 minute';
+    const vipPrefix = params.vipTier ? `VIP ${params.vipTier === 'GOLD' ? 'Gold' : 'BTC'} confirmed! ` : '';
     if (params.marketMode === 'forex') {
       const pipNote = params.pipSummary ? ` ${params.pipSummary}` : '';
       return params.lang === 'ur'
-        ? `Well, start trade now! Forex entry confirm! Ab ${spokenAsset} par ${forexDir} trade lagayein, ${dur}${conf}.${pipNote}`
-        : `Well, start trade now! Forex trade confirmed! Take ${forexDir} on ${spokenAsset} for ${dur}${conf}.${pipNote}`;
+        ? `${vipPrefix}Well, start trade now! Forex entry confirm! Ab ${spokenAsset} par ${forexDir} trade lagayein, ${dur}${conf}.${pipNote}`
+        : `${vipPrefix}Well, start trade now! Forex trade confirmed! Take ${forexDir} on ${spokenAsset} for ${dur}${conf}.${pipNote}`;
     }
     return params.lang === 'ur'
-      ? `Well, start trade now! Ab ${spokenAsset} par ${dir} trade lagayein, ${dur}${conf}. ${dur} baad profit par trade close karein.`
-      : `Well, start trade now! Take ${dir} on ${spokenAsset} for ${dur}${conf}. End trade after ${dur} on profit target.`;
+      ? `${vipPrefix}Well, start trade now! Confirmed! Ab ${spokenAsset} par ${dir} trade lagayein, ${dur}${conf}. ${dur} baad profit par trade close karein.`
+      : `${vipPrefix}Well, start trade now! Confirmed! Take ${dir} on ${spokenAsset} for ${dur}${conf}. End trade after ${dur} on profit target.`;
   }
 
   // SETTLED
@@ -1417,7 +1419,8 @@ export function playConfirmedEntryAlert(
   speakVoice: boolean,
   expiryLabel?: string,
   marketMode?: VoiceMarketMode,
-  pipSummary?: string
+  pipSummary?: string,
+  vipTier?: 'GOLD' | 'BTC' | null
 ): void {
   if (soundEnabled && shouldPlayChime('ENTRY')) {
     triggerMobileVibration([220, 80, 260]);
@@ -1446,6 +1449,7 @@ export function playConfirmedEntryAlert(
       expiryLabel,
       marketMode,
       pipSummary,
+      vipTier,
       lang,
     }),
     lang,

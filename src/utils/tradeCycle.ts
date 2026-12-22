@@ -93,6 +93,23 @@ export interface TradeCycleState {
 
 export const GET_READY_VERIFY_MS = 1500;
 
+function getCycleThresholds(expirySeconds: number, isOtc: boolean) {
+  if (isOtc) {
+    return {
+      minWeightedScore: expirySeconds <= 30 ? 46 : expirySeconds <= 60 ? 50 : 56,
+      minConfidence: expirySeconds <= 30 ? 58 : expirySeconds <= 60 ? 60 : 65,
+      minChecks: 2,
+      verifyMs: expirySeconds <= 30 ? 500 : expirySeconds <= 60 ? 800 : 1200,
+    };
+  }
+  return {
+    minWeightedScore: expirySeconds >= 300 ? 68 : 65,
+    minConfidence: 69,
+    minChecks: 3,
+    verifyMs: GET_READY_VERIFY_MS,
+  };
+}
+
 export function createInitialTradeCycle(
   asset: string,
   expirySeconds: number,
@@ -146,7 +163,8 @@ export function lockGeminiSignalCycle(
   candleTime: number,
   nowMs = Date.now()
 ): TradeCycleState {
-  const minWeightedScore = expirySeconds >= 300 ? 67 : 64;
+  const isOtcAsset = /\(OTC\)/i.test(signal.asset);
+  const minWeightedScore = isOtcAsset ? 50 : expirySeconds >= 300 ? 67 : 64;
   if (
     state.phase === 'LOCKED' ||
     state.phase === 'GET_READY' ||
@@ -242,11 +260,20 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
   } = input;
   const activeMode: 'binary' | 'forex' = input.mode ?? state.mode ?? 'binary';
 
-  // Reset cleanly if user switched asset pair, mode, or horizon
+  // Protect active LOCKED trades on the same asset from transient mode/expiry mismatches
+  // so running trades NEVER stop mid-trade before expiry or TP/SL completes.
+  const hasRunningSameAssetLock = Boolean(
+    state.phase === 'LOCKED' &&
+      state.locked &&
+      state.asset === asset &&
+      nowMs < state.locked.expiresAt
+  );
+
+  // Reset cleanly if user switched asset pair, or (when idle) switched mode/horizon
   if (
     state.asset !== asset ||
-    state.expirySeconds !== expirySeconds ||
-    (state.mode ?? 'binary') !== activeMode
+    (!hasRunningSameAssetLock &&
+      (state.expirySeconds !== expirySeconds || (state.mode ?? 'binary') !== activeMode))
   ) {
     return {
       nextState: createInitialTradeCycle(asset, expirySeconds, nowMs, activeMode),
@@ -262,8 +289,8 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
   if (state.phase === 'LOCKED' && state.locked) {
     const locked = state.locked;
     const isForexLocked = (locked.mode ?? activeMode) === 'forex';
-    // Guard against spread-tick / initial entry flicker triggering SL or TP in the first 1.5s after locking
-    const pastEntryGrace = nowMs - locked.lockedAt >= 1500;
+    // Guard against spread-tick / initial entry flicker triggering SL or TP in the first 4s after locking
+    const pastEntryGrace = nowMs - locked.lockedAt >= 4000;
     const hitTp =
       isForexLocked &&
       pastEntryGrace &&
@@ -368,8 +395,11 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     };
   }
 
-  const minWeightedScore = expirySeconds >= 300 ? 68 : 65;
-  // Stage 2: GET_READY — fast double-check verification (with brief OTC candle-close sync!)
+  const isOtcLive = livePattern?.operatingMode === 'otc';
+  const thresholds = getCycleThresholds(expirySeconds, isOtcLive);
+  const minWeightedScore = thresholds.minWeightedScore;
+
+  // Stage 2: GET_READY — fast double-check verification (OTC 5s-1m locks immediately without stalling!)
   if (state.phase === 'GET_READY' && state.pending) {
     const weightedScoreOk =
       typeof livePattern?.weightedConsensus?.score !== 'number' ||
@@ -382,9 +412,9 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
         livePattern.confirmed &&
         livePattern.tradeVerdictStatus !== 'WRONG_TRADE' &&
         weightedScoreOk &&
-        livePattern.checksPassed >= 3 &&
+        livePattern.checksPassed >= thresholds.minChecks &&
         !livePattern.bookBrain?.veto &&
-        livePattern.confidence >= 69
+        livePattern.confidence >= thresholds.minConfidence
     );
 
     // If candle whipsaws or setup disappears during double-check -> abort safely to WAITING!
@@ -405,16 +435,14 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       };
     }
 
-    const syncWindowReady = Boolean(
-      livePattern?.otcCandleSync?.isEntrySyncWindow && expirySeconds >= 15
-    );
+    // Never stall fast OTC (5s/15s/30s/1m) setups with a 2.5s candle-close hold that aborts valid entries
     const shouldHoldForOtcCandleClose = Boolean(
       activeMode === 'binary' &&
-        livePattern?.operatingMode === 'otc' &&
-        expirySeconds >= 15 &&
-        !syncWindowReady &&
-        (livePattern.otcCandleSync?.secondsToClose ?? 99) <= 4 &&
-        nowMs < state.pending.verifyUntil + 2500
+        isOtcLive &&
+        expirySeconds > 60 &&
+        !livePattern?.otcCandleSync?.isEntrySyncWindow &&
+        (livePattern?.otcCandleSync?.secondsToClose ?? 99) <= 4 &&
+        nowMs < state.pending.verifyUntil + 1500
     );
 
     if (nowMs < state.pending.verifyUntil || shouldHoldForOtcCandleClose) {
@@ -518,15 +546,15 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     livePattern.confirmed &&
     livePattern.tradeVerdictStatus !== 'WRONG_TRADE' &&
     liveWeightedOk &&
-    livePattern.checksPassed >= 3 &&
-    livePattern.confidence >= 69
+    livePattern.checksPassed >= thresholds.minChecks &&
+    livePattern.confidence >= thresholds.minConfidence
   ) {
     const waitedEnough = state.phase === 'PRE_ALERT' || nowMs - state.waitStartedAt >= 300;
     if (waitedEnough) {
       const pendingSetup: PendingTradeSetup = {
         direction: livePattern.direction,
         startedAt: nowMs,
-        verifyUntil: nowMs + GET_READY_VERIFY_MS,
+        verifyUntil: nowMs + thresholds.verifyMs,
         initialPrice: currentPrice,
         patternName: livePattern.patternName,
         patternNameUr: livePattern.patternNameUr,
@@ -590,7 +618,8 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
 
   const preWeightedOk =
     typeof livePattern?.weightedConsensus?.score !== 'number' ||
-    livePattern.weightedConsensus.score >= Math.max(60, minWeightedScore - 5);
+    livePattern.weightedConsensus.score >=
+      (isOtcLive ? Math.max(42, minWeightedScore - 6) : Math.max(60, minWeightedScore - 5));
   if (
     state.phase === 'WAITING' &&
     currentPrice > 0 &&
@@ -737,12 +766,15 @@ export function reconcileActiveTradeCycle(
   nowMs = Date.now(),
   hasExternalActiveTrade = false
 ): TradeCycleState {
+  const sameAsset = prev.asset === incoming.asset;
   const sameContext =
-    prev.asset === incoming.asset &&
+    sameAsset &&
     prev.expirySeconds === incoming.expirySeconds &&
     (prev.mode ?? 'binary') === (incoming.mode ?? 'binary');
 
-  if (sameContext && prev.phase === 'LOCKED' && prev.locked && nowMs < prev.locked.expiresAt) {
+  // Preserve running LOCKED trade on the same asset even if a cold lambda / sync snapshot
+  // carries a transient mode/expiry mismatch or stale WAITING phase!
+  if (sameAsset && prev.phase === 'LOCKED' && prev.locked && nowMs < prev.locked.expiresAt) {
     if (
       incoming.phase === 'NEXT_READY' &&
       (incoming.lastOutcome?.id === prev.locked.id ||

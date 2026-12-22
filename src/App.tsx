@@ -2495,7 +2495,8 @@ export default function App() {
         voiceAlerts,
         formatExpiryLabel(result.newlyLocked.expirySeconds),
         voiceMarketMode,
-        lockedTargetVoice
+        lockedTargetVoice,
+        getVipPriorityTier(asset.symbol)
       );
       const pickup = buildPickupAlertCopy({
         assetName: result.newlyLocked.asset,

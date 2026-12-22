@@ -92,6 +92,8 @@ const MOBILE_EXPIRIES = [
   { label: '5m', seconds: 300 },
   { label: '15m', seconds: 900 },
   { label: '30m', seconds: 1800 },
+  { label: '1H', seconds: 3600 },
+  { label: '1D', seconds: 86400 },
 ];
 
 function generateSampleQuotexChartDataUrl(): string {

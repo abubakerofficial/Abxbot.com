@@ -573,4 +573,141 @@ test('reconcileActiveTradeCycle preserves active LOCKED trade across stale serve
   assert.equal(replaced.phase, 'WAITING');
 });
 
+test('Quotex OTC 5s/15s/30s/1m confirms and locks rapidly without stalling or failing Forex weighted thresholds', () => {
+  const t0 = 1_700_000_000_000;
+  for (const exp of [5, 15, 30, 60]) {
+    let state = createInitialTradeCycle('EUR/USD (OTC)', exp, t0, 'binary');
+    const otcPattern: LivePatternReadout = {
+      ...makeConfirmedPattern('UP', exp),
+      operatingMode: 'otc',
+      checksPassed: 2,
+      confidence: exp <= 30 ? 59 : 61,
+      weightedConsensus: {
+        score: exp <= 30 ? 49 : 53,
+        tier: 'WAIT',
+        riskMultiplier: 0.5,
+        regimeMode: 'BALANCED',
+        trendWeightPct: 50,
+        meanRevWeightPct: 50,
+        dominantBooks: ['Volman Price Action'],
+        noteEn: 'OTC score',
+        noteUr: 'OTC اسکور',
+      },
+      otcCandleSync: {
+        expirySeconds: exp,
+        secondsToClose: 2,
+        isEntrySyncWindow: false,
+        labelEn: 'OTC 2s',
+        labelUr: 'OTC 2s',
+      },
+    };
+
+    const ready = advanceTradeCycle({
+      state,
+      asset: 'EUR/USD (OTC)',
+      expirySeconds: exp,
+      mode: 'binary',
+      currentPrice: 1.084,
+      latestCandleTime: 1000,
+      livePattern: otcPattern,
+      nowMs: t0 + 500,
+    });
+    assert.equal(ready.nextState.phase, 'GET_READY', `OTC ${exp}s should enter GET_READY`);
+    state = ready.nextState;
+
+    // Must lock quickly (500ms for <=30s, 800ms for 60s) with NO 2500ms candle-close stall!
+    const locked = advanceTradeCycle({
+      state,
+      asset: 'EUR/USD (OTC)',
+      expirySeconds: exp,
+      mode: 'binary',
+      currentPrice: 1.0841,
+      latestCandleTime: 1000,
+      livePattern: otcPattern,
+      nowMs: t0 + 500 + (exp <= 30 ? 520 : 820),
+    });
+    assert.equal(locked.nextState.phase, 'LOCKED', `OTC ${exp}s should LOCK without stalling`);
+    assert.equal(locked.newlyLocked?.direction, 'UP');
+  }
+});
+
+test('Running LOCKED trade survives mismatched mode/expiry sync snapshots in BOTH Forex and Quotex', async () => {
+  const { reconcileActiveTradeCycle } = await import('./tradeCycle');
+  const t0 = 1_700_000_000_000;
+
+  // Forex LOCKED trade survives mismatched expirySeconds / mode in advanceTradeCycle & reconcileActiveTradeCycle
+  let fxState = createInitialTradeCycle('XAU/USD (Gold)', 900, t0, 'forex');
+  const fxPat = makeConfirmedPattern('UP', 900);
+  fxState = advanceTradeCycle({
+    state: fxState,
+    asset: 'XAU/USD (Gold)',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 3000,
+    latestCandleTime: 1000,
+    livePattern: fxPat,
+    nowMs: t0 + 1000,
+  }).nextState;
+  fxState = advanceTradeCycle({
+    state: fxState,
+    asset: 'XAU/USD (Gold)',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 3001,
+    latestCandleTime: 1000,
+    livePattern: fxPat,
+    nowMs: t0 + 2600,
+  }).nextState;
+  assert.equal(fxState.phase, 'LOCKED');
+
+  const mismatchedSync = createInitialTradeCycle('XAU/USD (Gold)', 300, t0 + 4000, 'binary');
+  const survivedSync = reconcileActiveTradeCycle(fxState, mismatchedSync, t0 + 4000, false);
+  assert.equal(survivedSync.phase, 'LOCKED');
+  assert.equal(survivedSync.locked?.id, fxState.locked?.id);
+
+  const survivedAdvance = advanceTradeCycle({
+    state: fxState,
+    asset: 'XAU/USD (Gold)',
+    expirySeconds: 300,
+    mode: 'binary',
+    currentPrice: 3002,
+    latestCandleTime: 1000,
+    livePattern: fxPat,
+    nowMs: t0 + 4500,
+  });
+  assert.equal(survivedAdvance.nextState.phase, 'LOCKED');
+  assert.equal(survivedAdvance.nextState.locked?.id, fxState.locked?.id);
+
+  // Forex rules remain strictly intact: low score (< 65) & 2 checks must still WAIT in Forex
+  const weakForex: LivePatternReadout = {
+    ...makeConfirmedPattern('UP', 60),
+    operatingMode: 'forex',
+    checksPassed: 2,
+    confidence: 61,
+    weightedConsensus: {
+      score: 52,
+      tier: 'WAIT',
+      riskMultiplier: 0,
+      regimeMode: 'BALANCED',
+      trendWeightPct: 50,
+      meanRevWeightPct: 50,
+      dominantBooks: ['Murphy'],
+      noteEn: 'Weak Forex',
+      noteUr: 'کمزور فوریکس',
+    },
+  };
+  const fxWait = advanceTradeCycle({
+    state: createInitialTradeCycle('EUR/USD', 60, t0, 'forex'),
+    asset: 'EUR/USD',
+    expirySeconds: 60,
+    mode: 'forex',
+    currentPrice: 1.08,
+    latestCandleTime: 1000,
+    livePattern: weakForex,
+    nowMs: t0 + 2000,
+  });
+  assert.equal(fxWait.nextState.phase, 'WAITING');
+});
+
+
 
