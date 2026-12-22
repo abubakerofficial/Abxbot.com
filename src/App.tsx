@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ClipboardList,
   Globe,
   MonitorUp,
   Newspaper,
+  X,
 } from 'lucide-react';
 import { FloatingOverlayHUD } from './components/FloatingOverlayHUD';
 import { GlobeVideoBackground } from './components/GlobeVideoBackground';
@@ -820,6 +822,10 @@ export default function App() {
           }
         : null;
     if (!targetTrade || effectiveCurrentPrice <= 0) return null;
+    const liveSignalFlip =
+      livePattern && livePattern.confirmed && livePattern.direction !== 'SKIP'
+        ? livePattern.direction
+        : null;
     return evaluateOpenTradeReversal({
       assetName: targetTrade.assetName,
       direction: targetTrade.direction,
@@ -832,10 +838,13 @@ export default function App() {
       elapsedMs: Math.max(0, nowMs - targetTrade.startedAt),
       expirySeconds: targetTrade.expirySeconds,
       decimals: asset.decimals,
+      marketSignalFlip: liveSignalFlip,
     });
-  }, [activeTrade, tradeCycle.phase, tradeCycle.locked, effectiveCurrentPrice, candles, technical.atr14, nowMs, asset.decimals]);
+  }, [activeTrade, tradeCycle.phase, tradeCycle.locked, livePattern, effectiveCurrentPrice, candles, technical.atr14, nowMs, asset.decimals]);
 
-  // One-shot male voice + lock-screen warning when a confirmed reversal hits
+  const [dismissedReversalId, setDismissedReversalId] = useState<string | null>(null);
+
+  // One-shot male voice + vibration + lock-screen warning when a confirmed reversal hits
   useEffect(() => {
     if (!liveReversalAlert || liveReversalAlert.level !== 'REVERSE_EXIT') return;
     const tradeId = activeTrade?.id ?? tradeCycle.locked?.id ?? '';
@@ -844,8 +853,18 @@ export default function App() {
     if (lastReversalAlertKeyRef.current === dedupeKey) return;
     lastReversalAlertKeyRef.current = dedupeKey;
 
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate([350, 120, 350, 120, 350]);
+      } catch {
+        // ignore vibration unsupported errors
+      }
+    }
     void sendLockScreenTradeNotification({
-      title: lang === 'ur' ? `الٹ الرٹ! ${asset.displayName}` : `REVERSAL ALERT! ${asset.displayName}`,
+      title:
+        lang === 'ur'
+          ? `⚠ آرڈر کینسل الرٹ! ${asset.displayName}`
+          : `⚠ CANCEL TRADE ALERT! ${asset.displayName}`,
       body: lang === 'ur' ? liveReversalAlert.reasonUr : liveReversalAlert.reasonEn,
       tag: `ab-bot-reversal-${tradeId}`,
       urgent: true,
@@ -3771,6 +3790,89 @@ export default function App() {
           });
         }}
       />
+      {/* Big High-Priority Full-Width Reversal / Cancel Trade Now Overlay Alert (Forex & Quotex) */}
+      {(() => {
+        const activeRevId = activeTrade?.id ?? tradeCycle.locked?.id ?? null;
+        const showBigReversal = Boolean(
+          liveReversalAlert &&
+            liveReversalAlert.level === 'REVERSE_EXIT' &&
+            activeRevId &&
+            dismissedReversalId !== activeRevId
+        );
+        if (!showBigReversal || !liveReversalAlert || !activeRevId) return null;
+        return (
+          <div
+            data-testid="cancel-trade-reversal-overlay"
+            role="alertdialog"
+            aria-live="assertive"
+            dir={lang === 'ur' ? 'rtl' : 'ltr'}
+            className="fixed top-2 inset-x-2 sm:inset-x-6 lg:left-64 lg:right-6 z-50 rounded-xl border-2 border-[#ff3b5c] bg-[#2a0710]/95 backdrop-blur-md shadow-[0_0_40px_rgba(255,59,92,0.55)] p-3.5 sm:p-5 text-red-50 animate-pulse"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0 flex-1">
+                <div className="inline-flex items-center justify-center w-10 h-10 sm:w-12 sm:h-12 rounded-lg bg-[#ff3b5c]/30 border border-[#ff3b5c] shrink-0">
+                  <AlertTriangle className="w-6 h-6 sm:w-7 sm:h-7 text-[#ff3b5c]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                    <span className="px-2 py-0.5 rounded bg-[#ff3b5c] text-white font-mono text-[10px] sm:text-xs font-black tracking-wider uppercase">
+                      {lang === 'ur' ? 'خطرہ · آرڈر کینسل الرٹ' : 'URGENT · CANCEL ORDER ALERT'}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-black/50 border border-red-400/50 text-red-100 font-mono text-[10px] font-bold">
+                      {asset.displayName} · {liveReversalAlert.adversePctOfSl}% SL RISK
+                    </span>
+                  </div>
+                  <div
+                    className={`text-sm sm:text-xl font-black font-display leading-snug text-white ${
+                      lang === 'ur' ? 'urdu-text' : ''
+                    }`}
+                  >
+                    {lang === 'ur' ? liveReversalAlert.headlineUr : liveReversalAlert.headlineEn}
+                  </div>
+                  <p
+                    className={`mt-1 text-xs sm:text-sm text-red-100/95 leading-snug ${
+                      lang === 'ur' ? 'urdu-text' : ''
+                    }`}
+                  >
+                    {lang === 'ur' ? liveReversalAlert.reasonUr : liveReversalAlert.reasonEn}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 justify-end">
+                {activeTrade && (
+                  <button
+                    type="button"
+                    data-testid="cancel-trade-now-btn"
+                    onClick={() => {
+                      const liveExit = getLatestLivePrice();
+                      const isProfit =
+                        activeTrade.direction === 'UP'
+                          ? liveExit >= activeTrade.entryPrice
+                          : liveExit <= activeTrade.entryPrice;
+                      handleManualSettle(activeTrade.id, isProfit ? 'PROFIT' : 'LOSS');
+                      setDismissedReversalId(activeRevId);
+                    }}
+                    className="px-3.5 sm:px-4 py-2 rounded-lg bg-[#ff3b5c] hover:bg-red-500 text-white font-mono font-black text-xs sm:text-sm cursor-pointer whitespace-nowrap shadow-lg"
+                  >
+                    {lang === 'ur' ? 'ابھی آرڈر بند کریں' : 'CLOSE / CANCEL NOW'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="dismiss-reversal-alert-btn"
+                  onClick={() => setDismissedReversalId(activeRevId)}
+                  aria-label={lang === 'ur' ? 'الرٹ بند کریں' : 'Dismiss alert'}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-red-300/60 bg-black/40 hover:bg-black/60 text-red-100 font-semibold text-xs sm:text-sm cursor-pointer whitespace-nowrap"
+                >
+                  <X className="w-4 h-4" />
+                  <span>{lang === 'ur' ? 'ٹھیک ہے' : 'Dismiss'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       </div>
     </div>
   );

@@ -1260,9 +1260,16 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 }`}
               >
                 <AlertTriangle className={`w-4 h-4 shrink-0 mt-0.5 ${reversalAlert.level === 'REVERSE_EXIT' ? 'text-red-400' : 'text-amber-300'}`} />
-                <span className={lang === 'ur' ? 'urdu-text leading-snug' : 'leading-snug'}>
-                  {lang === 'ur' ? reversalAlert.reasonUr : reversalAlert.reasonEn}
-                </span>
+                <div className="min-w-0 flex-1">
+                  {reversalAlert.level === 'REVERSE_EXIT' && (
+                    <div className={`font-extrabold text-white leading-snug ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                      {lang === 'ur' ? reversalAlert.headlineUr : reversalAlert.headlineEn}
+                    </div>
+                  )}
+                  <span className={lang === 'ur' ? 'urdu-text leading-snug opacity-95' : 'leading-snug opacity-95'}>
+                    {lang === 'ur' ? reversalAlert.reasonUr : reversalAlert.reasonEn}
+                  </span>
+                </div>
               </div>
             )}
 

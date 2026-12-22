@@ -81,3 +81,28 @@ test('computeSmartForexPipPlan expands TP1/TP2 toward genuine 30m swing structur
   assert.ok(plan.tp1Pips >= 35, `expected realistic 30m TP1 >= 35 pips, got ${plan.tp1Pips}`);
   assert.ok(plan.tp3Pips > plan.tp2Pips);
 });
+
+test('evaluateOpenTradeReversal triggers early CANCEL alert on 1H Forex DOWN trade when market flips UP', () => {
+  const res = evaluateOpenTradeReversal({
+    assetName: 'EUR/USD',
+    direction: 'DOWN',
+    entryPrice: 1.0850,
+    currentPrice: 1.0865, // 15 pips against DOWN on a 50-pip SL = 30%
+    stopLoss: 1.0900,
+    atr14: 0.0020,
+    elapsedMs: 25_000,
+    expirySeconds: 3600,
+    decimals: 5,
+    marketSignalFlip: 'UP',
+    recentCandles: [
+      bar(1.0850, 1.0858, 1.0849, 1.0857, 1),
+      bar(1.0857, 1.0866, 1.0856, 1.0865, 2),
+    ],
+  });
+  assert.equal(res.level, 'REVERSE_EXIT');
+  assert.equal(res.oppositeDirection, 'UP');
+  assert.match(res.headlineEn, /CANCEL \/ CLOSE/i);
+  assert.match(res.headlineUr, /کینسل \/ کلوز/);
+  assert.match(res.voiceEn, /Cancel your trade now/i);
+});
+

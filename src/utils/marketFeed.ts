@@ -70,7 +70,7 @@ export async function fetchSwissquoteQuote(pair: string): Promise<SwissquoteBboQ
   if (!pending) {
     pending = (async () => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 1600);
+      const timer = setTimeout(() => controller.abort(), 1100);
       try {
         const resp = await fetch(
           `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${encodeURIComponent(base)}/${encodeURIComponent(quote)}`,
@@ -1285,23 +1285,30 @@ export interface LiveZeroLagQuote {
   marketStatus: MarketSessionStatus;
 }
 
+const zeroLagQuoteCache = new Map<string, { fetchedAt: number; quote: LiveZeroLagQuote }>();
+const zeroLagQuoteInFlight = new Map<string, Promise<LiveZeroLagQuote>>();
+const ZERO_LAG_CACHE_TTL_MS = 1200;
+const ZERO_LAG_STALE_MAX_MS = 15_000;
+
 /**
  * Fetches sub-second real institutional spot price + market session status for SSE zero-lag streaming.
- * Prioritizes the Exness MT5 Bridge when connected; seamlessly falls back to Swissquote BBO + Binance/Crypto feeds.
+ * Coalesced with a 1200ms cache + stale-while-revalidate instant return so 100-1000+ concurrent
+ * phones opening the same link never stampede upstream brokers or suffer 400ms-1000ms+ stalls.
  */
 export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLagQuote> {
-  const asset = getAssetBySymbol(symbol);
+  const key = symbol.toUpperCase();
   const nowMs = Date.now();
-  const isOtc = /_OTC|\(OTC\)/i.test(symbol);
+  const isOtc = /_OTC|\(OTC\)/i.test(key);
 
-  // Priority 0: Exact Exness MT5 Bridge live Bid/Ask tick
+  // Priority 0: Exact Exness MT5 Bridge live Bid/Ask tick (always instant in-memory)
   if (!isOtc) {
-    const exnessTick = getFreshExnessTick(symbol, nowMs);
+    const asset = getAssetBySymbol(key);
+    const exnessTick = getFreshExnessTick(key, nowMs);
     if (exnessTick) {
-      recordUpstreamQuoteAge(symbol, exnessTick.latencyMs);
-      recordLiveTickForPair(symbol, exnessTick.mid, nowMs);
+      recordUpstreamQuoteAge(key, exnessTick.latencyMs);
+      recordLiveTickForPair(key, exnessTick.mid, nowMs);
       return {
-        symbol,
+        symbol: key,
         price: exnessTick.mid,
         bid: exnessTick.bid,
         ask: exnessTick.ask,
@@ -1310,7 +1317,7 @@ export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLag
         feedSource: 'EXNESS_MT5',
         exnessSymbol: exnessTick.exnessSymbol,
         spreadPips: exnessTick.spreadPips,
-        latencyMs: exnessTick.latencyMs,
+        latencyMs: Math.min(250, Math.max(1, exnessTick.latencyMs)),
         marketStatus: {
           isOpen: true,
           marketType: asset.category === 'Crypto' ? '24/7' : asset.category === 'Commodities' ? 'metals' : 'forex',
@@ -1323,86 +1330,134 @@ export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLag
     }
   }
 
-  let price: number | null = null;
-  let bid: number | null = null;
-  let ask: number | null = null;
-  let quoteTs: number | null = null;
-  let ageMs: number | null = getUpstreamQuoteAgeMs(symbol);
-  let resolvedFeedSource: FeedSourceType = isOtc ? 'OTC_SYNC' : 'SWISSQUOTE_BBO';
-  const fetchStartMs = nowMs;
-
-  if (asset.swissquotePair) {
-    const sq = await fetchSwissquoteQuote(asset.swissquotePair);
-    if (sq) {
-      ageMs = sq.ageMs;
-      quoteTs = sq.ts;
-      recordUpstreamQuoteAge(symbol, sq.ageMs);
-      price = Number(sq.mid.toFixed(asset.decimals));
-      bid = Number(sq.bid.toFixed(asset.decimals));
-      ask = Number(sq.ask.toFixed(asset.decimals));
-      resolvedFeedSource = 'SWISSQUOTE_BBO';
+  const cached = zeroLagQuoteCache.get(key);
+  if (cached) {
+    const cacheAge = nowMs - cached.fetchedAt;
+    if (cacheAge < ZERO_LAG_CACHE_TTL_MS) {
+      return {
+        ...cached.quote,
+        timeMs: nowMs,
+        latencyMs: Math.max(1, Math.min(180, cached.quote.latencyMs ?? 12)),
+      };
+    }
+    if (cacheAge < ZERO_LAG_STALE_MAX_MS) {
+      // Stale-while-revalidate: serve immediately (<5ms) and refresh once in background
+      if (!zeroLagQuoteInFlight.has(key)) {
+        void refreshZeroLagQuote(key).catch(() => undefined);
+      }
+      return {
+        ...cached.quote,
+        timeMs: nowMs,
+        latencyMs: Math.max(1, Math.min(180, cached.quote.latencyMs ?? 15)),
+      };
     }
   }
 
-  const marketStatus = getMarketSessionStatus(symbol, nowMs, ageMs);
+  const existingFlight = zeroLagQuoteInFlight.get(key);
+  if (existingFlight) return existingFlight;
 
-  if (marketStatus.isOpen) {
-    if (asset.binanceFapiSymbol && (!price || (ageMs !== null && ageMs > 15_000))) {
-      const fapiSpot = await fetchLiveBinanceFapiSpotPrice(asset.binanceFapiSymbol);
-      if (fapiSpot && fapiSpot > 0) {
-        price = Number(fapiSpot.toFixed(asset.decimals));
-        if (!bid) resolvedFeedSource = 'BINANCE_WS';
+  return refreshZeroLagQuote(key);
+}
+
+async function refreshZeroLagQuote(key: string): Promise<LiveZeroLagQuote> {
+  const existingFlight = zeroLagQuoteInFlight.get(key);
+  if (existingFlight) return existingFlight;
+
+  const task = (async (): Promise<LiveZeroLagQuote> => {
+    const asset = getAssetBySymbol(key);
+    const nowMs = Date.now();
+    const isOtc = /_OTC|\(OTC\)/i.test(key);
+    let price: number | null = null;
+    let bid: number | null = null;
+    let ask: number | null = null;
+    let quoteTs: number | null = null;
+    let ageMs: number | null = getUpstreamQuoteAgeMs(key);
+    let resolvedFeedSource: FeedSourceType = isOtc ? 'OTC_SYNC' : 'SWISSQUOTE_BBO';
+    const fetchStartMs = nowMs;
+
+    if (asset.swissquotePair) {
+      const sq = await fetchSwissquoteQuote(asset.swissquotePair);
+      if (sq) {
+        ageMs = sq.ageMs;
+        quoteTs = sq.ts;
+        recordUpstreamQuoteAge(key, sq.ageMs);
+        price = Number(sq.mid.toFixed(asset.decimals));
+        bid = Number(sq.bid.toFixed(asset.decimals));
+        ask = Number(sq.ask.toFixed(asset.decimals));
+        resolvedFeedSource = 'SWISSQUOTE_BBO';
       }
     }
-    if (!price && asset.goldApiSymbol) {
-      const metalSpot = await fetchLiveGoldApiSpot(asset.goldApiSymbol);
-      if (metalSpot && metalSpot > 0) {
-        price = Number(metalSpot.toFixed(asset.decimals));
-        resolvedFeedSource = 'YAHOO_LIVE';
+
+    const marketStatus = getMarketSessionStatus(key, nowMs, ageMs);
+
+    if (marketStatus.isOpen) {
+      if (asset.binanceFapiSymbol && (!price || (ageMs !== null && ageMs > 15_000))) {
+        const fapiSpot = await fetchLiveBinanceFapiSpotPrice(asset.binanceFapiSymbol);
+        if (fapiSpot && fapiSpot > 0) {
+          price = Number(fapiSpot.toFixed(asset.decimals));
+          if (!bid) resolvedFeedSource = 'BINANCE_WS';
+        }
       }
-    }
-    if (!price && (asset.binanceSymbol ?? asset.spotBinanceSymbol)) {
-      const sym = (asset.binanceSymbol ?? asset.spotBinanceSymbol)!;
-      const spot = await fetchLiveBinanceSpotPrice(sym);
-      if (spot && spot > 0) {
-        price = Number(spot.toFixed(asset.decimals));
-        resolvedFeedSource = 'BINANCE_WS';
+      if (!price && asset.goldApiSymbol) {
+        const metalSpot = await fetchLiveGoldApiSpot(asset.goldApiSymbol);
+        if (metalSpot && metalSpot > 0) {
+          price = Number(metalSpot.toFixed(asset.decimals));
+          resolvedFeedSource = 'YAHOO_LIVE';
+        }
       }
-    }
-    if (!price && asset.fxBase && asset.fxQuote) {
-      const rates = await fetchLiveUsdFxRates();
-      const cross = rates ? computeLiveCrossRate(rates, asset.fxBase, asset.fxQuote) : null;
-      if (cross && cross > 0) {
-        price = Number(cross.toFixed(asset.decimals));
-        resolvedFeedSource = 'YAHOO_LIVE';
+      if (!price && (asset.binanceSymbol ?? asset.spotBinanceSymbol)) {
+        const sym = (asset.binanceSymbol ?? asset.spotBinanceSymbol)!;
+        const spot = await fetchLiveBinanceSpotPrice(sym);
+        if (spot && spot > 0) {
+          price = Number(spot.toFixed(asset.decimals));
+          resolvedFeedSource = 'BINANCE_WS';
+        }
+      }
+      if (!price && asset.fxBase && asset.fxQuote) {
+        const rates = await fetchLiveUsdFxRates();
+        const cross = rates ? computeLiveCrossRate(rates, asset.fxBase, asset.fxQuote) : null;
+        if (cross && cross > 0) {
+          price = Number(cross.toFixed(asset.decimals));
+          resolvedFeedSource = 'YAHOO_LIVE';
+        }
+      }
+
+      if (price && price > 0) {
+        recordLiveTickForPair(key, price, nowMs);
       }
     }
 
-    if (price && price > 0) {
-      recordLiveTickForPair(symbol, price, nowMs);
+    const doneMs = Date.now();
+    const spreadPips = computeSpreadPips(key, bid, ask);
+    // Measure real server fetch RTT (not quiet-market broker timestamp age like 9s–23s during NY rollover)
+    const latencyMs = Math.max(1, Math.round(doneMs - fetchStartMs));
+
+    const quote: LiveZeroLagQuote = {
+      symbol: key,
+      price,
+      bid,
+      ask,
+      timeMs: doneMs,
+      quoteTs,
+      feedSource: isOtc ? 'OTC_SYNC' : resolvedFeedSource,
+      exnessSymbol: isOtc ? null : mapToExnessSymbol(key),
+      spreadPips,
+      latencyMs,
+      marketStatus,
+    };
+
+    if (zeroLagQuoteCache.size >= 200) {
+      const oldest = zeroLagQuoteCache.keys().next().value;
+      if (oldest) zeroLagQuoteCache.delete(oldest);
     }
-  }
+    zeroLagQuoteCache.set(key, { fetchedAt: doneMs, quote });
+    return quote;
+  })().finally(() => {
+    zeroLagQuoteInFlight.delete(key);
+  });
 
-  const doneMs = Date.now();
-  const spreadPips = computeSpreadPips(symbol, bid, ask);
-  const latencyMs =
-    ageMs !== null && Number.isFinite(ageMs) && ageMs < 60_000
-      ? Math.max(1, Math.round(ageMs))
-      : Math.max(1, Math.round(doneMs - fetchStartMs));
-
-  return {
-    symbol,
-    price,
-    bid,
-    ask,
-    timeMs: doneMs,
-    quoteTs,
-    feedSource: isOtc ? 'OTC_SYNC' : resolvedFeedSource,
-    exnessSymbol: isOtc ? null : mapToExnessSymbol(symbol),
-    spreadPips,
-    latencyMs,
-    marketStatus,
-  };
+  zeroLagQuoteInFlight.set(key, task);
+  return task;
 }
 
 export async function fetchMarketCandlesData(

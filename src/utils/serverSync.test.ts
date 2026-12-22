@@ -83,3 +83,14 @@ test('getCanonicalSyncSnapshot supports strict forex mode with full live Forex r
   assert.notEqual(fxTickA.price, cryptoTick.price);
 });
 
+test('getCanonicalSyncSnapshot stale-while-revalidate refresh does not recurse or overflow stack', async () => {
+  const first = await getCanonicalSyncSnapshot('EURUSD_OTC', '1m', 60, 'otc');
+  assert.ok(first.candles.length > 0);
+  // Advance past SYNC_CACHE_TTL_MS (2500ms) into the stale-while-revalidate window (<25s)
+  await new Promise((resolve) => setTimeout(resolve, 2650));
+  const second = await getCanonicalSyncSnapshot('EURUSD_OTC', '1m', 60, 'otc');
+  assert.ok(second.candles.length > 0);
+  assert.equal(second.symbol, 'EURUSD_OTC');
+});
+
+

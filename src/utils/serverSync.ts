@@ -73,8 +73,9 @@ const syncCache = new Map<string, { fetchedAt: number; snapshot: CanonicalSyncSn
 const syncInFlight = new Map<string, Promise<CanonicalSyncSnapshot>>();
 const intelSlowCache = new Map<string, { fetchedAt: number; report: MarketIntelligenceReport }>();
 
-const SYNC_CACHE_TTL_MS = 450;
-const INTEL_SLOW_TTL_MS = 18_000;
+const SYNC_CACHE_TTL_MS = 2500;
+const SYNC_STALE_MAX_MS = 25_000;
+const INTEL_SLOW_TTL_MS = 25_000;
 
 async function getFastCachedIntelligence(symbol: string): Promise<MarketIntelligenceReport | null> {
   const existing = intelSlowCache.get(symbol);
@@ -155,13 +156,42 @@ export async function getCanonicalSyncSnapshot(
   const cacheKey = `${symbol}:${timeframe}:${expirySeconds}:${marketFilter}`;
   const now = Date.now();
   const cached = syncCache.get(cacheKey);
-  if (cached && now - cached.fetchedAt < SYNC_CACHE_TTL_MS) {
-    return {
-      ...cached.snapshot,
-      serverNowMs: Date.now(),
-    };
+  if (cached) {
+    const cacheAge = now - cached.fetchedAt;
+    if (cacheAge < SYNC_CACHE_TTL_MS) {
+      return {
+        ...cached.snapshot,
+        serverNowMs: now,
+      };
+    }
+    if (cacheAge < SYNC_STALE_MAX_MS) {
+      // Stale-while-revalidate: instant <5ms response for 100-1000+ concurrent phones
+      if (!syncInFlight.has(cacheKey)) {
+        void refreshCanonicalSyncSnapshot(
+          symbol,
+          timeframe,
+          expirySeconds,
+          marketFilter,
+          cacheKey
+        ).catch(() => undefined);
+      }
+      return {
+        ...cached.snapshot,
+        serverNowMs: now,
+      };
+    }
   }
 
+  return refreshCanonicalSyncSnapshot(symbol, timeframe, expirySeconds, marketFilter, cacheKey);
+}
+
+async function refreshCanonicalSyncSnapshot(
+  symbol: string,
+  timeframe: Timeframe,
+  expirySeconds: number,
+  marketFilter: MarketFilterMode,
+  cacheKey: string
+): Promise<CanonicalSyncSnapshot> {
   let pending = syncInFlight.get(cacheKey);
   if (!pending) {
     pending = (async (): Promise<CanonicalSyncSnapshot> => {

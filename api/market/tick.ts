@@ -13,7 +13,7 @@ interface VercelResponseLike {
 }
 
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
-  res.setHeader('Cache-Control', 'public, s-maxage=2, stale-while-revalidate=6');
+  res.setHeader('Cache-Control', 'public, s-maxage=2, stale-while-revalidate=15');
   if (req.method && req.method !== 'GET') {
     res.status(405).json({ error: 'Method not allowed.' });
     return;

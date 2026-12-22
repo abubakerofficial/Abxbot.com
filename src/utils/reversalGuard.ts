@@ -14,6 +14,7 @@ export interface ReversalCheckInput {
   elapsedMs: number;
   expirySeconds: number;
   decimals?: number;
+  marketSignalFlip?: TradeDirection | null;
 }
 
 export interface ReversalAlertResult {
@@ -21,10 +22,13 @@ export interface ReversalAlertResult {
   adverseDistance: number;
   adversePctOfSl: number;
   opposingCandles: number;
+  headlineEn: string;
+  headlineUr: string;
   reasonEn: string;
   reasonUr: string;
   voiceEn: string;
   voiceUr: string;
+  oppositeDirection: TradeDirection | null;
 }
 
 const NO_REVERSAL: ReversalAlertResult = {
@@ -32,15 +36,18 @@ const NO_REVERSAL: ReversalAlertResult = {
   adverseDistance: 0,
   adversePctOfSl: 0,
   opposingCandles: 0,
+  headlineEn: '',
+  headlineUr: '',
   reasonEn: '',
   reasonUr: '',
   voiceEn: '',
   voiceUr: '',
+  oppositeDirection: null,
 };
 
 /**
  * Evaluates whether an open/locked trade is experiencing a genuine directional reversal
- * (not a normal 1-tick spread flicker) so traders can exit early and protect capital.
+ * (not a normal 1-tick spread flicker) so traders can cancel/exit early and protect capital.
  */
 export function evaluateOpenTradeReversal(input: ReversalCheckInput): ReversalAlertResult {
   const {
@@ -54,6 +61,7 @@ export function evaluateOpenTradeReversal(input: ReversalCheckInput): ReversalAl
     elapsedMs,
     expirySeconds,
     decimals = 5,
+    marketSignalFlip = null,
   } = input;
 
   if (entryPrice <= 0 || currentPrice <= 0) return NO_REVERSAL;
@@ -63,8 +71,8 @@ export function evaluateOpenTradeReversal(input: ReversalCheckInput): ReversalAl
     expirySeconds <= 30
       ? Math.max(3000, Math.round(expirySeconds * 200))
       : expirySeconds <= 180
-        ? 8000
-        : 15000;
+        ? 7000
+        : 10_000;
   if (elapsedMs < minGraceMs) return NO_REVERSAL;
 
   const isUp = direction === 'UP';
@@ -97,7 +105,7 @@ export function evaluateOpenTradeReversal(input: ReversalCheckInput): ReversalAl
     const opposes = isUp ? body < 0 : body > 0;
     if (opposes && bodyRatio >= 0.35) {
       opposingCandles += 1;
-      if (i === tail.length - 1 && Math.abs(body) >= fallbackAtr * 0.55) {
+      if (i === tail.length - 1 && Math.abs(body) >= fallbackAtr * 0.5) {
         strongOpposingBody = true;
       }
     } else if (i === tail.length - 1) {
@@ -105,15 +113,19 @@ export function evaluateOpenTradeReversal(input: ReversalCheckInput): ReversalAl
     }
   }
 
-  const oppDirEn = isUp ? 'DOWN' : 'UP';
-  const oppDirUr = isUp ? 'نیچے (DOWN)' : 'اوپر (UP)';
-  const origDirEn = isUp ? 'UP' : 'DOWN';
-  const origDirUr = isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)';
+  const oppositeDirection: TradeDirection = isUp ? 'DOWN' : 'UP';
+  const oppDirEn = isUp ? 'DOWN / SELL' : 'UP / BUY';
+  const oppDirUr = isUp ? 'نیچے (DOWN / SELL)' : 'اوپر (UP / BUY)';
+  const origDirEn = isUp ? 'UP / BUY' : 'DOWN / SELL';
+  const origDirUr = isUp ? 'اپ (UP / BUY)' : 'ڈاؤن (DOWN / SELL)';
   const priceText = currentPrice.toFixed(Math.max(2, Math.min(5, decimals)));
+  const signalFlipped = Boolean(marketSignalFlip && marketSignalFlip === oppositeDirection);
 
   const hardReversal =
-    (adversePctOfSl >= 65 && (opposingCandles >= 2 || strongOpposingBody)) ||
-    adversePctOfSl >= 85;
+    (signalFlipped && adversePctOfSl >= 20 && opposingCandles >= 1) ||
+    (adversePctOfSl >= 50 && (opposingCandles >= 2 || strongOpposingBody)) ||
+    (adversePctOfSl >= 65 && opposingCandles >= 1) ||
+    adversePctOfSl >= 80;
 
   if (hardReversal) {
     return {
@@ -121,20 +133,26 @@ export function evaluateOpenTradeReversal(input: ReversalCheckInput): ReversalAl
       adverseDistance,
       adversePctOfSl,
       opposingCandles,
-      reasonEn: `REVERSAL ALERT: Market flipped ${oppDirEn} against your ${origDirEn} trade (${adversePctOfSl}% toward invalidation @ ${priceText}). Consider closing early to protect capital.`,
-      reasonUr: `مارکیٹ الٹ گئی ہے! آپ کی ${origDirUr} ٹریڈ کے خلاف مارکیٹ ${oppDirUr} جا رہی ہے (${adversePctOfSl}% رسک زون @ ${priceText}) — نقصان سے بچنے کے لیے جلدی کینسل یا کلوز کرنے پر غور کریں۔`,
-      voiceEn: `Reversal warning! ${assetName} moved ${oppDirEn} against your ${origDirEn} trade. Consider closing early to protect capital.`,
-      voiceUr: `Reversal alert! ${assetName} trade ke khilaf ${oppDirEn} ja rahi hai. Early exit consider karein.`,
+      oppositeDirection,
+      headlineEn: `CANCEL / CLOSE ${origDirEn} ORDER NOW — MARKET GOING ${oppDirEn}!`,
+      headlineUr: `بڑا الرٹ: ابھی ${origDirUr} آرڈر کینسل / کلوز کر دیں — مارکیٹ اب ${oppDirUr} جانے لگی ہے!`,
+      reasonEn: `REVERSAL ALERT: ${assetName} reversed ${oppDirEn} against your active ${origDirEn} trade (${adversePctOfSl}% risk @ ${priceText}). Cancel or close now to avoid further loss.`,
+      reasonUr: `مارکیٹ الٹ گئی ہے! آپ کی ${origDirUr} ٹریڈ چل رہی ہے، لیکن ${assetName} اب ${oppDirUr} جا رہا ہے (${adversePctOfSl}% رسک زون @ ${priceText}) — نقصان سے بچنے کے لیے اگر کینسل کرنا چاہتے ہیں تو فوراً آرڈر بند کر دیں۔`,
+      voiceEn: `Warning! Cancel your trade now! ${assetName} market is going ${isUp ? 'down' : 'up'} against your ${isUp ? 'up' : 'down'} trade. Close now to protect your capital.`,
+      voiceUr: `Bara alert! Apna order abhi cancel kar dein! ${assetName} market aap ki ${isUp ? 'UP' : 'DOWN'} trade ke khilaf ${isUp ? 'DOWN' : 'UP'} ja rahi hai. Nuqsan se bachne ke liye abhi close karein.`,
     };
   }
 
-  if (adversePctOfSl >= 42 && (opposingCandles >= 1 || strongOpposingBody)) {
+  if (adversePctOfSl >= 35 && (opposingCandles >= 1 || strongOpposingBody || signalFlipped)) {
     return {
       level: 'CAUTION',
       adverseDistance,
       adversePctOfSl,
       opposingCandles,
-      reasonEn: `CAUTION: Pullback moving ${oppDirEn} (${adversePctOfSl}% of SL zone) against ${origDirEn}. Watch closely before adding.`,
+      oppositeDirection,
+      headlineEn: `CAUTION: Pullback moving ${oppDirEn}`,
+      headlineUr: `احتیاط: مارکیٹ ${oppDirUr} پل بیک کر رہی ہے`,
+      reasonEn: `CAUTION: Pullback moving ${oppDirEn} (${adversePctOfSl}% of SL zone) against ${origDirEn}. Watch closely or tighten risk.`,
       reasonUr: `احتیاط: مارکیٹ ${origDirUr} کے خلاف ${oppDirUr} پل بیک کر رہی ہے (${adversePctOfSl}% رسک زون) — دھیان سے دیکھیں۔`,
       voiceEn: '',
       voiceUr: '',
