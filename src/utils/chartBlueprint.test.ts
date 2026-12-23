@@ -64,4 +64,10 @@ test('buildChartBlueprint marks session levels, zones, trendline, BOS, and valid
   assert.ok(bp.plan.stopLoss < bp.plan.entryPrice);
   assert.ok(bp.plan.tp1 > bp.plan.entryPrice);
   assert.ok(bp.plan.tp2 > bp.plan.tp1);
+  assert.ok(bp.plan.tp3 > bp.plan.tp2);
+  assert.ok(bp.plan.tp1Usd > 0 && bp.plan.tp2Usd > bp.plan.tp1Usd);
+  assert.ok(bp.swingRecord.sampleBars >= 20);
+  assert.ok(bp.swingRecord.avgBarPips > 0);
+  assert.match(bp.swingRecord.noteEn, /Record/i);
 });
+

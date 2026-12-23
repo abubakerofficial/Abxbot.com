@@ -11,6 +11,7 @@ import {
   Layers,
   Lock,
   Monitor,
+  Music,
   PictureInPicture2,
   Play,
   Power,
@@ -19,6 +20,7 @@ import {
   ShieldAlert,
   Smartphone,
   TrendingUp,
+  Upload,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -70,6 +72,7 @@ const EXPIRY_HORIZONS = [
   { label: '15m', seconds: 900 },
   { label: '30m', seconds: 1800 },
   { label: '1H', seconds: 3600 },
+  { label: '2H', seconds: 7200 },
   { label: '1D', seconds: 86400 },
 ];
 
@@ -79,6 +82,7 @@ const FOREX_TOP_TIMEFRAMES: ReadonlyArray<{ tf: Timeframe; label: string }> = [
   { tf: '15m', label: '15m' },
   { tf: '30m', label: '30m' },
   { tf: '1h', label: '1H' },
+  { tf: '2h', label: '2H' },
   { tf: '4h', label: '4H' },
   { tf: '1d', label: '1D' },
 ];
@@ -116,6 +120,11 @@ interface TopBotBarProps {
   onToggleSoundAlerts: () => void;
   voiceAlerts: boolean;
   onToggleVoiceAlerts: () => void;
+  tradeMusicEnabled?: boolean;
+  onToggleTradeMusic?: () => void;
+  customMusicName?: string | null;
+  onUploadCustomMusic?: (file: File) => void;
+  onClearCustomMusic?: () => void;
   onScanNow: () => void;
   activeTrade: TradeRecord | null;
   lastSettledTrade: TradeRecord | null;
@@ -167,6 +176,11 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   onToggleSoundAlerts,
   voiceAlerts,
   onToggleVoiceAlerts,
+  tradeMusicEnabled = true,
+  onToggleTradeMusic,
+  customMusicName = null,
+  onUploadCustomMusic,
+  onClearCustomMusic,
   onScanNow,
   activeTrade,
   lastSettledTrade,
@@ -1623,6 +1637,71 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                     : 'Voice OFF'}
               </span>
             </button>
+
+            {onToggleTradeMusic && (
+              <div className="inline-flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="top-music-toggle"
+                  onClick={onToggleTradeMusic}
+                  aria-pressed={tradeMusicEnabled}
+                  title={
+                    customMusicName
+                      ? `Trade Music: ${customMusicName} (plays after voice call, stops on close)`
+                      : 'Trade Music: Built-in motivational beat (plays after voice call, stops on close)'
+                  }
+                  className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    tradeMusicEnabled ? 'cyber-btn-cyan' : 'cyber-btn-metal'
+                  }`}
+                >
+                  <Music className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                  <span className="hidden xl:inline">
+                    {lang === 'ur'
+                      ? tradeMusicEnabled
+                        ? 'میوزک'
+                        : 'میوٹ'
+                      : tradeMusicEnabled
+                        ? 'Beat'
+                        : 'Muted'}
+                  </span>
+                </button>
+                {onUploadCustomMusic && (
+                  <label
+                    data-testid="upload-music-label"
+                    title={
+                      customMusicName
+                        ? `Current: ${customMusicName} — Click to replace MP3/Audio`
+                        : 'Choose your own MP3/Audio file to play during active trades'
+                    }
+                    className="inline-flex items-center justify-center px-1.5 min-h-[28px] sm:min-h-[34px] rounded-[4px] cyber-btn-metal hover:text-cyan-200 cursor-pointer shrink-0"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      data-testid="upload-music-input"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) onUploadCustomMusic(file);
+                        e.currentTarget.value = '';
+                      }}
+                    />
+                  </label>
+                )}
+                {customMusicName && onClearCustomMusic && (
+                  <button
+                    type="button"
+                    data-testid="clear-custom-music-btn"
+                    onClick={onClearCustomMusic}
+                    title={`Reset to built-in beat (remove ${customMusicName})`}
+                    className="px-1 min-h-[28px] sm:min-h-[34px] rounded-[4px] cyber-btn-metal text-[9px] font-mono text-rose-300 hover:text-rose-200 cursor-pointer shrink-0"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
 
             {onEnableLockScreenAlerts && (
               <button

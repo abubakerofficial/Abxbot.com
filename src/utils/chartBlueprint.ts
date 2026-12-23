@@ -51,13 +51,28 @@ export interface BlueprintTradePlan {
   stopLoss: number;
   tp1: number;
   tp2: number;
+  tp3: number;
   riskRewardLabel: string;
   slPips: number;
   tp1Pips: number;
   tp2Pips: number;
+  tp3Pips: number;
+  slUsd: number;
+  tp1Usd: number;
+  tp2Usd: number;
+  tp3Usd: number;
   lotSize: number;
   summaryEn: string;
   summaryUr: string;
+}
+
+export interface SwingHistoryRecord {
+  sampleBars: number;
+  avgBarPips: number;
+  bullBiasPct: number;
+  projectedRoomPips: number;
+  noteEn: string;
+  noteUr: string;
 }
 
 export interface ChartBlueprint {
@@ -67,6 +82,7 @@ export interface ChartBlueprint {
   trendline: BlueprintTrendline | null;
   structureBreak: BlueprintStructureTag | null;
   plan: BlueprintTradePlan;
+  swingRecord: SwingHistoryRecord;
 }
 
 /**
@@ -405,6 +421,17 @@ export function buildChartBlueprint(input: {
 
   const effectiveDir: 'UP' | 'DOWN' = planDir === 'DOWN' ? 'DOWN' : 'UP';
   const lotSize = input.lotSize && input.lotSize > 0 ? input.lotSize : 0.1;
+  // Anchor swing target to nearest opposing liquidity pool (BSL/SESS H for BUY, SSL/SESS L for SELL)
+  const opposingPrices = levels
+    .map((l) => l.price)
+    .filter((pr) => (effectiveDir === 'UP' ? pr > spot + atr * 0.8 : pr < spot - atr * 0.8));
+  const liquidityPoolTarget =
+    opposingPrices.length > 0
+      ? effectiveDir === 'UP'
+        ? Math.max(...opposingPrices)
+        : Math.min(...opposingPrices)
+      : undefined;
+
   const pipPlan = computeSmartForexPipPlan({
     entryPrice: spot,
     direction: effectiveDir,
@@ -414,24 +441,51 @@ export function buildChartBlueprint(input: {
     timeframe,
     supportLevel: input.supportLevel,
     resistanceLevel: input.resistanceLevel,
+    liquidityPoolTarget,
     selectedLotSize: lotSize,
   });
+
+  // Pre-read historical swing record across loaded bars (1H/2H/active TF)
+  const recordSlice = windowBars.slice(-Math.min(48, windowBars.length));
+  const pipSizeSafe = Math.max(pipPlan.pipSize, 1e-9);
+  let sumBarPips = 0;
+  let bullBars = 0;
+  for (const c of recordSlice) {
+    sumBarPips += Math.max(0, c.high - c.low) / pipSizeSafe;
+    if (c.close >= c.open) bullBars++;
+  }
+  const sampleBars = recordSlice.length;
+  const avgBarPips = sampleBars > 0 ? Math.round((sumBarPips / sampleBars) * 10) / 10 : 0;
+  const bullBiasPct = sampleBars > 0 ? Math.round((bullBars / sampleBars) * 100) : 50;
+  const projectedRoomPips = Math.round(
+    Math.max(pipPlan.tp1Pips, avgBarPips * (timeframe === '2h' ? 1.85 : timeframe === '1h' ? 1.6 : 1.35))
+  );
+  const tfTag = timeframe.toUpperCase();
+  const biasTag = bullBiasPct >= 52 ? `${bullBiasPct}% UP` : `${100 - bullBiasPct}% DN`;
+  const swingRecord: SwingHistoryRecord = {
+    sampleBars,
+    avgBarPips,
+    bullBiasPct,
+    projectedRoomPips,
+    noteEn: `${tfTag} Record (${sampleBars} bars): avg ${avgBarPips}p/bar · ${biasTag} · Room ~${projectedRoomPips}p`,
+    noteUr: `${tfTag} ریکارڈ (${sampleBars} کینڈل): اوسط ${avgBarPips}p/بار · ${biasTag} · رینج ~${projectedRoomPips}p`,
+  };
 
   const slDist = Math.abs(spot - pipPlan.slPrice);
   const tp1Dist = Math.abs(pipPlan.tp1Price - spot);
   const rrNum = slDist > 0 ? tp1Dist / slDist : 1.5;
 
   const summaryEn = isConfirmedSignal
-    ? `${playbook.strategyCode}: Confirmed ${effectiveDir === 'UP' ? 'BUY' : 'SELL'} map — Target TP1 (${pipPlan.tp1Pips}p) / TP2 (${pipPlan.tp2Pips}p), SL (${pipPlan.slPips}p)`
+    ? `${playbook.strategyCode}: Confirmed ${effectiveDir === 'UP' ? 'BUY' : 'SELL'} — TP1 +${pipPlan.tp1Pips}p ($${pipPlan.tp1Usd}) · TP2 +${pipPlan.tp2Pips}p ($${pipPlan.tp2Usd}) · TP3 +${pipPlan.tp3Pips}p · SL -${pipPlan.slPips}p`
     : planDir === 'WAIT'
-      ? `${playbook.strategyCode}: Range mapped — waiting for breakout above SESS H / OB or bounce at SESS L`
-      : `${playbook.strategyCode}: Structure leans ${effectiveDir === 'UP' ? 'BUY' : 'SELL'} — mapped preview awaiting full confirmation`;
+      ? `${playbook.strategyCode}: Mapped ${tfTag} range · ${swingRecord.noteEn}`
+      : `${playbook.strategyCode}: ${tfTag} leans ${effectiveDir === 'UP' ? 'BUY' : 'SELL'} — TP1 +${pipPlan.tp1Pips}p / TP2 +${pipPlan.tp2Pips}p / TP3 +${pipPlan.tp3Pips}p`;
 
   const summaryUr = isConfirmedSignal
-    ? `${playbook.strategyCode}: کنفرم ${effectiveDir === 'UP' ? 'بائے (UP)' : 'سیل (DOWN)'} گراف — TP1 (${pipPlan.tp1Pips}p) / TP2 (${pipPlan.tp2Pips}p)، SL (${pipPlan.slPips}p)`
+    ? `${playbook.strategyCode}: کنفرم ${effectiveDir === 'UP' ? 'بائے (BUY)' : 'سیل (SELL)'} — TP1 +${pipPlan.tp1Pips}p ($${pipPlan.tp1Usd}) · TP2 +${pipPlan.tp2Pips}p ($${pipPlan.tp2Usd}) · TP3 +${pipPlan.tp3Pips}p · SL -${pipPlan.slPips}p`
     : planDir === 'WAIT'
-      ? `${playbook.strategyCode}: گراف مارک ہے — بریک آؤٹ یا OB ری ٹیسٹ کی کنفرمیشن کا انتظار کریں`
-      : `${playbook.strategyCode}: چارٹ کا جھکاؤ ${effectiveDir === 'UP' ? 'اوپر (BUY)' : 'نیچے (SELL)'} — کنفرم ہوتے ہی انٹری`;
+      ? `${playbook.strategyCode}: ${tfTag} گراف تیار · ${swingRecord.noteUr}`
+      : `${playbook.strategyCode}: ${tfTag} جھکاؤ ${effectiveDir === 'UP' ? 'اوپر (BUY)' : 'نیچے (SELL)'} — TP1 +${pipPlan.tp1Pips}p / TP2 +${pipPlan.tp2Pips}p`;
 
   return {
     playbook,
@@ -439,6 +493,7 @@ export function buildChartBlueprint(input: {
     levels: levels.slice(0, 4),
     trendline,
     structureBreak,
+    swingRecord,
     plan: {
       isConfirmedSignal,
       direction: planDir,
@@ -446,10 +501,16 @@ export function buildChartBlueprint(input: {
       stopLoss: pipPlan.slPrice,
       tp1: pipPlan.tp1Price,
       tp2: pipPlan.tp2Price,
+      tp3: pipPlan.tp3Price,
       riskRewardLabel: `1:${rrNum.toFixed(1)}`,
       slPips: pipPlan.slPips,
       tp1Pips: pipPlan.tp1Pips,
       tp2Pips: pipPlan.tp2Pips,
+      tp3Pips: pipPlan.tp3Pips,
+      slUsd: pipPlan.slUsd,
+      tp1Usd: pipPlan.tp1Usd,
+      tp2Usd: pipPlan.tp2Usd,
+      tp3Usd: pipPlan.tp3Usd,
       lotSize,
       summaryEn,
       summaryUr,

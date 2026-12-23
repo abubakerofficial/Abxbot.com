@@ -90,7 +90,7 @@ interface LiveScannerViewProps {
 }
 
 const BINARY_TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m', '15m', '30m', '1h', '1d'];
-const FOREX_TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d'];
+const FOREX_TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1d'];
 const EXPIRY_OPTIONS = [
   { label: '5s', seconds: 5 },
   { label: '15s', seconds: 15 },
@@ -102,6 +102,7 @@ const EXPIRY_OPTIONS = [
   { label: '15m', seconds: 900 },
   { label: '30m', seconds: 1800 },
   { label: '1H', seconds: 3600 },
+  { label: '2H', seconds: 7200 },
   { label: '1D', seconds: 86400 },
 ];
 const STAKE_PRESETS = [10, 25, 50, 100];
@@ -522,7 +523,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 }`}
               >
                 <span className="sm:hidden">EMA</span>
-                <span className="hidden sm:inline">EMA 9/21</span>
+                <span className="hidden sm:inline">EMA 9/21/50</span>
               </button>
               <button
                 type="button"
@@ -953,13 +954,16 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                     E <b className="text-slate-100">{formatPrice(chartBlueprint.plan.entryPrice, asset.decimals)}</b>
                   </span>
                   <span className="text-rose-300">
-                    SL <b>{formatPrice(chartBlueprint.plan.stopLoss, asset.decimals)}</b> ({chartBlueprint.plan.slPips}p)
+                    SL <b>{formatPrice(chartBlueprint.plan.stopLoss, asset.decimals)}</b> (-{chartBlueprint.plan.slPips}p)
                   </span>
                   <span className="text-emerald-300">
-                    TP1 <b>{formatPrice(chartBlueprint.plan.tp1, asset.decimals)}</b>
+                    TP1 <b>+{chartBlueprint.plan.tp1Pips}p</b> (${chartBlueprint.plan.tp1Usd})
                   </span>
                   <span className="text-cyan-300">
-                    TP2 <b>{formatPrice(chartBlueprint.plan.tp2, asset.decimals)}</b>
+                    TP2 <b>+{chartBlueprint.plan.tp2Pips}p</b> (${chartBlueprint.plan.tp2Usd})
+                  </span>
+                  <span className="text-violet-300">
+                    TP3 <b>+{chartBlueprint.plan.tp3Pips}p</b>
                   </span>
                   <span className="text-amber-300 font-bold">
                     R:R {chartBlueprint.plan.riskRewardLabel}
@@ -967,9 +971,17 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
-                <span className={`text-slate-300 ${lang === 'ur' ? 'urdu-text' : ''}`}>
-                  {lang === 'ur' ? chartBlueprint.plan.summaryUr : chartBlueprint.plan.summaryEn}
-                </span>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 min-w-0">
+                  <span className={`text-slate-300 ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                    {lang === 'ur' ? chartBlueprint.plan.summaryUr : chartBlueprint.plan.summaryEn}
+                  </span>
+                  <span
+                    data-testid="swing-history-record"
+                    className={`px-1.5 py-0.5 rounded-[3px] bg-violet-950/70 border border-violet-400/40 text-violet-200 font-mono text-[9.5px] font-bold shrink-0 ${lang === 'ur' ? 'urdu-text' : ''}`}
+                  >
+                    {lang === 'ur' ? chartBlueprint.swingRecord.noteUr : chartBlueprint.swingRecord.noteEn}
+                  </span>
+                </div>
                 {newsReaction.status !== 'NONE' && (
                   <button
                     type="button"

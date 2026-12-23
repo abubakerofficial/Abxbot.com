@@ -76,9 +76,10 @@ const DEFAULT_FX_CAPS: Record<Timeframe, number> = {
   '5m': 24,
   '15m': 40,
   '30m': 52,
-  '1h': 65,
-  '4h': 110,
-  '1d': 180,
+  '1h': 68,
+  '2h': 92,
+  '4h': 115,
+  '1d': 185,
 };
 
 const GOLD_CAPS: Record<Timeframe, number> = {
@@ -87,9 +88,10 @@ const GOLD_CAPS: Record<Timeframe, number> = {
   '5m': 95,
   '15m': 150,
   '30m': 200,
-  '1h': 260,
-  '4h': 450,
-  '1d': 750,
+  '1h': 280,
+  '2h': 360,
+  '4h': 460,
+  '1d': 760,
 };
 
 const SILVER_CAPS: Record<Timeframe, number> = {
@@ -98,9 +100,10 @@ const SILVER_CAPS: Record<Timeframe, number> = {
   '5m': 48,
   '15m': 75,
   '30m': 98,
-  '1h': 120,
-  '4h': 200,
-  '1d': 320,
+  '1h': 130,
+  '2h': 168,
+  '4h': 210,
+  '1d': 330,
 };
 
 const OIL_CAPS: Record<Timeframe, number> = {
@@ -109,9 +112,10 @@ const OIL_CAPS: Record<Timeframe, number> = {
   '5m': 65,
   '15m': 105,
   '30m': 140,
-  '1h': 180,
-  '4h': 320,
-  '1d': 520,
+  '1h': 190,
+  '2h': 255,
+  '4h': 330,
+  '1d': 530,
 };
 
 const BTC_CAPS: Record<Timeframe, number> = {
@@ -120,9 +124,10 @@ const BTC_CAPS: Record<Timeframe, number> = {
   '5m': 480,
   '15m': 780,
   '30m': 1080,
-  '1h': 1400,
-  '4h': 2400,
-  '1d': 4000,
+  '1h': 1450,
+  '2h': 1920,
+  '4h': 2450,
+  '1d': 4100,
 };
 
 const ETH_CAPS: Record<Timeframe, number> = {
@@ -131,9 +136,10 @@ const ETH_CAPS: Record<Timeframe, number> = {
   '5m': 380,
   '15m': 600,
   '30m': 850,
-  '1h': 1100,
-  '4h': 1900,
-  '1d': 3200,
+  '1h': 1150,
+  '2h': 1480,
+  '4h': 1950,
+  '1d': 3250,
 };
 
 export function getInstrumentPipSpec(symbol: string, entryPrice: number): InstrumentPipSpec {
@@ -187,6 +193,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
         '15m': 160,
         '30m': 220,
         '1h': 280,
+        '2h': 380,
         '4h': 480,
         '1d': 800,
       },
@@ -214,6 +221,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
         '15m': 240,
         '30m': 330,
         '1h': 420,
+        '2h': 560,
         '4h': 720,
         '1d': 1200,
       },
@@ -279,6 +287,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
         '15m': 170,
         '30m': 230,
         '1h': 300,
+        '2h': 410,
         '4h': 520,
         '1d': 850,
       },
@@ -372,8 +381,23 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
     rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * 2.5 + spreadPriceBuffer * 1.5));
   }
 
+  // True 1H / 2H / 4H Swing Floor: prevents tiny 6–9 pip ($1) targets on multi-hour Forex trades
+  const tfSwingFactor =
+    timeframe === '1d'
+      ? 0.42
+      : timeframe === '4h'
+        ? 0.34
+        : timeframe === '2h'
+          ? 0.27
+          : timeframe === '1h'
+            ? 0.22
+            : timeframe === '30m'
+              ? 0.16
+              : 0;
+  const swingMinSlFloor = tfSwingFactor > 0 ? Math.max(spec.minSlPips, maxSafeSl * tfSwingFactor) : spec.minSlPips;
+
   const rawSlPips = rawSlDistance / spec.pipSize;
-  const effectiveMinSlPips = Math.max(spec.minSlPips, spreadFloorPips);
+  const effectiveMinSlPips = Math.max(swingMinSlFloor, spreadFloorPips);
   const wasSlCapped = rawSlPips > maxSafeSl;
   const clampedSlPips = Math.max(effectiveMinSlPips, Math.min(maxSafeSl, rawSlPips));
   const slDistance = clampedSlPips * spec.pipSize;
@@ -438,18 +462,26 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
     const structDist = isUp ? structTargetPrice - entryPrice : entryPrice - structTargetPrice;
     const frontRunBuffer = spec.pipSize * 1.5;
     const usableStructDist = structDist - frontRunBuffer;
-    const isLongerTf = timeframe === '15m' || timeframe === '30m' || timeframe === '1h' || timeframe === '4h' || timeframe === '1d';
-    const maxStructTp2 = slDistance * (isLongerTf ? 5.2 : 3.8);
+    const isSwingTf = timeframe === '1h' || timeframe === '2h' || timeframe === '4h' || timeframe === '1d';
+    const isLongerTf = timeframe === '15m' || timeframe === '30m' || isSwingTf;
+    const maxStructTp2 = slDistance * (isSwingTf ? 5.8 : isLongerTf ? 5.2 : 3.8);
     if (usableStructDist > tp2Distance && usableStructDist <= maxStructTp2) {
       tp2Distance = usableStructDist;
       tp1Distance = Math.max(tp1Distance, tp2Distance * 0.52);
-      tp3Distance = Math.max(tp3Distance, tp2Distance * 1.35);
+      tp3Distance = Math.max(tp3Distance, tp2Distance * 1.38);
     } else if (usableStructDist > maxStructTp2) {
       // Structure is very far out — step TP1/TP2 smoothly outward within realistic cap
-      tp2Distance = Math.max(tp2Distance, maxStructTp2 * 0.72);
+      tp2Distance = Math.max(tp2Distance, maxStructTp2 * 0.74);
       tp1Distance = Math.max(tp1Distance, tp2Distance * 0.52);
       tp3Distance = Math.max(tp3Distance, maxStructTp2);
     }
+  }
+
+  // Ensure multi-hour swing trades (1H/2H/4H) extract meaningful swing pips (1.5R / 2.8R / 4.2R minimum)
+  if (timeframe === '1h' || timeframe === '2h' || timeframe === '4h') {
+    tp1Distance = Math.max(tp1Distance, slDistance * (timeframe === '1h' ? 1.5 : 1.65));
+    tp2Distance = Math.max(tp2Distance, slDistance * (timeframe === '1h' ? 2.75 : 3.1));
+    tp3Distance = Math.max(tp3Distance, slDistance * (timeframe === '1h' ? 4.2 : 4.8));
   }
 
   const slPrice = roundTo(isUp ? entryPrice - slDistance : entryPrice + slDistance, decimals);

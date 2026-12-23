@@ -44,6 +44,7 @@ import {
 } from './utils/indicators';
 import {
   buildPipWidgetModel,
+  isVoiceCurrentlySpeaking,
   playAlertToggleConfirmation,
   playConfirmedEntryAlert,
   playCycleSettledAlert,
@@ -55,8 +56,19 @@ import {
   renderPipWidgetCanvas,
   setVoiceActiveTradeLock,
   speakTradeVoice,
+  subscribeVoiceActivity,
   unlockAlertAudio,
 } from './utils/pipWidget';
+import {
+  clearCustomTradeTrack,
+  loadCustomTrackName,
+  loadTradeMusicEnabled,
+  saveCustomTradeTrack,
+  saveTradeMusicEnabled,
+  shouldTradeMusicBePlaying,
+  startTradeMusic,
+  stopTradeMusic,
+} from './utils/tradeMusic';
 import { startBackgroundTicker } from './utils/backgroundWorker';
 import {
   evaluateLivePattern,
@@ -239,7 +251,7 @@ function loadSavedPcWindow(): boolean {
   }
 }
 
-const VALID_URL_TIMEFRAMES = new Set<Timeframe>(['1m', '2m', '5m', '15m', '30m', '1h', '4h', '1d']);
+const VALID_URL_TIMEFRAMES = new Set<Timeframe>(['1m', '2m', '5m', '15m', '30m', '1h', '2h', '4h', '1d']);
 
 function readInitialSharedUrlState(): {
   symbol?: string;
@@ -257,7 +269,7 @@ function readInitialSharedUrlState(): {
     return {
       symbol: ALLOWED_SYMBOLS.has(rawSym) ? rawSym : undefined,
       timeframe: VALID_URL_TIMEFRAMES.has(rawTf) ? rawTf : undefined,
-      expirySeconds: Number.isFinite(rawExp) && rawExp >= 5 && rawExp <= 3600 ? Math.floor(rawExp) : undefined,
+      expirySeconds: Number.isFinite(rawExp) && rawExp >= 5 && rawExp <= 86400 ? Math.floor(rawExp) : undefined,
       marketFilter:
         rawMode === 'otc' || rawMode === 'forex' || rawMode === 'all'
           ? (rawMode as MarketFilterMode)
@@ -340,6 +352,9 @@ export default function App() {
       return true;
     }
   });
+  const [tradeMusicEnabled, setTradeMusicEnabled] = useState<boolean>(() => loadTradeMusicEnabled());
+  const [customMusicName, setCustomMusicName] = useState<string | null>(() => loadCustomTrackName());
+  const [isVoiceSpeaking, setIsVoiceSpeaking] = useState<boolean>(() => isVoiceCurrentlySpeaking());
   const [soundAlerts, setSoundAlerts] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('ab_bot_sound_alerts_v1');
@@ -649,6 +664,56 @@ export default function App() {
     setVoiceActiveTradeLock(isTradeLocked);
     setAutoUpdateTradeActive(Boolean(anyActiveUserTrade));
   }, [anyActiveUserTrade, tradeCycle.phase]);
+
+  // Subscribe to male voice activity so motivational music waits silently during the call and plays right after!
+  useEffect(() => {
+    const unsub = subscribeVoiceActivity((speaking) => {
+      setIsVoiceSpeaking(speaking);
+    });
+    return unsub;
+  }, []);
+
+  // Automatically start trade music after voice finishes on an active trade; stop immediately when trade closes!
+  const isTradeRunningForMusic = Boolean(anyActiveUserTrade || tradeCycle.phase === 'LOCKED');
+  useEffect(() => {
+    const shouldPlay = shouldTradeMusicBePlaying({
+      enabled: tradeMusicEnabled,
+      hasActiveTrade: isTradeRunningForMusic,
+      voiceSpeaking: isVoiceSpeaking,
+    });
+    if (shouldPlay) {
+      void startTradeMusic();
+    } else {
+      stopTradeMusic(!isTradeRunningForMusic);
+    }
+  }, [tradeMusicEnabled, isTradeRunningForMusic, isVoiceSpeaking]);
+
+  useEffect(() => () => stopTradeMusic(true), []);
+
+  const handleToggleTradeMusic = useCallback(() => {
+    unlockAlertAudio();
+    setTradeMusicEnabled((prev) => {
+      const next = !prev;
+      saveTradeMusicEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const handleUploadCustomMusic = useCallback(async (file: File) => {
+    try {
+      const name = await saveCustomTradeTrack(file);
+      setCustomMusicName(name);
+      setTradeMusicEnabled(true);
+      saveTradeMusicEnabled(true);
+    } catch {
+      // ignore invalid file / unavailable storage
+    }
+  }, []);
+
+  const handleClearCustomMusic = useCallback(async () => {
+    await clearCustomTradeTrack();
+    setCustomMusicName(null);
+  }, []);
 
   const lastSettledTrade = useMemo(() => {
     const onSymbol = trades.find(
@@ -3589,6 +3654,11 @@ export default function App() {
               onToggleSoundAlerts={handleToggleSoundAlerts}
               voiceAlerts={voiceAlerts}
               onToggleVoiceAlerts={handleToggleVoiceAlerts}
+              tradeMusicEnabled={tradeMusicEnabled}
+              onToggleTradeMusic={handleToggleTradeMusic}
+              customMusicName={customMusicName}
+              onUploadCustomMusic={(file) => void handleUploadCustomMusic(file)}
+              onClearCustomMusic={() => void handleClearCustomMusic()}
               onScanNow={() => void handleScanLiveChart(false)}
               activeTrade={activeTrade}
               lastSettledTrade={lastSettledTrade}

@@ -102,6 +102,14 @@ function getCycleThresholds(expirySeconds: number, isOtc: boolean) {
       verifyMs: expirySeconds <= 30 ? 250 : expirySeconds <= 60 ? 400 : 700,
     };
   }
+  if (expirySeconds >= 3600) {
+    return {
+      minWeightedScore: 64,
+      minConfidence: 67,
+      minChecks: 3,
+      verifyMs: 450,
+    };
+  }
   return {
     minWeightedScore: expirySeconds >= 300 ? 68 : expirySeconds <= 30 ? 64 : 65,
     minConfidence: 69,
@@ -164,7 +172,7 @@ export function lockGeminiSignalCycle(
   nowMs = Date.now()
 ): TradeCycleState {
   const isOtcAsset = /\(OTC\)/i.test(signal.asset);
-  const minWeightedScore = isOtcAsset ? 50 : expirySeconds >= 300 ? 67 : 64;
+  const minWeightedScore = isOtcAsset ? 50 : expirySeconds >= 3600 ? 64 : expirySeconds >= 300 ? 67 : 64;
   if (
     state.phase === 'LOCKED' ||
     state.phase === 'GET_READY' ||

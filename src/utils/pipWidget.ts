@@ -1027,6 +1027,31 @@ let calmQueueState = createCalmAlertQueueState();
 let safetySpeakTimer: number | null = null;
 let lastChimePlayedAt = 0;
 let voiceActiveTradeLock = false;
+const voiceActivityListeners = new Set<(speaking: boolean) => void>();
+let lastEmittedVoiceSpeaking = false;
+
+function emitVoiceSpeaking(speaking: boolean): void {
+  if (lastEmittedVoiceSpeaking === speaking) return;
+  lastEmittedVoiceSpeaking = speaking;
+  voiceActivityListeners.forEach((fn) => {
+    try {
+      fn(speaking);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+export function subscribeVoiceActivity(listener: (speaking: boolean) => void): () => void {
+  voiceActivityListeners.add(listener);
+  return () => {
+    voiceActivityListeners.delete(listener);
+  };
+}
+
+export function isVoiceCurrentlySpeaking(): boolean {
+  return Boolean(calmQueueState.active || isVoiceFetchInFlight);
+}
 
 export function setVoiceActiveTradeLock(locked: boolean): void {
   voiceActiveTradeLock = locked;
@@ -1036,6 +1061,7 @@ export function resetVoiceQueueForTesting(): void {
   calmQueueState = createCalmAlertQueueState();
   lastChimePlayedAt = 0;
   voiceActiveTradeLock = false;
+  lastEmittedVoiceSpeaking = false;
 }
 
 function shouldPlayChime(priority: AlertPriorityEvent): boolean {
@@ -1073,6 +1099,8 @@ function finishActiveVoiceAndFlush(): void {
     window.setTimeout(() => {
       dispatchVoicePlayback(nextToSpeak.text, nextToSpeak.lang, false);
     }, 220);
+  } else {
+    emitVoiceSpeaking(false);
   }
 }
 
@@ -1228,6 +1256,7 @@ function playWavBase64(base64: string, forceCancel = false): Promise<boolean> {
 
 function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolean): void {
   if (typeof window === 'undefined') return;
+  emitVoiceSpeaking(true);
   if (forceCancel) {
     stopAllSpeechOverlap();
   }

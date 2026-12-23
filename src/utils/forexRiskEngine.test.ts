@@ -196,3 +196,30 @@ test('evaluateLivePattern blocks contradictory BUY into Bearish Wyckoff Upthrust
   assert.notEqual(readout.direction, 'UP', 'Must NEVER fire BUY/UP into a Bearish Wyckoff Upthrust sweep');
 });
 
+test('computeSmartForexPipPlan enforces meaningful 1H and 2H swing pips even during quiet ATR', () => {
+  const h1 = computeSmartForexPipPlan({
+    symbol: 'EURUSDT',
+    decimals: 5,
+    timeframe: '1h',
+    entryPrice: 1.085,
+    direction: 'UP',
+    atr14: 0.0005, // quiet 5-pip ATR
+    selectedLotSize: 0.1,
+  });
+  const h2 = computeSmartForexPipPlan({
+    symbol: 'EURUSDT',
+    decimals: 5,
+    timeframe: '2h',
+    entryPrice: 1.085,
+    direction: 'UP',
+    atr14: 0.0005,
+    selectedLotSize: 0.1,
+  });
+
+  assert.ok(h1.slPips >= 14, `Expected 1H SL floor >= 14 pips, got ${h1.slPips}`);
+  assert.ok(h1.tp1Pips >= 22, `Expected 1H TP1 >= 22 pips, got ${h1.tp1Pips}`);
+  assert.ok(h1.tp2Pips >= 40, `Expected 1H TP2 >= 40 pips, got ${h1.tp2Pips}`);
+  assert.ok(h2.slPips > h1.slPips, `Expected 2H SL (${h2.slPips}) > 1H SL (${h1.slPips})`);
+  assert.ok(h2.tp1Pips > h1.tp1Pips, `Expected 2H TP1 (${h2.tp1Pips}) > 1H TP1 (${h1.tp1Pips})`);
+  assert.ok(h2.tp3Pips > h2.tp2Pips && h2.tp2Pips > h2.tp1Pips);
+});

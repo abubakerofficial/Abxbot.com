@@ -9,7 +9,7 @@ import {
   type FeedSourceType,
 } from './exnessBridge.ts';
 
-export const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '20m', '30m', '1h', '4h', '1d']);
+export const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '20m', '30m', '1h', '2h', '4h', '1d']);
 
 interface FxRateCache {
   fetchedAt: number;
@@ -223,6 +223,8 @@ function mapIntervalToKrakenMinutes(interval: string): number {
       return 15;
     case '1h':
       return 60;
+    case '2h':
+      return 120;
     case '4h':
       return 240;
     case '1d':
@@ -547,6 +549,8 @@ export function getIntervalStepSeconds(interval: string): number {
       return 1800;
     case '1h':
       return 3600;
+    case '2h':
+      return 7200;
     case '4h':
       return 14400;
     case '1d':
@@ -716,6 +720,8 @@ function mapIntervalToYahoo(interval: string): { yahooInterval: string; range: s
       return { yahooInterval: '15m', range: '5d' };
     case '1h':
       return { yahooInterval: '60m', range: '1mo' };
+    case '2h':
+      return { yahooInterval: '60m', range: '2mo' };
     case '4h':
       return { yahooInterval: '60m', range: '3mo' };
     case '1d':
@@ -953,7 +959,7 @@ async function fetchMarketCandlesDataUncached(
     return { source: 'live', candles: exnessBars };
   }
 
-  // Synthesize exact 20m or 30m bars from live 5m candles when upstream lacks native interval
+  // Synthesize exact 20m, 30m or 2h bars from live lower candles when upstream lacks native interval
   if (interval === '20m' || interval === '30m') {
     const stepSec = interval === '20m' ? 1200 : 1800;
     const mult = interval === '20m' ? 4 : 6;
@@ -962,6 +968,15 @@ async function fetchMarketCandlesDataUncached(
       return {
         source: raw5m.source,
         candles: aggregateCandlesToInterval(raw5m.candles, stepSec).slice(-limit),
+      };
+    }
+  }
+  if (interval === '2h') {
+    const raw1h = await fetchMarketCandlesDataUncached(symbol, '1h', Math.min(480, limit * 2 + 6));
+    if (raw1h.candles.length >= 4) {
+      return {
+        source: raw1h.source,
+        candles: aggregateCandlesToInterval(raw1h.candles, 7200).slice(-limit),
       };
     }
   }

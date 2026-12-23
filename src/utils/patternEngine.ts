@@ -246,6 +246,8 @@ export function timeframeToSeconds(tf: Timeframe): number {
       return 1800;
     case '1h':
       return 3600;
+    case '2h':
+      return 7200;
     case '4h':
       return 14400;
     case '1d':
@@ -322,7 +324,8 @@ export function getRealisticMaxTp1Pct(assetName: string, expirySeconds: number):
   if (expirySeconds <= 900) return isCrypto ? 0.85 : 0.55;
   if (expirySeconds <= 1800) return isCrypto ? 1.35 : 0.90;
   if (expirySeconds <= 3600) return isCrypto ? 1.85 : 1.25;
-  if (expirySeconds <= 14400) return isCrypto ? 3.0 : 1.9;
+  if (expirySeconds <= 7200) return isCrypto ? 2.65 : 1.75;
+  if (expirySeconds <= 14400) return isCrypto ? 3.2 : 2.15;
   return isCrypto ? 5.0 : 3.4;
 }
 
@@ -965,6 +968,7 @@ export function evaluateLivePattern(
   // Tighten 5s/15s/30s quality gates (both OTC & Forex) to eliminate noisy 1-win/2-loss coin-flips
   // while keeping fast early triggers on CLEAN_BREAKOUT micro-impulses.
   const isOtcFastScan = isOtcMode && expirySeconds <= 60;
+  const isSwingHorizon = !isOtcMode && expirySeconds >= 3600;
   const strongChainAlign = chainDir !== 'CONFLICT' && chainMaxAligned >= 5;
   const chainEdgeRelief = strongChainAlign ? 3 : chainBonus >= 4 ? 2 : 0;
   const cleanBreakoutAligned =
@@ -979,15 +983,17 @@ export function evaluateLivePattern(
           ? cleanBreakoutAligned ? 12 : 14
           : 15
     : consecutiveLosses >= 2
-      ? 26
+      ? 24
       : experienceBoost < 0
-        ? 20
-        : isScalpHorizon
-          ? cleanBreakoutAligned ? 14 : 17
-          : 16;
+        ? 19
+        : isSwingHorizon
+          ? 13
+          : isScalpHorizon
+            ? cleanBreakoutAligned ? 14 : 17
+            : 16;
   const requiredEdge = isOtcMode
     ? Math.max(10, baseRequiredEdge - chainEdgeRelief)
-    : Math.max(13, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
+    : Math.max(isSwingHorizon ? 11 : 13, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
@@ -1123,6 +1129,7 @@ export function evaluateLivePattern(
   const snap1d = mtfMatrix?.snapshots?.find((s) => s.timeframe === '1d');
   const triggersBothOppose = Boolean(
     !isOtcFastScan &&
+      !isSwingHorizon &&
       snap2m &&
       snap1m &&
       ((isCandidateUp && snap2m.bias === 'DOWN' && snap1m.bias === 'DOWN') ||
@@ -1174,18 +1181,23 @@ export function evaluateLivePattern(
         ? !isOtcMode &&
           ((isCandidateUp && mtfMatrix.intradayBias === 'DOWN') ||
             (!isCandidateUp && mtfMatrix.intradayBias === 'UP'))
-        : mtfMatrix.alignedDirection === 'CONFLICT' ||
-          mtfWeakAlignment ||
-          triggersBothOppose ||
-          dailyOpposesCandidate ||
-          (isCandidateUp &&
-            (mtfMatrix.alignedDirection === 'DOWN' ||
-              mtfMatrix.macroBias === 'DOWNTREND' ||
-              mtfMatrix.intradayBias === 'DOWN')) ||
-          (!isCandidateUp &&
-            (mtfMatrix.alignedDirection === 'UP' ||
-              mtfMatrix.macroBias === 'UPTREND' ||
-              mtfMatrix.intradayBias === 'UP')))
+        : isSwingHorizon
+          ? mtfWeakAlignment ||
+            dailyOpposesCandidate ||
+            (isCandidateUp && mtfMatrix.macroBias === 'DOWNTREND') ||
+            (!isCandidateUp && mtfMatrix.macroBias === 'UPTREND')
+          : mtfMatrix.alignedDirection === 'CONFLICT' ||
+            mtfWeakAlignment ||
+            triggersBothOppose ||
+            dailyOpposesCandidate ||
+            (isCandidateUp &&
+              (mtfMatrix.alignedDirection === 'DOWN' ||
+                mtfMatrix.macroBias === 'DOWNTREND' ||
+                mtfMatrix.intradayBias === 'DOWN')) ||
+            (!isCandidateUp &&
+              (mtfMatrix.alignedDirection === 'UP' ||
+                mtfMatrix.macroBias === 'UPTREND' ||
+                mtfMatrix.intradayBias === 'UP')))
   );
 
   const intelOpposesUp = Boolean(
@@ -1238,6 +1250,7 @@ export function evaluateLivePattern(
 
   const closedBarOpposesCandidate = Boolean(
     !isOtcFastScan &&
+      !isSwingHorizon &&
       recentCandles.length >= 4 &&
       closedCandle &&
       !hasVerifiedReversal &&
@@ -1246,6 +1259,7 @@ export function evaluateLivePattern(
   );
   const twoClosedBarsOpposeCandidate = Boolean(
     !isOtcFastScan &&
+      !isSwingHorizon &&
       recentCandles.length >= 4 &&
       closedCandle &&
       priorClosedCandle &&
@@ -1328,7 +1342,7 @@ export function evaluateLivePattern(
   const chainScoreRelief = strongChainAlign ? 2 : 0;
   const minWeightedScore = isOtcMode
     ? Math.max(52, (expirySeconds <= 30 ? 55 : expirySeconds <= 60 ? 57 : 60) - chainScoreRelief)
-    : (expirySeconds >= 300 ? 69 : expirySeconds <= 30 ? 64 : 66) - chainScoreRelief;
+    : (isSwingHorizon ? 64 : expirySeconds >= 300 ? 69 : expirySeconds <= 30 ? 64 : 66) - chainScoreRelief;
   const blockedByWeightedThreshold = Boolean(
     recentCandles.length >= 16 && weightedConsensus.score < minWeightedScore
   );
@@ -1838,9 +1852,11 @@ export function evaluateLivePattern(
       : expirySeconds <= 60
         ? 60
         : 65
-    : isScalpHorizon
-      ? 69
-      : 72;
+    : isSwingHorizon
+      ? 68
+      : isScalpHorizon
+        ? 69
+        : 72;
   const isConfirmed = checksPassed >= minConfirmedChecks && confidence >= minConfirmedConfidence;
   const grade: LivePatternReadout['grade'] = isConfirmed ? 'A+ CONFIRMED' : 'STRONG';
   const topFactors = (isUp ? bullReasons : bearReasons).slice(0, 4);
@@ -1880,10 +1896,19 @@ export function evaluateLivePattern(
   const entryPrice = technical.currentPrice;
   const priceDec = inferPriceDecimals(entryPrice);
   const robustAtr14 = computeRobustTrimmedAtr(recentCandles, technical.atr14);
+  const liquidityPoolTarget = isUp
+    ? Math.max(technical.resistanceLevel, technical.bollingerUpper || 0)
+    : Math.min(technical.supportLevel, technical.bollingerLower > 0 ? technical.bollingerLower : technical.supportLevel);
+  const swingPlanTf: Timeframe =
+    isSwingHorizon && (timeframe === '1m' || timeframe === '2m' || timeframe === '5m' || timeframe === '15m')
+      ? expirySeconds >= 7200
+        ? '2h'
+        : '1h'
+      : timeframe;
   const smartPlan = computeSmartForexPipPlan({
     symbol: assetName,
     decimals: priceDec,
-    timeframe,
+    timeframe: swingPlanTf,
     entryPrice,
     direction: isUp ? 'UP' : 'DOWN',
     atr14: robustAtr14 > 0 ? robustAtr14 : technical.atr14,
@@ -1900,6 +1925,7 @@ export function evaluateLivePattern(
     mtfAligned: Boolean(mtfMatrix && mtfMatrix.alignedDirection === (isUp ? 'UP' : 'DOWN')),
     orderflowAligned: Boolean(orderflow && orderflow.orderflowBias === (isUp ? 'UP' : 'DOWN')),
     selectedLotSize: 0.1,
+    liquidityPoolTarget: liquidityPoolTarget > 0 ? liquidityPoolTarget : undefined,
     weightedScore: weightedConsensus.score,
   });
   const stopLoss = smartPlan.slPrice;

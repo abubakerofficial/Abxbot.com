@@ -67,7 +67,7 @@ export function formatPktChartTime(
 
   if (timeframe === '1d') return `${dd}/${mm}`;
   if (includeDate) return `${dd}/${mm} ${h12}:${mins} ${ampm}`;
-  if (timeframe === '1h' || timeframe === '4h') return `${dd}/${mm} ${h12}${ampm}`;
+  if (timeframe === '1h' || timeframe === '2h' || timeframe === '4h') return `${dd}/${mm} ${h12}${ampm}`;
   return `${h12}:${mins} ${ampm}`;
 }
 
@@ -164,6 +164,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       return {
         ema9Base: [] as number[],
         ema21Base: [] as number[],
+        ema50Base: [] as number[],
+        vwapBase: [] as number[],
         bbUpperBase: [] as number[],
         bbLowerBase: [] as number[],
       };
@@ -171,6 +173,18 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     const allCloses = candles.map((c) => c.close);
     const ema9Base = calculateEMA(allCloses, 9);
     const ema21Base = calculateEMA(allCloses, 21);
+    const ema50Base = calculateEMA(allCloses, 50);
+    const vwapBase: number[] = new Array(candles.length);
+    let cumPv = 0;
+    let cumVol = 0;
+    for (let i = 0; i < candles.length; i++) {
+      const c = candles[i];
+      const typical = (c.high + c.low + c.close) / 3;
+      const vol = Math.max(0.0001, c.volume > 0 ? c.volume : 1);
+      cumPv += typical * vol;
+      cumVol += vol;
+      vwapBase[i] = cumPv / cumVol;
+    }
     const bbUpperBase: number[] = new Array(candles.length);
     const bbLowerBase: number[] = new Array(candles.length);
     for (let i = 0; i < candles.length; i++) {
@@ -179,7 +193,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       bbUpperBase[i] = bb.upper;
       bbLowerBase[i] = bb.lower;
     }
-    return { ema9Base, ema21Base, bbUpperBase, bbLowerBase };
+    return { ema9Base, ema21Base, ema50Base, vwapBase, bbUpperBase, bbLowerBase };
   }, [candles]);
 
   const sliceRange = useMemo(
@@ -423,6 +437,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
 
           const ema9All = cachedInd.ema9Base;
           const ema21All = cachedInd.ema21Base;
+          const ema50All = cachedInd.ema50Base;
+          const vwapAll = cachedInd.vwapBase;
           const bbUpperAll = cachedInd.bbUpperBase;
           const bbLowerAll = cachedInd.bbLowerBase;
 
@@ -785,11 +801,11 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
             ctx.fillRect(x - bodyWidth / 2, top, bodyWidth, bodyH);
           }
 
-          // EMA lines
+          // EMA 9 / 21 / 50 + Institutional VWAP curves
           if (drawEma && visibleCandles.length > 1 && ema9All.length >= offset + visibleCandles.length) {
-            const drawLine = (series: number[], stroke: string) => {
+            const drawLine = (series: number[], stroke: string, lineWidth = 1.45) => {
               ctx.strokeStyle = stroke;
-              ctx.lineWidth = 1.5;
+              ctx.lineWidth = lineWidth;
               ctx.beginPath();
               for (let i = 0; i < visibleCandles.length; i++) {
                 const x = indexToX(i);
@@ -799,8 +815,26 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               }
               ctx.stroke();
             };
-            drawLine(ema9All, '#F59E0B');
-            drawLine(ema21All, '#38BDF8');
+            drawLine(ema9All, '#F59E0B', 1.35);
+            drawLine(ema21All, '#38BDF8', 1.45);
+            if (ema50All.length >= offset + visibleCandles.length) {
+              drawLine(ema50All, '#A78BFA', 1.6);
+            }
+          }
+          if (drawMT5Map && visibleCandles.length > 2 && vwapAll.length >= offset + visibleCandles.length) {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
+            ctx.lineWidth = 1.25;
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            for (let i = 0; i < visibleCandles.length; i++) {
+              const x = indexToX(i);
+              const y = priceToY(vwapAll[offset + i]);
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+            ctx.restore();
           }
 
           // MT5 Projected Position Box (Entry → SL / TP1 / TP2) + Future Path Arrow
@@ -849,14 +883,33 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               ctx.textAlign = 'right';
               ctx.fillText(text, rightEdgeX - 2, y < entryY ? Math.max(padTop + 9, y - 2) : Math.min(padTop + priceAreaH - 2, y + 9));
             };
-            drawProjLine(slY, '#ff3b5c', `SL ${formatPrice(p.stopLoss, currAsset.decimals)}`, '#FDA4AF');
-            drawProjLine(tp1Y, '#00ff9c', `TP1 ${formatPrice(p.tp1, currAsset.decimals)}`, '#6EE7B7');
-            if (Math.abs(tp2Y - tp1Y) > 14 && tp2Y >= padTop + 6 && tp2Y <= padTop + priceAreaH - 6) {
+            const tp3Y = Math.max(padTop + 4, Math.min(padTop + priceAreaH - 4, priceToY(p.tp3)));
+            drawProjLine(
+              slY,
+              '#ff3b5c',
+              boxW >= 82 ? `SL ${formatPrice(p.stopLoss, currAsset.decimals)} (-${p.slPips}p)` : `SL -${p.slPips}p`,
+              '#FDA4AF'
+            );
+            drawProjLine(
+              tp1Y,
+              '#00ff9c',
+              boxW >= 82 ? `TP1 ${formatPrice(p.tp1, currAsset.decimals)} (+${p.tp1Pips}p)` : `TP1 +${p.tp1Pips}p`,
+              '#6EE7B7'
+            );
+            if (Math.abs(tp2Y - tp1Y) > 13 && tp2Y >= padTop + 6 && tp2Y <= padTop + priceAreaH - 6) {
               drawProjLine(
                 tp2Y,
                 '#00e5ff',
-                boxW >= 78 ? `TP2 ${formatPrice(p.tp2, currAsset.decimals)}` : 'TP2',
+                boxW >= 82 ? `TP2 +${p.tp2Pips}p` : 'TP2',
                 '#67E8F9'
+              );
+            }
+            if (Math.abs(tp3Y - tp2Y) > 13 && tp3Y >= padTop + 6 && tp3Y <= padTop + priceAreaH - 6) {
+              drawProjLine(
+                tp3Y,
+                '#a78bfa',
+                boxW >= 82 ? `TP3 +${p.tp3Pips}p` : 'TP3',
+                '#DDD6FE'
               );
             }
 
@@ -1476,7 +1529,11 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
             <>
               <span className="hidden 2xl:inline text-amber-400">EMA 9</span>
               <span className="hidden 2xl:inline text-sky-400">EMA 21</span>
+              <span className="hidden 2xl:inline text-violet-400">EMA 50</span>
             </>
+          )}
+          {showMT5Map && (
+            <span className="hidden 2xl:inline text-cyan-300">VWAP</span>
           )}
         </div>
       )}
@@ -1523,6 +1580,22 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               }`}
             >
               1H
+            </button>
+            <button
+              type="button"
+              data-testid="chart-zoom-2h-btn"
+              onClick={() => {
+                onSelectTimeframe('2h');
+                setVisibleCount(60);
+                setPanOffset(0);
+              }}
+              className={`px-1.5 py-1 rounded text-[10px] font-mono font-bold cursor-pointer transition-colors ${
+                timeframe === '2h'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              2H
             </button>
             <button
               type="button"
