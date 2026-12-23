@@ -1257,13 +1257,16 @@ export function evaluateLivePattern(
       ((isCandidateUp && clvBias === 'BEAR' && closedCandle.close < closedCandle.open) ||
         (!isCandidateUp && clvBias === 'BULL' && closedCandle.close > closedCandle.open))
   );
+  const hasSnapbackInCandidateDir =
+    (isCandidateUp && microImpulse.state === 'SNAPBACK_REVERSAL_UP') ||
+    (!isCandidateUp && microImpulse.state === 'SNAPBACK_REVERSAL_DOWN');
   const twoClosedBarsOpposeCandidate = Boolean(
-    !isOtcFastScan &&
-      !isSwingHorizon &&
+    !isSwingHorizon &&
       recentCandles.length >= 4 &&
       closedCandle &&
       priorClosedCandle &&
       !hasVerifiedReversal &&
+      !(isOtcFastScan && hasSnapbackInCandidateDir) &&
       ((isCandidateUp &&
         closedCandle.close < closedCandle.open &&
         priorClosedCandle.close < priorClosedCandle.open &&

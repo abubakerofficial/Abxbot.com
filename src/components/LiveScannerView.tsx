@@ -89,21 +89,15 @@ interface LiveScannerViewProps {
   onOpenNewsAlerts?: () => void;
 }
 
-const BINARY_TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m', '15m', '30m', '1h', '1d'];
+const BINARY_TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m'];
 const FOREX_TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1d'];
 const EXPIRY_OPTIONS = [
   { label: '5s', seconds: 5 },
-  { label: '15s', seconds: 15 },
+  { label: '10s', seconds: 10 },
   { label: '30s', seconds: 30 },
   { label: '1m', seconds: 60 },
   { label: '2m', seconds: 120 },
   { label: '5m', seconds: 300 },
-  { label: '10m', seconds: 600 },
-  { label: '15m', seconds: 900 },
-  { label: '30m', seconds: 1800 },
-  { label: '1H', seconds: 3600 },
-  { label: '2H', seconds: 7200 },
-  { label: '1D', seconds: 86400 },
 ];
 const STAKE_PRESETS = [10, 25, 50, 100];
 const FOREX_LOT_PRESETS = [0.01, 0.05, 0.1, 0.5, 1.0];
@@ -913,6 +907,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               feedTelemetry={feedTelemetry}
               blueprint={chartBlueprint}
               showMT5Map={showMT5Map}
+              hideMacroTimeframeButtons={!isForexMode}
             />
           )}
 

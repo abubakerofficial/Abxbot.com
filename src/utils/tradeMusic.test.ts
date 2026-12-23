@@ -1,26 +1,27 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldTradeMusicBePlaying } from './tradeMusic';
+import test from 'node:test';
+import { shouldTradeMusicBePlaying, TRADE_MUSIC_SRC } from './tradeMusic.ts';
 
-test('shouldTradeMusicBePlaying waits silently while voice call is speaking', () => {
-  assert.equal(
-    shouldTradeMusicBePlaying({ enabled: true, hasActiveTrade: true, voiceSpeaking: true }),
-    false
-  );
+test('TRADE_MUSIC_SRC points to extracted uploaded trade beat MP3', () => {
+  assert.equal(TRADE_MUSIC_SRC, '/audio/trade-beat.mp3');
 });
 
-test('shouldTradeMusicBePlaying starts immediately once voice finishes on active trade', () => {
+test('shouldTradeMusicBePlaying plays only when enabled, trade is running, and voice is silent', () => {
   assert.equal(
     shouldTradeMusicBePlaying({ enabled: true, hasActiveTrade: true, voiceSpeaking: false }),
     true
   );
-});
-
-test('shouldTradeMusicBePlaying stops when trade finishes or music toggle is OFF', () => {
+  // Waits silently while male voice call is speaking
+  assert.equal(
+    shouldTradeMusicBePlaying({ enabled: true, hasActiveTrade: true, voiceSpeaking: true }),
+    false
+  );
+  // Stops when trade closes
   assert.equal(
     shouldTradeMusicBePlaying({ enabled: true, hasActiveTrade: false, voiceSpeaking: false }),
     false
   );
+  // Stays muted when user toggled Music OFF
   assert.equal(
     shouldTradeMusicBePlaying({ enabled: false, hasActiveTrade: true, voiceSpeaking: false }),
     false

@@ -106,3 +106,40 @@ test('evaluateOpenTradeReversal triggers early CANCEL alert on 1H Forex DOWN tra
   assert.match(res.voiceEn, /Cancel your trade now/i);
 });
 
+test('evaluateOpenTradeReversal never interrupts Quotex OTC / short binary trades mid-trade', () => {
+  const res = evaluateOpenTradeReversal({
+    assetName: 'EUR/USD (OTC)',
+    mode: 'binary',
+    direction: 'UP',
+    entryPrice: 1.085,
+    currentPrice: 1.082,
+    atr14: 0.001,
+    elapsedMs: 15_000,
+    expirySeconds: 60,
+    decimals: 5,
+    marketSignalFlip: 'DOWN',
+    recentCandles: [
+      bar(1.085, 1.0851, 1.0835, 1.0836, 1),
+      bar(1.0836, 1.0837, 1.0819, 1.082, 2),
+    ],
+  });
+  assert.equal(res.level, 'NONE');
+});
+
+test('evaluateOpenTradeReversal ignores 1-candle pullback noise on Forex trades', () => {
+  const res = evaluateOpenTradeReversal({
+    assetName: 'EUR/USD',
+    mode: 'forex',
+    direction: 'UP',
+    entryPrice: 1.085,
+    currentPrice: 1.0838, // 24% of 50-pip SL on a single pullback bar
+    stopLoss: 1.08,
+    atr14: 0.002,
+    elapsedMs: 25_000,
+    expirySeconds: 3600,
+    decimals: 5,
+    marketSignalFlip: 'DOWN',
+    recentCandles: [bar(1.085, 1.0852, 1.0836, 1.0838, 1)],
+  });
+  assert.equal(res.level, 'NONE');
+});

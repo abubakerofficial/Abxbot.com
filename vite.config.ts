@@ -71,6 +71,7 @@ export default defineConfig(() => {
             '**/registerSW.js',
             '**/index.html',
             '**/assets/aistudio/**',
+            '**/audio/**',
           ],
           navigateFallback: null,
           runtimeCaching: [

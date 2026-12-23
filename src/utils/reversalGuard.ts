@@ -15,6 +15,7 @@ export interface ReversalCheckInput {
   expirySeconds: number;
   decimals?: number;
   marketSignalFlip?: TradeDirection | null;
+  mode?: 'binary' | 'forex';
 }
 
 export interface ReversalAlertResult {
@@ -62,17 +63,18 @@ export function evaluateOpenTradeReversal(input: ReversalCheckInput): ReversalAl
     expirySeconds,
     decimals = 5,
     marketSignalFlip = null,
+    mode,
   } = input;
 
   if (entryPrice <= 0 || currentPrice <= 0) return NO_REVERSAL;
 
-  // Brief grace period after entry so normal entry spread never triggers false exit alarms
-  const minGraceMs =
-    expirySeconds <= 30
-      ? Math.max(3000, Math.round(expirySeconds * 200))
-      : expirySeconds <= 180
-        ? 7000
-        : 10_000;
+  // Never interrupt running Quotex OTC / short binary trades (<= 5m) with mid-trade cancel alarms.
+  if (mode === 'binary' || expirySeconds <= 300) {
+    return NO_REVERSAL;
+  }
+
+  // Longer grace period on Forex trades so normal entry spread & initial retracements never trigger false exit alarms
+  const minGraceMs = expirySeconds >= 3600 ? 20_000 : 15_000;
   if (elapsedMs < minGraceMs) return NO_REVERSAL;
 
   const isUp = direction === 'UP';
@@ -121,11 +123,12 @@ export function evaluateOpenTradeReversal(input: ReversalCheckInput): ReversalAl
   const priceText = currentPrice.toFixed(Math.max(2, Math.min(5, decimals)));
   const signalFlipped = Boolean(marketSignalFlip && marketSignalFlip === oppositeDirection);
 
+  // Require genuine multi-bar adverse structure on Forex so 1-candle pullback noise never stops a healthy trade
   const hardReversal =
-    (signalFlipped && adversePctOfSl >= 20 && opposingCandles >= 1) ||
-    (adversePctOfSl >= 50 && (opposingCandles >= 2 || strongOpposingBody)) ||
-    (adversePctOfSl >= 65 && opposingCandles >= 1) ||
-    adversePctOfSl >= 80;
+    (signalFlipped && adversePctOfSl >= 30 && opposingCandles >= 2) ||
+    (adversePctOfSl >= 65 && opposingCandles >= 2) ||
+    (adversePctOfSl >= 75 && opposingCandles >= 1 && strongOpposingBody) ||
+    adversePctOfSl >= 88;
 
   if (hardReversal) {
     return {
@@ -143,7 +146,7 @@ export function evaluateOpenTradeReversal(input: ReversalCheckInput): ReversalAl
     };
   }
 
-  if (adversePctOfSl >= 35 && (opposingCandles >= 1 || strongOpposingBody || signalFlipped)) {
+  if (adversePctOfSl >= 48 && opposingCandles >= 2) {
     return {
       level: 'CAUTION',
       adverseDistance,

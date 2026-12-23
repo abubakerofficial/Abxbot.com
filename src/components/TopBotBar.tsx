@@ -20,7 +20,6 @@ import {
   ShieldAlert,
   Smartphone,
   TrendingUp,
-  Upload,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -63,17 +62,11 @@ import { rankAndQueueIncomingSignals } from '../utils/signalQueue';
 
 const EXPIRY_HORIZONS = [
   { label: '5s', seconds: 5 },
-  { label: '15s', seconds: 15 },
+  { label: '10s', seconds: 10 },
   { label: '30s', seconds: 30 },
   { label: '1m', seconds: 60 },
   { label: '2m', seconds: 120 },
   { label: '5m', seconds: 300 },
-  { label: '10m', seconds: 600 },
-  { label: '15m', seconds: 900 },
-  { label: '30m', seconds: 1800 },
-  { label: '1H', seconds: 3600 },
-  { label: '2H', seconds: 7200 },
-  { label: '1D', seconds: 86400 },
 ];
 
 const FOREX_TOP_TIMEFRAMES: ReadonlyArray<{ tf: Timeframe; label: string }> = [
@@ -122,9 +115,6 @@ interface TopBotBarProps {
   onToggleVoiceAlerts: () => void;
   tradeMusicEnabled?: boolean;
   onToggleTradeMusic?: () => void;
-  customMusicName?: string | null;
-  onUploadCustomMusic?: (file: File) => void;
-  onClearCustomMusic?: () => void;
   onScanNow: () => void;
   activeTrade: TradeRecord | null;
   lastSettledTrade: TradeRecord | null;
@@ -178,9 +168,6 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   onToggleVoiceAlerts,
   tradeMusicEnabled = true,
   onToggleTradeMusic,
-  customMusicName = null,
-  onUploadCustomMusic,
-  onClearCustomMusic,
   onScanNow,
   activeTrade,
   lastSettledTrade,
@@ -616,40 +603,57 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             );
           })()}
 
-          {/* Always-visible 1s | 1m | 5m | 15m | 20m | 30m | 1H Live Horizon Pulse Strip (Mobile + Desktop) */}
+          {/* Always-visible Live Horizon Pulse Strip (OTC: 1s|1m|2m|5m, Forex: 1s|1m|5m|15m|20m|30m|1H) */}
           <div
             data-testid="live-horizon-pulse"
             className="inline-flex flex-wrap items-center gap-1 max-w-full"
           >
             {(() => {
               const chain = multiHorizon?.candleChain;
-              const chainItems = [
-                { label: '1s', bias: effective1sBias },
-                {
-                  label: '1m',
-                  bias: chain?.find((c) => c.label === '1m')?.bias ?? effective1sBias,
-                },
-                {
-                  label: '5m',
-                  bias: chain?.find((c) => c.label === '5m')?.bias ?? badge5m,
-                },
-                {
-                  label: '15m',
-                  bias: chain?.find((c) => c.label === '15m')?.bias ?? badge5m,
-                },
-                {
-                  label: '20m',
-                  bias: chain?.find((c) => c.label === '20m')?.bias ?? badge5m,
-                },
-                {
-                  label: '30m',
-                  bias: chain?.find((c) => c.label === '30m')?.bias ?? badge1d,
-                },
-                {
-                  label: '1H',
-                  bias: chain?.find((c) => c.label === '1H')?.bias ?? badge1d,
-                },
-              ];
+              const isOtcView = otcOnlyMode && !forexOnlyMode;
+              const chainItems = isOtcView
+                ? [
+                    { label: '1s', bias: effective1sBias },
+                    {
+                      label: '1m',
+                      bias: chain?.find((c) => c.label === '1m')?.bias ?? effective1sBias,
+                    },
+                    {
+                      label: '2m',
+                      bias: chain?.find((c) => c.label === '1m')?.bias ?? badge5m,
+                    },
+                    {
+                      label: '5m',
+                      bias: chain?.find((c) => c.label === '5m')?.bias ?? badge5m,
+                    },
+                  ]
+                : [
+                    { label: '1s', bias: effective1sBias },
+                    {
+                      label: '1m',
+                      bias: chain?.find((c) => c.label === '1m')?.bias ?? effective1sBias,
+                    },
+                    {
+                      label: '5m',
+                      bias: chain?.find((c) => c.label === '5m')?.bias ?? badge5m,
+                    },
+                    {
+                      label: '15m',
+                      bias: chain?.find((c) => c.label === '15m')?.bias ?? badge5m,
+                    },
+                    {
+                      label: '20m',
+                      bias: chain?.find((c) => c.label === '20m')?.bias ?? badge5m,
+                    },
+                    {
+                      label: '30m',
+                      bias: chain?.find((c) => c.label === '30m')?.bias ?? badge1d,
+                    },
+                    {
+                      label: '1H',
+                      bias: chain?.find((c) => c.label === '1H')?.bias ?? badge1d,
+                    },
+                  ];
               return chainItems.map((item) => (
                 <span
                   key={item.label}
@@ -1158,7 +1162,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   role="group"
                   data-testid="binary-expiry-group"
                   aria-label="Forecast expiry horizon"
-                  className="grid grid-cols-11 sm:inline-flex sm:flex-wrap items-center gap-0.5 p-0.5 bg-[#0B0F17] border border-slate-800 rounded-md w-full sm:w-auto max-w-full"
+                  className="grid grid-cols-6 sm:inline-flex sm:flex-wrap items-center gap-0.5 p-0.5 bg-[#0B0F17] border border-slate-800 rounded-md w-full sm:w-auto max-w-full"
                 >
                   {EXPIRY_HORIZONS.map((opt) => (
                     <button
@@ -1269,8 +1273,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               );
             })()}
 
-            {/* Live Reversal / Early-Exit Warning Banner right below the Entry/End strip */}
-            {!isMarketClosed && (activeTrade || (cyclePhase === 'LOCKED' && lockedCall)) && reversalAlert && reversalAlert.level !== 'NONE' && (
+            {/* Live Reversal / Early-Exit Warning Banner — Forex trades only (never interrupt Quotex OTC trades) */}
+            {!isMarketClosed &&
+              (forexOnlyMode || (activeTrade?.expirySeconds ?? lockedCall?.expirySeconds ?? 0) > 300) &&
+              (activeTrade || (cyclePhase === 'LOCKED' && lockedCall)) &&
+              reversalAlert &&
+              reversalAlert.level !== 'NONE' && (
               <div
                 data-testid="live-reversal-alert"
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
@@ -1639,68 +1647,36 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             </button>
 
             {onToggleTradeMusic && (
-              <div className="inline-flex items-center gap-0.5 shrink-0">
-                <button
-                  type="button"
-                  data-testid="top-music-toggle"
-                  onClick={onToggleTradeMusic}
-                  aria-pressed={tradeMusicEnabled}
-                  title={
-                    customMusicName
-                      ? `Trade Music: ${customMusicName} (plays after voice call, stops on close)`
-                      : 'Trade Music: Built-in motivational beat (plays after voice call, stops on close)'
-                  }
-                  className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                    tradeMusicEnabled ? 'cyber-btn-cyan' : 'cyber-btn-metal'
-                  }`}
-                >
-                  <Music className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                  <span className="hidden xl:inline">
-                    {lang === 'ur'
-                      ? tradeMusicEnabled
-                        ? 'میوزک'
-                        : 'میوٹ'
-                      : tradeMusicEnabled
-                        ? 'Beat'
-                        : 'Muted'}
-                  </span>
-                </button>
-                {onUploadCustomMusic && (
-                  <label
-                    data-testid="upload-music-label"
-                    title={
-                      customMusicName
-                        ? `Current: ${customMusicName} — Click to replace MP3/Audio`
-                        : 'Choose your own MP3/Audio file to play during active trades'
-                    }
-                    className="inline-flex items-center justify-center px-1.5 min-h-[28px] sm:min-h-[34px] rounded-[4px] cyber-btn-metal hover:text-cyan-200 cursor-pointer shrink-0"
-                  >
-                    <Upload className="w-3 h-3" />
-                    <input
-                      type="file"
-                      accept="audio/*"
-                      data-testid="upload-music-input"
-                      className="sr-only"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) onUploadCustomMusic(file);
-                        e.currentTarget.value = '';
-                      }}
-                    />
-                  </label>
-                )}
-                {customMusicName && onClearCustomMusic && (
-                  <button
-                    type="button"
-                    data-testid="clear-custom-music-btn"
-                    onClick={onClearCustomMusic}
-                    title={`Reset to built-in beat (remove ${customMusicName})`}
-                    className="px-1 min-h-[28px] sm:min-h-[34px] rounded-[4px] cyber-btn-metal text-[9px] font-mono text-rose-300 hover:text-rose-200 cursor-pointer shrink-0"
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
+              <button
+                type="button"
+                data-testid="top-music-toggle"
+                onClick={onToggleTradeMusic}
+                aria-pressed={tradeMusicEnabled}
+                aria-label={tradeMusicEnabled ? 'Turn trade music off' : 'Turn trade music on'}
+                title={
+                  lang === 'ur'
+                    ? tradeMusicEnabled
+                      ? 'ٹریڈ میوزک آن (کال کے بعد چلے گا، بند پر رکے گا)'
+                      : 'ٹریڈ میوزک آف'
+                    : tradeMusicEnabled
+                      ? 'Trade Music ON (starts after voice call, stops when trade ends)'
+                      : 'Trade Music OFF'
+                }
+                className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  tradeMusicEnabled ? 'cyber-btn-cyan' : 'cyber-btn-metal'
+                }`}
+              >
+                <Music className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                <span className="hidden xl:inline">
+                  {lang === 'ur'
+                    ? tradeMusicEnabled
+                      ? 'میوزک'
+                      : 'میوٹ'
+                    : tradeMusicEnabled
+                      ? 'Music ON'
+                      : 'Music OFF'}
+                </span>
+              </button>
             )}
 
             {onEnableLockScreenAlerts && (

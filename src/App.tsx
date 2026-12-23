@@ -60,14 +60,12 @@ import {
   unlockAlertAudio,
 } from './utils/pipWidget';
 import {
-  clearCustomTradeTrack,
-  loadCustomTrackName,
   loadTradeMusicEnabled,
-  saveCustomTradeTrack,
   saveTradeMusicEnabled,
   shouldTradeMusicBePlaying,
   startTradeMusic,
   stopTradeMusic,
+  unlockTradeMusic,
 } from './utils/tradeMusic';
 import { startBackgroundTicker } from './utils/backgroundWorker';
 import {
@@ -300,10 +298,19 @@ export default function App() {
   const voiceMarketMode: 'forex' | 'otc' =
     forexOnlyMode || !isOtcSymbol(selectedSymbol) ? 'forex' : 'otc';
   const [timeframe, setTimeframe] = useState<Timeframe>(() => {
-    if (sharedUrlInit.timeframe) return sharedUrlInit.timeframe;
-    return (sharedUrlInit.marketFilter ?? loadSavedMarketFilter()) === 'forex' ? '15m' : '1m';
+    const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
+    if (sharedUrlInit.timeframe) {
+      if (mode === 'otc' && !['1m', '2m', '5m'].includes(sharedUrlInit.timeframe)) return '1m';
+      return sharedUrlInit.timeframe;
+    }
+    return mode === 'forex' ? '15m' : '1m';
   });
-  const [expirySeconds, setExpirySeconds] = useState<number>(() => sharedUrlInit.expirySeconds ?? 60);
+  const [expirySeconds, setExpirySeconds] = useState<number>(() => {
+    const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
+    const raw = sharedUrlInit.expirySeconds ?? 60;
+    if (mode !== 'forex' && ![5, 10, 30, 60, 120, 300].includes(raw)) return 60;
+    return raw;
+  });
   const [candles, setCandles] = useState<Candle[]>([]);
   const [mtfBundle, setMtfBundle] = useState<MultiTimeframeCandleBundle | null>(null);
   const [syncMtfMatrix, setSyncMtfMatrix] = useState<MultiTimeframeMatrix | null>(null);
@@ -353,7 +360,6 @@ export default function App() {
     }
   });
   const [tradeMusicEnabled, setTradeMusicEnabled] = useState<boolean>(() => loadTradeMusicEnabled());
-  const [customMusicName, setCustomMusicName] = useState<string | null>(() => loadCustomTrackName());
   const [isVoiceSpeaking, setIsVoiceSpeaking] = useState<boolean>(() => isVoiceCurrentlySpeaking());
   const [soundAlerts, setSoundAlerts] = useState<boolean>(() => {
     try {
@@ -692,27 +698,12 @@ export default function App() {
 
   const handleToggleTradeMusic = useCallback(() => {
     unlockAlertAudio();
+    unlockTradeMusic();
     setTradeMusicEnabled((prev) => {
       const next = !prev;
       saveTradeMusicEnabled(next);
       return next;
     });
-  }, []);
-
-  const handleUploadCustomMusic = useCallback(async (file: File) => {
-    try {
-      const name = await saveCustomTradeTrack(file);
-      setCustomMusicName(name);
-      setTradeMusicEnabled(true);
-      saveTradeMusicEnabled(true);
-    } catch {
-      // ignore invalid file / unavailable storage
-    }
-  }, []);
-
-  const handleClearCustomMusic = useCallback(async () => {
-    await clearCustomTradeTrack();
-    setCustomMusicName(null);
   }, []);
 
   const lastSettledTrade = useMemo(() => {
@@ -875,6 +866,7 @@ export default function App() {
           takeProfit: activeTrade.takeProfit,
           startedAt: activeTrade.entryTime,
           expirySeconds: activeTrade.expirySeconds,
+          mode: activeTrade.tradeMode ?? (activeTrade.expirySeconds > 300 ? 'forex' : 'binary'),
         }
       : tradeCycle.phase === 'LOCKED' && tradeCycle.locked
         ? {
@@ -886,9 +878,14 @@ export default function App() {
             takeProfit: tradeCycle.locked.takeProfit,
             startedAt: tradeCycle.locked.lockedAt,
             expirySeconds: tradeCycle.locked.expirySeconds,
+            mode: tradeCycle.locked.mode ?? (tradeCycle.locked.expirySeconds > 300 ? 'forex' : 'binary'),
           }
         : null;
     if (!targetTrade || effectiveCurrentPrice <= 0) return null;
+    // Never interrupt active Quotex OTC / short binary trades with mid-trade reversal alarms
+    if (isStrictOtcActive || targetTrade.mode !== 'forex' || targetTrade.expirySeconds <= 300) {
+      return null;
+    }
     const liveSignalFlip =
       livePattern && livePattern.confirmed && livePattern.direction !== 'SKIP'
         ? livePattern.direction
@@ -906,14 +903,15 @@ export default function App() {
       expirySeconds: targetTrade.expirySeconds,
       decimals: asset.decimals,
       marketSignalFlip: liveSignalFlip,
+      mode: targetTrade.mode,
     });
-  }, [activeTrade, tradeCycle.phase, tradeCycle.locked, livePattern, effectiveCurrentPrice, candles, technical.atr14, nowMs, asset.decimals]);
+  }, [activeTrade, tradeCycle.phase, tradeCycle.locked, livePattern, effectiveCurrentPrice, candles, technical.atr14, nowMs, asset.decimals, isStrictOtcActive]);
 
   const [dismissedReversalId, setDismissedReversalId] = useState<string | null>(null);
 
-  // One-shot male voice + vibration + lock-screen warning when a confirmed reversal hits
+  // One-shot male voice + vibration + lock-screen warning when a confirmed Forex reversal hits
   useEffect(() => {
-    if (!liveReversalAlert || liveReversalAlert.level !== 'REVERSE_EXIT') return;
+    if (!liveReversalAlert || liveReversalAlert.level !== 'REVERSE_EXIT' || isStrictOtcActive) return;
     const tradeId = activeTrade?.id ?? tradeCycle.locked?.id ?? '';
     if (!tradeId) return;
     const dedupeKey = `rev:${tradeId}`;
@@ -994,7 +992,8 @@ export default function App() {
       const next: MarketFilterMode = prev === 'otc' ? 'all' : 'otc';
       if (next === 'otc') {
         setSelectedSymbol((curr) => resolveOtcPairSymbol(curr));
-        setTimeframe((tf) => (tf === '4h' ? '1m' : tf));
+        setTimeframe((tf) => (['1m', '2m', '5m'].includes(tf) ? tf : '1m'));
+        setExpirySeconds((sec) => ([5, 10, 30, 60, 120, 300].includes(sec) ? sec : 60));
       }
       return next;
     });
@@ -3656,9 +3655,6 @@ export default function App() {
               onToggleVoiceAlerts={handleToggleVoiceAlerts}
               tradeMusicEnabled={tradeMusicEnabled}
               onToggleTradeMusic={handleToggleTradeMusic}
-              customMusicName={customMusicName}
-              onUploadCustomMusic={(file) => void handleUploadCustomMusic(file)}
-              onClearCustomMusic={() => void handleClearCustomMusic()}
               onScanNow={() => void handleScanLiveChart(false)}
               activeTrade={activeTrade}
               lastSettledTrade={lastSettledTrade}

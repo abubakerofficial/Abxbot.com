@@ -93,6 +93,7 @@ interface CandlestickChartProps {
   feedTelemetry?: ChartFeedTelemetry | null;
   blueprint?: ChartBlueprint | null;
   showMT5Map?: boolean;
+  hideMacroTimeframeButtons?: boolean;
 }
 
 export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickChartProps>(({
@@ -110,6 +111,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
   feedTelemetry,
   blueprint,
   showMT5Map = true,
+  hideMacroTimeframeButtons = false,
 }, ref) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1563,7 +1565,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         >
           <ZoomOut className="w-3.5 h-3.5" />
         </button>
-        {onSelectTimeframe && (
+        {onSelectTimeframe && !hideMacroTimeframeButtons && (
           <>
             <button
               type="button"
