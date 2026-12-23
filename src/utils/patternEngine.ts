@@ -35,6 +35,10 @@ import {
   evaluateFortyBookKnowledge,
   type FortyBookAuditReport,
 } from './fortyBookEngine';
+import {
+  evaluateMicroImpulse,
+  type MicroImpulseReport,
+} from './microImpulseEngine';
 
 export interface PriceTick {
   timeMs: number;
@@ -125,6 +129,7 @@ export interface LivePatternReadout {
   };
   filterAudit?: FilterAuditItem[];
   fortyBookAudit?: FortyBookAuditReport;
+  microImpulse?: MicroImpulseReport;
 }
 
 export interface FilterAuditItem {
@@ -484,39 +489,56 @@ export function evaluateLivePattern(
     bearReasons.push('Strong Closed-Bar Bear Orderflow');
   }
 
-  // Check 2: Horizon-Specific Persistent Micro-Tick Velocity (5s/15s/30s) OR Dow Market Structure (1m/2m/5m)
+  // Check 2: Real 1-Second Tick Micro-Impulse, Spike Exhaustion & Snapback Engine (5s/15s/30s) OR Dow Structure
+  const microImpulse = evaluateMicroImpulse(recentTicks, recentCandles, nowMs, {
+    isOtc: isOtcMode,
+    expirySeconds,
+    fallbackAtr: technical.atr14,
+  });
+  const microRange = Math.max(technical.resistanceLevel - technical.supportLevel, 1e-9);
+  const microPosInRange = (technical.currentPrice - technical.supportLevel) / microRange;
   if (isScalpHorizon) {
-    const windowTicks = recentTicks.slice(-6);
-    if (windowTicks.length >= 3) {
-      const firstTick = windowTicks[0].price;
-      const lastTick = windowTicks[windowTicks.length - 1].price;
-      let upSteps = 0;
-      let downSteps = 0;
-      for (let i = 1; i < windowTicks.length; i++) {
-        if (windowTicks[i].price > windowTicks[i - 1].price) upSteps++;
-        else if (windowTicks[i].price < windowTicks[i - 1].price) downSteps++;
-      }
-      if (lastTick > firstTick && upSteps >= downSteps + 1) {
-        bullScore += 22;
-        bullChecks++;
-        bullReasons.push(`${expiryLabel} Confirmed Impulse UP`);
-      } else if (lastTick < firstTick && downSteps >= upSteps + 1) {
-        bearScore += 22;
-        bearChecks++;
-        bearReasons.push(`${expiryLabel} Confirmed Impulse DOWN`);
-      }
-    } else if (closedCandle && priorClosedCandle) {
+    if (microImpulse.state === 'CLEAN_BREAKOUT_UP') {
+      bullScore += microImpulse.scoreBoost;
+      bullChecks++;
+      bullReasons.push('1s Clean Breakout UP');
+    } else if (microImpulse.state === 'CLEAN_BREAKOUT_DOWN') {
+      bearScore += microImpulse.scoreBoost;
+      bearChecks++;
+      bearReasons.push('1s Clean Breakout DOWN');
+    } else if (microImpulse.state === 'SNAPBACK_REVERSAL_UP' && (microPosInRange <= 0.45 || technical.rsi14 <= 46)) {
+      bullScore += microImpulse.scoreBoost;
+      bullChecks++;
+      bullReasons.push('1s Spike Snapback UP');
+    } else if (microImpulse.state === 'SNAPBACK_REVERSAL_DOWN' && (microPosInRange >= 0.55 || technical.rsi14 >= 54)) {
+      bearScore += microImpulse.scoreBoost;
+      bearChecks++;
+      bearReasons.push('1s Spike Snapback DOWN');
+    } else if (
+      microImpulse.state === 'WAIT_NEUTRAL' &&
+      closedCandle &&
+      priorClosedCandle &&
+      !microImpulse.blockBuy &&
+      !microImpulse.blockSell
+    ) {
       if (closedCandle.close > priorClosedCandle.close) {
-        bullScore += 14;
+        bullScore += 10;
         bullChecks++;
         bullReasons.push(`${expiryLabel} Closed-Bar Momentum UP`);
       } else if (closedCandle.close < priorClosedCandle.close) {
-        bearScore += 14;
+        bearScore += 10;
         bearChecks++;
         bearReasons.push(`${expiryLabel} Closed-Bar Momentum DOWN`);
       }
     }
   } else {
+    if (microImpulse.state === 'CLEAN_BREAKOUT_UP') {
+      bullScore += microImpulse.scoreBoost;
+      bullReasons.push('1s Breakout Flow UP');
+    } else if (microImpulse.state === 'CLEAN_BREAKOUT_DOWN') {
+      bearScore += microImpulse.scoreBoost;
+      bearReasons.push('1s Breakout Flow DOWN');
+    }
     if (technical.structureBias === 'BULLISH') {
       bullScore += 16;
       bullChecks++;
@@ -940,35 +962,46 @@ export function evaluateLivePattern(
     bearReasons.push(`1m–1H Chain ${chainDnCount}/${chainSnaps.length || 6} DOWN`);
   }
 
-  // Accelerate clean aligned multi-TF triggers promptly while keeping anti-trap & risk shields locked
-  // Strictly isolate OTC threshold calibration so Forex institutional rules remain 100% untouched.
-  const isOtcFastScan = isScalpHorizon || (isOtcMode && expirySeconds <= 60);
+  // Tighten 5s/15s/30s quality gates (both OTC & Forex) to eliminate noisy 1-win/2-loss coin-flips
+  // while keeping fast early triggers on CLEAN_BREAKOUT micro-impulses.
+  const isOtcFastScan = isOtcMode && expirySeconds <= 60;
   const strongChainAlign = chainDir !== 'CONFLICT' && chainMaxAligned >= 5;
   const chainEdgeRelief = strongChainAlign ? 3 : chainBonus >= 4 ? 2 : 0;
+  const cleanBreakoutAligned =
+    (bullScore > bearScore && microImpulse.state === 'CLEAN_BREAKOUT_UP') ||
+    (bearScore > bullScore && microImpulse.state === 'CLEAN_BREAKOUT_DOWN');
   const baseRequiredEdge = isOtcMode
     ? consecutiveLosses >= 2
-      ? 18
+      ? 20
       : expirySeconds <= 30
-        ? 8
+        ? cleanBreakoutAligned ? 11 : 14
         : expirySeconds <= 60
-          ? 10
-          : 13
+          ? cleanBreakoutAligned ? 12 : 14
+          : 15
     : consecutiveLosses >= 2
       ? 26
       : experienceBoost < 0
         ? 20
         : isScalpHorizon
-          ? 15
+          ? cleanBreakoutAligned ? 14 : 17
           : 16;
   const requiredEdge = isOtcMode
-    ? Math.max(7, baseRequiredEdge - chainEdgeRelief)
+    ? Math.max(10, baseRequiredEdge - chainEdgeRelief)
     : Math.max(13, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
   const candidateChecks = Math.min(totalChecks, isCandidateUp ? bullChecks : bearChecks);
-  const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < (isOtcMode ? 14 : 26);
-  const blockedByLossShield = consecutiveLosses >= 2 && candidateChecks < (isOtcMode ? 2 : 3);
+  const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < (isOtcMode ? 18 : 26);
+  const blockedByLossShield = consecutiveLosses >= 2 && candidateChecks < 3;
+
+  // 1-Second Spike Exhaustion & Chop Guard (active on ALL 5s/15s/30s/60s trades — OTC AND Forex!)
+  const microTrapBlocked = Boolean(
+    (isScalpHorizon && microImpulse.blockScalpChop) ||
+      ((isScalpHorizon || expirySeconds <= 60) &&
+        ((isCandidateUp && microImpulse.blockBuy) ||
+          (!isCandidateUp && microImpulse.blockSell)))
+  );
 
   // 100-Year Anti-Trap Exhaustion Guards (Al Brooks / Wyckoff / RSI Mean-Reversion / 30d Range Floor-Ceiling)
   // Never sell into extreme oversold exhaustion or bottom 15% of 30d range; never buy into extreme ceiling >= 85%.
@@ -1023,10 +1056,13 @@ export function evaluateLivePattern(
     ((isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)) ||
       (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)));
 
-  // Candle-by-Candle Confirmation Guard (prevents entering when candle explicitly opposes or edge is weak!)
+  // Candle-by-Candle Confirmation Guard (prevents entering when candle explicitly opposes unless a verified 1s breakout/snapback confirms!)
   const candleScan = bookBrain?.candleScan;
+  const microBreakoutOverride =
+    (isCandidateUp && (microImpulse.state === 'CLEAN_BREAKOUT_UP' || microImpulse.state === 'SNAPBACK_REVERSAL_UP')) ||
+    (!isCandidateUp && (microImpulse.state === 'CLEAN_BREAKOUT_DOWN' || microImpulse.state === 'SNAPBACK_REVERSAL_DOWN'));
   const candleOpposes = Boolean(
-    !isOtcFastScan &&
+    !microBreakoutOverride &&
       candleScan &&
       ((isCandidateUp && candleScan.nextCandleBias === 'BEARISH') ||
         (!isCandidateUp && candleScan.nextCandleBias === 'BULLISH'))
@@ -1252,6 +1288,7 @@ export function evaluateLivePattern(
   const blockedByPairMemory = Boolean(pairMemory?.blocked);
 
   const blockedByTrap =
+    microTrapBlocked ||
     blockedByPatternReversal ||
     sellingIntoOversoldTrap ||
     buyingIntoOverboughtTrap ||
@@ -1290,8 +1327,8 @@ export function evaluateLivePattern(
   });
   const chainScoreRelief = strongChainAlign ? 2 : 0;
   const minWeightedScore = isOtcMode
-    ? Math.max(44, (expirySeconds <= 30 ? 48 : expirySeconds <= 60 ? 52 : 58) - chainScoreRelief)
-    : (expirySeconds >= 300 ? 69 : 66) - chainScoreRelief;
+    ? Math.max(52, (expirySeconds <= 30 ? 55 : expirySeconds <= 60 ? 57 : 60) - chainScoreRelief)
+    : (expirySeconds >= 300 ? 69 : expirySeconds <= 30 ? 64 : 66) - chainScoreRelief;
   const blockedByWeightedThreshold = Boolean(
     recentCandles.length >= 16 && weightedConsensus.score < minWeightedScore
   );
@@ -1610,8 +1647,10 @@ export function evaluateLivePattern(
           ? intelConflictEn
           : newsShockEn
             ? newsShockEn
-            : blockedByPatternReversal
-              ? `Institutional Reversal Veto: ${patternOppLabel.name} opposes ${isCandidateUp ? 'BUY' : 'SELL'} on ${assetName} — avoiding fake breakout/liquidity sweep.`
+            : microTrapBlocked
+              ? microImpulse.reasonEn
+              : blockedByPatternReversal
+                ? `Institutional Reversal Veto: ${patternOppLabel.name} opposes ${isCandidateUp ? 'BUY' : 'SELL'} on ${assetName} — avoiding fake breakout/liquidity sweep.`
               : triggersBothOppose
                 ? `Trigger Timing Guard: both 2m and 1m candles oppose ${isCandidateUp ? 'BUY' : 'SELL'} on ${assetName} — waiting for aligned trigger.`
                 : twoClosedBarsOpposeCandidate || closedBarOpposesCandidate
@@ -1662,8 +1701,10 @@ export function evaluateLivePattern(
           ? intelConflictUr
           : newsShockUr
             ? newsShockUr
-            : blockedByPatternReversal
-              ? `لیکویڈیٹی سویپ / ریورسل گارڈ: ${patternOppLabel.nameUr} ${isCandidateUp ? 'بائے (BUY)' : 'سیل (SELL)'} کے مخالف ہے — غلط ٹریڈ روک دی گئی۔`
+            : microTrapBlocked
+              ? microImpulse.reasonUr
+              : blockedByPatternReversal
+                ? `لیکویڈیٹی سویپ / ریورسل گارڈ: ${patternOppLabel.nameUr} ${isCandidateUp ? 'بائے (BUY)' : 'سیل (SELL)'} کے مخالف ہے — غلط ٹریڈ روک دی گئی۔`
               : triggersBothOppose
                 ? `ٹائمنگ گارڈ: ${assetName} پر 2 منٹ اور 1 منٹ دونوں کینڈلز ${isCandidateUp ? 'اوپر (UP)' : 'نیچے (DOWN)'} کے خلاف ہیں — صحیح انٹری کا انتظار کریں۔`
                 : twoClosedBarsOpposeCandidate || closedBarOpposesCandidate
@@ -1766,6 +1807,7 @@ export function evaluateLivePattern(
       strategyConsensus,
       filterAudit,
       fortyBookAudit,
+      microImpulse,
       preAlert: canEarlyWarn && !blockedByCooldown
         ? {
             direction: earlyDir,
@@ -2003,6 +2045,7 @@ export function evaluateLivePattern(
       tradePlan,
       filterAudit,
       fortyBookAudit,
+      microImpulse,
     };
   }
 
@@ -2069,5 +2112,6 @@ export function evaluateLivePattern(
     tradePlan,
     filterAudit,
     fortyBookAudit,
+    microImpulse,
   };
 }

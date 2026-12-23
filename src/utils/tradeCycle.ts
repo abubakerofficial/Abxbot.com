@@ -96,17 +96,17 @@ export const GET_READY_VERIFY_MS = 1500;
 function getCycleThresholds(expirySeconds: number, isOtc: boolean) {
   if (isOtc) {
     return {
-      minWeightedScore: expirySeconds <= 30 ? 46 : expirySeconds <= 60 ? 50 : 56,
-      minConfidence: expirySeconds <= 30 ? 58 : expirySeconds <= 60 ? 60 : 65,
-      minChecks: 2,
-      verifyMs: expirySeconds <= 30 ? 500 : expirySeconds <= 60 ? 800 : 1200,
+      minWeightedScore: expirySeconds <= 30 ? 55 : expirySeconds <= 60 ? 57 : 60,
+      minConfidence: expirySeconds <= 30 ? 64 : expirySeconds <= 60 ? 65 : 67,
+      minChecks: 3,
+      verifyMs: expirySeconds <= 30 ? 250 : expirySeconds <= 60 ? 400 : 700,
     };
   }
   return {
-    minWeightedScore: expirySeconds >= 300 ? 68 : 65,
+    minWeightedScore: expirySeconds >= 300 ? 68 : expirySeconds <= 30 ? 64 : 65,
     minConfidence: 69,
     minChecks: 3,
-    verifyMs: GET_READY_VERIFY_MS,
+    verifyMs: expirySeconds <= 30 ? 300 : expirySeconds <= 60 ? 650 : 900,
   };
 }
 
@@ -341,7 +341,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       settledCandleTime: latestCandleTime,
     };
 
-    const cooldownMs = expirySeconds <= 15 ? 1500 : 2000;
+    const cooldownMs = expirySeconds <= 15 ? 900 : expirySeconds <= 30 ? 1200 : 1800;
     return {
       nextState: {
         ...state,
@@ -549,7 +549,9 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     livePattern.checksPassed >= thresholds.minChecks &&
     livePattern.confidence >= thresholds.minConfidence
   ) {
-    const waitedEnough = state.phase === 'PRE_ALERT' || nowMs - state.waitStartedAt >= 300;
+    const waitedEnough =
+      state.phase === 'PRE_ALERT' ||
+      nowMs - state.waitStartedAt >= (expirySeconds <= 30 ? 100 : 250);
     if (waitedEnough) {
       const pendingSetup: PendingTradeSetup = {
         direction: livePattern.direction,

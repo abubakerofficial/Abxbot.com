@@ -1061,7 +1061,12 @@ export default function App() {
   const recordPriceTick = useCallback((latestCandles: Candle[]) => {
     const lastClose = latestCandles[latestCandles.length - 1]?.close;
     if (typeof lastClose !== 'number' || lastClose <= 0) return;
-    setPriceTicks((prev) => [...prev.slice(-19), { timeMs: Date.now(), price: lastClose }]);
+    setPriceTicks((prev) => {
+      const nowMs = Date.now();
+      const lastTick = prev[prev.length - 1];
+      if (lastTick && nowMs - lastTick.timeMs < 100 && lastTick.price === lastClose) return prev;
+      return [...prev.slice(-119), { timeMs: nowMs, price: lastClose }];
+    });
   }, []);
 
   const commitSeedCandles = useCallback(
@@ -1958,7 +1963,11 @@ export default function App() {
           setCandles((prev) =>
             applyLiveTickToCandles(prev, quote.price, now, timeframe, decimals)
           );
-          setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: quote.price }]);
+          setPriceTicks((prev) => {
+            const lastTick = prev[prev.length - 1];
+            if (lastTick && now - lastTick.timeMs < 100) return prev;
+            return [...prev.slice(-119), { timeMs: now, price: quote.price }];
+          });
         }
       }, 80);
 
@@ -2038,7 +2047,11 @@ export default function App() {
               };
               setLiveTickQuote({ symbol: selectedSymbol, price });
               setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));
-              setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price }]);
+              setPriceTicks((prev) => {
+                const lastTick = prev[prev.length - 1];
+                if (lastTick && now - lastTick.timeMs < 100) return prev;
+                return [...prev.slice(-119), { timeMs: now, price }];
+              });
             }
           } catch {
             // keep existing chart if offline
@@ -2113,7 +2126,11 @@ export default function App() {
                   lastSseStateFlush = now;
                   setLiveTickQuote({ symbol: selectedSymbol, price });
                   setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));
-                  setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price }]);
+                  setPriceTicks((prev) => {
+                    const lastTick = prev[prev.length - 1];
+                    if (lastTick && now - lastTick.timeMs < 100) return prev;
+                    return [...prev.slice(-119), { timeMs: now, price }];
+                  });
                 }
               }
             } catch {
@@ -2173,7 +2190,11 @@ export default function App() {
           candlesRef.current = workingCandles;
           setLiveTickQuote({ symbol: selectedSymbol, price: tick.price });
           setCandles(workingCandles);
-          setPriceTicks((prev) => [...prev.slice(-19), { timeMs: now, price: tick.price }]);
+          setPriceTicks((prev) => {
+            const lastTick = prev[prev.length - 1];
+            if (lastTick && now - lastTick.timeMs < 100) return prev;
+            return [...prev.slice(-119), { timeMs: now, price: tick.price }];
+          });
         }
       }
     }, 80);

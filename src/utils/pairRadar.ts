@@ -553,7 +553,7 @@ interface CachedRadarEntry {
 
 const backendRadarCache = new Map<string, CachedRadarEntry>();
 const backendRadarInFlight = new Map<string, Promise<CachedRadarEntry>>();
-const BACKEND_RADAR_TTL_MS = 2_800;
+const BACKEND_RADAR_TTL_MS = 1_800;
 let workerTimer: ReturnType<typeof setInterval> | null = null;
 const activeTimeframes = new Set<Timeframe>(['1m', '2m', '5m']);
 
@@ -626,5 +626,5 @@ export function startBackgroundOtcRadarWorker(): void {
     const tf = tfPool.length > 0 ? tfPool[idx % tfPool.length] : cycleOrder[idx % cycleOrder.length];
     idx++;
     void getBackendOtcRadarSnapshot(tf, timeframeToSeconds(tf), 'all');
-  }, 4500);
+  }, 3000);
 }

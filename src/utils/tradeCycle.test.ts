@@ -573,25 +573,55 @@ test('reconcileActiveTradeCycle preserves active LOCKED trade across stale serve
   assert.equal(replaced.phase, 'WAITING');
 });
 
-test('Quotex OTC 5s/15s/30s/1m confirms and locks rapidly without stalling or failing Forex weighted thresholds', () => {
+test('Quotex OTC 5s/15s/30s/1m rejects weak coin-flip setups and locks strong setups rapidly without stalling', () => {
   const t0 = 1_700_000_000_000;
+  // Weak coin-flip OTC setup (score 48, 2 checks) MUST stay WAITING instead of losing 2 out of 3 trades!
+  const weakOtc: LivePatternReadout = {
+    ...makeConfirmedPattern('UP', 15),
+    operatingMode: 'otc',
+    checksPassed: 2,
+    confidence: 58,
+    weightedConsensus: {
+      score: 48,
+      tier: 'WAIT',
+      riskMultiplier: 0.5,
+      regimeMode: 'BALANCED',
+      trendWeightPct: 50,
+      meanRevWeightPct: 50,
+      dominantBooks: ['Volman Price Action'],
+      noteEn: 'Weak OTC score',
+      noteUr: 'کمزور OTC اسکور',
+    },
+  };
+  const rejectedWeak = advanceTradeCycle({
+    state: createInitialTradeCycle('EUR/USD (OTC)', 15, t0, 'binary'),
+    asset: 'EUR/USD (OTC)',
+    expirySeconds: 15,
+    mode: 'binary',
+    currentPrice: 1.084,
+    latestCandleTime: 1000,
+    livePattern: weakOtc,
+    nowMs: t0 + 500,
+  });
+  assert.equal(rejectedWeak.nextState.phase, 'WAITING');
+
   for (const exp of [5, 15, 30, 60]) {
     let state = createInitialTradeCycle('EUR/USD (OTC)', exp, t0, 'binary');
     const otcPattern: LivePatternReadout = {
       ...makeConfirmedPattern('UP', exp),
       operatingMode: 'otc',
-      checksPassed: 2,
-      confidence: exp <= 30 ? 59 : 61,
+      checksPassed: 3,
+      confidence: exp <= 30 ? 66 : 67,
       weightedConsensus: {
-        score: exp <= 30 ? 49 : 53,
-        tier: 'WAIT',
+        score: exp <= 30 ? 57 : 59,
+        tier: 'B',
         riskMultiplier: 0.5,
         regimeMode: 'BALANCED',
         trendWeightPct: 50,
         meanRevWeightPct: 50,
         dominantBooks: ['Volman Price Action'],
-        noteEn: 'OTC score',
-        noteUr: 'OTC اسکور',
+        noteEn: 'Strong OTC score',
+        noteUr: 'مضبوط OTC اسکور',
       },
       otcCandleSync: {
         expirySeconds: exp,
@@ -615,7 +645,7 @@ test('Quotex OTC 5s/15s/30s/1m confirms and locks rapidly without stalling or fa
     assert.equal(ready.nextState.phase, 'GET_READY', `OTC ${exp}s should enter GET_READY`);
     state = ready.nextState;
 
-    // Must lock quickly (500ms for <=30s, 800ms for 60s) with NO 2500ms candle-close stall!
+    // Must lock ultra-fast (250ms for <=30s, 400ms for 60s) with NO 2500ms candle-close stall!
     const locked = advanceTradeCycle({
       state,
       asset: 'EUR/USD (OTC)',
@@ -624,7 +654,7 @@ test('Quotex OTC 5s/15s/30s/1m confirms and locks rapidly without stalling or fa
       currentPrice: 1.0841,
       latestCandleTime: 1000,
       livePattern: otcPattern,
-      nowMs: t0 + 500 + (exp <= 30 ? 520 : 820),
+      nowMs: t0 + 500 + (exp <= 30 ? 270 : 420),
     });
     assert.equal(locked.nextState.phase, 'LOCKED', `OTC ${exp}s should LOCK without stalling`);
     assert.equal(locked.newlyLocked?.direction, 'UP');

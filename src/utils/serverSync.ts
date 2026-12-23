@@ -73,8 +73,8 @@ const syncCache = new Map<string, { fetchedAt: number; snapshot: CanonicalSyncSn
 const syncInFlight = new Map<string, Promise<CanonicalSyncSnapshot>>();
 const intelSlowCache = new Map<string, { fetchedAt: number; report: MarketIntelligenceReport }>();
 
-const SYNC_CACHE_TTL_MS = 2500;
-const SYNC_STALE_MAX_MS = 25_000;
+const SYNC_CACHE_TTL_MS = 1000;
+const SYNC_STALE_MAX_MS = 20_000;
 const INTEL_SLOW_TTL_MS = 25_000;
 
 async function getFastCachedIntelligence(symbol: string): Promise<MarketIntelligenceReport | null> {
