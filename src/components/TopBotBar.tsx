@@ -36,6 +36,7 @@ import type {
 import type { ChartFeedTelemetry } from './CandlestickChart';
 import { FilterTransparencyPanel } from './FilterTransparencyPanel';
 import { formatFeedBadgeInfo } from '../utils/exnessBridge';
+import { matchGoldNewsItem } from '../utils/goldNewsEngine';
 import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
 import {
@@ -387,6 +388,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
     (marketIntelligence ?? livePattern?.marketIntelligence)?.newsTarget?.mode !== 'NONE'
       ? (marketIntelligence ?? livePattern?.marketIntelligence)?.newsTarget
       : null;
+  const matchedGoldNewsRule = activeNewsTarget
+    ? matchGoldNewsItem(activeNewsTarget.eventTitle)
+    : null;
+  const newsRuleTag = matchedGoldNewsRule
+    ? `#${matchedGoldNewsRule.number} ${matchedGoldNewsRule.code}${matchedGoldNewsRule.isInverse ? ' ULTA' : ''}`
+    : null;
 
   const activeDurationLabel =
     cyclePhase === 'LOCKED' && lockedCall
@@ -1368,11 +1375,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                             : 'border-transparent text-amber-300'
                       }`}
                     >
+                      {newsRuleTag ? `${newsRuleTag} · ` : ''}
                       {isPreNewsWindow && newsMins !== null
-                        ? `PRE-NEWS ${Math.ceil(newsMins)}m: ${activeNewsTarget.direction}`
+                        ? `PRE-NEWS ${Math.ceil(newsMins)}m · FCST ${activeNewsTarget.direction}`
                         : isTomorrowNews
-                          ? `TOMORROW NEWS: ${activeNewsTarget.pktTimeLabel} (${activeNewsTarget.direction})`
-                          : `NEWS: ${activeNewsTarget.direction}`}
+                          ? `TOMORROW NEWS: ${activeNewsTarget.pktTimeLabel} (FCST ${activeNewsTarget.direction} · WAIT)`
+                          : `NEWS FCST ${activeNewsTarget.direction} (WAIT)`}
                     </span>
                   )}
                 </div>
@@ -1894,11 +1902,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                         : 'border-sky-500/45 bg-sky-950/50 text-sky-200'
                   }`}
                 >
+                  {newsRuleTag ? `${newsRuleTag} · ` : ''}
                   {activeNewsTarget.mode === 'LIVE_TARGET'
-                    ? `LIVE TARGET ${activeNewsTarget.direction}`
+                    ? `LIVE NEWS ${activeNewsTarget.direction}`
                     : activeNewsTarget.mode === 'PRE_RELEASE_FREEZE'
-                      ? `PRE-RELEASE · ${activeNewsTarget.direction}`
-                      : `UPCOMING TARGET ${activeNewsTarget.direction}`}
+                      ? `WAIT RELEASE · FCST ${activeNewsTarget.direction}`
+                      : `FORECAST ${activeNewsTarget.direction} (WAIT)`}
                 </span>
               )}
               <span>
@@ -2167,11 +2176,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                           : 'border-sky-500/45 bg-sky-950/50 text-sky-200'
                     }`}
                   >
+                    {newsRuleTag ? `${newsRuleTag} · ` : ''}
                     {activeNewsTarget.mode === 'LIVE_TARGET'
-                      ? `LIVE TARGET ${activeNewsTarget.direction}`
+                      ? `LIVE NEWS ${activeNewsTarget.direction}`
                       : activeNewsTarget.mode === 'PRE_RELEASE_FREEZE'
-                        ? `PRE-RELEASE · ${activeNewsTarget.direction}`
-                        : `UPCOMING TARGET ${activeNewsTarget.direction}`}
+                        ? `WAIT RELEASE · FCST ${activeNewsTarget.direction}`
+                        : `FORECAST ${activeNewsTarget.direction} (WAIT)`}
                   </span>
                 )}
                 <span>

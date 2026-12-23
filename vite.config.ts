@@ -6,7 +6,9 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
-  const buildId = new Date().toISOString();
+  const commitSha = (process.env.VERCEL_GIT_COMMIT_SHA || '').trim().slice(0, 7);
+  const builtAt = new Date().toISOString();
+  const buildId = commitSha ? `${commitSha}-${builtAt}` : builtAt;
   return {
     define: {
       __APP_BUILD_ID__: JSON.stringify(buildId),
@@ -61,18 +63,35 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-          globIgnores: ['**/version.json', '**/sw.js', '**/registerSW.js'],
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [
-            /^\/api\//,
-            /^\/version\.json$/,
-            /^\/sw\.js$/,
-            /^\/registerSW\.js$/,
+          // Only precache static hashed/brand files — never trap index.html or uploaded screenshots in SW precache
+          globPatterns: ['**/*.{js,css,ico,png,svg,woff2}'],
+          globIgnores: [
+            '**/version.json',
+            '**/sw.js',
+            '**/registerSW.js',
+            '**/index.html',
+            '**/assets/aistudio/**',
           ],
+          navigateFallback: null,
           runtimeCaching: [
             {
-              urlPattern: /\/(version\.json|sw\.js|registerSW\.js)(\?.*)?$/i,
+              // Always fetch fresh HTML shell from Vercel/server first; fall back to cache only if offline
+              urlPattern: ({request}) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'ab-bot-html-shell',
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 5,
+                  maxAgeSeconds: 60 * 60 * 24,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/(version\.json|sw\.js|registerSW\.js|manifest\.webmanifest)(\?.*)?$/i,
               handler: 'NetworkOnly',
             },
             {
@@ -102,10 +121,10 @@ export default defineConfig(() => {
           server.middlewares.use('/version.json', (_req, res) => {
             res.statusCode = 200;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
-            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
             res.setHeader('Pragma', 'no-cache');
             res.setHeader('Expires', '0');
-            res.end(JSON.stringify({ buildId, builtAt: buildId }));
+            res.end(JSON.stringify({ buildId, builtAt, commit: commitSha || undefined }));
           });
         },
         closeBundle(error?: Error): void {
@@ -114,7 +133,7 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir)) {
             fs.writeFileSync(
               path.join(distDir, 'version.json'),
-              JSON.stringify({ buildId, builtAt: buildId }, null, 2),
+              JSON.stringify({ buildId, builtAt, commit: commitSha || undefined }, null, 2),
               'utf8'
             );
           }

@@ -445,7 +445,8 @@ export class ErrorOverlay extends HTMLElement {}
             base === 'version.json' ||
             base === 'manifest.webmanifest'
           ) {
-            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+            res.setHeader('CDN-Cache-Control', 'no-store');
             res.setHeader('Pragma', 'no-cache');
             res.setHeader('Expires', '0');
             if (base === 'sw.js') {
@@ -458,7 +459,8 @@ export class ErrorOverlay extends HTMLElement {}
       })
     );
     app.get('*', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+      res.setHeader('CDN-Cache-Control', 'no-store');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
       res.sendFile(distIndex);

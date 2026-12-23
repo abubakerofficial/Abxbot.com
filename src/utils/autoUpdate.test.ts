@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCacheBustUrl,
   canCheckForUpdate,
   evaluateAutoUpdateAction,
   parseVersionPayload,
+  shouldClearReloadGuard,
+  stripCacheBustParam,
 } from './autoUpdate';
 
 test('evaluateAutoUpdateAction returns none when build IDs match or are missing', () => {
@@ -131,4 +134,17 @@ test('parseVersionPayload validates JSON and ignores HTML SPA fallbacks', () => 
     parseVersionPayload('{"buildId":"2026-12-22T14:00:00Z","builtAt":"2026-12-22T14:00:00Z"}'),
     { buildId: '2026-12-22T14:00:00Z', builtAt: '2026-12-22T14:00:00Z' }
   );
+});
+
+test('buildCacheBustUrl and stripCacheBustParam handle query params cleanly', () => {
+  const busted = buildCacheBustUrl('https://abbot.vercel.app/?symbol=EURUSD', 'abc1234-2026-12-23T14:00:00Z');
+  assert.match(busted, /\?symbol=EURUSD&_abv=[a-zA-Z0-9_-]+$/);
+  assert.equal(stripCacheBustParam(busted), '/?symbol=EURUSD');
+  assert.equal(stripCacheBustParam('https://abbot.vercel.app/?symbol=EURUSD'), null);
+});
+
+test('shouldClearReloadGuard clears guard once local build matches target build', () => {
+  assert.equal(shouldClearReloadGuard('abc-123', 'abc-123'), true);
+  assert.equal(shouldClearReloadGuard('abc-123', 'def-456'), false);
+  assert.equal(shouldClearReloadGuard('abc-123', null), false);
 });

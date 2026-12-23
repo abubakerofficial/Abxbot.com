@@ -37,6 +37,9 @@ import {
 } from '../utils/pairRadar';
 import type { LivePatternReadout } from '../utils/patternEngine';
 import { timeframeToSeconds } from '../utils/patternEngine';
+import { buildChartBlueprint } from '../utils/chartBlueprint';
+import { evaluateNewsReactionStatus } from '../utils/goldNewsEngine';
+import { getGlobalMarketSession } from '../utils/marketSessions';
 import { CandlestickChart, type ChartFeedTelemetry, type LiveQuoteSnapshot } from './CandlestickChart';
 
 export interface PlaceTradeOrderOptions {
@@ -180,6 +183,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
 }) => {
   const [showEMA, setShowEMA] = useState(true);
   const [showBollinger, setShowBollinger] = useState(true);
+  const [showMT5Map, setShowMT5Map] = useState(true);
   const [showAllStrategies, setShowAllStrategies] = useState(false);
   const [stake, setStake] = useState<number>(50);
   const [lotSize, setLotSize] = useState<number>(0.1);
@@ -346,6 +350,53 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
     typeof currentPrice === 'number' && currentPrice > 0
       ? currentPrice
       : technical.currentPrice;
+
+  const activeSession = useMemo(
+    () => livePattern?.sessionContext ?? getGlobalMarketSession(nowMs, asset.symbol),
+    [livePattern?.sessionContext, nowMs, asset.symbol]
+  );
+
+  const chartBlueprint = useMemo(
+    () =>
+      candles.length >= 6
+        ? buildChartBlueprint({
+            candles,
+            asset,
+            timeframe,
+            session: activeSession,
+            currentPrice: livePrice,
+            signalDirection: livePattern?.direction ?? null,
+            signalConfirmed: Boolean(livePattern?.confirmed),
+            atr14: technical.atr14,
+            lotSize,
+            supportLevel: technical.supportLevel,
+            resistanceLevel: technical.resistanceLevel,
+          })
+        : null,
+    [
+      candles,
+      asset,
+      timeframe,
+      activeSession,
+      livePrice,
+      livePattern?.direction,
+      livePattern?.confirmed,
+      technical.atr14,
+      lotSize,
+      technical.supportLevel,
+      technical.resistanceLevel,
+    ]
+  );
+
+  const newsReaction = useMemo(
+    () =>
+      evaluateNewsReactionStatus({
+        newsTarget: (marketIntelligence ?? livePattern?.marketIntelligence)?.newsTarget,
+        candles,
+        liveDirection: livePattern?.direction ?? null,
+      }),
+    [marketIntelligence, livePattern?.marketIntelligence, candles, livePattern?.direction]
+  );
   const remainingSec = activeTrade
     ? Math.min(
         activeTrade.expirySeconds,
@@ -486,6 +537,20 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               >
                 <span className="sm:hidden">BB</span>
                 <span className="hidden sm:inline">Bollinger</span>
+              </button>
+              <button
+                type="button"
+                data-testid="mt5-map-toggle-btn"
+                onClick={() => setShowMT5Map((v) => !v)}
+                aria-pressed={showMT5Map}
+                className={`px-1.5 sm:px-2.5 py-0.5 sm:py-1.5 text-[10px] sm:text-xs font-semibold rounded sm:rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                  showMT5Map
+                    ? 'bg-cyan-950/80 border-cyan-400/60 text-cyan-200'
+                    : 'border-slate-800 text-slate-500 hover:text-slate-300'
+                }`}
+              >
+                <span className="sm:hidden">Map</span>
+                <span className="hidden sm:inline">MT5 Map</span>
               </button>
             </div>
             {/* Compact inline live price on mobile so it shares this row and saves 28px */}
@@ -845,7 +910,100 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                   : null
               }
               feedTelemetry={feedTelemetry}
+              blueprint={chartBlueprint}
+              showMT5Map={showMT5Map}
             />
+          )}
+
+          {/* MT5 Session Playbook & Projected Trade Blueprint Strip */}
+          {chartBlueprint && (
+            <div
+              data-testid="chart-blueprint-strip"
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+              className="border-t border-cyan-500/25 bg-[#08121b] px-3 py-2 flex flex-col gap-1.5 text-[11px]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="px-1.5 py-0.5 rounded-[3px] bg-cyan-500/20 border border-cyan-400/45 text-cyan-200 font-mono text-[9.5px] font-extrabold uppercase shrink-0">
+                    {chartBlueprint.playbook.strategyCode}
+                  </span>
+                  <span className={`font-bold text-slate-100 truncate ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                    {lang === 'ur'
+                      ? chartBlueprint.playbook.strategyNameUr
+                      : chartBlueprint.playbook.strategyNameEn}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-[3px] font-mono text-[9.5px] font-extrabold shrink-0 ${
+                      chartBlueprint.plan.direction === 'UP'
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : chartBlueprint.plan.direction === 'DOWN'
+                          ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                          : 'bg-slate-800 text-slate-300 border border-slate-700'
+                    }`}
+                  >
+                    {chartBlueprint.plan.isConfirmedSignal
+                      ? `CONFIRMED ${chartBlueprint.plan.direction === 'UP' ? 'BUY' : 'SELL'}`
+                      : chartBlueprint.plan.direction === 'WAIT'
+                        ? 'RANGE MAP · WAIT'
+                        : `PLAN ${chartBlueprint.plan.direction === 'UP' ? 'BUY' : 'SELL'}`}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] tabular-nums text-slate-300">
+                  <span className="text-slate-400">
+                    E <b className="text-slate-100">{formatPrice(chartBlueprint.plan.entryPrice, asset.decimals)}</b>
+                  </span>
+                  <span className="text-rose-300">
+                    SL <b>{formatPrice(chartBlueprint.plan.stopLoss, asset.decimals)}</b> ({chartBlueprint.plan.slPips}p)
+                  </span>
+                  <span className="text-emerald-300">
+                    TP1 <b>{formatPrice(chartBlueprint.plan.tp1, asset.decimals)}</b>
+                  </span>
+                  <span className="text-cyan-300">
+                    TP2 <b>{formatPrice(chartBlueprint.plan.tp2, asset.decimals)}</b>
+                  </span>
+                  <span className="text-amber-300 font-bold">
+                    R:R {chartBlueprint.plan.riskRewardLabel}
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+                <span className={`text-slate-300 ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                  {lang === 'ur' ? chartBlueprint.plan.summaryUr : chartBlueprint.plan.summaryEn}
+                </span>
+                {newsReaction.status !== 'NONE' && (
+                  <button
+                    type="button"
+                    data-testid="blueprint-news-status-btn"
+                    onClick={onOpenNewsAlerts}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[3px] font-mono text-[9.5px] font-extrabold border cursor-pointer shrink-0 ${
+                      newsReaction.isOppositeTrap
+                        ? 'bg-[#ff3b5c] border-red-300 text-white animate-pulse'
+                        : newsReaction.status === 'REACTION_CONFIRMED'
+                          ? 'bg-emerald-950/70 border-emerald-400/60 text-emerald-200'
+                          : 'bg-amber-950/60 border-amber-400/50 text-amber-200'
+                    }`}
+                  >
+                    {newsReaction.matchedRule && (
+                      <span>
+                        #{newsReaction.matchedRule.number} {newsReaction.matchedRule.code}
+                        {newsReaction.matchedRule.isInverse ? ' ULTA' : ''} ·
+                      </span>
+                    )}
+                    <span>{lang === 'ur' ? newsReaction.badgeTextUr : newsReaction.badgeTextEn}</span>
+                  </button>
+                )}
+              </div>
+              {newsReaction.isOppositeTrap && (
+                <div
+                  data-testid="chart-news-trap-alert"
+                  className={`rounded border border-[#ff3b5c] bg-[#2c0a12] px-2.5 py-1.5 text-[11px] font-bold text-red-100 ${
+                    lang === 'ur' ? 'urdu-text' : ''
+                  }`}
+                >
+                  {lang === 'ur' ? newsReaction.adviceUr : newsReaction.adviceEn}
+                </div>
+              )}
+            </div>
           )}
 
           {/* Flat 5-Column Market Telemetry Strip */}

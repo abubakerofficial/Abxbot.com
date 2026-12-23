@@ -350,9 +350,9 @@ export function parseForexFactoryCalendar(
         pktTimeLabel: upcomingDirectional.pktTimeLabel,
         forecast: upcomingDirectional.forecast,
         previous: upcomingDirectional.previous,
-        confidenceBoost: upcomingDirectional.minutesUntil <= 120 && dir !== 'NEUTRAL' ? 12 : 0,
-        headlineEn: `${prefixEn} ${dir !== 'NEUTRAL' ? `TARGET ${dir}` : 'WATCH'}: ${upcomingDirectional.country} ${upcomingDirectional.title} (${whenText} · ${upcomingDirectional.pktTimeLabel})${nums ? ` · ${nums}` : ''}. Pre-news alert activates 5–10m before release.`,
-        headlineUr: `${prefixUr} ${dir === 'UP' ? 'ٹارگٹ اوپر (UP)' : dir === 'DOWN' ? 'ٹارگٹ نیچے (DOWN)' : 'الرٹ'}: ${upcomingDirectional.country} ${upcomingDirectional.title} (${upcomingDirectional.pktTimeLabel} · ${whenText})${nums ? ` · ${nums}` : ''} — ریلیز سے 5–10 منٹ پہلے پری نیوز الرٹ ملے گا۔`,
+        confidenceBoost: 0,
+        headlineEn: `${prefixEn} ${dir !== 'NEUTRAL' ? `TARGET ${dir}` : 'WATCH'} (FORECAST ONLY — WAIT): ${upcomingDirectional.country} ${upcomingDirectional.title} (${whenText} · ${upcomingDirectional.pktTimeLabel})${nums ? ` · ${nums}` : ''}. Do NOT enter blindly — wait for Actual release & live chart breakout.`,
+        headlineUr: `${prefixUr} ${dir === 'UP' ? 'فورکاسٹ اندازہ اوپر (UP)' : dir === 'DOWN' ? 'فورکاسٹ اندازہ نیچے (DOWN)' : 'الرٹ'} (صرف اندازہ — انتظار کریں): ${upcomingDirectional.country} ${upcomingDirectional.title} (${upcomingDirectional.pktTimeLabel} · ${whenText})${nums ? ` · ${nums}` : ''} — اندھی ٹریڈ نہ لگائیں، پہلے لائیو کینڈل کنفرم ہونے دیں۔`,
       };
     }
   }

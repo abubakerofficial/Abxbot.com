@@ -28,12 +28,13 @@ export interface VersionPayload {
 }
 
 export const AUTO_UPDATE_RELOAD_GUARD_KEY = 'ab_bot_last_reloaded_build';
-export const AUTO_UPDATE_INTERVAL_MS = 90_000;
-export const AUTO_UPDATE_COOLDOWN_MS = 10_000;
+export const AUTO_UPDATE_CACHE_BUST_PARAM = '_abv';
+export const AUTO_UPDATE_INTERVAL_MS = 25_000;
+export const AUTO_UPDATE_COOLDOWN_MS = 5_000;
 
 /**
  * Pure decision function for automatic installed-app updates.
- * Guarantees no infinite reload loops and never interrupts an active trade.
+ * Guarantees no infinite reload loops and never interrupts an active user trade.
  */
 export function evaluateAutoUpdateAction(
   input: AutoUpdateDecisionInput
@@ -80,6 +81,44 @@ export function parseVersionPayload(rawText: string): VersionPayload | null {
   }
 }
 
+/**
+ * Builds a cache-busted navigation URL so iOS Safari Home Screen PWAs and
+ * Android WebAPKs cannot serve a stale HTML shell from disk cache or bfcache.
+ */
+export function buildCacheBustUrl(href: string, buildId: string): string {
+  const token = buildId.replace(/[^a-zA-Z0-9_-]/g, '').slice(-16) || String(Date.now());
+  try {
+    const url = new URL(href);
+    url.searchParams.set(AUTO_UPDATE_CACHE_BUST_PARAM, token);
+    return url.toString();
+  } catch {
+    return href;
+  }
+}
+
+/**
+ * Removes the temporary cache-bust query param from the address bar after reload.
+ */
+export function stripCacheBustParam(href: string): string | null {
+  try {
+    const url = new URL(href);
+    if (!url.searchParams.has(AUTO_UPDATE_CACHE_BUST_PARAM)) return null;
+    url.searchParams.delete(AUTO_UPDATE_CACHE_BUST_PARAM);
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+export function shouldClearReloadGuard(
+  localBuildId: string,
+  lastReloadedBuildId: string | null | undefined
+): boolean {
+  const localId = (localBuildId ?? '').trim();
+  const guardId = (lastReloadedBuildId ?? '').trim();
+  return Boolean(localId && guardId && localId === guardId);
+}
+
 type AutoUpdateListener = (state: AutoUpdateState) => void;
 
 const listeners = new Set<AutoUpdateListener>();
@@ -121,6 +160,15 @@ function writeReloadGuard(buildId: string): void {
   }
 }
 
+function clearReloadGuard(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(AUTO_UPDATE_RELOAD_GUARD_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function clearScheduledReload(): void {
   if (reloadTimer !== null && typeof window !== 'undefined') {
     window.clearTimeout(reloadTimer);
@@ -141,8 +189,8 @@ export function subscribeAutoUpdate(listener: AutoUpdateListener): () => void {
 }
 
 /**
- * Purges stale Cache Storage entries, activates any waiting service worker,
- * and reloads into the newest GitHub/Vercel deployment.
+ * Purges stale Cache Storage entries, unregisters old service workers so they
+ * cannot serve a cached HTML shell, and hard-navigates into the newest deploy.
  */
 export async function applyPendingUpdateNow(
   explicitTargetBuildId?: string | null
@@ -168,18 +216,24 @@ export async function applyPendingUpdateNow(
           if (reg.waiting) {
             reg.waiting.postMessage({ type: 'SKIP_WAITING' });
           }
-          await reg.update().catch(() => undefined);
+          // Unregistering ensures the next navigation fetches live index.html + new SW fresh from Vercel
+          await reg.unregister().catch(() => false);
         })
       );
     }
   } catch {
-    // proceed to hard reload even if cache cleanup throws
+    // proceed to cache-busted navigation even if cache/SW cleanup throws
   }
 
-  window.location.reload();
+  const nextUrl = buildCacheBustUrl(window.location.href, targetId);
+  if (nextUrl !== window.location.href) {
+    window.location.replace(nextUrl);
+  } else {
+    window.location.reload();
+  }
 }
 
-function scheduleAutoReload(targetBuildId: string, delayMs = 950): void {
+function scheduleAutoReload(targetBuildId: string, delayMs = 700): void {
   if (typeof window === 'undefined' || reloadingInProgress || reloadTimer !== null) {
     return;
   }
@@ -191,8 +245,8 @@ function scheduleAutoReload(targetBuildId: string, delayMs = 950): void {
 }
 
 /**
- * Called by App.tsx whenever an active live trade starts or finishes.
- * If a new deployment arrived during a trade, auto-applies once the trade completes.
+ * Called by App.tsx whenever an actual user trade starts or finishes.
+ * If a new deployment arrived during a trade, auto-applies right after it completes.
  */
 export function setAutoUpdateTradeActive(active: boolean): void {
   const wasActive = tradeActive;
@@ -204,7 +258,7 @@ export function setAutoUpdateTradeActive(active: boolean): void {
     currentState.remoteBuildId &&
     !reloadingInProgress
   ) {
-    scheduleAutoReload(currentState.remoteBuildId, 1200);
+    scheduleAutoReload(currentState.remoteBuildId, 900);
   }
 }
 
@@ -216,7 +270,7 @@ export function handleServiceWorkerControllerChange(): void {
     emit({ status: 'available', remoteBuildId: targetId });
     return;
   }
-  scheduleAutoReload(targetId, 600);
+  scheduleAutoReload(targetId, 500);
 }
 
 export async function checkForAppUpdate(options?: {
@@ -252,7 +306,10 @@ export async function checkForAppUpdate(options?: {
   try {
     const resp = await fetch(`/version.json?t=${nowMs}`, {
       cache: 'no-store',
-      headers: { 'Cache-Control': 'no-cache' },
+      headers: {
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
+      },
     });
     if (!resp.ok) return;
     const text = await resp.text();
@@ -267,9 +324,11 @@ export async function checkForAppUpdate(options?: {
     });
 
     if (action === 'auto_reload') {
-      scheduleAutoReload(payload.buildId, 950);
+      scheduleAutoReload(payload.buildId, 700);
     } else if (action === 'notify_defer') {
       emit({ status: 'available', remoteBuildId: payload.buildId });
+    } else if (localBuildIdRef === payload.buildId) {
+      clearReloadGuard();
     }
   } catch {
     // offline or transient network hiccup — retry on next wake/focus/interval
@@ -281,7 +340,7 @@ export function bindServiceWorkerRegistration(
 ): void {
   if (!registration) return;
   pendingRegistration = registration;
-  // Also trigger update check immediately when a freshly installed app wakes up
+  // Trigger update check immediately when a freshly opened app wakes up
   registration.update().catch(() => undefined);
 }
 
@@ -293,23 +352,35 @@ export function initAutoUpdater(options: {
   initialized = true;
   localBuildIdRef = options.localBuildId;
 
+  // Clean up temporary _abv query param right after a successful hard update navigation
+  const cleanedPath = stripCacheBustParam(window.location.href);
+  if (cleanedPath && window.history?.replaceState) {
+    window.history.replaceState(null, '', cleanedPath);
+  }
+  if (shouldClearReloadGuard(localBuildIdRef, readReloadGuard())) {
+    clearReloadGuard();
+  }
+
   if (!options.isProd) return;
 
-  // Immediate check on app launch (crucial for iOS Home Screen standalone resume)
+  // Immediate check on app launch (crucial for iOS Home Screen standalone launch)
   void checkForAppUpdate({ force: true, isProd: true });
 
-  // Gentle visible-tab periodic check (zero wasted requests when backgrounded)
+  // Fast visible-tab periodic check (~84-byte version.json)
   window.setInterval(() => {
     if (document.visibilityState === 'visible') {
       void checkForAppUpdate({ isProd: true });
     }
   }, AUTO_UPDATE_INTERVAL_MS);
 
-  // Instant check whenever user unlocks phone, resumes app, switches tab, or reconnects
+  // Instant check on phone unlock, app resume, bfcache restore (iOS), focus, or reconnect
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      void checkForAppUpdate({ isProd: true });
+      void checkForAppUpdate({ force: true, isProd: true });
     }
+  });
+  window.addEventListener('pageshow', (event) => {
+    void checkForAppUpdate({ force: Boolean(event.persisted), isProd: true });
   });
   window.addEventListener('focus', () => {
     void checkForAppUpdate({ isProd: true });

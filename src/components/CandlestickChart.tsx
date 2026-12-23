@@ -18,6 +18,7 @@ import {
   stepTimeframeOnZoom,
 } from '../utils/chartViewport';
 import { formatFeedBadgeInfo, type FeedSourceType } from '../utils/exnessBridge';
+import type { ChartBlueprint } from '../utils/chartBlueprint';
 import { calculateBollingerBands, calculateEMA, formatPrice, formatSignedCurrency } from '../utils/indicators';
 import { getIntervalStepSeconds } from '../utils/marketFeed';
 
@@ -90,6 +91,8 @@ interface CandlestickChartProps {
   marketStatus?: MarketSessionStatus;
   keyLevels?: ChartKeyLevels | null;
   feedTelemetry?: ChartFeedTelemetry | null;
+  blueprint?: ChartBlueprint | null;
+  showMT5Map?: boolean;
 }
 
 export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickChartProps>(({
@@ -105,6 +108,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
   marketStatus,
   keyLevels,
   feedTelemetry,
+  blueprint,
+  showMT5Map = true,
 }, ref) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -197,6 +202,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     sliceRange,
     marketStatus,
     keyLevels,
+    blueprint,
+    showMT5Map,
   });
   latestPropsRef.current = {
     candles,
@@ -213,6 +220,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     sliceRange,
     marketStatus,
     keyLevels,
+    blueprint,
+    showMT5Map,
   };
 
   const smoothedPriceRef = useRef<{ symbol: string; price: number }>({
@@ -336,6 +345,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         sliceRange: currSlice,
         marketStatus: currMarketStatus,
         keyLevels: currKeyLevels,
+        blueprint: currBlueprint,
+        showMT5Map: drawMT5Map,
       } = latestPropsRef.current;
 
       const canvas = canvasRef.current;
@@ -448,6 +459,25 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
             }
           }
 
+          const includeBlueprintProjection = Boolean(
+            drawMT5Map && currBlueprint && currSlice.isAtLiveEdge
+          );
+          if (includeBlueprintProjection && currBlueprint) {
+            const p = currBlueprint.plan;
+            const projPrices = [p.stopLoss, p.tp1];
+            // Include tp2 only when reasonably close to keep candles crisp
+            const spanNow = Math.max(maxPrice - minPrice, currAsset.basePrice * 0.0005);
+            if (Math.abs(p.tp2 - p.entryPrice) <= spanNow * 1.65) {
+              projPrices.push(p.tp2);
+            }
+            for (const val of projPrices) {
+              if (Number.isFinite(val) && val > 0) {
+                if (val < minPrice) minPrice = val;
+                if (val > maxPrice) maxPrice = val;
+              }
+            }
+          }
+
           const rawRange = Math.max(maxPrice - minPrice, currAsset.basePrice * 0.0005);
           minPrice -= rawRange * 0.08;
           maxPrice += rawRange * 0.08;
@@ -455,7 +485,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
 
           const priceToY = (p: number) =>
             padTop + ((maxPrice - p) / priceRange) * priceAreaH;
-          const stepX = chartW / Math.max(visibleCandles.length, 1);
+          const futureSlots = includeBlueprintProjection ? (width < 480 ? 5 : 8) : 0;
+          const stepX = chartW / Math.max(visibleCandles.length + futureSlots, 1);
           const indexToX = (idx: number) => padLeft + idx * stepX + stepX / 2;
 
           // MT5 / Exness Horizontal & Vertical Dashed Grid Matrix + Right-Axis Prices
@@ -567,6 +598,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
           }
 
           // Multi-Horizon Key Levels (PDH / PDL / 2D High / 2D Low)
+          const placedLeftLabelYs: number[] = [];
           if (currKeyLevels) {
             const levelSpecs: Array<{ label: string; value?: number; stroke: string; text: string }> = [
               { label: 'PDH', value: currKeyLevels.pdh, stroke: 'rgba(251, 191, 36, 0.42)', text: '#FBBF24' },
@@ -586,10 +618,145 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               ctx.lineTo(width - padRight, ly);
               ctx.stroke();
               ctx.setLineDash([]);
-              ctx.font = '600 9px "JetBrains Mono", monospace';
-              ctx.fillStyle = spec.text;
+              const textY = Math.max(padTop + 9, ly - 3);
+              if (!placedLeftLabelYs.some((py) => Math.abs(py - textY) < 11)) {
+                ctx.font = '600 9px "JetBrains Mono", monospace';
+                ctx.fillStyle = spec.text;
+                ctx.textAlign = 'left';
+                ctx.fillText(`${spec.label} ${formatPrice(spec.value, currAsset.decimals)}`, padLeft + 4, textY);
+                placedLeftLabelYs.push(textY);
+              }
+            }
+          }
+
+          // MT5-Style Institutional Blueprint Layer (OB / FVG Zones, Session High/Low, BSL/SSL, Trendline, BOS/CHoCH)
+          if (drawMT5Map && currBlueprint && visibleCandles.length >= 4) {
+            const firstVisibleTime = visibleCandles[0].time;
+            const findTimeX = (t: number): number => {
+              let best = 0;
+              for (let i = 0; i < visibleCandles.length; i++) {
+                if (visibleCandles[i].time <= t) best = i;
+                else break;
+              }
+              return indexToX(best);
+            };
+
+            // 1. Order Block & Fair Value Gap shaded zones
+            for (const zone of currBlueprint.zones) {
+              const xStart =
+                zone.startTime <= firstVisibleTime ? padLeft : findTimeX(zone.startTime);
+              const yTop = Math.max(padTop, Math.min(padTop + priceAreaH, priceToY(zone.topPrice)));
+              const yBot = Math.max(padTop, Math.min(padTop + priceAreaH, priceToY(zone.bottomPrice)));
+              const h = Math.max(4, Math.abs(yBot - yTop));
+              const yBox = Math.min(yTop, yBot);
+              const wBox = Math.max(12, width - padRight - xStart);
+              const isBull = zone.type === 'BULL_OB' || zone.type === 'BULL_FVG';
+              const isFvg = zone.type === 'BULL_FVG' || zone.type === 'BEAR_FVG';
+
+              ctx.fillStyle = isBull
+                ? isFvg
+                  ? 'rgba(0, 229, 255, 0.11)'
+                  : 'rgba(0, 255, 156, 0.11)'
+                : isFvg
+                  ? 'rgba(255, 184, 0, 0.11)'
+                  : 'rgba(255, 59, 92, 0.12)';
+              ctx.fillRect(xStart, yBox, wBox, h);
+
+              ctx.strokeStyle = isBull
+                ? isFvg
+                  ? 'rgba(0, 229, 255, 0.5)'
+                  : 'rgba(0, 255, 156, 0.55)'
+                : isFvg
+                  ? 'rgba(255, 184, 0, 0.5)'
+                  : 'rgba(255, 59, 92, 0.55)';
+              ctx.lineWidth = 1;
+              if (isFvg) ctx.setLineDash([3, 3]);
+              ctx.strokeRect(xStart, yBox, wBox, h);
+              ctx.setLineDash([]);
+
+              ctx.font = '700 8.5px "JetBrains Mono", monospace';
+              ctx.fillStyle = isBull
+                ? isFvg
+                  ? '#67E8F9'
+                  : '#6EE7B7'
+                : isFvg
+                  ? '#FCD34D'
+                  : '#FDA4AF';
               ctx.textAlign = 'left';
-              ctx.fillText(`${spec.label} ${formatPrice(spec.value, currAsset.decimals)}`, padLeft + 4, ly - 3);
+              ctx.fillText(zone.label, xStart + 4, yBox + Math.min(h - 2, 10));
+            }
+
+            // 2. Session High / Low & BSL / SSL Liquidity Lines (right-aligned away from PDH/PDL labels)
+            const placedRightLabelYs: number[] = [];
+            const levelLabelRightX =
+              currSlice.isAtLiveEdge && activeTrades.length === 0
+                ? Math.max(padLeft + 70, indexToX(visibleCandles.length - 1) - 8)
+                : width - padRight - 6;
+            for (const lvl of currBlueprint.levels) {
+              const ly = priceToY(lvl.price);
+              if (ly < padTop + 6 || ly > padTop + priceAreaH - 6) continue;
+              const isHigh = lvl.kind === 'BSL' || lvl.kind === 'SESS_HIGH';
+              const isSess = lvl.kind === 'SESS_HIGH' || lvl.kind === 'SESS_LOW';
+              ctx.strokeStyle = isSess
+                ? 'rgba(56, 189, 248, 0.42)'
+                : isHigh
+                  ? 'rgba(251, 191, 36, 0.58)'
+                  : 'rgba(167, 139, 250, 0.58)';
+              ctx.lineWidth = isSess ? 1 : 1.1;
+              ctx.setLineDash(isSess ? [6, 4] : [3, 3]);
+              ctx.beginPath();
+              ctx.moveTo(padLeft, ly);
+              ctx.lineTo(width - padRight, ly);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              const textY = isHigh ? Math.max(padTop + 9, ly - 3) : Math.min(padTop + priceAreaH - 3, ly + 9);
+              if (!placedRightLabelYs.some((py) => Math.abs(py - textY) < 11)) {
+                ctx.font = '700 8.5px "JetBrains Mono", monospace';
+                ctx.fillStyle = isSess ? '#7DD3FC' : isHigh ? '#FCD34D' : '#C4B5FD';
+                ctx.textAlign = 'right';
+                ctx.fillText(`${lvl.label}`, levelLabelRightX, textY);
+                placedRightLabelYs.push(textY);
+              }
+            }
+
+            // 3. Dynamic Swing-to-Swing Trendline
+            if (currBlueprint.trendline) {
+              const tl = currBlueprint.trendline;
+              const x1 = findTimeX(tl.t1);
+              const x2 = findTimeX(tl.t2);
+              if (x2 > x1 + 6) {
+                const y1 = priceToY(tl.p1);
+                const y2 = priceToY(tl.p2);
+                const slope = (y2 - y1) / (x2 - x1);
+                const projX = Math.min(width - padRight, x2 + stepX * 5);
+                const projY = Math.max(padTop, Math.min(padTop + priceAreaH, y2 + slope * (projX - x2)));
+                ctx.strokeStyle =
+                  tl.kind === 'SUPPORT_TREND'
+                    ? 'rgba(0, 255, 156, 0.72)'
+                    : 'rgba(255, 59, 92, 0.72)';
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.moveTo(x1, Math.max(padTop, Math.min(padTop + priceAreaH, y1)));
+                ctx.lineTo(projX, projY);
+                ctx.stroke();
+              }
+            }
+
+            // 4. Structure Break Tag (BOS / CHoCH)
+            if (currBlueprint.structureBreak) {
+              const sb = currBlueprint.structureBreak;
+              const bx = findTimeX(sb.time);
+              const by = Math.max(padTop + 12, Math.min(padTop + priceAreaH - 6, priceToY(sb.price)));
+              ctx.strokeStyle = sb.isBull ? 'rgba(0, 255, 156, 0.85)' : 'rgba(255, 59, 92, 0.85)';
+              ctx.lineWidth = 1.25;
+              ctx.beginPath();
+              ctx.moveTo(bx, by);
+              ctx.lineTo(Math.min(width - padRight, indexToX(visibleCandles.length - 1)), by);
+              ctx.stroke();
+              ctx.font = '800 9px "JetBrains Mono", monospace';
+              ctx.fillStyle = sb.isBull ? '#00ff9c' : '#ff3b5c';
+              ctx.textAlign = 'left';
+              ctx.fillText(sb.label, bx + 2, sb.isBull ? by - 4 : by + 10);
             }
           }
 
@@ -634,6 +801,126 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
             };
             drawLine(ema9All, '#F59E0B');
             drawLine(ema21All, '#38BDF8');
+          }
+
+          // MT5 Projected Position Box (Entry → SL / TP1 / TP2) + Future Path Arrow
+          if (
+            drawMT5Map &&
+            currBlueprint &&
+            currSlice.isAtLiveEdge &&
+            visibleCandles.length >= 2 &&
+            activeTrades.length === 0
+          ) {
+            const p = currBlueprint.plan;
+            const isBuyPlan = p.direction !== 'DOWN';
+            const lastX = indexToX(visibleCandles.length - 1);
+            const rightEdgeX = width - padRight - 2;
+            const boxW = Math.max(24, rightEdgeX - lastX);
+            const entryY = Math.max(padTop + 6, Math.min(padTop + priceAreaH - 6, priceToY(p.entryPrice)));
+            const slY = Math.max(padTop + 4, Math.min(padTop + priceAreaH - 4, priceToY(p.stopLoss)));
+            const tp1Y = Math.max(padTop + 4, Math.min(padTop + priceAreaH - 4, priceToY(p.tp1)));
+            const tp2Y = Math.max(padTop + 4, Math.min(padTop + priceAreaH - 4, priceToY(p.tp2)));
+
+            // Reward box (Entry -> TP1) & Risk box (Entry -> SL)
+            const rewardTop = Math.min(entryY, tp1Y);
+            const rewardH = Math.max(4, Math.abs(tp1Y - entryY));
+            const riskTop = Math.min(entryY, slY);
+            const riskH = Math.max(4, Math.abs(slY - entryY));
+
+            ctx.fillStyle = p.isConfirmedSignal
+              ? 'rgba(0, 255, 156, 0.16)'
+              : 'rgba(16, 185, 129, 0.09)';
+            ctx.fillRect(lastX, rewardTop, boxW, rewardH);
+            ctx.fillStyle = 'rgba(255, 59, 92, 0.13)';
+            ctx.fillRect(lastX, riskTop, boxW, riskH);
+
+            // Dotted SL / TP1 / TP2 guide lines inside future margin
+            const drawProjLine = (y: number, stroke: string, text: string, labelColor: string) => {
+              ctx.strokeStyle = stroke;
+              ctx.lineWidth = 1.1;
+              ctx.setLineDash([3, 3]);
+              ctx.beginPath();
+              ctx.moveTo(lastX, y);
+              ctx.lineTo(rightEdgeX, y);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.font = '700 8.5px "JetBrains Mono", monospace';
+              ctx.fillStyle = labelColor;
+              ctx.textAlign = 'right';
+              ctx.fillText(text, rightEdgeX - 2, y < entryY ? Math.max(padTop + 9, y - 2) : Math.min(padTop + priceAreaH - 2, y + 9));
+            };
+            drawProjLine(slY, '#ff3b5c', `SL ${formatPrice(p.stopLoss, currAsset.decimals)}`, '#FDA4AF');
+            drawProjLine(tp1Y, '#00ff9c', `TP1 ${formatPrice(p.tp1, currAsset.decimals)}`, '#6EE7B7');
+            if (Math.abs(tp2Y - tp1Y) > 14 && tp2Y >= padTop + 6 && tp2Y <= padTop + priceAreaH - 6) {
+              drawProjLine(
+                tp2Y,
+                '#00e5ff',
+                boxW >= 78 ? `TP2 ${formatPrice(p.tp2, currAsset.decimals)}` : 'TP2',
+                '#67E8F9'
+              );
+            }
+
+            // Projected Path Curve / Arrow showing where price is mapped to travel next
+            const midX = lastX + boxW * 0.42;
+            const endX = rightEdgeX - 6;
+            const pullY = isBuyPlan
+              ? Math.min(slY - 3, entryY + Math.min(10, Math.abs(slY - entryY) * 0.25))
+              : Math.max(slY + 3, entryY - Math.min(10, Math.abs(slY - entryY) * 0.25));
+            const arrowColor = p.direction === 'WAIT' ? '#38BDF8' : isBuyPlan ? '#00ff9c' : '#ff3b5c';
+
+            ctx.strokeStyle = arrowColor;
+            ctx.lineWidth = 2;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(lastX, entryY);
+            ctx.lineTo(midX, pullY);
+            ctx.lineTo(endX, tp1Y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Arrowhead at TP1
+            const ang = Math.atan2(tp1Y - pullY, endX - midX);
+            ctx.fillStyle = arrowColor;
+            ctx.beginPath();
+            ctx.moveTo(endX, tp1Y);
+            ctx.lineTo(endX - 7 * Math.cos(ang - 0.45), tp1Y - 7 * Math.sin(ang - 0.45));
+            ctx.lineTo(endX - 7 * Math.cos(ang + 0.45), tp1Y - 7 * Math.sin(ang + 0.45));
+            ctx.closePath();
+            ctx.fill();
+
+            // Compact plan badge placed strictly inside the right-side future R:R box so live candles stay unobstructed
+            const shortMode = boxW < 64;
+            const planTag = p.isConfirmedSignal
+              ? shortMode
+                ? isBuyPlan
+                  ? 'BUY'
+                  : 'SELL'
+                : `${isBuyPlan ? 'BUY' : 'SELL'} ${p.riskRewardLabel}`
+              : p.direction === 'WAIT'
+                ? shortMode
+                  ? 'WAIT'
+                  : 'MAP WAIT'
+                : shortMode
+                  ? isBuyPlan
+                    ? 'BUY*'
+                    : 'SELL*'
+                  : `PLAN ${isBuyPlan ? 'BUY' : 'SELL'}`;
+            ctx.font = '800 8px "JetBrains Mono", monospace';
+            const pw = Math.min(boxW - 4, ctx.measureText(planTag).width + 8);
+            const tagX = Math.max(lastX + 2, rightEdgeX - pw - 2);
+            const tagY = isBuyPlan
+              ? Math.max(rewardTop + 14, Math.min(padTop + priceAreaH - 18, entryY - 18))
+              : Math.min(riskTop + riskH - 18, Math.max(padTop + 6, entryY + 6));
+            ctx.fillStyle =
+              p.direction === 'WAIT'
+                ? 'rgba(12, 74, 110, 0.94)'
+                : isBuyPlan
+                  ? 'rgba(6, 78, 59, 0.95)'
+                  : 'rgba(127, 29, 29, 0.95)';
+            ctx.fillRect(tagX, tagY, pw, 13);
+            ctx.fillStyle = '#F8FAFC';
+            ctx.textAlign = 'center';
+            ctx.fillText(planTag, tagX + pw / 2, tagY + 9.5);
           }
 
           // Current Live Price Line + Smooth Pulse Tip

@@ -647,7 +647,7 @@ export default function App() {
         tradeCycle.phase === 'LOCKED'
     );
     setVoiceActiveTradeLock(isTradeLocked);
-    setAutoUpdateTradeActive(isTradeLocked);
+    setAutoUpdateTradeActive(Boolean(anyActiveUserTrade));
   }, [anyActiveUserTrade, tradeCycle.phase]);
 
   const lastSettledTrade = useMemo(() => {

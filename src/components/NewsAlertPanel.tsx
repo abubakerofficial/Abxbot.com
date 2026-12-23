@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Language, MarketIntelligenceReport } from '../types/trading';
+import { GOLD_NEWS_CHECKLIST, matchGoldNewsItem } from '../utils/goldNewsEngine';
 import { isOtcSymbol } from '../utils/pairRadar';
 
 interface NewsAlertPanelProps {
@@ -153,7 +154,10 @@ export const NewsAlertPanel: React.FC<NewsAlertPanelProps> = ({
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {calendar.map((ev, idx) => (
+                  {calendar.map((ev, idx) => {
+                    const matched = matchGoldNewsItem(ev.title);
+                    const hasActual = Boolean(ev.actual && ev.actual.trim());
+                    return (
                     <div
                       key={`${ev.country}-${ev.dateIso}-${idx}`}
                       className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
@@ -176,6 +180,18 @@ export const NewsAlertPanel: React.FC<NewsAlertPanelProps> = ({
                           >
                             {ev.impact}
                           </span>
+                          {matched && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-bold text-[10px] border ${
+                                matched.isInverse
+                                  ? 'border-orange-500/70 bg-orange-500/20 text-orange-200'
+                                  : 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+                              }`}
+                            >
+                              #{matched.number} {matched.code}
+                              {matched.isInverse ? ' · ULTA' : ''}
+                            </span>
+                          )}
                           <span className="text-sky-300 font-semibold">
                             {ev.pktFullDateTimeLabel || ev.pktTimeLabel}
                           </span>
@@ -188,16 +204,27 @@ export const NewsAlertPanel: React.FC<NewsAlertPanelProps> = ({
                           </span>
                         </div>
                         <div className="text-xs font-semibold text-slate-100">{ev.title}</div>
-                        {(ev.forecast || ev.previous) && (
+                        {(ev.actual || ev.forecast || ev.previous) && (
                           <div className="text-[10.5px] font-mono text-slate-400">
+                            {ev.actual ? `Actual: ${ev.actual}  ·  ` : ''}
                             {ev.forecast ? `Forecast: ${ev.forecast}` : ''}
                             {ev.forecast && ev.previous ? '  ·  ' : ''}
                             {ev.previous ? `Previous: ${ev.previous}` : ''}
                           </div>
                         )}
+                        {matched && (
+                          <div
+                            dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                            className={`text-[10.5px] leading-snug ${
+                              matched.isInverse ? 'text-orange-200' : 'text-amber-200/85'
+                            } ${lang === 'ur' ? 'urdu-text' : ''}`}
+                          >
+                            {lang === 'ur' ? matched.ruleUr : matched.ruleEn}
+                          </div>
+                        )}
                       </div>
                       <span
-                        className={`shrink-0 self-start sm:self-center px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border ${
+                        className={`shrink-0 self-start sm:self-center px-2.5 py-1 rounded-lg font-mono text-[10.5px] font-bold border text-center ${
                           ev.eventBias === 'UP'
                             ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
                             : ev.eventBias === 'DOWN'
@@ -206,13 +233,14 @@ export const NewsAlertPanel: React.FC<NewsAlertPanelProps> = ({
                         }`}
                       >
                         {ev.eventBias === 'UP'
-                          ? '▲ UP'
+                          ? `${hasActual ? 'ACTUAL' : 'FCST'} ▲ UP`
                           : ev.eventBias === 'DOWN'
-                            ? '▼ DOWN'
+                            ? `${hasActual ? 'ACTUAL' : 'FCST'} ▼ DOWN`
                             : '⚡ VOLATILE'}
                       </span>
                     </div>
-                  ))}
+                  );
+                  })}
                 </div>
               )}
             </section>
@@ -291,6 +319,54 @@ export const NewsAlertPanel: React.FC<NewsAlertPanelProps> = ({
               )}
             </section>
           )}
+
+          {/* Complete 8-Event Gold / USD News Cheat Sheet */}
+          <section data-testid="gold-news-cheatsheet" className="space-y-2 pt-1 border-t border-slate-800/80">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                {lang === 'ur'
+                  ? 'گولڈ / USD نیوز چیٹ شیٹ (8 اہم خبریں)'
+                  : 'GOLD / USD NEWS CHEAT SHEET (8 KEY EVENTS)'}
+              </h3>
+              <span className="text-[10px] font-mono text-slate-400">
+                {lang === 'ur'
+                  ? 'صرف ایکچوئل + چارٹ کنفرم پر ٹریڈ لیں'
+                  : 'Never trade Forecast blindly — confirm chart!'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {GOLD_NEWS_CHECKLIST.map((item) => (
+                <div
+                  key={item.code}
+                  dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                  className={`p-2.5 rounded-xl border ${
+                    item.isInverse
+                      ? 'border-orange-500/60 bg-orange-950/25'
+                      : 'border-slate-800 bg-[#0F1726]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-amber-400 text-[#050a0c] font-mono font-black text-[11px] shrink-0">
+                        {item.number}
+                      </span>
+                      <span className="font-mono font-extrabold text-xs text-slate-100 truncate">
+                        {item.shortLabel}
+                      </span>
+                    </div>
+                    {item.isInverse && (
+                      <span className="px-1.5 py-0.5 rounded bg-orange-500 text-white font-mono text-[9.5px] font-black tracking-wide shrink-0">
+                        ULTA
+                      </span>
+                    )}
+                  </div>
+                  <p className={`mt-1 text-[10.5px] leading-snug text-slate-300 ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                    {lang === 'ur' ? item.ruleUr : item.ruleEn}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
         </div>
       </div>
     </div>

@@ -731,11 +731,11 @@ export function evaluateLivePattern(
       if (nt.direction === 'UP') {
         bullScore += nt.confidenceBoost;
         if (effectiveIntel.consensusDirection !== 'UP') bullChecks++;
-        bullReasons.unshift(`Upcoming News Target UP${nt.eventTitle ? `: ${nt.eventTitle.slice(0, 28)}` : ''}`);
+        bullReasons.unshift(`News Forecast UP (Wait Confirm)${nt.eventTitle ? `: ${nt.eventTitle.slice(0, 26)}` : ''}`);
       } else {
         bearScore += nt.confidenceBoost;
         if (effectiveIntel.consensusDirection !== 'DOWN') bearChecks++;
-        bearReasons.unshift(`Upcoming News Target DOWN${nt.eventTitle ? `: ${nt.eventTitle.slice(0, 28)}` : ''}`);
+        bearReasons.unshift(`News Forecast DOWN (Wait Confirm)${nt.eventTitle ? `: ${nt.eventTitle.slice(0, 26)}` : ''}`);
       }
     } else if (effectiveIntel.newsBias === 'UP') {
       bullScore += highImpactCount > 0 ? 18 : 11;
