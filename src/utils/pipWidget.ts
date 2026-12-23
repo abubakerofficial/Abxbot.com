@@ -834,6 +834,12 @@ export function buildVoiceAnnouncement(params: {
         ? `${vipPrefix}Well, start trade now! Forex entry confirm! Ab ${spokenAsset} par ${forexDir} trade lagayein, ${dur}${conf}.${pipNote}`
         : `${vipPrefix}Well, start trade now! Forex trade confirmed! Take ${forexDir} on ${spokenAsset} for ${dur}${conf}.${pipNote}`;
     }
+    const isUltraShortOtc = /^(5s|10s|15s|30s)$/i.test(String(params.expiryLabel ?? '').trim());
+    if (isUltraShortOtc) {
+      return params.lang === 'ur'
+        ? `${vipPrefix}${spokenAsset}, ${dir}, ${dur}!`
+        : `${vipPrefix}${dir} on ${spokenAsset}, ${dur}!`;
+    }
     return params.lang === 'ur'
       ? `${vipPrefix}Well, start trade now! Confirmed! Ab ${spokenAsset} par ${dir} trade lagayein, ${dur}${conf}. ${dur} baad profit par trade close karein.`
       : `${vipPrefix}Well, start trade now! Confirmed! Take ${dir} on ${spokenAsset} for ${dur}${conf}. End trade after ${dur} on profit target.`;

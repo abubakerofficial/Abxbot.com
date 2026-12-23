@@ -739,5 +739,49 @@ test('Running LOCKED trade survives mismatched mode/expiry sync snapshots in BOT
   assert.equal(fxWait.nextState.phase, 'WAITING');
 });
 
-
-
+test('Quotex OTC 5s/10s/30s confirms and locks rapidly (<=150ms verify) without stalling', () => {
+  const t0 = 1_700_000_000_000;
+  for (const exp of [5, 10, 30]) {
+    const state = createInitialTradeCycle('EUR/USD (OTC)', exp, t0, 'binary');
+    const otcPattern: LivePatternReadout = {
+      ...makeConfirmedPattern('UP', exp),
+      operatingMode: 'otc',
+      checksPassed: 4,
+      confidence: 68,
+      weightedConsensus: {
+        score: 59,
+        tier: 'B',
+        riskMultiplier: 0.75,
+        regimeMode: 'BALANCED',
+        trendWeightPct: 55,
+        meanRevWeightPct: 45,
+        dominantBooks: ['Murphy'],
+        noteEn: 'Fast OTC',
+        noteUr: 'تیز OTC',
+      },
+    };
+    const r1 = advanceTradeCycle({
+      state,
+      asset: 'EUR/USD (OTC)',
+      expirySeconds: exp,
+      currentPrice: 1.084,
+      latestCandleTime: 1000,
+      livePattern: otcPattern,
+      nowMs: t0 + 150,
+      mode: 'binary',
+    });
+    assert.equal(r1.nextState.phase, 'GET_READY');
+    const r2 = advanceTradeCycle({
+      state: r1.nextState,
+      asset: 'EUR/USD (OTC)',
+      expirySeconds: exp,
+      currentPrice: 1.0841,
+      latestCandleTime: 1000,
+      livePattern: otcPattern,
+      nowMs: t0 + 280,
+      mode: 'binary',
+    });
+    assert.equal(r2.nextState.phase, 'LOCKED', `expected ${exp}s OTC to lock within 130ms verify`);
+    assert.ok(r2.newlyLocked);
+  }
+});

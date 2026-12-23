@@ -99,7 +99,7 @@ function getCycleThresholds(expirySeconds: number, isOtc: boolean) {
       minWeightedScore: expirySeconds <= 30 ? 55 : expirySeconds <= 60 ? 57 : 60,
       minConfidence: expirySeconds <= 30 ? 64 : expirySeconds <= 60 ? 65 : 67,
       minChecks: 3,
-      verifyMs: expirySeconds <= 30 ? 250 : expirySeconds <= 60 ? 400 : 700,
+      verifyMs: expirySeconds <= 30 ? 120 : expirySeconds <= 60 ? 280 : 600,
     };
   }
   if (expirySeconds >= 3600) {
@@ -349,7 +349,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       settledCandleTime: latestCandleTime,
     };
 
-    const cooldownMs = expirySeconds <= 15 ? 900 : expirySeconds <= 30 ? 1200 : 1800;
+    const cooldownMs = expirySeconds <= 15 ? 550 : expirySeconds <= 30 ? 900 : 1600;
     return {
       nextState: {
         ...state,

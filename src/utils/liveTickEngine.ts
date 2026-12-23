@@ -109,26 +109,26 @@ export function generateSubSecondOtcTick(
   const tSec = nowMs / 1000;
   const elapsedFrac = Math.min(1, Math.max(0.02, (tSec - last.time) / Math.max(1, stepSeconds)));
 
-  // Distinct harmonic cadence per market type
+  // Distinct harmonic cadence per market type (smooth realistic micro-noise, not violent 1.5s sine reversals)
   const microWave = isForexSpot
-    ? Math.sin(tSec * 2.6 + seed * 0.19) * 0.42 +
-      Math.cos(tSec * 5.8 + seed * 0.43) * 0.34 +
-      Math.sin(tSec * 9.4 + seed * 0.71) * 0.24
+    ? Math.sin(tSec * 2.1 + seed * 0.19) * 0.45 +
+      Math.cos(tSec * 4.4 + seed * 0.43) * 0.35 +
+      Math.sin(tSec * 7.6 + seed * 0.71) * 0.20
     : isCryptoMarket
-      ? Math.sin(tSec * 1.9 + seed * 0.19) * 0.48 +
-        Math.cos(tSec * 4.7 + seed * 0.43) * 0.32 +
-        Math.sin(tSec * 8.3 + seed * 0.71) * 0.20
-      : Math.sin(tSec * 2.1 + seed * 0.19) * 0.45 +
-        Math.cos(tSec * 4.3 + seed * 0.43) * 0.35 +
-        Math.sin(tSec * 7.1 + seed * 0.71) * 0.20;
+      ? Math.sin(tSec * 1.4 + seed * 0.19) * 0.50 +
+        Math.cos(tSec * 3.1 + seed * 0.43) * 0.32 +
+        Math.sin(tSec * 5.8 + seed * 0.71) * 0.18
+      : Math.sin(tSec * 0.85 + seed * 0.19) * 0.55 +
+        Math.cos(tSec * 1.9 + seed * 0.43) * 0.30 +
+        Math.sin(tSec * 3.7 + seed * 0.71) * 0.15;
 
   // Anchor deterministically to invariant forming-bar open + prior closed impulse (never stateful random walk)
   const driftBias = Math.max(
-    -baseRange * 0.9,
-    Math.min(baseRange * 0.9, (last.open - prev.open) * (isCryptoMarket ? 0.42 : 0.35))
+    -baseRange * 1.05,
+    Math.min(baseRange * 1.05, (last.open - prev.open) * (isCryptoMarket ? 0.52 : 0.58))
   );
-  const ampScale = isForexSpot ? 0.44 : isCryptoMarket ? 0.68 : 0.55;
-  const amplitude = Math.max(baseRange * ampScale, minStep * (isForexSpot ? 7 : 10));
+  const ampScale = isForexSpot ? 0.34 : isCryptoMarket ? 0.42 : 0.24;
+  const amplitude = Math.max(baseRange * ampScale, minStep * (isForexSpot ? 5 : 4));
   const rawNext = last.open + driftBias * elapsedFrac + microWave * amplitude;
 
   const clampedNext = Math.max(

@@ -60,9 +60,9 @@ import {
   unlockAlertAudio,
 } from './utils/pipWidget';
 import {
+  getTradeMusicTargetVolume,
   loadTradeMusicEnabled,
   saveTradeMusicEnabled,
-  shouldTradeMusicBePlaying,
   startTradeMusic,
   stopTradeMusic,
   unlockTradeMusic,
@@ -541,6 +541,8 @@ export default function App() {
   const effectiveSpreadGuard = isStrictOtcActive ? null : syncSpreadGuard;
   const effectiveCsmSmt = isStrictOtcActive ? null : syncCsmSmt;
   const effectiveExpirySeconds = forexOnlyMode ? timeframeToSeconds(timeframe) : expirySeconds;
+  // Fast Quotex OTC (5s / 10s / 30s / 1m) runs strictly on the live local 120ms tick buffer — zero 4s server lag!
+  const isFastOtcMode = isStrictOtcActive && effectiveExpirySeconds <= 60;
   const expiryMatchedTf: Timeframe =
     effectiveExpirySeconds >= 86400
       ? '1d'
@@ -621,10 +623,14 @@ export default function App() {
     ]
   );
 
-  // Authoritative cross-device sync: prefer fresh server livePattern so WhatsApp-shared phones show identical signals
+  // Authoritative cross-device sync for Forex/1m+; for fast Quotex OTC (5s/10s/30s/1m), ALWAYS use
+  // real-time localLivePattern fed by the 120ms tick buffer & 1s micro-impulse engine (never tickless stale server!)
   const syncPatternKey = `${selectedSymbol}:${timeframe}:${effectiveExpirySeconds}:${marketFilter}`;
   const livePattern: LivePatternReadout | null = useMemo(() => {
     if (!marketStatus.isOpen) return null;
+    if (isFastOtcMode) {
+      return localLivePattern;
+    }
     if (
       syncLivePatternState &&
       syncLivePatternState.key === syncPatternKey &&
@@ -634,7 +640,7 @@ export default function App() {
       return syncLivePatternState.pattern;
     }
     return localLivePattern;
-  }, [marketStatus.isOpen, syncLivePatternState, syncPatternKey, localLivePattern]);
+  }, [marketStatus.isOpen, isFastOtcMode, syncLivePatternState, syncPatternKey, localLivePattern]);
 
   // Keep shareable URL query synchronized so copying/sharing the link on WhatsApp opens identical pair, mode & timeframe
   useEffect(() => {
@@ -679,20 +685,40 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Automatically start trade music after voice finishes on an active trade; stop immediately when trade closes!
-  const isTradeRunningForMusic = Boolean(anyActiveUserTrade || tradeCycle.phase === 'LOCKED');
+  // Unlock Web Audio & uploaded trade music on the user's very first tap/click anywhere in the app
   useEffect(() => {
-    const shouldPlay = shouldTradeMusicBePlaying({
+    if (typeof window === 'undefined') return;
+    const handleFirstGesture = () => {
+      unlockAlertAudio();
+      unlockTradeMusic();
+    };
+    window.addEventListener('pointerdown', handleFirstGesture, { once: true, passive: true });
+    window.addEventListener('touchstart', handleFirstGesture, { once: true, passive: true });
+    window.addEventListener('keydown', handleFirstGesture, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('touchstart', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+    };
+  }, []);
+
+  // Automatically play uploaded trade music on active trades (instant soft bed on 5s/10s/30s OTC, full volume right after voice finishes; stop immediately on close!)
+  const isTradeRunningForMusic = Boolean(anyActiveUserTrade || tradeCycle.phase === 'LOCKED');
+  const activeMusicExpirySeconds =
+    activeTrade?.expirySeconds ?? tradeCycle.locked?.expirySeconds ?? effectiveExpirySeconds;
+  useEffect(() => {
+    const targetVol = getTradeMusicTargetVolume({
       enabled: tradeMusicEnabled,
       hasActiveTrade: isTradeRunningForMusic,
       voiceSpeaking: isVoiceSpeaking,
+      expirySeconds: activeMusicExpirySeconds,
     });
-    if (shouldPlay) {
-      void startTradeMusic();
+    if (targetVol > 0) {
+      void startTradeMusic(targetVol);
     } else {
       stopTradeMusic(!isTradeRunningForMusic);
     }
-  }, [tradeMusicEnabled, isTradeRunningForMusic, isVoiceSpeaking]);
+  }, [tradeMusicEnabled, isTradeRunningForMusic, isVoiceSpeaking, activeMusicExpirySeconds]);
 
   useEffect(() => () => stopTradeMusic(true), []);
 
@@ -1393,7 +1419,8 @@ export default function App() {
           setRadarItems(filterRadarItemsByMode(sorted, marketFilter));
         }
 
-        if (snap.tradeCycle) {
+        // Do NOT let stale tickless server cycle frames overwrite fast live-tick Quotex OTC (5s/10s/30s/1m) cycles
+        if (snap.tradeCycle && !isFastOtcMode) {
           const prevCycle = tradeCycleRef.current;
           const hasAnyExternalTrade = Boolean(tradesRef.current.find((tr) => tr.outcome === 'ACTIVE'));
           const serverSyncedNow = Date.now() + serverOffsetMsRef.current;
@@ -1584,6 +1611,7 @@ export default function App() {
     selectedSymbol,
     timeframe,
     effectiveExpirySeconds,
+    isFastOtcMode,
     marketFilter,
     otcOnlyMode,
     autoScan,
@@ -2249,7 +2277,7 @@ export default function App() {
         workingCandles = tick.candles;
         liveQuoteRef.current = { symbol: selectedSymbol, price: tick.price, timeMs: Date.now() };
 
-        if (Date.now() - lastTickEmit >= 280) {
+        if (Date.now() - lastTickEmit >= 120) {
           lastTickEmit = Date.now();
           candlesRef.current = workingCandles;
           setLiveTickQuote({ symbol: selectedSymbol, price: tick.price });
@@ -2532,9 +2560,9 @@ export default function App() {
     }
   }, [nowMs, getLatestLivePrice, selectedSymbol, soundAlerts, lang, voiceAlerts, voiceMarketMode]);
 
-  // Local Trade Cycle Progression (active only when offline or /api/market/sync is unavailable)
+  // Local Trade Cycle Progression: ALWAYS active for fast Quotex OTC (<=60s), and fallback offline for Forex/1m+
   useEffect(() => {
-    if (Date.now() - lastSyncOkAtRef.current < 4500) return;
+    if (!isFastOtcMode && Date.now() - lastSyncOkAtRef.current < 4500) return;
     if (!marketStatus.isOpen) return;
     const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
     const hasAnyExternalTrade = Boolean(anyActiveUserTrade);
@@ -2663,6 +2691,7 @@ export default function App() {
     asset.symbol,
     asset.payout,
     effectiveExpirySeconds,
+    isFastOtcMode,
     forexOnlyMode,
     voiceMarketMode,
     getLatestLivePrice,

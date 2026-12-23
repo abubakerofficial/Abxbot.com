@@ -1,29 +1,67 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { shouldTradeMusicBePlaying, TRADE_MUSIC_SRC } from './tradeMusic.ts';
+import {
+  getTradeMusicTargetVolume,
+  shouldTradeMusicBePlaying,
+  TRADE_MUSIC_SRC,
+} from './tradeMusic.ts';
 
 test('TRADE_MUSIC_SRC points to extracted uploaded trade beat MP3', () => {
   assert.equal(TRADE_MUSIC_SRC, '/audio/trade-beat.mp3');
 });
 
-test('shouldTradeMusicBePlaying plays only when enabled, trade is running, and voice is silent', () => {
+test('shouldTradeMusicBePlaying waits during voice on 1m+ trades and plays right after', () => {
   assert.equal(
-    shouldTradeMusicBePlaying({ enabled: true, hasActiveTrade: true, voiceSpeaking: false }),
+    shouldTradeMusicBePlaying({
+      enabled: true,
+      hasActiveTrade: true,
+      voiceSpeaking: false,
+      expirySeconds: 60,
+    }),
     true
   );
-  // Waits silently while male voice call is speaking
   assert.equal(
-    shouldTradeMusicBePlaying({ enabled: true, hasActiveTrade: true, voiceSpeaking: true }),
+    shouldTradeMusicBePlaying({
+      enabled: true,
+      hasActiveTrade: true,
+      voiceSpeaking: true,
+      expirySeconds: 60,
+    }),
     false
   );
-  // Stops when trade closes
   assert.equal(
-    shouldTradeMusicBePlaying({ enabled: true, hasActiveTrade: false, voiceSpeaking: false }),
+    shouldTradeMusicBePlaying({
+      enabled: true,
+      hasActiveTrade: false,
+      voiceSpeaking: false,
+      expirySeconds: 60,
+    }),
     false
   );
-  // Stays muted when user toggled Music OFF
   assert.equal(
-    shouldTradeMusicBePlaying({ enabled: false, hasActiveTrade: true, voiceSpeaking: false }),
+    shouldTradeMusicBePlaying({
+      enabled: false,
+      hasActiveTrade: true,
+      voiceSpeaking: false,
+      expirySeconds: 60,
+    }),
     false
   );
+});
+
+test('getTradeMusicTargetVolume plays softly right away on 5s/10s/30s OTC trades and swells when voice stops', () => {
+  const duringVoice5s = getTradeMusicTargetVolume({
+    enabled: true,
+    hasActiveTrade: true,
+    voiceSpeaking: true,
+    expirySeconds: 5,
+  });
+  const afterVoice5s = getTradeMusicTargetVolume({
+    enabled: true,
+    hasActiveTrade: true,
+    voiceSpeaking: false,
+    expirySeconds: 5,
+  });
+  assert.ok(duringVoice5s > 0 && duringVoice5s < afterVoice5s);
+  assert.equal(afterVoice5s, 0.55);
 });
