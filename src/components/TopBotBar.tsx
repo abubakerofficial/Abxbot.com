@@ -36,6 +36,7 @@ import type {
 } from '../types/trading';
 import type { ChartFeedTelemetry } from './CandlestickChart';
 import { FilterTransparencyPanel } from './FilterTransparencyPanel';
+import { ForexSlTpGuideCard } from './ForexSlTpGuideCard';
 import { formatFeedBadgeInfo } from '../utils/exnessBridge';
 import { matchGoldNewsItem } from '../utils/goldNewsEngine';
 import { t } from '../utils/i18n';
@@ -95,6 +96,7 @@ function formatPktTime(epochMs: number): string {
 }
 
 interface TopBotBarProps {
+  symbol?: string;
   assetName: string;
   decimals: number;
   timeframe?: Timeframe;
@@ -148,6 +150,7 @@ interface TopBotBarProps {
 }
 
 export const TopBotBar: React.FC<TopBotBarProps> = ({
+  symbol,
   assetName,
   decimals,
   timeframe = '1m',
@@ -1271,6 +1274,84 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   )}
                 </div>
               );
+            })()}
+
+            {/* Beginner-Friendly Forex Stop Loss, Take Profit, Live Pips & $ Guide Card */}
+            {!isMarketClosed && (() => {
+              const liveFxActive =
+                (activeTrade &&
+                  (forexOnlyMode ||
+                    activeTrade.tradeMode === 'forex' ||
+                    activeTrade.expirySeconds > 300) &&
+                  (activeTrade.stopLoss || activeTrade.takeProfit)) ||
+                (cyclePhase === 'LOCKED' &&
+                  lockedCall &&
+                  (forexOnlyMode || lockedCall.mode === 'forex' || lockedCall.expirySeconds > 300) &&
+                  (lockedCall.stopLoss || lockedCall.takeProfit));
+
+              if (liveFxActive) {
+                const src = activeTrade
+                  ? {
+                      direction: activeTrade.direction,
+                      entryPrice: activeTrade.entryPrice,
+                      stopLoss: activeTrade.stopLoss,
+                      takeProfit1: activeTrade.takeProfit,
+                      takeProfit2: livePattern?.tradeSetup?.takeProfit2,
+                      takeProfit3: livePattern?.tradePlan?.tp3Price,
+                    }
+                  : {
+                      direction: lockedCall!.direction,
+                      entryPrice: lockedCall!.entryPrice,
+                      stopLoss: lockedCall!.stopLoss,
+                      takeProfit1: lockedCall!.takeProfit,
+                      takeProfit2: lockedCall!.takeProfit2 ?? livePattern?.tradeSetup?.takeProfit2,
+                      takeProfit3: lockedCall!.takeProfit3 ?? livePattern?.tradePlan?.tp3Price,
+                    };
+                return (
+                  <ForexSlTpGuideCard
+                    symbol={symbol ?? assetName}
+                    assetName={assetName}
+                    decimals={decimals}
+                    direction={src.direction}
+                    entryPrice={src.entryPrice}
+                    currentPrice={currentPrice > 0 ? currentPrice : src.entryPrice}
+                    stopLoss={src.stopLoss}
+                    takeProfit1={src.takeProfit1}
+                    takeProfit2={src.takeProfit2}
+                    takeProfit3={src.takeProfit3}
+                    isLiveTrade={true}
+                    lang={lang}
+                  />
+                );
+              }
+
+              // Also preview exact SL/TP & Pips right when a confirmed Forex setup arrives on the scanner
+              const setupPreview = livePattern?.tradeSetup ?? signal?.tradeSetup;
+              const previewDir =
+                livePattern?.confirmed && livePattern.direction !== 'SKIP'
+                  ? livePattern.direction
+                  : signal?.shouldTrade && signal.signal !== 'SKIP'
+                    ? signal.signal
+                    : null;
+              if (forexOnlyMode && previewDir && setupPreview && setupPreview.entryPrice > 0) {
+                return (
+                  <ForexSlTpGuideCard
+                    symbol={symbol ?? assetName}
+                    assetName={assetName}
+                    decimals={decimals}
+                    direction={previewDir}
+                    entryPrice={setupPreview.entryPrice}
+                    currentPrice={currentPrice > 0 ? currentPrice : setupPreview.entryPrice}
+                    stopLoss={setupPreview.stopLoss}
+                    takeProfit1={setupPreview.takeProfit1}
+                    takeProfit2={setupPreview.takeProfit2}
+                    takeProfit3={livePattern?.tradePlan?.tp3Price}
+                    isLiveTrade={false}
+                    lang={lang}
+                  />
+                );
+              }
+              return null;
             })()}
 
             {/* Live Reversal / Early-Exit Warning Banner — Forex trades only (never interrupt Quotex OTC trades) */}

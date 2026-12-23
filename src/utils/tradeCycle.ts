@@ -54,6 +54,7 @@ export interface LockedTradeCall {
   stopLoss?: number;
   takeProfit?: number;
   takeProfit2?: number;
+  takeProfit3?: number;
   recommendedMinutes?: number;
   targetWindowEn?: string;
   targetWindowUr?: string;
@@ -490,6 +491,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       stopLoss: lp.tradeSetup?.stopLoss,
       takeProfit: lp.tradeSetup?.takeProfit1,
       takeProfit2: lp.tradeSetup?.takeProfit2,
+      takeProfit3: lp.tradePlan?.tp3Price,
       recommendedMinutes: lp.recommendedMinutes,
       targetWindowEn: lp.targetWindowEn,
       targetWindowUr: lp.targetWindowUr,

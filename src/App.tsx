@@ -3664,6 +3664,7 @@ export default function App() {
         <main className="flex-1 px-1.5 sm:px-6 py-1.5 sm:py-4 pb-[54px] lg:pb-8 max-w-[1440px] w-full mx-auto space-y-1.5 sm:space-y-4">
           {activeView !== 'journal' && (
             <TopBotBar
+              symbol={asset.symbol}
               assetName={asset.displayName}
               decimals={asset.decimals}
               timeframe={timeframe}
