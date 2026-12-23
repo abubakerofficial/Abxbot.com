@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ClipboardList,
+  FileDown,
   Globe,
   MonitorUp,
   Newspaper,
@@ -3619,6 +3620,19 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            <a
+              href="/docs/ab-bot-inventory.pdf"
+              download="AB-Bot-Complete-Inventory.pdf"
+              data-testid="download-bot-pdf-btn"
+              title={lang === 'ur' ? 'بوٹ کی مکمل PDF گائیڈ ڈاؤن لوڈ کریں' : 'Download Complete AB Bot Inventory PDF'}
+              aria-label="Download Complete AB Bot Inventory PDF"
+              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 sm:py-2 text-[10px] sm:text-xs font-bold rounded-[4px] border border-cyan-500/50 bg-cyan-950/50 hover:bg-cyan-900/70 text-cyan-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileDown className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">{lang === 'ur' ? 'PDF گائیڈ' : 'PDF Guide'}</span>
+              <span className="sm:hidden">PDF</span>
+            </a>
+
             <PWAInstallButton lang={lang} compact />
 
             <button

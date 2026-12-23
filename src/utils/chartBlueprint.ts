@@ -75,6 +75,16 @@ export interface SwingHistoryRecord {
   noteUr: string;
 }
 
+export interface ZoneTouchState {
+  status: 'APPROACHING' | 'TOUCHED' | 'MITIGATED';
+  activeZoneLabel: string;
+  nextZoneLabel: string;
+  touchedPrice: number;
+  nextZonePrice: number | null;
+  noteEn: string;
+  noteUr: string;
+}
+
 export interface ChartBlueprint {
   playbook: SessionPlaybook;
   zones: BlueprintZoneBox[];
@@ -83,6 +93,7 @@ export interface ChartBlueprint {
   structureBreak: BlueprintStructureTag | null;
   plan: BlueprintTradePlan;
   swingRecord: SwingHistoryRecord;
+  activeZoneTouch: ZoneTouchState | null;
 }
 
 /**
@@ -487,13 +498,107 @@ export function buildChartBlueprint(input: {
       ? `${playbook.strategyCode}: ${tfTag} گراف تیار · ${swingRecord.noteUr}`
       : `${playbook.strategyCode}: ${tfTag} جھکاؤ ${effectiveDir === 'UP' ? 'اوپر (BUY)' : 'نیچے (SELL)'} — TP1 +${pipPlan.tp1Pips}p / TP2 +${pipPlan.tp2Pips}p`;
 
+  // 6. Live Zone Touch / Retest Detection & Next-Strategy Rotation
+  const trimmedZones = zones.slice(0, 3);
+  const trimmedLevels = levels.slice(0, 4);
+  const touchTolerance = Math.max(atr * 0.15, spot * 0.00015);
+  let activeZoneTouch: ZoneTouchState | null = null;
+
+  interface CandidateAnchor {
+    label: string;
+    midPrice: number;
+    top: number;
+    bottom: number;
+    kind: 'ZONE' | 'LEVEL';
+    isBull: boolean;
+  }
+
+  const anchors: CandidateAnchor[] = [
+    ...trimmedZones.map((z) => ({
+      label: z.label,
+      midPrice: (z.topPrice + z.bottomPrice) / 2,
+      top: z.topPrice,
+      bottom: z.bottomPrice,
+      kind: 'ZONE' as const,
+      isBull: z.type === 'BULL_OB' || z.type === 'BULL_FVG',
+    })),
+    ...trimmedLevels.map((l) => ({
+      label: l.label,
+      midPrice: l.price,
+      top: l.price,
+      bottom: l.price,
+      kind: 'LEVEL' as const,
+      isBull: l.kind === 'SSL' || l.kind === 'SESS_LOW',
+    })),
+  ];
+
+  if (anchors.length > 0) {
+    const distanceToAnchor = (a: CandidateAnchor, price: number): number => {
+      if (price >= a.bottom && price <= a.top) return 0;
+      return Math.min(Math.abs(price - a.top), Math.abs(price - a.bottom));
+    };
+
+    const sorted = [...anchors].sort(
+      (a, b) => distanceToAnchor(a, spot) - distanceToAnchor(b, spot)
+    );
+    const primary = sorted[0];
+    const dist = distanceToAnchor(primary, spot);
+    const recentSlice = windowBars.slice(-3);
+    const recentlyMitigated =
+      primary.kind === 'ZONE' &&
+      recentSlice.some((bar) =>
+        primary.isBull
+          ? bar.close < primary.bottom - touchTolerance * 0.5
+          : bar.close > primary.top + touchTolerance * 0.5
+      );
+    const nextAnchor =
+      sorted.find((a) => a.label !== primary.label && Math.abs(a.midPrice - primary.midPrice) > atr * 0.2) ??
+      sorted[1] ??
+      null;
+    const nextLabel = nextAnchor ? nextAnchor.label : playbook.strategyCode;
+    const nextPrice = nextAnchor ? nextAnchor.midPrice : null;
+
+    if (recentlyMitigated) {
+      activeZoneTouch = {
+        status: 'MITIGATED',
+        activeZoneLabel: primary.label,
+        nextZoneLabel: nextLabel,
+        touchedPrice: primary.midPrice,
+        nextZonePrice: nextPrice,
+        noteEn: `${primary.label} broken → Next strategy: ${nextLabel}`,
+        noteUr: `${primary.label} مکمل — اگلی سٹریٹجی: ${nextLabel}`,
+      };
+    } else if (dist <= touchTolerance) {
+      activeZoneTouch = {
+        status: 'TOUCHED',
+        activeZoneLabel: primary.label,
+        nextZoneLabel: nextLabel,
+        touchedPrice: spot,
+        nextZonePrice: nextPrice,
+        noteEn: `ZONE TOUCHED (${primary.label}) → Ready · Next: ${nextLabel}`,
+        noteUr: `زون ٹچ (${primary.label}) — اگلی سٹریٹجی مارک ہو گئی: ${nextLabel}`,
+      };
+    } else {
+      activeZoneTouch = {
+        status: 'APPROACHING',
+        activeZoneLabel: primary.label,
+        nextZoneLabel: nextLabel,
+        touchedPrice: primary.midPrice,
+        nextZonePrice: nextPrice,
+        noteEn: `Watching ${primary.label} → Backup: ${nextLabel}`,
+        noteUr: `نظر: ${primary.label} · اگلی سٹریٹجی: ${nextLabel}`,
+      };
+    }
+  }
+
   return {
     playbook,
-    zones: zones.slice(0, 3),
-    levels: levels.slice(0, 4),
+    zones: trimmedZones,
+    levels: trimmedLevels,
     trendline,
     structureBreak,
     swingRecord,
+    activeZoneTouch,
     plan: {
       isConfirmedSignal,
       direction: planDir,

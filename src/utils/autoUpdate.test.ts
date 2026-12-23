@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AUTO_UPDATE_LOOP_COOLDOWN_MS,
   buildCacheBustUrl,
   canCheckForUpdate,
   evaluateAutoUpdateAction,
+  isReloadGuardActive,
+  parseReloadGuard,
   parseVersionPayload,
   shouldClearReloadGuard,
   stripCacheBustParam,
@@ -147,4 +150,20 @@ test('shouldClearReloadGuard clears guard once local build matches target build'
   assert.equal(shouldClearReloadGuard('abc-123', 'abc-123'), true);
   assert.equal(shouldClearReloadGuard('abc-123', 'def-456'), false);
   assert.equal(shouldClearReloadGuard('abc-123', null), false);
+});
+
+test('parseReloadGuard and isReloadGuardActive enforce cooldown loop breaker', () => {
+  const now = 1_000_000;
+  assert.deepEqual(parseReloadGuard('legacy-build'), { buildId: 'legacy-build', ts: 0 });
+  const entry = parseReloadGuard(JSON.stringify({ buildId: 'build-v2', ts: now - 15_000 }));
+  assert.deepEqual(entry, { buildId: 'build-v2', ts: now - 15_000 });
+  // Same build is always blocked
+  assert.equal(isReloadGuardActive(entry, 'build-v2', now), true);
+  // Different build within cooldown is blocked to prevent rapid spinner loops
+  assert.equal(isReloadGuardActive(entry, 'build-v3', now), true);
+  // Different build after cooldown expires is allowed
+  assert.equal(
+    isReloadGuardActive(entry, 'build-v3', now + AUTO_UPDATE_LOOP_COOLDOWN_MS + 1_000),
+    false
+  );
 });

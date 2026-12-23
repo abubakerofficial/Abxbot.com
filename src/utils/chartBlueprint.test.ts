@@ -69,5 +69,36 @@ test('buildChartBlueprint marks session levels, zones, trendline, BOS, and valid
   assert.ok(bp.swingRecord.sampleBars >= 20);
   assert.ok(bp.swingRecord.avgBarPips > 0);
   assert.match(bp.swingRecord.noteEn, /Record/i);
+  assert.ok(bp.activeZoneTouch !== null, 'Expected activeZoneTouch tracking state');
+});
+
+test('buildChartBlueprint detects live zone touch and rotates to the next strategy zone', () => {
+  const asset = getAssetBySymbol('PAXGUSDT');
+  const session = getGlobalMarketSession(Date.UTC(2026, 2, 18, 13, 0, 0), 'PAXGUSDT');
+  const bars = makeStructuredBars();
+  const initialBp = buildChartBlueprint({
+    candles: bars,
+    asset,
+    timeframe: '5m',
+    session,
+    currentPrice: 2714.0,
+    lotSize: 0.1,
+  });
+  const firstZone = initialBp.zones[0];
+  assert.ok(firstZone, 'Expected at least one drawn zone');
+  const touchPrice = (firstZone.topPrice + firstZone.bottomPrice) / 2;
+
+  const touchedBp = buildChartBlueprint({
+    candles: bars,
+    asset,
+    timeframe: '5m',
+    session,
+    currentPrice: touchPrice,
+    lotSize: 0.1,
+  });
+  assert.ok(touchedBp.activeZoneTouch, 'Expected activeZoneTouch when spot enters a zone');
+  assert.equal(touchedBp.activeZoneTouch.status, 'TOUCHED');
+  assert.ok(touchedBp.activeZoneTouch.nextZoneLabel.length > 0);
+  assert.match(touchedBp.activeZoneTouch.noteEn, /TOUCHED/i);
 });
 

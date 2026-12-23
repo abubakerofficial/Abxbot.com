@@ -976,6 +976,22 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                   >
                     {lang === 'ur' ? chartBlueprint.swingRecord.noteUr : chartBlueprint.swingRecord.noteEn}
                   </span>
+                  {chartBlueprint.activeZoneTouch && (
+                    <span
+                      data-testid="zone-touch-status"
+                      className={`px-1.5 py-0.5 rounded-[3px] font-mono text-[9.5px] font-extrabold shrink-0 border ${
+                        chartBlueprint.activeZoneTouch.status === 'TOUCHED'
+                          ? 'bg-emerald-950/85 border-emerald-400/75 text-emerald-200'
+                          : chartBlueprint.activeZoneTouch.status === 'MITIGATED'
+                            ? 'bg-amber-950/80 border-amber-400/65 text-amber-200'
+                            : 'bg-slate-900 border-cyan-500/35 text-cyan-200'
+                      } ${lang === 'ur' ? 'urdu-text' : ''}`}
+                    >
+                      {lang === 'ur'
+                        ? chartBlueprint.activeZoneTouch.noteUr
+                        : chartBlueprint.activeZoneTouch.noteEn}
+                    </span>
+                  )}
                 </div>
                 {newsReaction.status !== 'NONE' && (
                   <button

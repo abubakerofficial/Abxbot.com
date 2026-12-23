@@ -983,17 +983,17 @@ export function evaluateLivePattern(
           ? cleanBreakoutAligned ? 12 : 14
           : 15
     : consecutiveLosses >= 2
-      ? 24
+      ? 22
       : experienceBoost < 0
-        ? 19
+        ? 17
         : isSwingHorizon
-          ? 13
+          ? 11
           : isScalpHorizon
-            ? cleanBreakoutAligned ? 14 : 17
-            : 16;
+            ? cleanBreakoutAligned ? 12 : 15
+            : 14;
   const requiredEdge = isOtcMode
     ? Math.max(10, baseRequiredEdge - chainEdgeRelief)
-    : Math.max(isSwingHorizon ? 11 : 13, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
+    : Math.max(isSwingHorizon ? 10 : 12, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
@@ -1059,8 +1059,8 @@ export function evaluateLivePattern(
     bookBrain?.divergence !== 'NONE';
   const counterHtfConflict =
     !isOtcFastScan &&
-    ((isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)) ||
-      (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)));
+    ((isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < (atKeyReversalZone ? 17 : 21)) ||
+      (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < (atKeyReversalZone ? 17 : 21)));
 
   // Candle-by-Candle Confirmation Guard (prevents entering when candle explicitly opposes unless a verified 1s breakout/snapback confirms!)
   const candleScan = bookBrain?.candleScan;
@@ -1117,7 +1117,7 @@ export function evaluateLivePattern(
   const blockedByPatternReversal = Boolean(
     !isOtcFastScan &&
       (opposingReversalPattern ||
-        (primary.strength >= 70 &&
+        (primary.strength >= 74 &&
           primary.bias !== 'NEUTRAL' &&
           primary.bias !== (isCandidateUp ? 'BULLISH' : 'BEARISH')))
   );
@@ -1139,12 +1139,12 @@ export function evaluateLivePattern(
     !isOtcFastScan &&
       snap1d &&
       !hasVerifiedReversal &&
-      rawEdge < 28 &&
+      rawEdge < 23 &&
       ((isCandidateUp && snap1d.bias === 'DOWN') ||
         (!isCandidateUp && snap1d.bias === 'UP'))
   );
   const mtfWeakAlignment = Boolean(
-    !isOtcFastScan && hasMtf && mtfMatrix && mtfMatrix.alignmentScore < 45
+    !isOtcFastScan && hasMtf && mtfMatrix && mtfMatrix.alignmentScore < 38
   );
   const blockedByDeadRange = Boolean(
     !isOtcFastScan &&

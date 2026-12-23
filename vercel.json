@@ -5,7 +5,7 @@
       "destination": "/api/$1"
     },
     {
-      "source": "/((?!api/|assets/|audio/|version\\.json$|sw\\.js$|registerSW\\.js$|workbox-.*\\.js$|manifest\\.webmanifest$|icon\\.svg$|apple-touch-icon\\.png$|pwa-.*\\.png$).*)",
+      "source": "/((?!api/|assets/|audio/|docs/|version\\.json$|sw\\.js$|registerSW\\.js$|workbox-.*\\.js$|manifest\\.webmanifest$|icon\\.svg$|apple-touch-icon\\.png$|pwa-.*\\.png$).*)",
       "destination": "/index.html"
     }
   ],
@@ -81,6 +81,12 @@
       "source": "/audio/(.*)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=86400" }
+      ]
+    },
+    {
+      "source": "/docs/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, must-revalidate" }
       ]
     }
   ]

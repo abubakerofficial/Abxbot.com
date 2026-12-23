@@ -72,6 +72,7 @@ export default defineConfig(() => {
             '**/index.html',
             '**/assets/aistudio/**',
             '**/audio/**',
+            '**/docs/**',
           ],
           navigateFallback: null,
           runtimeCaching: [

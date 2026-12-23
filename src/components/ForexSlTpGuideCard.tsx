@@ -113,169 +113,139 @@ export const ForexSlTpGuideCard: React.FC<ForexSlTpGuideCardProps> = ({
     <div
       data-testid="forex-sl-tp-guide-card"
       dir={isUr ? 'rtl' : 'ltr'}
-      className="mt-2 rounded-md border border-cyan-500/45 bg-[#07111a]/95 p-2.5 sm:p-3 text-slate-100 shadow-[0_0_24px_rgba(0,229,255,0.08)]"
+      className="mt-1 px-2 py-1 rounded border border-cyan-500/45 bg-[#07111a]/95 text-slate-100 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 text-[10px] sm:text-[11px] font-mono tabular-nums shadow-[0_0_16px_rgba(0,229,255,0.06)]"
     >
-      {/* Top Header: Plain Title + Live Pips Covered */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <Target className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300 shrink-0" />
-          <span className={`text-[11px] sm:text-xs font-extrabold tracking-wide text-cyan-100 ${isUr ? 'urdu-text' : 'uppercase'}`}>
-            {isUr
-              ? `${assetName} · سٹاپ لاس اور ٹیک پرافٹ گائیڈ`
-              : `${assetName} · Stop Loss & Take Profit Guide`}
-          </span>
-          <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600/70 text-[9.5px] font-mono font-bold text-slate-200 whitespace-nowrap">
-            {guide.direction === 'UP' ? (isUr ? 'BUY (اوپر)' : 'BUY') : isUr ? 'SELL (نیچے)' : 'SELL'}
-          </span>
-        </div>
+      {/* Left Cluster: Direction + Live Pips/$ + Mini Progress Track */}
+      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+        <span
+          className={`px-1.5 py-[1px] rounded text-[9.5px] font-extrabold whitespace-nowrap border ${
+            guide.direction === 'UP'
+              ? 'bg-emerald-950/80 border-emerald-500/60 text-emerald-300'
+              : 'bg-red-950/80 border-red-500/60 text-red-300'
+          }`}
+        >
+          {guide.direction === 'UP' ? 'BUY' : 'SELL'}
+        </span>
 
-        <div className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[10.5px] sm:text-xs">
-          <span
-            data-testid="forex-live-pips-badge"
-            className={`px-2 py-0.5 rounded border font-extrabold whitespace-nowrap ${
-              livePos
-                ? 'bg-emerald-950/90 border-emerald-400/70 text-emerald-200'
-                : liveNeg
-                  ? 'bg-red-950/90 border-red-400/70 text-red-200'
-                  : 'bg-slate-800 border-slate-600 text-slate-200'
-            }`}
+        <span
+          data-testid="forex-live-pips-badge"
+          className={`px-1.5 py-[1px] rounded border font-extrabold whitespace-nowrap ${
+            livePos
+              ? 'bg-emerald-950/90 border-emerald-400/70 text-emerald-200'
+              : liveNeg
+                ? 'bg-red-950/90 border-red-400/70 text-red-200'
+                : 'bg-slate-800 border-slate-600 text-slate-200'
+          }`}
+        >
+          {signedPipsLabel} · {signedUsdLabel}
+        </span>
+
+        {guide.slPrice !== null && guide.tp1Price !== null && (
+          <div
+            className="hidden sm:block relative h-1.5 w-16 rounded-full bg-slate-900 border border-slate-700/80 overflow-hidden shrink-0"
+            title={`${assetName} · ${statusText}`}
           >
-            {signedPipsLabel} · {signedUsdLabel}
-          </span>
-          {isLiveTrade && (
-            <span className={`hidden sm:inline text-[10px] font-semibold ${livePos ? 'text-emerald-300' : liveNeg ? 'text-red-300' : 'text-slate-300'} ${isUr ? 'urdu-text' : ''}`}>
-              {statusText}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Live Pips Progress Track: SL <--- Entry ---> TP1 */}
-      {guide.slPrice !== null && guide.tp1Price !== null && (
-        <div className="mb-2.5">
-          <div className="flex items-center justify-between text-[9.5px] font-mono tabular-nums text-slate-400 mb-1">
-            <span className="text-red-300 font-bold">
-              {isUr ? 'سٹاپ لاس' : 'SL'} (-{guide.slPips?.toFixed(1)}p)
-            </span>
-            <span className="text-slate-300">
-              {isUr ? 'انٹری' : 'Entry'} {formatPrice(guide.entryPrice, decimals)}
-            </span>
-            <span className="text-emerald-300 font-bold">
-              {isUr ? 'ٹیک پرافٹ 1' : 'TP1'} (+{guide.tp1Pips?.toFixed(1)}p)
-            </span>
-          </div>
-          <div className="relative h-2 w-full rounded-full bg-slate-900 border border-slate-700/80 overflow-hidden">
-            <div className="absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-red-500/35 to-transparent" />
-            <div className="absolute inset-y-0 right-0 w-1/2 bg-gradient-to-l from-emerald-500/35 to-transparent" />
-            <div className="absolute inset-y-0 left-1/2 w-[1.5px] bg-slate-300/80" />
+            <div className="absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-red-500/40 to-transparent" />
+            <div className="absolute inset-y-0 right-0 w-1/2 bg-gradient-to-l from-emerald-500/40 to-transparent" />
+            <div className="absolute inset-y-0 left-1/2 w-[1px] bg-slate-300/80" />
             <div
-              className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full border-2 border-white shadow ${
+              className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2 h-2 rounded-full border border-white ${
                 livePos ? 'bg-emerald-400' : liveNeg ? 'bg-red-400' : 'bg-cyan-300'
               }`}
               style={{ left: `${guide.barPositionPct}%` }}
             />
           </div>
-        </div>
-      )}
-
-      {/* Actionable Price Boxes: Exact values to enter in MT5 / Exness */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        {/* Stop Loss Box */}
-        {guide.slPrice !== null && (
-          <div className="rounded border border-red-500/55 bg-red-950/35 px-2.5 py-2 flex flex-col gap-1 min-w-0">
-            <div className="flex items-center justify-between gap-1">
-              <span className={`inline-flex items-center gap-1 text-[10px] sm:text-[10.5px] font-bold text-red-200 ${isUr ? 'urdu-text' : ''}`}>
-                <ShieldAlert className="w-3 h-3 shrink-0" />
-                {isUr ? 'سٹاپ لاس اتنا رکھیں' : 'Set Stop Loss (Max Loss)'}
-              </span>
-              <button
-                type="button"
-                data-testid="copy-sl-btn"
-                onClick={() => handleCopy('sl', guide.slPrice!)}
-                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-900/60 hover:bg-red-800/80 text-[9.5px] font-mono text-red-100 cursor-pointer shrink-0"
-                aria-label="Copy Stop Loss price"
-              >
-                {copiedKey === 'sl' ? <Check className="w-2.5 h-2.5" /> : <Copy className="w-2.5 h-2.5" />}
-                {copiedKey === 'sl' ? (isUr ? 'کاپی' : 'Copied') : isUr ? 'کاپی' : 'Copy'}
-              </button>
-            </div>
-            <div className="text-sm sm:text-base font-mono font-black text-white tabular-nums">
-              {formatPrice(guide.slPrice, decimals)}
-            </div>
-            <div className="text-[10px] font-mono text-red-200/95 tabular-nums">
-              -{guide.slPips?.toFixed(1)} pips · -${guide.slUsd?.toFixed(2)} ({guide.lotSize} lot)
-            </div>
-          </div>
         )}
 
-        {/* Take Profit 1 Box */}
-        {guide.tp1Price !== null && (
-          <div className="rounded border border-emerald-500/60 bg-emerald-950/35 px-2.5 py-2 flex flex-col gap-1 min-w-0">
-            <div className="flex items-center justify-between gap-1">
-              <span className={`inline-flex items-center gap-1 text-[10px] sm:text-[10.5px] font-bold text-emerald-200 ${isUr ? 'urdu-text' : ''}`}>
-                <Target className="w-3 h-3 shrink-0" />
-                {isUr ? 'ٹیک پرافٹ 1 (محفوظ)' : 'Set Take Profit 1 (Safe)'}
-              </span>
-              <button
-                type="button"
-                data-testid="copy-tp1-btn"
-                onClick={() => handleCopy('tp1', guide.tp1Price!)}
-                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-900/60 hover:bg-emerald-800/80 text-[9.5px] font-mono text-emerald-100 cursor-pointer shrink-0"
-                aria-label="Copy Take Profit 1 price"
-              >
-                {copiedKey === 'tp1' ? <Check className="w-2.5 h-2.5" /> : <Copy className="w-2.5 h-2.5" />}
-                {copiedKey === 'tp1' ? (isUr ? 'کاپی' : 'Copied') : isUr ? 'کاپی' : 'Copy'}
-              </button>
-            </div>
-            <div className="text-sm sm:text-base font-mono font-black text-white tabular-nums">
-              {formatPrice(guide.tp1Price, decimals)}
-            </div>
-            <div className="text-[10px] font-mono text-emerald-200/95 tabular-nums">
-              +{guide.tp1Pips?.toFixed(1)} pips · +${guide.tp1Usd?.toFixed(2)}
-              {guide.rr1 ? ` · R:R ${guide.rr1}` : ''}
-            </div>
-          </div>
-        )}
-
-        {/* Take Profit 2 Box */}
-        {guide.tp2Price !== null && (
-          <div className="rounded border border-cyan-500/55 bg-cyan-950/35 px-2.5 py-2 flex flex-col gap-1 min-w-0">
-            <div className="flex items-center justify-between gap-1">
-              <span className={`inline-flex items-center gap-1 text-[10px] sm:text-[10.5px] font-bold text-cyan-200 ${isUr ? 'urdu-text' : ''}`}>
-                <TrendingUp className="w-3 h-3 shrink-0" />
-                {isUr ? 'ٹیک پرافٹ 2 (بڑا ہدف)' : 'Take Profit 2 (Full Move)'}
-              </span>
-              <button
-                type="button"
-                data-testid="copy-tp2-btn"
-                onClick={() => handleCopy('tp2', guide.tp2Price!)}
-                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-cyan-900/60 hover:bg-cyan-800/80 text-[9.5px] font-mono text-cyan-100 cursor-pointer shrink-0"
-                aria-label="Copy Take Profit 2 price"
-              >
-                {copiedKey === 'tp2' ? <Check className="w-2.5 h-2.5" /> : <Copy className="w-2.5 h-2.5" />}
-                {copiedKey === 'tp2' ? (isUr ? 'کاپی' : 'Copied') : isUr ? 'کاپی' : 'Copy'}
-              </button>
-            </div>
-            <div className="text-sm sm:text-base font-mono font-black text-white tabular-nums">
-              {formatPrice(guide.tp2Price, decimals)}
-            </div>
-            <div className="text-[10px] font-mono text-cyan-200/95 tabular-nums">
-              +{guide.tp2Pips?.toFixed(1)} pips · +${guide.tp2Usd?.toFixed(2)}
-              {guide.rr2 ? ` · R:R ${guide.rr2}` : ''}
-              {guide.tp3Price !== null && guide.tp3Pips !== null
-                ? ` · TP3 ${guide.tp3Pips.toFixed(0)}p`
-                : ''}
-            </div>
-          </div>
+        {isLiveTrade && (
+          <span
+            className={`hidden md:inline text-[9.5px] font-semibold ${
+              livePos ? 'text-emerald-300' : liveNeg ? 'text-red-300' : 'text-slate-300'
+            } ${isUr ? 'urdu-text' : ''}`}
+          >
+            {statusText}
+          </span>
         )}
       </div>
 
-      {/* Plain Beginner Explanation Footer */}
-      <p className={`mt-2 text-[10px] sm:text-[11px] text-slate-300 leading-snug ${isUr ? 'urdu-text' : ''}`}>
-        {isUr
-          ? `اپنے MT5 / Exness میں اوپر دیا گیا سٹاپ لاس (${guide.slPrice !== null ? formatPrice(guide.slPrice, decimals) : '—'}) اور ٹیک پرافٹ (${guide.tp1Price !== null ? formatPrice(guide.tp1Price, decimals) : '—'}) بالکل یہی رکھ دیں۔ یہ ٹریڈ محفوظ ٹارگٹ تک ${guide.tp1Pips?.toFixed(1) ?? '—'} pips${guide.tp2Pips ? ` اور بڑے ٹارگٹ تک ${guide.tp2Pips.toFixed(1)} pips` : ''} کور کر رہی ہے (لاٹ ${guide.lotSize} کے حساب سے تخمینہ)۔`
-          : `Enter these exact Stop Loss (${guide.slPrice !== null ? formatPrice(guide.slPrice, decimals) : '—'}) and Take Profit (${guide.tp1Price !== null ? formatPrice(guide.tp1Price, decimals) : '—'}) prices in MT5 / Exness. Covers ${guide.tp1Pips?.toFixed(1) ?? '—'} pips to TP1${guide.tp2Pips ? ` and ${guide.tp2Pips.toFixed(1)} pips to TP2` : ''} (est. at ${guide.lotSize} lot).`}
-      </p>
+      {/* Right Cluster: Inline Copyable SL · TP1 · TP2 Strip */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+        {guide.slPrice !== null && (
+          <div className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded bg-red-950/45 border border-red-500/45 whitespace-nowrap">
+            <ShieldAlert className="w-2.5 h-2.5 text-red-300 shrink-0" />
+            <span className={`text-[9.5px] text-red-300 font-bold ${isUr ? 'urdu-text' : ''}`}>
+              {isUr ? 'SL:' : 'SL:'}
+            </span>
+            <span className="text-white font-bold">{formatPrice(guide.slPrice, decimals)}</span>
+            <span className="text-red-200/85 text-[9px]">
+              (-{guide.slPips?.toFixed(0)}p)
+            </span>
+            <button
+              type="button"
+              data-testid="copy-sl-btn"
+              onClick={() => handleCopy('sl', guide.slPrice!)}
+              className="p-0.5 rounded hover:bg-red-800/70 text-red-200 cursor-pointer"
+              aria-label="Copy Stop Loss price"
+              title={isUr ? 'سٹاپ لاس کاپی کریں' : 'Copy Stop Loss'}
+            >
+              {copiedKey === 'sl' ? <Check className="w-2.5 h-2.5" /> : <Copy className="w-2.5 h-2.5" />}
+            </button>
+          </div>
+        )}
+
+        {guide.tp1Price !== null && (
+          <div className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded bg-emerald-950/45 border border-emerald-500/50 whitespace-nowrap">
+            <Target className="w-2.5 h-2.5 text-emerald-300 shrink-0" />
+            <span className="text-[9.5px] text-emerald-300 font-bold">TP1:</span>
+            <span className="text-white font-bold">{formatPrice(guide.tp1Price, decimals)}</span>
+            <span className="text-emerald-200/90 text-[9px]">
+              (+{guide.tp1Pips?.toFixed(0)}p/${guide.tp1Usd?.toFixed(1)})
+            </span>
+            <button
+              type="button"
+              data-testid="copy-tp1-btn"
+              onClick={() => handleCopy('tp1', guide.tp1Price!)}
+              className="p-0.5 rounded hover:bg-emerald-800/70 text-emerald-200 cursor-pointer"
+              aria-label="Copy Take Profit 1 price"
+              title={isUr ? 'ٹیک پرافٹ 1 کاپی کریں' : 'Copy Take Profit 1'}
+            >
+              {copiedKey === 'tp1' ? <Check className="w-2.5 h-2.5" /> : <Copy className="w-2.5 h-2.5" />}
+            </button>
+          </div>
+        )}
+
+        {guide.tp2Price !== null && (
+          <div className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded bg-cyan-950/45 border border-cyan-500/45 whitespace-nowrap">
+            <TrendingUp className="w-2.5 h-2.5 text-cyan-300 shrink-0" />
+            <span className="text-[9.5px] text-cyan-300 font-bold">TP2:</span>
+            <span className="text-white font-bold">{formatPrice(guide.tp2Price, decimals)}</span>
+            <span className="text-cyan-200/90 text-[9px]">
+              (+{guide.tp2Pips?.toFixed(0)}p/${guide.tp2Usd?.toFixed(1)})
+            </span>
+            <button
+              type="button"
+              data-testid="copy-tp2-btn"
+              onClick={() => handleCopy('tp2', guide.tp2Price!)}
+              className="p-0.5 rounded hover:bg-cyan-800/70 text-cyan-200 cursor-pointer"
+              aria-label="Copy Take Profit 2 price"
+              title={isUr ? 'ٹیک پرافٹ 2 کاپی کریں' : 'Copy Take Profit 2'}
+            >
+              {copiedKey === 'tp2' ? <Check className="w-2.5 h-2.5" /> : <Copy className="w-2.5 h-2.5" />}
+            </button>
+          </div>
+        )}
+
+        <span
+          className="hidden xl:inline text-[9px] text-slate-400 whitespace-nowrap"
+          title={
+            isUr
+              ? `MT5/Exness میں یہی SL/TP رکھیں · لاٹ ${guide.lotSize}`
+              : `Enter in MT5/Exness · ${guide.lotSize} lot`
+          }
+        >
+          {guide.rr1 ? `R:R ${guide.rr1}` : ''} · {guide.lotSize} lot
+        </span>
+      </div>
     </div>
   );
 };

@@ -31,6 +31,58 @@ export const AUTO_UPDATE_RELOAD_GUARD_KEY = 'ab_bot_last_reloaded_build';
 export const AUTO_UPDATE_CACHE_BUST_PARAM = '_abv';
 export const AUTO_UPDATE_INTERVAL_MS = 25_000;
 export const AUTO_UPDATE_COOLDOWN_MS = 5_000;
+export const AUTO_UPDATE_LOOP_COOLDOWN_MS = 120_000;
+export const AUTO_UPDATE_FETCH_TIMEOUT_MS = 6_000;
+export const AUTO_UPDATE_RELOAD_FAILSAFE_MS = 6_000;
+
+export interface ReloadGuardEntry {
+  buildId: string;
+  ts: number;
+}
+
+/**
+ * Pure parser for the persisted reload guard (supports legacy raw string
+ * and new JSON `{ buildId, ts }` format).
+ */
+export function parseReloadGuard(raw: string | null | undefined): ReloadGuardEntry | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { buildId?: unknown; ts?: unknown };
+      if (typeof parsed?.buildId === 'string' && parsed.buildId.trim()) {
+        return {
+          buildId: parsed.buildId.trim(),
+          ts: typeof parsed.ts === 'number' && Number.isFinite(parsed.ts) ? parsed.ts : 0,
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  return { buildId: trimmed, ts: 0 };
+}
+
+/**
+ * Prevents repeated automatic reloads within the loop-breaker cooldown window
+ * even when an installed WebView or CDN briefly serves stale HTML.
+ */
+export function isReloadGuardActive(
+  guard: ReloadGuardEntry | null,
+  remoteBuildId: string | null | undefined,
+  nowMs: number,
+  cooldownMs: number = AUTO_UPDATE_LOOP_COOLDOWN_MS
+): boolean {
+  const remoteId = (remoteBuildId ?? '').trim();
+  if (!guard || !remoteId) return false;
+  if (guard.buildId === remoteId) return true;
+  if (guard.ts > 0 && nowMs - guard.ts >= 0 && nowMs - guard.ts < cooldownMs) {
+    return true;
+  }
+  return false;
+}
 
 /**
  * Pure decision function for automatic installed-app updates.
@@ -128,6 +180,7 @@ let localBuildIdRef = '';
 let initialized = false;
 let lastCheckedAt = 0;
 let reloadTimer: number | null = null;
+let failsafeTimer: number | null = null;
 let reloadingInProgress = false;
 let pendingRegistration: ServiceWorkerRegistration | null = null;
 
@@ -142,10 +195,17 @@ function emit(next: AutoUpdateState): void {
   listeners.forEach((listener) => listener(currentState));
 }
 
-function readReloadGuard(): string | null {
+function readReloadGuardEntry(): ReloadGuardEntry | null {
   if (typeof window === 'undefined') return null;
   try {
-    return window.sessionStorage.getItem(AUTO_UPDATE_RELOAD_GUARD_KEY);
+    const lsRaw = window.localStorage.getItem(AUTO_UPDATE_RELOAD_GUARD_KEY);
+    const parsedLs = parseReloadGuard(lsRaw);
+    if (parsedLs) return parsedLs;
+  } catch {
+    // fallback to sessionStorage if localStorage is restricted
+  }
+  try {
+    return parseReloadGuard(window.sessionStorage.getItem(AUTO_UPDATE_RELOAD_GUARD_KEY));
   } catch {
     return null;
   }
@@ -153,15 +213,26 @@ function readReloadGuard(): string | null {
 
 function writeReloadGuard(buildId: string): void {
   if (typeof window === 'undefined') return;
+  const serialized = JSON.stringify({ buildId, ts: Date.now() } satisfies ReloadGuardEntry);
   try {
-    window.sessionStorage.setItem(AUTO_UPDATE_RELOAD_GUARD_KEY, buildId);
+    window.localStorage.setItem(AUTO_UPDATE_RELOAD_GUARD_KEY, serialized);
   } catch {
-    // ignore private-mode storage errors on iOS Safari
+    // ignore private-mode storage errors
+  }
+  try {
+    window.sessionStorage.setItem(AUTO_UPDATE_RELOAD_GUARD_KEY, serialized);
+  } catch {
+    // ignore private-mode storage errors
   }
 }
 
 function clearReloadGuard(): void {
   if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(AUTO_UPDATE_RELOAD_GUARD_KEY);
+  } catch {
+    // ignore storage errors
+  }
   try {
     window.sessionStorage.removeItem(AUTO_UPDATE_RELOAD_GUARD_KEY);
   } catch {
@@ -173,6 +244,13 @@ function clearScheduledReload(): void {
   if (reloadTimer !== null && typeof window !== 'undefined') {
     window.clearTimeout(reloadTimer);
     reloadTimer = null;
+  }
+}
+
+function clearFailsafeTimer(): void {
+  if (failsafeTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(failsafeTimer);
+    failsafeTimer = null;
   }
 }
 
@@ -189,20 +267,34 @@ export function subscribeAutoUpdate(listener: AutoUpdateListener): () => void {
 }
 
 /**
- * Purges stale Cache Storage entries, unregisters old service workers so they
- * cannot serve a cached HTML shell, and hard-navigates into the newest deploy.
+ * Purges stale Cache Storage entries, activates any waiting service worker via
+ * SKIP_WAITING (without unregistering the SW, which causes controllerchange loops),
+ * and hard-navigates once into the newest deploy with a failsafe reset timer.
  */
 export async function applyPendingUpdateNow(
   explicitTargetBuildId?: string | null
 ): Promise<void> {
   if (typeof window === 'undefined' || reloadingInProgress) return;
   clearScheduledReload();
-  reloadingInProgress = true;
+  clearFailsafeTimer();
 
   const targetId =
-    (explicitTargetBuildId ?? currentState.remoteBuildId ?? `sw-${Date.now()}`).trim();
+    (explicitTargetBuildId ?? currentState.remoteBuildId ?? '').trim();
+  if (!targetId) {
+    emit({ status: 'idle', remoteBuildId: null });
+    return;
+  }
+
+  reloadingInProgress = true;
   writeReloadGuard(targetId);
   emit({ status: 'updating', remoteBuildId: targetId });
+
+  // Failsafe: if a mobile WebView blocks or ignores location.replace, never spin forever
+  failsafeTimer = window.setTimeout(() => {
+    failsafeTimer = null;
+    reloadingInProgress = false;
+    emit({ status: 'idle', remoteBuildId: null });
+  }, AUTO_UPDATE_RELOAD_FAILSAFE_MS);
 
   try {
     if ('caches' in window) {
@@ -216,8 +308,7 @@ export async function applyPendingUpdateNow(
           if (reg.waiting) {
             reg.waiting.postMessage({ type: 'SKIP_WAITING' });
           }
-          // Unregistering ensures the next navigation fetches live index.html + new SW fresh from Vercel
-          await reg.unregister().catch(() => false);
+          await reg.update().catch(() => undefined);
         })
       );
     }
@@ -262,15 +353,14 @@ export function setAutoUpdateTradeActive(active: boolean): void {
   }
 }
 
+/**
+ * Never blindly reload on SW controllerchange/onNeedRefresh — always verify
+ * against live /version.json first so a stale or freshly registered SW cannot
+ * trap installed PWAs in an infinite "updating..." spinner loop.
+ */
 export function handleServiceWorkerControllerChange(): void {
   if (typeof window === 'undefined' || reloadingInProgress) return;
-  const targetId = currentState.remoteBuildId || 'sw-controller-change';
-  if (readReloadGuard() === targetId) return;
-  if (tradeActive) {
-    emit({ status: 'available', remoteBuildId: targetId });
-    return;
-  }
-  scheduleAutoReload(targetId, 500);
+  void checkForAppUpdate({ force: true, isProd: true });
 }
 
 export async function checkForAppUpdate(options?: {
@@ -303,9 +393,16 @@ export async function checkForAppUpdate(options?: {
     pendingRegistration.update().catch(() => undefined);
   }
 
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller
+    ? window.setTimeout(() => controller.abort(), AUTO_UPDATE_FETCH_TIMEOUT_MS)
+    : null;
+
   try {
     const resp = await fetch(`/version.json?t=${nowMs}`, {
       cache: 'no-store',
+      signal: controller?.signal,
       headers: {
         'Cache-Control': 'no-cache, no-store, must-revalidate',
         Pragma: 'no-cache',
@@ -316,10 +413,26 @@ export async function checkForAppUpdate(options?: {
     const payload = parseVersionPayload(text);
     if (!payload) return;
 
+    const guard = readReloadGuardEntry();
+    if (localBuildIdRef === payload.buildId) {
+      clearReloadGuard();
+      if (currentState.status !== 'idle') {
+        emit({ status: 'idle', remoteBuildId: null });
+      }
+      return;
+    }
+
+    if (isReloadGuardActive(guard, payload.buildId, nowMs)) {
+      if (currentState.status === 'updating') {
+        emit({ status: 'idle', remoteBuildId: null });
+      }
+      return;
+    }
+
     const action = evaluateAutoUpdateAction({
       localBuildId: localBuildIdRef,
       remoteBuildId: payload.buildId,
-      lastReloadedBuildId: readReloadGuard(),
+      lastReloadedBuildId: guard?.buildId ?? null,
       isTradeActive: tradeActive,
     });
 
@@ -327,11 +440,13 @@ export async function checkForAppUpdate(options?: {
       scheduleAutoReload(payload.buildId, 700);
     } else if (action === 'notify_defer') {
       emit({ status: 'available', remoteBuildId: payload.buildId });
-    } else if (localBuildIdRef === payload.buildId) {
-      clearReloadGuard();
     }
   } catch {
-    // offline or transient network hiccup — retry on next wake/focus/interval
+    // offline, abort timeout, or transient network hiccup — retry on next wake/focus/interval
+  } finally {
+    if (timeoutId !== null) {
+      window.clearTimeout(timeoutId);
+    }
   }
 }
 
@@ -357,7 +472,8 @@ export function initAutoUpdater(options: {
   if (cleanedPath && window.history?.replaceState) {
     window.history.replaceState(null, '', cleanedPath);
   }
-  if (shouldClearReloadGuard(localBuildIdRef, readReloadGuard())) {
+  const guard = readReloadGuardEntry();
+  if (shouldClearReloadGuard(localBuildIdRef, guard?.buildId)) {
     clearReloadGuard();
   }
 
