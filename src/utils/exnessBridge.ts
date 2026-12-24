@@ -220,10 +220,20 @@ type TickListener = (tick: ExnessTickPayload) => void;
 const tickListeners = new Map<string, Set<TickListener>>();
 
 /**
+ * Resolves any symbol (including `_OTC` aliases like XAUUSD_OTC or BTCUSD_OTC)
+ * onto the canonical key used by the Exness MT5 tick/candle bridge store.
+ */
+export function resolveExnessLookupSymbol(symbol: string): string {
+  const upper = symbol.trim().toUpperCase();
+  if (!upper) return upper;
+  return mapFromExnessSymbol(mapToExnessSymbol(upper)).toUpperCase();
+}
+
+/**
  * Registers an event-driven listener notified immediately (<1ms) whenever an Exness MT5 tick arrives.
  */
 export function subscribeExnessTicks(symbol: string, listener: TickListener): () => void {
-  const key = symbol.toUpperCase();
+  const key = resolveExnessLookupSymbol(symbol);
   let set = tickListeners.get(key);
   if (!set) {
     set = new Set();
@@ -330,7 +340,8 @@ export function ingestExnessCandles(
 }
 
 export function getFreshExnessTick(symbol: string, nowMs = Date.now()): ExnessTickPayload | null {
-  const hit = latestTicks.get(symbol.toUpperCase());
+  const upper = symbol.toUpperCase();
+  const hit = latestTicks.get(upper) ?? latestTicks.get(resolveExnessLookupSymbol(upper));
   if (!hit) return null;
   if (nowMs - hit.receivedAtMs > EXNESS_FRESH_TTL_MS) return null;
   return hit;
@@ -342,8 +353,11 @@ export function getFreshExnessCandles(
   limit = 220,
   nowMs = Date.now()
 ): Candle[] | null {
-  const key = `${symbol.toUpperCase()}:${interval.toLowerCase()}`;
-  const hit = latestCandles.get(key);
+  const upper = symbol.toUpperCase();
+  const cleanInterval = interval.toLowerCase();
+  const hit =
+    latestCandles.get(`${upper}:${cleanInterval}`) ??
+    latestCandles.get(`${resolveExnessLookupSymbol(upper)}:${cleanInterval}`);
   if (!hit || nowMs - hit.fetchedAtMs > 15_000 || hit.candles.length < 10) return null;
   return hit.candles.slice(-limit);
 }
@@ -364,7 +378,7 @@ export function getExnessBridgeTelemetry(
 
   const upper = symbol ? symbol.toUpperCase() : '';
   const isOtc = /_OTC|\(OTC\)/i.test(upper);
-  const fresh = upper && !isOtc ? getFreshExnessTick(upper, nowMs) : null;
+  const fresh = upper ? getFreshExnessTick(upper, nowMs) : null;
 
   if (fresh) {
     return {
@@ -383,7 +397,7 @@ export function getExnessBridgeTelemetry(
 
   return {
     feedSource: isOtc ? 'OTC_SYNC' : 'FALLBACK_STREAM',
-    exnessSymbol: upper && !isOtc ? mapToExnessSymbol(upper) : null,
+    exnessSymbol: upper ? mapToExnessSymbol(upper) : null,
     connected: false,
     bid: null,
     ask: null,

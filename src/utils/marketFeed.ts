@@ -1315,8 +1315,8 @@ export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLag
   const nowMs = Date.now();
   const isOtc = /_OTC|\(OTC\)/i.test(key);
 
-  // Priority 0: Exact Exness MT5 Bridge live Bid/Ask tick (always instant in-memory)
-  if (!isOtc) {
+  // Priority 0: Exact Exness MT5 Bridge live Bid/Ask tick (instant in-memory for both Forex & mapped _OTC pairs)
+  {
     const asset = getAssetBySymbol(key);
     const exnessTick = getFreshExnessTick(key, nowMs);
     if (exnessTick) {
@@ -1335,7 +1335,7 @@ export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLag
         latencyMs: Math.min(250, Math.max(1, exnessTick.latencyMs)),
         marketStatus: {
           isOpen: true,
-          marketType: asset.category === 'Crypto' ? '24/7' : asset.category === 'Commodities' ? 'metals' : 'forex',
+          marketType: asset.category === 'Crypto' || asset.category === 'Crypto OTC' ? '24/7' : asset.category === 'Commodities' ? 'metals' : 'forex',
           statusLabelEn: 'EXNESS MT5 LIVE',
           statusLabelUr: 'Exness MT5 لائیو',
           reasonEn: `Streaming exact Exness ${exnessTick.exnessSymbol} ticks.`,
@@ -1420,11 +1420,17 @@ async function refreshZeroLagQuote(key: string): Promise<LiveZeroLagQuote> {
           resolvedFeedSource = 'YAHOO_LIVE';
         }
       }
-      if (!price && (asset.binanceSymbol ?? asset.spotBinanceSymbol)) {
+      if (
+        (asset.binanceSymbol ?? asset.spotBinanceSymbol) &&
+        (!price || (isOtc && ageMs !== null && ageMs > 15_000))
+      ) {
         const sym = (asset.binanceSymbol ?? asset.spotBinanceSymbol)!;
         const spot = await fetchLiveBinanceSpotPrice(sym);
         if (spot && spot > 0) {
           price = Number(spot.toFixed(asset.decimals));
+          bid = null;
+          ask = null;
+          quoteTs = Date.now();
           resolvedFeedSource = 'BINANCE_WS';
         }
       }
@@ -1447,6 +1453,7 @@ async function refreshZeroLagQuote(key: string): Promise<LiveZeroLagQuote> {
     // Measure real server fetch RTT (not quiet-market broker timestamp age like 9s–23s during NY rollover)
     const latencyMs = Math.max(1, Math.round(doneMs - fetchStartMs));
 
+    const hasLiveBrokerQuote = Boolean(marketStatus.isOpen && price && price > 0);
     const quote: LiveZeroLagQuote = {
       symbol: key,
       price,
@@ -1454,8 +1461,8 @@ async function refreshZeroLagQuote(key: string): Promise<LiveZeroLagQuote> {
       ask,
       timeMs: doneMs,
       quoteTs,
-      feedSource: isOtc ? 'OTC_SYNC' : resolvedFeedSource,
-      exnessSymbol: isOtc ? null : mapToExnessSymbol(key),
+      feedSource: hasLiveBrokerQuote ? resolvedFeedSource : isOtc ? 'OTC_SYNC' : resolvedFeedSource,
+      exnessSymbol: mapToExnessSymbol(key),
       spreadPips,
       latencyMs,
       marketStatus,

@@ -2182,216 +2182,232 @@ export default function App() {
       };
     }
 
-    // 2. Real Forex / Commodities (!isOtcSymbol): Authentic sub-second SSE stream — ZERO synthetic OTC ticks
-    if (!isOtcSymbol(selectedSymbol)) {
-      const startTickRestFallback = () => {
-        if (fallbackPollId !== null || cancelled) return;
-        let tickInFlight = false;
-        const pollTick = async () => {
-          if (cancelled || tickInFlight) return;
-          tickInFlight = true;
-          try {
-            const resp = await fetch(
-              `/api/market/tick?symbol=${encodeURIComponent(selectedSymbol)}`,
-              { credentials: 'same-origin' }
+    // 2. Real Forex / Commodities & Mapped `_OTC` Pairs:
+    // Stream authentic sub-second Exness/MT5 & broker SSE quotes first (zero synthetic drift while live).
+    // For `_OTC` pairs ONLY, gently fall back to wall-clock micro-ticks if no live quote arrives (e.g. weekend FX close).
+    const isCurrentOtc = isOtcSymbol(selectedSymbol);
+    let lastRealTickAt = Date.now();
+    const expectedKey = `${selectedSymbol}:${timeframe}`;
+    let lastFallbackTickEmit = 0;
+    let lastSeedVersion = -1;
+    let workingCandles: Candle[] = [];
+
+    const startTickRestFallback = () => {
+      if (fallbackPollId !== null || cancelled) return;
+      let tickInFlight = false;
+      const pollTick = async () => {
+        if (cancelled || tickInFlight) return;
+        tickInFlight = true;
+        try {
+          const resp = await fetch(
+            `/api/market/tick?symbol=${encodeURIComponent(selectedSymbol)}`,
+            { credentials: 'same-origin' }
+          );
+          if (!resp.ok || cancelled) return;
+          const parsed = parseSafeJsonText<{
+            price: number | null;
+            bid?: number | null;
+            ask?: number | null;
+            timeMs: number;
+            feedSource?: FeedSourceType;
+            exnessSymbol?: string | null;
+            spreadPips?: number | null;
+            latencyMs?: number | null;
+            marketStatus: MarketSessionStatus;
+          }>(await resp.text(), resp.status);
+          if (!parsed.ok || cancelled) return;
+          if (parsed.data.marketStatus) {
+            setServerMarketStatus((prev) =>
+              prev &&
+              prev.symbol === selectedSymbol &&
+              prev.status.isOpen === parsed.data.marketStatus.isOpen &&
+              prev.status.statusLabelEn === parsed.data.marketStatus.statusLabelEn
+                ? prev
+                : { symbol: selectedSymbol, status: parsed.data.marketStatus }
             );
-            if (!resp.ok || cancelled) return;
-            const parsed = parseSafeJsonText<{
-              price: number | null;
+          }
+          if (
+            parsed.data.marketStatus?.isOpen &&
+            typeof parsed.data.price === 'number' &&
+            parsed.data.price > 0
+          ) {
+            lastRealTickAt = Date.now();
+            const price = Number(parsed.data.price.toFixed(decimals));
+            const bidVal =
+              typeof parsed.data.bid === 'number' && parsed.data.bid > 0
+                ? parsed.data.bid
+                : undefined;
+            const askVal =
+              typeof parsed.data.ask === 'number' && parsed.data.ask > 0
+                ? parsed.data.ask
+                : undefined;
+            const now = Date.now() + serverOffsetMsRef.current;
+            liveQuoteRef.current = {
+              symbol: selectedSymbol,
+              price,
+              bid: bidVal,
+              ask: askVal,
+              timeMs: now,
+              feedSource: parsed.data.feedSource,
+              exnessSymbol: parsed.data.exnessSymbol ?? null,
+              spreadPips: parsed.data.spreadPips ?? null,
+              latencyMs: parsed.data.latencyMs ?? null,
+            };
+            setLiveTickQuote({ symbol: selectedSymbol, price });
+            setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));
+            setPriceTicks((prev) => {
+              const lastTick = prev[prev.length - 1];
+              if (lastTick && now - lastTick.timeMs < 100) return prev;
+              return [...prev.slice(-119), { timeMs: now, price }];
+            });
+          }
+        } catch {
+          // keep existing chart if offline
+        } finally {
+          tickInFlight = false;
+        }
+      };
+      void pollTick();
+      fallbackPollId = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        void pollTick();
+      }, hasOpenPositionOnPair ? 700 : 1000);
+    };
+
+    let lastSseStateFlush = 0;
+    const connectMarketSse = () => {
+      if (cancelled || typeof EventSource === 'undefined') {
+        startTickRestFallback();
+        return;
+      }
+      try {
+        sse = new EventSource(`/api/market/stream?symbol=${encodeURIComponent(selectedSymbol)}`);
+        sse.onmessage = (ev) => {
+          if (cancelled) return;
+          try {
+            const payload = JSON.parse(String(ev.data)) as {
+              price?: number | null;
               bid?: number | null;
               ask?: number | null;
-              timeMs: number;
-              marketStatus: MarketSessionStatus;
-            }>(await resp.text(), resp.status);
-            if (!parsed.ok || cancelled) return;
-            if (parsed.data.marketStatus) {
+              timeMs?: number;
+              feedSource?: FeedSourceType;
+              exnessSymbol?: string | null;
+              spreadPips?: number | null;
+              latencyMs?: number | null;
+              marketStatus?: MarketSessionStatus;
+            };
+            if (payload.marketStatus) {
               setServerMarketStatus((prev) =>
                 prev &&
                 prev.symbol === selectedSymbol &&
-                prev.status.isOpen === parsed.data.marketStatus.isOpen &&
-                prev.status.statusLabelEn === parsed.data.marketStatus.statusLabelEn
+                prev.status.isOpen === payload.marketStatus?.isOpen &&
+                prev.status.statusLabelEn === payload.marketStatus?.statusLabelEn
                   ? prev
-                  : { symbol: selectedSymbol, status: parsed.data.marketStatus }
+                  : { symbol: selectedSymbol, status: payload.marketStatus! }
               );
             }
             if (
-              parsed.data.marketStatus?.isOpen &&
-              typeof parsed.data.price === 'number' &&
-              parsed.data.price > 0
+              payload.marketStatus?.isOpen &&
+              typeof payload.price === 'number' &&
+              payload.price > 0
             ) {
-              const price = Number(parsed.data.price.toFixed(decimals));
+              lastRealTickAt = Date.now();
+              const price = Number(payload.price.toFixed(decimals));
               const bidVal =
-                typeof parsed.data.bid === 'number' && parsed.data.bid > 0
-                  ? parsed.data.bid
-                  : undefined;
+                typeof payload.bid === 'number' && payload.bid > 0 ? payload.bid : undefined;
               const askVal =
-                typeof parsed.data.ask === 'number' && parsed.data.ask > 0
-                  ? parsed.data.ask
-                  : undefined;
+                typeof payload.ask === 'number' && payload.ask > 0 ? payload.ask : undefined;
               const now = Date.now() + serverOffsetMsRef.current;
+              // 0ms canvas update via ref with live broker Bid/Ask & Exness telemetry
               liveQuoteRef.current = {
                 symbol: selectedSymbol,
                 price,
                 bid: bidVal,
                 ask: askVal,
                 timeMs: now,
+                feedSource: payload.feedSource,
+                exnessSymbol: payload.exnessSymbol ?? null,
+                spreadPips: payload.spreadPips ?? null,
+                latencyMs: payload.latencyMs ?? null,
               };
-              setLiveTickQuote({ symbol: selectedSymbol, price });
-              setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));
-              setPriceTicks((prev) => {
-                const lastTick = prev[prev.length - 1];
-                if (lastTick && now - lastTick.timeMs < 100) return prev;
-                return [...prev.slice(-119), { timeMs: now, price }];
-              });
+              // Fast 80ms React state flush so scanner & candles keep near-instant parity
+              if (now - lastSseStateFlush >= 80) {
+                lastSseStateFlush = now;
+                setLiveTickQuote({ symbol: selectedSymbol, price });
+                setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));
+                setPriceTicks((prev) => {
+                  const lastTick = prev[prev.length - 1];
+                  if (lastTick && now - lastTick.timeMs < 100) return prev;
+                  return [...prev.slice(-119), { timeMs: now, price }];
+                });
+              }
             }
           } catch {
-            // keep existing chart if offline
-          } finally {
-            tickInFlight = false;
+            // ignore malformed SSE packet
           }
         };
-        void pollTick();
-        fallbackPollId = window.setInterval(() => {
-          if (typeof document !== 'undefined' && document.hidden) return;
-          void pollTick();
-        }, hasOpenPositionOnPair ? 700 : 1000);
-      };
+        sse.onerror = () => {
+          sse?.close();
+          sse = null;
+          if (!cancelled) {
+            startTickRestFallback();
+            if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
+            sseReconnectTimer = window.setTimeout(() => {
+              sseReconnectTimer = null;
+              if (!document.hidden) connectMarketSse();
+            }, 3500);
+          }
+        };
+      } catch {
+        startTickRestFallback();
+      }
+    };
+    connectMarketSse();
 
-      let lastSseStateFlush = 0;
-      const connectForexSse = () => {
-        if (cancelled || typeof EventSource === 'undefined') {
-          startTickRestFallback();
-          return;
+    if (isCurrentOtc) {
+      otcTickId = window.setInterval(() => {
+        if (cancelled) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        // Stay completely hands-off whenever real Exness/MT5 or live broker quotes are flowing
+        if (Date.now() - lastRealTickAt < 2800) return;
+        if (loadedFeedRef.current.key !== expectedKey) return;
+        if (lastSeedVersion !== loadedFeedRef.current.version || workingCandles.length === 0) {
+          workingCandles = candlesRef.current;
+          lastSeedVersion = loadedFeedRef.current.version;
         }
-        try {
-          sse = new EventSource(`/api/market/stream?symbol=${encodeURIComponent(selectedSymbol)}`);
-          sse.onmessage = (ev) => {
-            if (cancelled) return;
-            try {
-              const payload = JSON.parse(String(ev.data)) as {
-                price?: number | null;
-                bid?: number | null;
-                ask?: number | null;
-                timeMs?: number;
-                feedSource?: FeedSourceType;
-                exnessSymbol?: string | null;
-                spreadPips?: number | null;
-                latencyMs?: number | null;
-                marketStatus?: MarketSessionStatus;
-              };
-              if (payload.marketStatus) {
-                setServerMarketStatus((prev) =>
-                  prev &&
-                  prev.symbol === selectedSymbol &&
-                  prev.status.isOpen === payload.marketStatus?.isOpen &&
-                  prev.status.statusLabelEn === payload.marketStatus?.statusLabelEn
-                    ? prev
-                    : { symbol: selectedSymbol, status: payload.marketStatus! }
-                );
-              }
-              if (
-                payload.marketStatus?.isOpen &&
-                typeof payload.price === 'number' &&
-                payload.price > 0
-              ) {
-                const price = Number(payload.price.toFixed(decimals));
-                const bidVal =
-                  typeof payload.bid === 'number' && payload.bid > 0 ? payload.bid : undefined;
-                const askVal =
-                  typeof payload.ask === 'number' && payload.ask > 0 ? payload.ask : undefined;
-                const now = Date.now() + serverOffsetMsRef.current;
-                // 0ms canvas update via ref with live broker Bid/Ask & Exness telemetry
-                liveQuoteRef.current = {
-                  symbol: selectedSymbol,
-                  price,
-                  bid: bidVal,
-                  ask: askVal,
-                  timeMs: now,
-                  feedSource: payload.feedSource,
-                  exnessSymbol: payload.exnessSymbol ?? null,
-                  spreadPips: payload.spreadPips ?? null,
-                  latencyMs: payload.latencyMs ?? null,
-                };
-                // Fast 80ms React state flush so scanner & candles keep near-instant parity
-                if (now - lastSseStateFlush >= 80) {
-                  lastSseStateFlush = now;
-                  setLiveTickQuote({ symbol: selectedSymbol, price });
-                  setCandles((prev) => applyLiveTickToCandles(prev, price, now, timeframe, decimals));
-                  setPriceTicks((prev) => {
-                    const lastTick = prev[prev.length - 1];
-                    if (lastTick && now - lastTick.timeMs < 100) return prev;
-                    return [...prev.slice(-119), { timeMs: now, price }];
-                  });
-                }
-              }
-            } catch {
-              // ignore malformed SSE packet
-            }
-          };
-          sse.onerror = () => {
-            sse?.close();
-            sse = null;
-            if (!cancelled) {
-              startTickRestFallback();
-              if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
-              sseReconnectTimer = window.setTimeout(() => {
-                sseReconnectTimer = null;
-                if (!document.hidden) connectForexSse();
-              }, 3500);
-            }
-          };
-        } catch {
-          startTickRestFallback();
-        }
-      };
-      connectForexSse();
+        if (workingCandles.length === 0) return;
 
-      return () => {
-        cancelled = true;
-        if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
-        sse?.close();
-        if (fallbackPollId !== null) window.clearInterval(fallbackPollId);
-      };
+        const now = Date.now() + serverOffsetMsRef.current;
+        const tick = generateSubSecondOtcTick(workingCandles, selectedSymbol, now, timeframe);
+        if (tick.price > 0) {
+          workingCandles = tick.candles;
+          liveQuoteRef.current = {
+            symbol: selectedSymbol,
+            price: tick.price,
+            timeMs: Date.now(),
+            feedSource: 'OTC_SYNC',
+          };
+
+          if (Date.now() - lastFallbackTickEmit >= 120) {
+            lastFallbackTickEmit = Date.now();
+            candlesRef.current = workingCandles;
+            setLiveTickQuote({ symbol: selectedSymbol, price: tick.price });
+            setCandles(workingCandles);
+            setPriceTicks((prev) => {
+              const lastTick = prev[prev.length - 1];
+              if (lastTick && now - lastTick.timeMs < 100) return prev;
+              return [...prev.slice(-119), { timeMs: now, price: tick.price }];
+            });
+          }
+        }
+      }, 120);
     }
-
-    // 3. Strictly Quotex Private `_OTC` Pairs: 24/7 crisp 100ms sub-second micro-tick engine
-    const expectedKey = `${selectedSymbol}:${timeframe}`;
-    let lastTickEmit = 0;
-    let lastSeedVersion = -1;
-    let workingCandles: Candle[] = [];
-
-    otcTickId = window.setInterval(() => {
-      if (cancelled) return;
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (loadedFeedRef.current.key !== expectedKey) return;
-      if (lastSeedVersion !== loadedFeedRef.current.version || workingCandles.length === 0) {
-        workingCandles = candlesRef.current;
-        lastSeedVersion = loadedFeedRef.current.version;
-      }
-      if (workingCandles.length === 0) return;
-
-      const now = Date.now() + serverOffsetMsRef.current;
-      const tick = generateSubSecondOtcTick(workingCandles, selectedSymbol, now, timeframe);
-      if (tick.price > 0) {
-        workingCandles = tick.candles;
-        liveQuoteRef.current = { symbol: selectedSymbol, price: tick.price, timeMs: Date.now() };
-
-        if (Date.now() - lastTickEmit >= 120) {
-          lastTickEmit = Date.now();
-          candlesRef.current = workingCandles;
-          setLiveTickQuote({ symbol: selectedSymbol, price: tick.price });
-          setCandles(workingCandles);
-          setPriceTicks((prev) => {
-            const lastTick = prev[prev.length - 1];
-            if (lastTick && now - lastTick.timeMs < 100) return prev;
-            return [...prev.slice(-119), { timeMs: now, price: tick.price }];
-          });
-        }
-      }
-    }, 80);
 
     return () => {
       cancelled = true;
+      if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
+      sse?.close();
+      if (fallbackPollId !== null) window.clearInterval(fallbackPollId);
       if (otcTickId !== null) window.clearInterval(otcTickId);
     };
   }, [

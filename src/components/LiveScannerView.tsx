@@ -176,7 +176,6 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   multiHorizon,
   feedTelemetry,
   onOpenNewsAlerts,
-  onOpenQuotexScan,
 }) => {
   const [showEMA, setShowEMA] = useState(true);
   const [showBollinger, setShowBollinger] = useState(true);
@@ -627,8 +626,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           <span className="hidden md:inline text-slate-400 font-sans">
             {isOtcSymbol(asset.symbol)
               ? lang === 'ur'
-                ? 'حوالہ: اصل مارکیٹ (کوٹیکس OTC نہیں)'
-                : 'REF: Real Spot (Not Quotex OTC)'
+                ? 'Exness / لائیو مارکیٹ'
+                : 'EXNESS / LIVE MKT'
               : feedSource === 'live'
                 ? t(lang, 'liveFeed')
                 : t(lang, 'demoFeed')}{' '}
@@ -882,32 +881,6 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           </div>
         );
       })()}
-
-      {/* Honest OTC vs Real-Exchange Notice (shown only for Quotex private OTC pairs) */}
-      {isOtcSymbol(asset.symbol) && (
-        <div
-          data-testid="otc-feed-notice"
-          dir={lang === 'ur' ? 'rtl' : 'ltr'}
-          className={`flex flex-wrap items-center justify-between gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-md sm:rounded-lg border border-amber-500/40 bg-amber-950/35 text-[10px] sm:text-xs text-amber-100 leading-snug ${
-            lang === 'ur' ? 'urdu-text' : ''
-          }`}
-        >
-          <span className="flex-1 min-w-[180px]">
-            {lang === 'ur'
-              ? 'اہم: کوٹیکس OTC کی قیمت اور کینڈلز پرائیویٹ سرور سے چلتی ہیں (مثلاً اصل BTC اور کوٹیکس BTC OTC میں ہزاروں ڈالر کا فرق ہوتا ہے، کیونکہ کوٹیکس کا کوئی پبلک API نہیں)۔ اس لیے یہاں صرف حوالہ چارٹ ہے — اصل کوٹیکس OTC گراف پڑھنے کے لیے Connect Quotex لائیو اسکرین/اسکرین شاٹ اسکین استعمال کریں۔'
-              : 'Important: Quotex OTC prices & candles run on Quotex private servers (no public API — real spot BTC/Gold can differ sharply from Quotex OTC). Do not trade blindly off this reference chart; use Connect Quotex Screen/Screenshot Scan for exact OTC candle matching.'}
-          </span>
-          {onOpenQuotexScan && (
-            <button
-              type="button"
-              onClick={onOpenQuotexScan}
-              className="shrink-0 px-2.5 py-1 rounded border border-emerald-400/50 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 font-semibold text-[10px] sm:text-[11px] transition cursor-pointer whitespace-nowrap"
-            >
-              {lang === 'ur' ? 'کوٹیکس اسکرین جوڑیں' : 'Connect Quotex'}
-            </button>
-          )}
-        </div>
-      )}
 
       {/* Quotex-Style Trading Viewport Below the Top Bot Bar */}
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-2.5 sm:gap-4 items-start">

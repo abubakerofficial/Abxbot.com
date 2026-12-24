@@ -5,12 +5,15 @@ import {
   computeSpreadPips,
   formatFeedBadgeInfo,
   getExnessBridgeTelemetry,
+  getFreshExnessCandles,
   getFreshExnessTick,
+  ingestExnessCandles,
   ingestExnessTick,
   isValidExnessWsUrl,
   mapFromExnessSymbol,
   mapToExnessSymbol,
   resetExnessBridgeStateForTesting,
+  resolveExnessLookupSymbol,
   subscribeExnessTicks,
 } from './exnessBridge.ts';
 import { computeSmartForexPipPlan, getInstrumentPipSpec } from './forexRiskEngine.ts';
@@ -215,4 +218,51 @@ test('formatFeedBadgeInfo renders clean browser-native labels with zero mandator
     label: 'EXNESS XAUUSDm',
     tone: 'live',
   });
+});
+
+test('OTC symbols map cleanly onto live Exness MT5 ticks, subscriptions, candles, and expire to OTC_SYNC', () => {
+  resetExnessBridgeStateForTesting();
+  assert.equal(resolveExnessLookupSymbol('XAUUSD_OTC'), 'PAXGUSDT');
+  assert.equal(resolveExnessLookupSymbol('BTCUSD_OTC'), 'BTCUSDT');
+  assert.equal(resolveExnessLookupSymbol('EURUSD_OTC'), 'EURUSDT');
+
+  const otcReceived: number[] = [];
+  const unsub = subscribeExnessTicks('XAUUSD_OTC', (tick) => {
+    otcReceived.push(tick.mid);
+  });
+
+  const now = Date.now();
+  ingestExnessTick({
+    symbol: 'XAUUSDm',
+    bid: 3630.1,
+    ask: 3630.3,
+    timeMs: now - 10,
+    nowMs: now,
+  });
+  assert.equal(otcReceived.length, 1);
+  assert.equal(otcReceived[0], 3630.2);
+
+  const fresh = getFreshExnessTick('XAUUSD_OTC', now + 400);
+  assert.ok(fresh);
+  assert.equal(fresh.exnessSymbol, 'XAUUSDm');
+
+  const telLive = getExnessBridgeTelemetry('XAUUSD_OTC', now + 400);
+  assert.equal(telLive.feedSource, 'EXNESS_MT5');
+  assert.equal(telLive.exnessSymbol, 'XAUUSDm');
+  assert.equal(telLive.connected, true);
+
+  const telExpired = getExnessBridgeTelemetry('XAUUSD_OTC', now + 5000);
+  assert.equal(telExpired.feedSource, 'OTC_SYNC');
+  assert.equal(telExpired.exnessSymbol, 'XAUUSDm');
+  assert.equal(telExpired.connected, false);
+
+  const baseT = Math.floor(now / 1000) - 12 * 60;
+  const bars = makeSeries(12, 48000, 10, baseT, 60);
+  ingestExnessCandles('BTCUSDm', '1m', bars);
+  const otcCandles = getFreshExnessCandles('BTCUSD_OTC', '1m', 20, now);
+  assert.ok(otcCandles);
+  assert.equal(otcCandles.length, 12);
+
+  unsub();
+  resetExnessBridgeStateForTesting();
 });
