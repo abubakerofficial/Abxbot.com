@@ -357,6 +357,8 @@ export interface TradeRecord {
   tradeMode?: 'binary' | 'forex';
   stopLoss?: number;
   takeProfit?: number;
+  takeProfit2?: number;
+  tp1Hit?: boolean;
   lotSize?: number;
 }
 

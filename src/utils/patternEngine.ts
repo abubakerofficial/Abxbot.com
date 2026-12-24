@@ -976,12 +976,12 @@ export function evaluateLivePattern(
     (bearScore > bullScore && microImpulse.state === 'CLEAN_BREAKOUT_DOWN');
   const baseRequiredEdge = isOtcMode
     ? consecutiveLosses >= 4
-      ? 20
+      ? 22
       : expirySeconds <= 30
-        ? cleanBreakoutAligned ? 11 : 14
+        ? cleanBreakoutAligned ? 13 : 15
         : expirySeconds <= 60
-          ? cleanBreakoutAligned ? 12 : 14
-          : 15
+          ? cleanBreakoutAligned ? 14 : 16
+          : 18
     : consecutiveLosses >= 4
       ? 24
       : experienceBoost < 0
@@ -992,13 +992,13 @@ export function evaluateLivePattern(
             ? cleanBreakoutAligned ? 14 : 17
             : 16;
   const requiredEdge = isOtcMode
-    ? Math.max(10, baseRequiredEdge - chainEdgeRelief)
+    ? Math.max(12, baseRequiredEdge - chainEdgeRelief)
     : Math.max(isSwingHorizon ? 11 : 13, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
   const candidateChecks = Math.min(totalChecks, isCandidateUp ? bullChecks : bearChecks);
-  const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < (isOtcMode ? 18 : 26);
+  const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < (isOtcMode ? 22 : 26);
   const blockedByLossShield = consecutiveLosses >= 4 && candidateChecks < 3;
 
   // 1-Second Spike Exhaustion & Chop Guard (active on ALL 5s/15s/30s/60s trades — OTC AND Forex!)
@@ -1014,13 +1014,11 @@ export function evaluateLivePattern(
   const macroRangePct =
     typeof mtfMatrix?.macro1mRangePct === 'number' ? mtfMatrix.macro1mRangePct : null;
   const sellingIntoMacroFloor =
-    !isOtcFastScan &&
     !isCandidateUp &&
     macroRangePct !== null &&
     macroRangePct <= 15 &&
     !(technical.rsi14 >= 60 && posInRange >= 0.65);
   const buyingIntoMacroCeiling =
-    !isOtcFastScan &&
     isCandidateUp &&
     macroRangePct !== null &&
     macroRangePct >= 85 &&
@@ -1074,11 +1072,10 @@ export function evaluateLivePattern(
         (!isCandidateUp && candleScan.nextCandleBias === 'BULLISH'))
   );
   const candleNeutralUnconfirmed = Boolean(
-    !isOtcFastScan &&
-      candleScan &&
+    candleScan &&
       candleScan.nextCandleBias === 'NEUTRAL' &&
       primary.bias === 'NEUTRAL' &&
-      rawEdge < 14
+      rawEdge < (isOtcMode ? 16 : 14)
   );
 
   // Institutional Book Brain Veto (ADX Choppy Filter, Al Brooks Climax Exhaustion, Walk-Forward Chart Backtest Shield, Candle Guard, or Strong Institutional Opposition)
@@ -1115,11 +1112,10 @@ export function evaluateLivePattern(
       )
   );
   const blockedByPatternReversal = Boolean(
-    !isOtcFastScan &&
-      (opposingReversalPattern ||
-        (primary.strength >= 70 &&
-          primary.bias !== 'NEUTRAL' &&
-          primary.bias !== (isCandidateUp ? 'BULLISH' : 'BEARISH')))
+    opposingReversalPattern ||
+      (primary.strength >= 70 &&
+        primary.bias !== 'NEUTRAL' &&
+        primary.bias !== (isCandidateUp ? 'BULLISH' : 'BEARISH'))
   );
   const patternOppLabel = opposingReversalPattern ?? primary;
 
@@ -1128,8 +1124,7 @@ export function evaluateLivePattern(
   const snap1m = mtfMatrix?.snapshots?.find((s) => s.timeframe === '1m');
   const snap1d = mtfMatrix?.snapshots?.find((s) => s.timeframe === '1d');
   const triggersBothOppose = Boolean(
-    !isOtcFastScan &&
-      !isSwingHorizon &&
+    !isSwingHorizon &&
       snap2m &&
       snap1m &&
       ((isCandidateUp && snap2m.bias === 'DOWN' && snap1m.bias === 'DOWN') ||
@@ -1147,30 +1142,37 @@ export function evaluateLivePattern(
     !isOtcFastScan && hasMtf && mtfMatrix && mtfMatrix.alignmentScore < 45
   );
   const blockedByDeadRange = Boolean(
-    !isOtcFastScan &&
-      recentCandles.length >= 16 &&
+    recentCandles.length >= 16 &&
       bookBrain &&
-      bookBrain.adx < 15 &&
+      bookBrain.adx < (isOtcMode ? 14 : 15) &&
       orderflow &&
       orderflow.orderflowBias !== (isCandidateUp ? 'UP' : 'DOWN') &&
       (!strategyConsensus || strategyConsensus.consensusBias !== (isCandidateUp ? 'UP' : 'DOWN'))
   );
-  const minOppOrderflowScore = 68;
+  const minOppOrderflowScore = isOtcMode ? 65 : 68;
   const blockedByOrderflowOpposition = Boolean(
-    !isOtcFastScan &&
-      !hasVerifiedReversal &&
+    !hasVerifiedReversal &&
       orderflow &&
       orderflow.orderflowScore >= minOppOrderflowScore &&
       ((isCandidateUp && orderflow.orderflowBias === 'DOWN') ||
         (!isCandidateUp && orderflow.orderflowBias === 'UP'))
   );
-  const oppVoteMargin = 3;
+  const oppVoteMargin = isOtcMode ? 2 : 3;
   const blockedByStrategyOpposition = Boolean(
-    !isOtcFastScan &&
-      !hasVerifiedReversal &&
+    !hasVerifiedReversal &&
       strategyConsensus &&
       ((isCandidateUp && strategyConsensus.bearVotes >= strategyConsensus.bullVotes + oppVoteMargin) ||
         (!isCandidateUp && strategyConsensus.bullVotes >= strategyConsensus.bearVotes + oppVoteMargin))
+  );
+  const qPack = isOtcMode ? strategyConsensus?.quotexPack : undefined;
+  const blockedByOtcAntiTrap = Boolean(
+    isOtcMode &&
+      qPack &&
+      ((isCandidateUp && qPack.exhaustionTrap === 'BULL_EXHAUSTION') ||
+        (!isCandidateUp && qPack.exhaustionTrap === 'BEAR_EXHAUSTION') ||
+        (qPack.bodyDominanceOk === false &&
+          !hasVerifiedReversal &&
+          rawEdge < 20))
   );
 
   // Full 7-Timeframe Top-Down Matrix Guard (1D -> 4H -> 1H -> 15m -> 5m -> 2m -> 1m)
@@ -1248,18 +1250,19 @@ export function evaluateLivePattern(
             (!isCandidateUp && effectiveIntel.newsBias === 'UP'))))
   );
 
-  const closedBarOpposesCandidate = Boolean(
-    !isOtcFastScan &&
-      !isSwingHorizon &&
-      recentCandles.length >= 4 &&
-      closedCandle &&
-      !hasVerifiedReversal &&
-      ((isCandidateUp && clvBias === 'BEAR' && closedCandle.close < closedCandle.open) ||
-        (!isCandidateUp && clvBias === 'BULL' && closedCandle.close > closedCandle.open))
-  );
   const hasSnapbackInCandidateDir =
     (isCandidateUp && microImpulse.state === 'SNAPBACK_REVERSAL_UP') ||
     (!isCandidateUp && microImpulse.state === 'SNAPBACK_REVERSAL_DOWN');
+  const closedBarOpposesCandidate = Boolean(
+    !isSwingHorizon &&
+      !(isOtcMode && expirySeconds < 15) &&
+      recentCandles.length >= 4 &&
+      closedCandle &&
+      !hasVerifiedReversal &&
+      !(isOtcMode && hasSnapbackInCandidateDir) &&
+      ((isCandidateUp && clvBias === 'BEAR' && closedCandle.close < closedCandle.open) ||
+        (!isCandidateUp && clvBias === 'BULL' && closedCandle.close > closedCandle.open))
+  );
   const twoClosedBarsOpposeCandidate = Boolean(
     !isSwingHorizon &&
       recentCandles.length >= 4 &&
@@ -1277,17 +1280,16 @@ export function evaluateLivePattern(
           closedCandle.close > priorClosedCandle.close))
   );
   const counterPrimaryTrendGuard = Boolean(
-    !isOtcFastScan &&
-      !hasVerifiedReversal &&
-      ((isCandidateUp && technical.trend === 'DOWNTREND' && rawEdge < 24) ||
-        (!isCandidateUp && technical.trend === 'UPTREND' && rawEdge < 24))
+    !hasVerifiedReversal &&
+      !(isOtcMode && hasSnapbackInCandidateDir) &&
+      ((isCandidateUp && technical.trend === 'DOWNTREND' && rawEdge < (isOtcMode ? 22 : 24)) ||
+        (!isCandidateUp && technical.trend === 'UPTREND' && rawEdge < (isOtcMode ? 22 : 24)))
   );
   const counter1mMacroGuard = Boolean(
-    !isOtcFastScan &&
-      mtfMatrix?.macro1mBias &&
+    mtfMatrix?.macro1mBias &&
       !hasVerifiedReversal &&
-      ((isCandidateUp && mtfMatrix.macro1mBias === 'DOWNTREND' && rawEdge < 24) ||
-        (!isCandidateUp && mtfMatrix.macro1mBias === 'UPTREND' && rawEdge < 24))
+      ((isCandidateUp && mtfMatrix.macro1mBias === 'DOWNTREND' && rawEdge < (isOtcMode ? 22 : 24)) ||
+        (!isCandidateUp && mtfMatrix.macro1mBias === 'UPTREND' && rawEdge < (isOtcMode ? 22 : 24)))
   );
 
   const { cooldown: cooldownStatus, pairMemory } = evaluateKillSwitchAndPairMemory({
@@ -1319,6 +1321,7 @@ export function evaluateLivePattern(
     blockedByDeadRange ||
     blockedByOrderflowOpposition ||
     blockedByStrategyOpposition ||
+    blockedByOtcAntiTrap ||
     blockedByIntelligenceConflict ||
     blockedByForexFactoryFreeze ||
     blockedByNewsShock ||
@@ -1344,8 +1347,8 @@ export function evaluateLivePattern(
   });
   const chainScoreRelief = strongChainAlign ? 2 : 0;
   const minWeightedScore = isOtcMode
-    ? Math.max(52, (expirySeconds <= 30 ? 55 : expirySeconds <= 60 ? 57 : 60) - chainScoreRelief)
-    : (isSwingHorizon ? 64 : expirySeconds >= 300 ? 69 : expirySeconds <= 30 ? 64 : 66) - chainScoreRelief;
+    ? Math.max(58, (expirySeconds <= 30 ? 61 : expirySeconds <= 60 ? 63 : 65) - chainScoreRelief)
+    : (isSwingHorizon ? 63 : expirySeconds >= 300 ? 66 : expirySeconds <= 30 ? 63 : 64) - chainScoreRelief;
   const blockedByWeightedThreshold = Boolean(
     recentCandles.length >= 16 && weightedConsensus.score < minWeightedScore
   );
@@ -1451,31 +1454,40 @@ export function evaluateLivePattern(
       labelEn: 'Anti-Trap & Range Guard',
       labelUr: 'اینٹی ٹریپ اور سائیڈ ویز گارڈ',
       status:
-        sellingIntoOversoldTrap || buyingIntoOverboughtTrap || blockedByDeadRange || lowerTfReversal.blocked || bookVetoTriggered
+        sellingIntoOversoldTrap ||
+        buyingIntoOverboughtTrap ||
+        blockedByDeadRange ||
+        blockedByOtcAntiTrap ||
+        lowerTfReversal.blocked ||
+        bookVetoTriggered
           ? 'BLOCK'
           : 'PASS',
-      detailEn: blockedByDeadRange
-        ? `Flat chop ADX ${bookBrain?.adx ?? 0}`
-        : sellingIntoOversoldTrap
-          ? `Oversold RSI ${technical.rsi14.toFixed(0)}`
-          : buyingIntoOverboughtTrap
-            ? `Overbought RSI ${technical.rsi14.toFixed(0)}`
-            : lowerTfReversal.blocked
-              ? `1m Reversal Guard active`
-              : bookVetoTriggered && bookBrain
-                ? bookBrain.vetoReasonEn.slice(0, 44)
-                : `Clear · RSI ${technical.rsi14.toFixed(0)} · ADX ${(bookBrain?.adx ?? 0).toFixed(1)}`,
-      detailUr: blockedByDeadRange
-        ? `سائیڈ ویز ADX ${bookBrain?.adx ?? 0}`
-        : sellingIntoOversoldTrap
-          ? `اوور سولڈ RSI ${technical.rsi14.toFixed(0)}`
-          : buyingIntoOverboughtTrap
-            ? `اوور باٹ RSI ${technical.rsi14.toFixed(0)}`
-            : lowerTfReversal.blocked
-              ? `1 منٹ ریورسل گارڈ`
-              : bookVetoTriggered && bookBrain
-                ? bookBrain.vetoReasonUr.slice(0, 42)
-                : `صاف · RSI ${technical.rsi14.toFixed(0)}`,
+      detailEn: blockedByOtcAntiTrap && qPack?.antiTrapNoteEn
+        ? qPack.antiTrapNoteEn
+        : blockedByDeadRange
+          ? `Flat chop ADX ${bookBrain?.adx ?? 0}`
+          : sellingIntoOversoldTrap
+            ? `Oversold RSI ${technical.rsi14.toFixed(0)}`
+            : buyingIntoOverboughtTrap
+              ? `Overbought RSI ${technical.rsi14.toFixed(0)}`
+              : lowerTfReversal.blocked
+                ? `1m Reversal Guard active`
+                : bookVetoTriggered && bookBrain
+                  ? bookBrain.vetoReasonEn.slice(0, 44)
+                  : `Clear · RSI ${technical.rsi14.toFixed(0)} · ADX ${(bookBrain?.adx ?? 0).toFixed(1)}`,
+      detailUr: blockedByOtcAntiTrap && qPack?.antiTrapNoteUr
+        ? qPack.antiTrapNoteUr
+        : blockedByDeadRange
+          ? `سائیڈ ویز ADX ${bookBrain?.adx ?? 0}`
+          : sellingIntoOversoldTrap
+            ? `اوور سولڈ RSI ${technical.rsi14.toFixed(0)}`
+            : buyingIntoOverboughtTrap
+              ? `اوور باٹ RSI ${technical.rsi14.toFixed(0)}`
+              : lowerTfReversal.blocked
+                ? `1 منٹ ریورسل گارڈ`
+                : bookVetoTriggered && bookBrain
+                  ? bookBrain.vetoReasonUr.slice(0, 42)
+                  : `صاف · RSI ${technical.rsi14.toFixed(0)}`,
       sourceNote: 'Wyckoff / Raschke / Volman',
     },
     {
@@ -1677,8 +1689,10 @@ export function evaluateLivePattern(
                     : blockedByOrderflowOpposition
                       ? `Orderflow Opposition Guard: live delta (${orderflow?.buyPressurePct ?? 50}% Buy) opposes ${isCandidateUp ? 'BUY' : 'SELL'} — waiting for smart money alignment.`
                       : blockedByStrategyOpposition
-                        ? `Strategy Consensus Guard: 16-Strategy ICT/SMC Engine favors opposite side (${strategyConsensus?.bullVotes ?? 0} UP / ${strategyConsensus?.bearVotes ?? 0} DOWN) — waiting.`
-                        : (candleOpposes || candleNeutralUnconfirmed) && candleScan
+                        ? `Strategy Consensus Guard: ${isOtcMode ? '16-Strategy Quotex OTC Pack' : '16-Strategy ICT/SMC Engine'} favors opposite side (${strategyConsensus?.bullVotes ?? 0} UP / ${strategyConsensus?.bearVotes ?? 0} DOWN) — waiting.`
+                        : blockedByOtcAntiTrap && qPack?.antiTrapNoteEn
+                          ? `Quotex OTC Anti-Trap Guard: ${qPack.antiTrapNoteEn}`
+                          : (candleOpposes || candleNeutralUnconfirmed) && candleScan
                           ? `${candleScan.reasonEn} (${assetName} blocked — candle anatomy does not confirm ${isCandidateUp ? 'UP' : 'DOWN'}).`
                           : bookStrongOpposition && bookBrain
                             ? `Book Brain opposes ${isCandidateUp ? 'UP' : 'DOWN'} (${bookBrain.playbookNameEn}: ${bookBrain.signals.slice(0, 2).join(', ')}) — waiting for alignment.`
@@ -1732,7 +1746,9 @@ export function evaluateLivePattern(
                       ? `آرڈر فلو گارڈ: لائیو آرڈر فلو (${orderflow?.buyPressurePct ?? 50}% بائے) ${isCandidateUp ? 'بائے' : 'سیل'} کے خلاف ہے — انتظار کریں۔`
                       : blockedByStrategyOpposition
                         ? `سٹریٹجی گارڈ: زیادہ تر سٹریٹجیز مخالف سمت میں ہیں (${strategyConsensus?.bullVotes ?? 0} اپ / ${strategyConsensus?.bearVotes ?? 0} ڈاؤن) — انتظار کریں۔`
-                        : (candleOpposes || candleNeutralUnconfirmed) && candleScan
+                        : blockedByOtcAntiTrap && qPack?.antiTrapNoteUr
+                          ? `کوٹیکس OTC اینٹی ٹریپ گارڈ: ${qPack.antiTrapNoteUr}`
+                          : (candleOpposes || candleNeutralUnconfirmed) && candleScan
                           ? `${candleScan.reasonUr} (${assetName} پر کینڈلز ${isCandidateUp ? 'اپ UP' : 'ڈاؤن DOWN'} کی تائید نہیں کر رہیں)۔`
                           : bookStrongOpposition && bookBrain
                             ? `بک برین فلٹر: ${bookBrain.playbookNameUr} مخالف سمت میں ہے — مکمل کنفرمیشن تک انتظار کریں۔`
@@ -1840,21 +1856,21 @@ export function evaluateLivePattern(
   const isUp = isCandidateUp;
   const checksPassed = candidateChecks;
   const confidence = isOtcMode
-    ? Math.min(88, Math.max(60, 56 + Math.round(adjustedEdge * 0.75)))
+    ? Math.min(89, Math.max(60, 56 + Math.round(adjustedEdge * 0.72)))
     : Math.min(89, Math.max(66, 59 + Math.round(adjustedEdge * 0.6)));
   const minConfirmedChecks = isOtcMode
     ? consecutiveLosses >= 4
-      ? 3
-      : 2
+      ? 4
+      : 3
     : consecutiveLosses >= 4
       ? 4
       : 3;
   const minConfirmedConfidence = isOtcMode
     ? expirySeconds <= 30
-      ? 58
+      ? 65
       : expirySeconds <= 60
-        ? 60
-        : 65
+        ? 67
+        : 69
     : isSwingHorizon
       ? 68
       : isScalpHorizon

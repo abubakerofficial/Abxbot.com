@@ -330,8 +330,8 @@ test('tradeCycle in forex mode uses BUY/SELL SL/TP headlines and auto-settles on
   assert.equal(state.locked?.stopLoss, 3702);
   assert.match(formatCycleHeadline(state, 'en', t0 + 6000), /BUY \(LONG\)/);
 
-  // Price touches TP1 well before 15m expiry -> immediate PROFIT settlement
-  const tpHit = advanceTradeCycle({
+  // Price touches TP1 well before 15m expiry -> locks SL in profit (Break-Even+!) and rides to TP2
+  const tp1Lock = advanceTradeCycle({
     state,
     asset: 'XAU/USD (Gold)',
     expirySeconds: 900,
@@ -341,8 +341,37 @@ test('tradeCycle in forex mode uses BUY/SELL SL/TP headlines and auto-settles on
     livePattern: forexPattern,
     nowMs: t0 + 15_000,
   });
-  assert.equal(tpHit.nextState.phase, 'NEXT_READY');
-  assert.equal(tpHit.newlySettled?.outcome, 'PROFIT');
+  assert.equal(tp1Lock.nextState.phase, 'LOCKED');
+  assert.equal(tp1Lock.nextState.locked?.tp1Hit, true);
+  assert.ok((tp1Lock.nextState.locked?.stopLoss ?? 0) > 3710);
+
+  // If price then pulls back to the profit-locked SL -> still settles as PROFIT (never a loss!)
+  const lockedSlPullback = advanceTradeCycle({
+    state: tp1Lock.nextState,
+    asset: 'XAU/USD (Gold)',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 3711,
+    latestCandleTime: 1000,
+    livePattern: forexPattern,
+    nowMs: t0 + 25_000,
+  });
+  assert.equal(lockedSlPullback.nextState.phase, 'NEXT_READY');
+  assert.equal(lockedSlPullback.newlySettled?.outcome, 'PROFIT');
+
+  // If price runs all the way to TP2 (3734+) -> full runner PROFIT settlement!
+  const tp2Hit = advanceTradeCycle({
+    state: tp1Lock.nextState,
+    asset: 'XAU/USD (Gold)',
+    expirySeconds: 900,
+    mode: 'forex',
+    currentPrice: 3735,
+    latestCandleTime: 1000,
+    livePattern: forexPattern,
+    nowMs: t0 + 30_000,
+  });
+  assert.equal(tp2Hit.nextState.phase, 'NEXT_READY');
+  assert.equal(tp2Hit.newlySettled?.outcome, 'PROFIT');
 
   // SELL setup hitting Stop Loss settles as LOSS
   let sellState = createInitialTradeCycle('BTC/USD', 900, t0, 'forex');
@@ -605,15 +634,44 @@ test('Quotex OTC 5s/15s/30s/1m rejects weak coin-flip setups and locks strong se
   });
   assert.equal(rejectedWeak.nextState.phase, 'WAITING');
 
+  const mediumWeakOtc: LivePatternReadout = {
+    ...makeConfirmedPattern('UP', 30),
+    operatingMode: 'otc',
+    checksPassed: 3,
+    confidence: 65,
+    weightedConsensus: {
+      score: 56,
+      tier: 'WAIT',
+      riskMultiplier: 0.5,
+      regimeMode: 'BALANCED',
+      trendWeightPct: 50,
+      meanRevWeightPct: 50,
+      dominantBooks: ['Volman Price Action'],
+      noteEn: 'Sub-threshold OTC score',
+      noteUr: 'کم OTC اسکور',
+    },
+  };
+  const rejectedSubThreshold = advanceTradeCycle({
+    state: createInitialTradeCycle('EUR/USD (OTC)', 30, t0, 'binary'),
+    asset: 'EUR/USD (OTC)',
+    expirySeconds: 30,
+    mode: 'binary',
+    currentPrice: 1.084,
+    latestCandleTime: 1000,
+    livePattern: mediumWeakOtc,
+    nowMs: t0 + 500,
+  });
+  assert.equal(rejectedSubThreshold.nextState.phase, 'WAITING');
+
   for (const exp of [5, 15, 30, 60]) {
     let state = createInitialTradeCycle('EUR/USD (OTC)', exp, t0, 'binary');
     const otcPattern: LivePatternReadout = {
       ...makeConfirmedPattern('UP', exp),
       operatingMode: 'otc',
       checksPassed: 3,
-      confidence: exp <= 30 ? 66 : 67,
+      confidence: exp <= 30 ? 66 : 68,
       weightedConsensus: {
-        score: exp <= 30 ? 57 : 59,
+        score: exp <= 30 ? 62 : 64,
         tier: 'B',
         riskMultiplier: 0.5,
         regimeMode: 'BALANCED',
@@ -645,8 +703,8 @@ test('Quotex OTC 5s/15s/30s/1m rejects weak coin-flip setups and locks strong se
     assert.equal(ready.nextState.phase, 'GET_READY', `OTC ${exp}s should enter GET_READY`);
     state = ready.nextState;
 
-    // Must lock ultra-fast (250ms for <=30s, 400ms for 60s) with NO 2500ms candle-close stall!
-    const locked = advanceTradeCycle({
+    // Anti-flicker verify window (280ms for <=30s, 400ms for 60s) still locks fast without 2500ms stall
+    const stillVerifying = advanceTradeCycle({
       state,
       asset: 'EUR/USD (OTC)',
       expirySeconds: exp,
@@ -654,9 +712,21 @@ test('Quotex OTC 5s/15s/30s/1m rejects weak coin-flip setups and locks strong se
       currentPrice: 1.0841,
       latestCandleTime: 1000,
       livePattern: otcPattern,
-      nowMs: t0 + 500 + (exp <= 30 ? 270 : 420),
+      nowMs: t0 + 500 + 120,
     });
-    assert.equal(locked.nextState.phase, 'LOCKED', `OTC ${exp}s should LOCK without stalling`);
+    assert.equal(stillVerifying.nextState.phase, 'GET_READY', `OTC ${exp}s must reject 120ms flicker`);
+
+    const locked = advanceTradeCycle({
+      state: stillVerifying.nextState,
+      asset: 'EUR/USD (OTC)',
+      expirySeconds: exp,
+      mode: 'binary',
+      currentPrice: 1.0841,
+      latestCandleTime: 1000,
+      livePattern: otcPattern,
+      nowMs: t0 + 500 + (exp <= 30 ? 310 : 420),
+    });
+    assert.equal(locked.nextState.phase, 'LOCKED', `OTC ${exp}s should LOCK after verify window`);
     assert.equal(locked.newlyLocked?.direction, 'UP');
   }
 });
@@ -739,7 +809,7 @@ test('Running LOCKED trade survives mismatched mode/expiry sync snapshots in BOT
   assert.equal(fxWait.nextState.phase, 'WAITING');
 });
 
-test('Quotex OTC 5s/10s/30s confirms and locks rapidly (<=150ms verify) without stalling', () => {
+test('Quotex OTC 5s/10s/30s confirms and locks cleanly after 350ms anti-flicker verify', () => {
   const t0 = 1_700_000_000_000;
   for (const exp of [5, 10, 30]) {
     const state = createInitialTradeCycle('EUR/USD (OTC)', exp, t0, 'binary');
@@ -747,17 +817,17 @@ test('Quotex OTC 5s/10s/30s confirms and locks rapidly (<=150ms verify) without 
       ...makeConfirmedPattern('UP', exp),
       operatingMode: 'otc',
       checksPassed: 4,
-      confidence: 68,
+      confidence: 69,
       weightedConsensus: {
-        score: 59,
+        score: 64,
         tier: 'B',
         riskMultiplier: 0.75,
         regimeMode: 'BALANCED',
         trendWeightPct: 55,
         meanRevWeightPct: 45,
         dominantBooks: ['Murphy'],
-        noteEn: 'Fast OTC',
-        noteUr: 'تیز OTC',
+        noteEn: 'Verified OTC',
+        noteUr: 'تصدیق شدہ OTC',
       },
     };
     const r1 = advanceTradeCycle({
@@ -778,10 +848,10 @@ test('Quotex OTC 5s/10s/30s confirms and locks rapidly (<=150ms verify) without 
       currentPrice: 1.0841,
       latestCandleTime: 1000,
       livePattern: otcPattern,
-      nowMs: t0 + 280,
+      nowMs: t0 + 520,
       mode: 'binary',
     });
-    assert.equal(r2.nextState.phase, 'LOCKED', `expected ${exp}s OTC to lock within 130ms verify`);
+    assert.equal(r2.nextState.phase, 'LOCKED', `expected ${exp}s OTC to lock after 350ms verify`);
     assert.ok(r2.newlyLocked);
   }
 });

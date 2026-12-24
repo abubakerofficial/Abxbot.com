@@ -55,6 +55,7 @@ export interface LockedTradeCall {
   takeProfit?: number;
   takeProfit2?: number;
   takeProfit3?: number;
+  tp1Hit?: boolean;
   recommendedMinutes?: number;
   targetWindowEn?: string;
   targetWindowUr?: string;
@@ -97,25 +98,25 @@ export const GET_READY_VERIFY_MS = 1500;
 function getCycleThresholds(expirySeconds: number, isOtc: boolean) {
   if (isOtc) {
     return {
-      minWeightedScore: expirySeconds <= 30 ? 55 : expirySeconds <= 60 ? 57 : 60,
-      minConfidence: expirySeconds <= 30 ? 64 : expirySeconds <= 60 ? 65 : 67,
+      minWeightedScore: expirySeconds <= 30 ? 61 : expirySeconds <= 60 ? 63 : 65,
+      minConfidence: expirySeconds <= 30 ? 65 : expirySeconds <= 60 ? 67 : 69,
       minChecks: 3,
-      verifyMs: expirySeconds <= 30 ? 120 : expirySeconds <= 60 ? 280 : 600,
+      verifyMs: expirySeconds <= 30 ? 280 : expirySeconds <= 60 ? 400 : 650,
     };
   }
   if (expirySeconds >= 3600) {
     return {
-      minWeightedScore: 64,
+      minWeightedScore: 63,
       minConfidence: 67,
       minChecks: 3,
-      verifyMs: 450,
+      verifyMs: 350,
     };
   }
   return {
-    minWeightedScore: expirySeconds >= 300 ? 68 : expirySeconds <= 30 ? 64 : 65,
-    minConfidence: 69,
+    minWeightedScore: expirySeconds >= 300 ? 65 : expirySeconds <= 30 ? 63 : 64,
+    minConfidence: 68,
     minChecks: 3,
-    verifyMs: expirySeconds <= 30 ? 300 : expirySeconds <= 60 ? 650 : 900,
+    verifyMs: expirySeconds <= 30 ? 280 : expirySeconds <= 60 ? 400 : 450,
   };
 }
 
@@ -173,7 +174,7 @@ export function lockGeminiSignalCycle(
   nowMs = Date.now()
 ): TradeCycleState {
   const isOtcAsset = /\(OTC\)/i.test(signal.asset);
-  const minWeightedScore = isOtcAsset ? 50 : expirySeconds >= 3600 ? 64 : expirySeconds >= 300 ? 67 : 64;
+  const minWeightedScore = isOtcAsset ? 61 : expirySeconds >= 3600 ? 64 : expirySeconds >= 300 ? 67 : 64;
   if (
     state.phase === 'LOCKED' ||
     state.phase === 'GET_READY' ||
@@ -300,7 +301,15 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     const isForexLocked = (locked.mode ?? activeMode) === 'forex';
     // Guard against spread-tick / initial entry flicker triggering SL or TP in the first 4s after locking
     const pastEntryGrace = nowMs - locked.lockedAt >= 4000;
-    const hitTp =
+    const hasRunnerTp2 = Boolean(
+      isForexLocked &&
+        typeof locked.takeProfit2 === 'number' &&
+        typeof locked.takeProfit === 'number' &&
+        (locked.direction === 'UP'
+          ? locked.takeProfit2 > locked.takeProfit
+          : locked.takeProfit2 < locked.takeProfit)
+    );
+    const hitTp1 =
       isForexLocked &&
       pastEntryGrace &&
       typeof locked.takeProfit === 'number' &&
@@ -308,6 +317,41 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       (locked.direction === 'UP'
         ? currentPrice >= locked.takeProfit
         : currentPrice <= locked.takeProfit);
+    const hitTp2 =
+      hasRunnerTp2 &&
+      pastEntryGrace &&
+      currentPrice > 0 &&
+      (locked.direction === 'UP'
+        ? currentPrice >= locked.takeProfit2!
+        : currentPrice <= locked.takeProfit2!);
+
+    // Real Forex Break-Even Profit-Lock: when TP1 hits on a trade with TP2 runner,
+    // lock SL to Entry + 30% of TP1 distance (guaranteed green) and keep running to TP2!
+    if (hasRunnerTp2 && hitTp1 && !locked.tp1Hit && !hitTp2) {
+      const tp1Span = Math.abs(locked.takeProfit! - locked.entryPrice);
+      const lockedProfitSl =
+        locked.direction === 'UP'
+          ? locked.entryPrice + tp1Span * 0.3
+          : locked.entryPrice - tp1Span * 0.3;
+      const upgradedState: TradeCycleState = {
+        ...state,
+        locked: {
+          ...locked,
+          tp1Hit: true,
+          stopLoss: lockedProfitSl,
+        },
+      };
+      return {
+        nextState: upgradedState,
+        enteredPreAlert: null,
+        enteredGetReady: null,
+        newlyLocked: null,
+        newlySettled: null,
+        enteredNextReady: false,
+      };
+    }
+
+    const hitTp = hasRunnerTp2 ? hitTp2 : hitTp1;
     const hitSl =
       isForexLocked &&
       pastEntryGrace &&
@@ -329,11 +373,13 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     }
 
     const exitPrice = currentPrice > 0 ? currentPrice : locked.entryPrice;
-    const outcome = hitTp
-      ? 'PROFIT'
-      : hitSl
-        ? 'LOSS'
-        : settleDirectionPrice(locked.direction, locked.entryPrice, exitPrice);
+    const lockedProfitStopHit = Boolean(hitSl && locked.tp1Hit);
+    const outcome =
+      hitTp || lockedProfitStopHit
+        ? 'PROFIT'
+        : hitSl
+          ? 'LOSS'
+          : settleDirectionPrice(locked.direction, locked.entryPrice, exitPrice);
 
     const completed: CompletedCycleOutcome = {
       id: state.locked.id,
@@ -561,7 +607,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
   ) {
     const waitedEnough =
       state.phase === 'PRE_ALERT' ||
-      nowMs - state.waitStartedAt >= (expirySeconds <= 30 ? 100 : 250);
+      nowMs - state.waitStartedAt >= (expirySeconds <= 30 ? 80 : 120);
     if (waitedEnough) {
       const pendingSetup: PendingTradeSetup = {
         direction: livePattern.direction,

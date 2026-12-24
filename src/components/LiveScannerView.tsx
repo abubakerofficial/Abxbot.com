@@ -87,6 +87,7 @@ interface LiveScannerViewProps {
   multiHorizon?: MultiHorizonReport | null;
   feedTelemetry?: ChartFeedTelemetry | null;
   onOpenNewsAlerts?: () => void;
+  onOpenQuotexScan?: () => void;
 }
 
 const BINARY_TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m'];
@@ -175,6 +176,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   multiHorizon,
   feedTelemetry,
   onOpenNewsAlerts,
+  onOpenQuotexScan,
 }) => {
   const [showEMA, setShowEMA] = useState(true);
   const [showBollinger, setShowBollinger] = useState(true);
@@ -879,13 +881,24 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         <div
           data-testid="otc-feed-notice"
           dir={lang === 'ur' ? 'rtl' : 'ltr'}
-          className={`px-2 sm:px-3.5 py-0.5 sm:py-2 rounded-md sm:rounded-lg border border-amber-500/35 bg-amber-950/25 text-[9.5px] sm:text-xs text-amber-200 truncate sm:whitespace-normal leading-tight ${
+          className={`flex flex-wrap items-center justify-between gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-md sm:rounded-lg border border-amber-500/40 bg-amber-950/35 text-[10px] sm:text-xs text-amber-100 leading-snug ${
             lang === 'ur' ? 'urdu-text' : ''
           }`}
         >
-          {lang === 'ur'
-            ? 'کوٹیکس OTC پرائیویٹ کینڈلز پر چلتا ہے — اسکرین میچنگ کے لیے Connect Quotex استعمال کریں۔'
-            : 'Quotex OTC uses private broker candles — use Connect Quotex Screen Scan for exact frame matching.'}
+          <span className="flex-1 min-w-[180px]">
+            {lang === 'ur'
+              ? 'اہم: کوٹیکس OTC کا اپنا پرائیویٹ سرور گراف ہوتا ہے (کوئی پبلک API نہیں) — اصل کوٹیکس گراف اور کینڈل میچنگ کے لیے Connect Quotex لائیو اسکرین اسکین استعمال کریں۔'
+              : 'Important: Quotex OTC uses private broker server candles (no public API) — use Connect Quotex Screen Scan to match your exact live Quotex chart.'}
+          </span>
+          {onOpenQuotexScan && (
+            <button
+              type="button"
+              onClick={onOpenQuotexScan}
+              className="shrink-0 px-2.5 py-1 rounded border border-emerald-400/50 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 font-semibold text-[10px] sm:text-[11px] transition cursor-pointer whitespace-nowrap"
+            >
+              {lang === 'ur' ? 'کوٹیکس اسکرین جوڑیں' : 'Connect Quotex'}
+            </button>
+          )}
         </div>
       )}
 

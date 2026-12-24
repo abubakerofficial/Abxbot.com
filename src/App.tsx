@@ -600,6 +600,7 @@ export default function App() {
                 : '1m';
   const analysisCandles =
     !forexOnlyMode &&
+    !isStrictOtcActive &&
     timeframe !== expiryMatchedTf &&
     effectiveMtfBundle?.[expiryMatchedTf] &&
     effectiveMtfBundle[expiryMatchedTf]!.length >= 16
@@ -1550,6 +1551,15 @@ export default function App() {
                   tradeMode: forexOnlyMode ? 'forex' : 'binary',
                   stopLoss: safeSl,
                   takeProfit: safeTp,
+                  takeProfit2:
+                    forexOnlyMode &&
+                    typeof lockedItem.takeProfit2 === 'number' &&
+                    typeof safeTp === 'number' &&
+                    (lockedItem.direction === 'UP'
+                      ? lockedItem.takeProfit2 > safeTp
+                      : lockedItem.takeProfit2 < safeTp)
+                      ? lockedItem.takeProfit2
+                      : undefined,
                   lotSize: savedLot,
                 };
                 setTrades((prev) =>
@@ -2510,30 +2520,68 @@ export default function App() {
     otcOnlyMode,
   ]);
 
-  // Auto-settle active binary trades on expiry OR Forex BUY/SELL trades on live SL/TP touch
+  // Auto-settle active binary trades on expiry OR Forex BUY/SELL trades with TP1 Break-Even Profit-Lock + TP2 Runner
   useEffect(() => {
     const liveExitPrice = getLatestLivePrice();
-    const dueOnSelected =
-      liveExitPrice > 0
-        ? tradesRef.current.filter((tr) => {
-            if (tr.outcome !== 'ACTIVE' || tr.symbol !== selectedSymbol) return false;
-            if (tr.tradeMode === 'forex') {
-              const pastEntryGrace = nowMs - tr.entryTime >= 4000;
-              const hitTp =
-                pastEntryGrace &&
-                typeof tr.takeProfit === 'number' &&
-                ((tr.direction === 'UP' && liveExitPrice >= tr.takeProfit) ||
-                  (tr.direction === 'DOWN' && liveExitPrice <= tr.takeProfit));
-              const hitSl =
-                pastEntryGrace &&
-                typeof tr.stopLoss === 'number' &&
-                ((tr.direction === 'UP' && liveExitPrice <= tr.stopLoss) ||
-                  (tr.direction === 'DOWN' && liveExitPrice >= tr.stopLoss));
-              return hitTp || hitSl || nowMs >= tr.expiryTime;
-            }
-            return nowMs >= tr.expiryTime;
-          })
-        : [];
+    if (liveExitPrice <= 0) return;
+
+    // 1. Forex Break-Even Profit-Lock: when TP1 hits on a Forex trade with TP2 runner,
+    // lock SL to Entry + 30% of TP1 distance (guaranteed green) and let the runner ride to TP2!
+    const toLockProfit = tradesRef.current.filter((tr) => {
+      if (tr.outcome !== 'ACTIVE' || tr.symbol !== selectedSymbol || tr.tradeMode !== 'forex') return false;
+      if (tr.tp1Hit || nowMs - tr.entryTime < 4000) return false;
+      if (typeof tr.takeProfit !== 'number' || typeof tr.takeProfit2 !== 'number') return false;
+      const validTp2 =
+        tr.direction === 'UP' ? tr.takeProfit2 > tr.takeProfit : tr.takeProfit2 < tr.takeProfit;
+      if (!validTp2) return false;
+      const hitTp1 =
+        tr.direction === 'UP' ? liveExitPrice >= tr.takeProfit : liveExitPrice <= tr.takeProfit;
+      const hitTp2 =
+        tr.direction === 'UP' ? liveExitPrice >= tr.takeProfit2 : liveExitPrice <= tr.takeProfit2;
+      return hitTp1 && !hitTp2;
+    });
+    if (toLockProfit.length > 0) {
+      const lockIds = new Set(toLockProfit.map((t) => t.id));
+      setTrades((prev) =>
+        prev.map((tr) => {
+          if (!lockIds.has(tr.id) || tr.tp1Hit || typeof tr.takeProfit !== 'number') return tr;
+          const tp1Span = Math.abs(tr.takeProfit - tr.entryPrice);
+          const lockedProfitSl =
+            tr.direction === 'UP'
+              ? tr.entryPrice + tp1Span * 0.3
+              : tr.entryPrice - tp1Span * 0.3;
+          return {
+            ...tr,
+            tp1Hit: true,
+            stopLoss: lockedProfitSl,
+          };
+        })
+      );
+    }
+
+    const dueOnSelected = tradesRef.current.filter((tr) => {
+      if (tr.outcome !== 'ACTIVE' || tr.symbol !== selectedSymbol) return false;
+      if (tr.tradeMode === 'forex') {
+        const pastEntryGrace = nowMs - tr.entryTime >= 4000;
+        const hasRunnerTp2 =
+          typeof tr.takeProfit2 === 'number' &&
+          typeof tr.takeProfit === 'number' &&
+          (tr.direction === 'UP' ? tr.takeProfit2 > tr.takeProfit : tr.takeProfit2 < tr.takeProfit);
+        const targetTp = hasRunnerTp2 ? tr.takeProfit2 : tr.takeProfit;
+        const hitTp =
+          pastEntryGrace &&
+          typeof targetTp === 'number' &&
+          ((tr.direction === 'UP' && liveExitPrice >= targetTp) ||
+            (tr.direction === 'DOWN' && liveExitPrice <= targetTp));
+        const hitSl =
+          pastEntryGrace &&
+          typeof tr.stopLoss === 'number' &&
+          ((tr.direction === 'UP' && liveExitPrice <= tr.stopLoss) ||
+            (tr.direction === 'DOWN' && liveExitPrice >= tr.stopLoss));
+        return hitTp || hitSl || nowMs >= tr.expiryTime;
+      }
+      return nowMs >= tr.expiryTime;
+    });
 
     if (dueOnSelected.length > 0) {
       const exitPrice = liveExitPrice;
@@ -2553,18 +2601,23 @@ export default function App() {
             tr.direction === 'UP' ? exitPrice - tr.entryPrice : tr.entryPrice - exitPrice;
           const livePips = signedDiff / pipSize;
           const realUsd = Number((livePips * pipVal).toFixed(2));
+          const hasRunnerTp2 =
+            typeof tr.takeProfit2 === 'number' &&
+            typeof tr.takeProfit === 'number' &&
+            (tr.direction === 'UP' ? tr.takeProfit2 > tr.takeProfit : tr.takeProfit2 < tr.takeProfit);
+          const targetTp = hasRunnerTp2 ? tr.takeProfit2 : tr.takeProfit;
           const hitTp =
             pastEntryGrace &&
-            typeof tr.takeProfit === 'number' &&
-            ((tr.direction === 'UP' && exitPrice >= tr.takeProfit) ||
-              (tr.direction === 'DOWN' && exitPrice <= tr.takeProfit));
+            typeof targetTp === 'number' &&
+            ((tr.direction === 'UP' && exitPrice >= targetTp) ||
+              (tr.direction === 'DOWN' && exitPrice <= targetTp));
           const hitSl =
             pastEntryGrace &&
             typeof tr.stopLoss === 'number' &&
             ((tr.direction === 'UP' && exitPrice <= tr.stopLoss) ||
               (tr.direction === 'DOWN' && exitPrice >= tr.stopLoss));
           if (hitTp) {
-            const tpPips = Math.abs(tr.takeProfit! - tr.entryPrice) / pipSize;
+            const tpPips = Math.abs(targetTp! - tr.entryPrice) / pipSize;
             const tpUsd = Number(Math.max(Math.abs(realUsd), tpPips * pipVal).toFixed(2));
             settledMap.set(tr.id, {
               outcome: 'PROFIT',
@@ -2574,6 +2627,17 @@ export default function App() {
             continue;
           }
           if (hitSl) {
+            if (tr.tp1Hit) {
+              // Locked Break-Even+ profit stop after TP1 — settles strictly in PROFIT!
+              const lockedPips = Math.abs(tr.stopLoss! - tr.entryPrice) / pipSize;
+              const lockedUsd = Number(Math.max(0.01, lockedPips * pipVal).toFixed(2));
+              settledMap.set(tr.id, {
+                outcome: 'PROFIT',
+                profitLoss: lockedUsd,
+                asset: tr.asset,
+              });
+              continue;
+            }
             const slPips = Math.abs(tr.entryPrice - tr.stopLoss!) / pipSize;
             const slUsd = Number((-Math.max(Math.abs(realUsd), slPips * pipVal)).toFixed(2));
             settledMap.set(tr.id, {
@@ -2771,6 +2835,15 @@ export default function App() {
             tradeMode: forexOnlyMode ? 'forex' : 'binary',
             stopLoss: safeSl,
             takeProfit: safeTp,
+            takeProfit2:
+              forexOnlyMode &&
+              typeof lockedItem.takeProfit2 === 'number' &&
+              typeof safeTp === 'number' &&
+              (lockedItem.direction === 'UP'
+                ? lockedItem.takeProfit2 > safeTp
+                : lockedItem.takeProfit2 < safeTp)
+                ? lockedItem.takeProfit2
+                : undefined,
             lotSize: savedLot,
           };
           setTrades((prev) =>
@@ -3071,6 +3144,15 @@ export default function App() {
               tradeMode: forexOnlyMode ? 'forex' : 'binary',
               stopLoss: safeSl,
               takeProfit: safeTp,
+              takeProfit2:
+                forexOnlyMode &&
+                typeof lockedItem.takeProfit2 === 'number' &&
+                typeof safeTp === 'number' &&
+                (lockedItem.direction === 'UP'
+                  ? lockedItem.takeProfit2 > safeTp
+                  : lockedItem.takeProfit2 < safeTp)
+                  ? lockedItem.takeProfit2
+                  : undefined,
               lotSize: savedLot,
             };
             setTrades((prev) =>
@@ -3984,6 +4066,7 @@ export default function App() {
               )}
               feedTelemetry={feedTelemetry}
               onOpenNewsAlerts={() => setNewsPanelOpen(true)}
+              onOpenQuotexScan={() => setActiveView('quotex')}
             />
           )}
 

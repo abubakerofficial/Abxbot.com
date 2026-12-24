@@ -837,17 +837,28 @@ export function evaluateWorldStrategies(params: {
     const qBear = activeOtc.filter((s) => s.bias === 'DOWN').length;
     const qBest = [...activeOtc].sort((a, b) => b.strength - a.strength)[0] ?? null;
     const qNet = qBull - qBear;
-    const qBias: WorldStrategyConsensus['consensusBias'] =
-      qNet >= 2 || (qBull >= 1 && qBear === 0 && (qBest?.strength ?? 0) >= 80)
+    const rawQBias: WorldStrategyConsensus['consensusBias'] =
+      (qBull >= 3 && qNet >= 2) || (qBull >= 2 && qBear === 0 && (qBest?.strength ?? 0) >= 78)
         ? 'UP'
-        : qNet <= -2 || (qBear >= 1 && qBull === 0 && (qBest?.strength ?? 0) >= 80)
+        : (qBear >= 3 && qNet <= -2) || (qBear >= 2 && qBull === 0 && (qBest?.strength ?? 0) >= 78)
           ? 'DOWN'
           : 'NEUTRAL';
+    const exhaustionBlocksDir =
+      (rawQBias === 'UP' && quotexPack.exhaustionTrap === 'BULL_EXHAUSTION') ||
+      (rawQBias === 'DOWN' && quotexPack.exhaustionTrap === 'BEAR_EXHAUSTION');
+    const qBias: WorldStrategyConsensus['consensusBias'] =
+      exhaustionBlocksDir || (rawQBias !== 'NEUTRAL' && quotexPack.bodyDominanceOk === false && Math.abs(qNet) < 4)
+        ? 'NEUTRAL'
+        : rawQBias;
     const qScore = Math.max(
-      50,
+      46,
       Math.min(
         96,
-        52 + Math.abs(qNet) * 8 + (qBest ? Math.round((qBest.strength - 68) * 0.55) : 0)
+        (qBias === 'NEUTRAL' ? 48 : 54) +
+          Math.abs(qNet) * 6 +
+          (qBest && qBias !== 'NEUTRAL' ? Math.round((qBest.strength - 70) * 0.45) : 0) +
+          (qBias !== 'NEUTRAL' && quotexPack.emaSlopeBias === qBias ? 5 : 0) -
+          (exhaustionBlocksDir ? 12 : 0)
       )
     );
     return {

@@ -24,6 +24,12 @@ export interface QuotexStrategySummary {
   bearCount: number;
   dominantBias: 'UP' | 'DOWN' | 'NEUTRAL';
   bestItem: QuotexStrategyItem | null;
+  emaSlopeBias?: 'UP' | 'DOWN' | 'NEUTRAL';
+  bodyDominanceOk?: boolean;
+  exhaustionTrap?: 'BULL_EXHAUSTION' | 'BEAR_EXHAUSTION' | 'NONE';
+  antiTrapPassedCount?: number;
+  antiTrapNoteEn?: string;
+  antiTrapNoteUr?: string;
   headlineEn: string;
   headlineUr: string;
 }
@@ -285,14 +291,19 @@ export function evaluateQuotexOtcStrategies(params: {
           : `CCI (${Math.round(cci.curr)}) ابھی درمیانی زون میں ہے۔`,
   });
 
-  // 3. 3-Indicator Confluence (EMA 50 + Bollinger Bands + RSI 14)
+  // 3. 3-Indicator Confluence (EMA 50 + Bollinger Bands + RSI 14 + Candle Anatomy)
+  const c1Range = c1 ? Math.max(c1.high - c1.low, 1e-9) : 1e-9;
+  const c1BodyRatio = c1 ? Math.abs(c1.close - c1.open) / c1Range : 0;
+  const c1BullClose = Boolean(c1 && c1.close > c1.open && c1BodyRatio >= 0.28);
+  const c1BearClose = Boolean(c1 && c1.close < c1.open && c1BodyRatio >= 0.28);
   let threeIndBias: 'UP' | 'DOWN' | 'NEUTRAL' = 'NEUTRAL';
   if (
     c1 &&
     technical.ema50 > 0 &&
     c1.low <= technical.bollingerLower * 1.0008 &&
     technical.rsi14 <= 38 &&
-    (c1.close >= c1.open || c1.close >= technical.ema9 * 0.9994)
+    c1BullClose &&
+    c1.close >= technical.ema9 * 0.9992
   ) {
     threeIndBias = 'UP';
   } else if (
@@ -300,13 +311,15 @@ export function evaluateQuotexOtcStrategies(params: {
     technical.ema50 > 0 &&
     c1.high >= technical.bollingerUpper * 0.9992 &&
     technical.rsi14 >= 62 &&
-    (c1.close <= c1.open || c1.close <= technical.ema9 * 1.0006)
+    c1BearClose &&
+    c1.close <= technical.ema9 * 1.0008
   ) {
     threeIndBias = 'DOWN';
   } else if (
     c1 &&
     technical.ema50 > 0 &&
     c1.close > technical.ema50 &&
+    c1BullClose &&
     technical.rsi14 > 52 &&
     technical.rsi14 < 68 &&
     technical.macdHistogram > 0
@@ -316,6 +329,7 @@ export function evaluateQuotexOtcStrategies(params: {
     c1 &&
     technical.ema50 > 0 &&
     c1.close < technical.ema50 &&
+    c1BearClose &&
     technical.rsi14 < 48 &&
     technical.rsi14 > 32 &&
     technical.macdHistogram < 0
@@ -380,15 +394,16 @@ export function evaluateQuotexOtcStrategies(params: {
           : 'کوئی فیک آؤٹ ٹریپ ابھی نہیں ملا۔',
   });
 
-  // 5. SNR Pinbar Wick Rejection
+  // 5. SNR Pinbar Wick Rejection (ignores tiny dead-chop bars)
   let pinBias: 'UP' | 'DOWN' | 'NEUTRAL' = 'NEUTRAL';
   if (c1) {
     const r = Math.max(c1.high - c1.low, 1e-9);
     const upperW = (c1.high - Math.max(c1.open, c1.close)) / r;
     const lowerW = (Math.min(c1.open, c1.close) - c1.low) / r;
     const closeLoc = (c1.close - c1.low) / r;
-    if (lowerW >= 0.48 && closeLoc >= 0.56) pinBias = 'UP';
-    else if (upperW >= 0.48 && closeLoc <= 0.44) pinBias = 'DOWN';
+    const meaningfulRange = r >= atrEst * 0.45;
+    if (meaningfulRange && lowerW >= 0.5 && closeLoc >= 0.6 && c1.close >= c1.open - r * 0.1) pinBias = 'UP';
+    else if (meaningfulRange && upperW >= 0.5 && closeLoc <= 0.4 && c1.close <= c1.open + r * 0.1) pinBias = 'DOWN';
   }
   items.push({
     id: 'qx_pinbar_snr',
@@ -465,9 +480,24 @@ export function evaluateQuotexOtcStrategies(params: {
   const e5Prev = ema5[Math.max(0, ema5.length - 2)] ?? e5Curr;
   const e13Prev = ema13[Math.max(0, ema13.length - 2)] ?? e13Curr;
   let emaCrossBias: 'UP' | 'DOWN' | 'NEUTRAL' = 'NEUTRAL';
-  if (c1 && e5Curr > e13Curr && (e5Prev <= e13Prev || (c1.close > e5Curr && c1.close > c1.open))) {
+  const bodyRatioForCross = c1 ? Math.abs(c1.close - c1.open) / Math.max(c1.high - c1.low, 1e-9) : 0;
+  const freshCrossUp = e5Prev <= e13Prev && e5Curr > e13Curr;
+  const freshCrossDn = e5Prev >= e13Prev && e5Curr < e13Curr;
+  if (
+    c1 &&
+    e5Curr > e13Curr &&
+    c1.close > c1.open &&
+    bodyRatioForCross >= 0.32 &&
+    (freshCrossUp || (c1.close > e5Curr && e5Curr > e5Prev))
+  ) {
     emaCrossBias = 'UP';
-  } else if (c1 && e5Curr < e13Curr && (e5Prev >= e13Prev || (c1.close < e5Curr && c1.close < c1.open))) {
+  } else if (
+    c1 &&
+    e5Curr < e13Curr &&
+    c1.close < c1.open &&
+    bodyRatioForCross >= 0.32 &&
+    (freshCrossDn || (c1.close < e5Curr && e5Curr < e5Prev))
+  ) {
     emaCrossBias = 'DOWN';
   }
   items.push({
@@ -491,11 +521,21 @@ export function evaluateQuotexOtcStrategies(params: {
           : 'EMA5 اور EMA13 سائیڈ ویز ہیں۔',
   });
 
-  // 9. Stochastic 5/3/3 Fast Hook
+  // 9. Stochastic 5/3/3 Fast Hook (requires closed-candle confirmation to avoid catching falling knives)
   let stochBias: 'UP' | 'DOWN' | 'NEUTRAL' = 'NEUTRAL';
-  if (technical.stochasticK <= 32 && technical.stochasticK >= technical.stochasticD) {
+  if (
+    c1 &&
+    c1.close > c1.open &&
+    technical.stochasticK <= 32 &&
+    technical.stochasticK > technical.stochasticD
+  ) {
     stochBias = 'UP';
-  } else if (technical.stochasticK >= 68 && technical.stochasticK <= technical.stochasticD) {
+  } else if (
+    c1 &&
+    c1.close < c1.open &&
+    technical.stochasticK >= 68 &&
+    technical.stochasticK < technical.stochasticD
+  ) {
     stochBias = 'DOWN';
   }
   items.push({
@@ -519,11 +559,11 @@ export function evaluateQuotexOtcStrategies(params: {
           : 'اسٹوکاسٹک درمیانے زون میں ہے۔',
   });
 
-  // 10. Williams %R (14) Exhaustion Snapback
+  // 10. Williams %R (14) Exhaustion Snapback (requires matching closed candle)
   const willR = calcWilliamsR(closed, 14);
   let willBias: 'UP' | 'DOWN' | 'NEUTRAL' = 'NEUTRAL';
-  if (willR.prev <= -80 && willR.curr > -80) willBias = 'UP';
-  else if (willR.prev >= -20 && willR.curr < -20) willBias = 'DOWN';
+  if (willR.prev <= -80 && willR.curr > -80 && c1 && c1.close > c1.open) willBias = 'UP';
+  else if (willR.prev >= -20 && willR.curr < -20 && c1 && c1.close < c1.open) willBias = 'DOWN';
   items.push({
     id: 'qx_williams_r',
     name: 'Williams %R Snapback',
@@ -610,20 +650,79 @@ export function evaluateQuotexOtcStrategies(params: {
           : `راؤنڈ لیول ${roundNumberMagnet ?? ''} پر نظر ہے۔`,
   });
 
+  // Extra 3-Gate OTC Anti-Trap Confirmation Layer:
+  // (A) EMA 9/21 Slope + RSI Sweet-Spot (trend-aligned continuation)
+  const ema9Series = calcEmaSeries(closes, 9);
+  const ema21Series = calcEmaSeries(closes, 21);
+  const e9Now = ema9Series[ema9Series.length - 1] ?? 0;
+  const e9Prev = ema9Series[Math.max(0, ema9Series.length - 3)] ?? e9Now;
+  const e21Now = ema21Series[ema21Series.length - 1] ?? 0;
+  const emaSlopeBias: 'UP' | 'DOWN' | 'NEUTRAL' =
+    e9Now > e21Now && e9Now > e9Prev && technical.rsi14 >= 46 && technical.rsi14 <= 69 && c1 && c1.close > c1.open
+      ? 'UP'
+      : e9Now < e21Now && e9Now < e9Prev && technical.rsi14 >= 31 && technical.rsi14 <= 54 && c1 && c1.close < c1.open
+        ? 'DOWN'
+        : 'NEUTRAL';
+
+  // (B) Body Dominance / No-Doji Trap (filters spinning-top coin-flip bars)
+  const bodyDominanceOk = Boolean(c1 && c1BodyRatio >= 0.3 && c1Range >= atrEst * 0.35);
+
+  // (C) 3-Bar Momentum Exhaustion Guard (avoids chasing 3 huge stretched candles into snapback)
+  let exhaustionTrap: 'BULL_EXHAUSTION' | 'BEAR_EXHAUSTION' | 'NONE' = 'NONE';
+  if (closed.length >= 4 && c1 && c2) {
+    const c3 = closed[closed.length - 3];
+    const b1 = c1.close - c1.open;
+    const b2 = c2.close - c2.open;
+    const b3 = c3.close - c3.open;
+    if (b1 > 0 && b2 > 0 && b3 > 0 && b1 >= atrEst * 1.15 && technical.rsi14 >= 68) {
+      exhaustionTrap = 'BULL_EXHAUSTION';
+    } else if (b1 < 0 && b2 < 0 && b3 < 0 && Math.abs(b1) >= atrEst * 1.15 && technical.rsi14 <= 32) {
+      exhaustionTrap = 'BEAR_EXHAUSTION';
+    }
+  }
+
   const active = items.filter((i) => i.bias !== 'NEUTRAL');
   const bullCount = active.filter((i) => i.bias === 'UP').length;
   const bearCount = active.filter((i) => i.bias === 'DOWN').length;
   const bestItem = active.sort((a, b) => b.strength - a.strength)[0] ?? null;
+
+  // Strict multi-strategy consensus: 1 solitary strategy NEVER triggers dominant bias.
   const dominantBias: QuotexStrategySummary['dominantBias'] =
-    bullCount >= bearCount + 2
+    (bullCount >= 3 && bullCount >= bearCount + 2) || (bullCount >= 2 && bearCount === 0)
       ? 'UP'
-      : bearCount >= bullCount + 2
+      : (bearCount >= 3 && bearCount >= bullCount + 2) || (bearCount >= 2 && bullCount === 0)
         ? 'DOWN'
-        : bullCount >= 1 && bearCount === 0
-          ? 'UP'
-          : bearCount >= 1 && bullCount === 0
-            ? 'DOWN'
-            : 'NEUTRAL';
+        : 'NEUTRAL';
+
+  const antiTrapPassedCount =
+    (emaSlopeBias !== 'NEUTRAL' && emaSlopeBias === dominantBias ? 1 : 0) +
+    (bodyDominanceOk ? 1 : 0) +
+    (exhaustionTrap === 'NONE' ||
+    (dominantBias === 'UP' && exhaustionTrap !== 'BULL_EXHAUSTION') ||
+    (dominantBias === 'DOWN' && exhaustionTrap !== 'BEAR_EXHAUSTION')
+      ? 1
+      : 0);
+
+  const antiTrapNoteEn =
+    exhaustionTrap === 'BULL_EXHAUSTION'
+      ? '3-bar bullish stretch exhaustion — avoid chasing UP'
+      : exhaustionTrap === 'BEAR_EXHAUSTION'
+        ? '3-bar bearish stretch exhaustion — avoid chasing DOWN'
+        : !bodyDominanceOk
+          ? 'Weak Doji / tiny OTC candle body — wait for clean bar'
+          : emaSlopeBias !== 'NEUTRAL'
+            ? `EMA9/21 slope + RSI confirm ${emaSlopeBias}`
+            : 'OTC anti-trap filter neutral — waiting for clean slope';
+  const antiTrapNoteUr =
+    exhaustionTrap === 'BULL_EXHAUSTION'
+      ? '3 مسلسل سبز کینڈلز کا کھچاؤ — اوپر کی ٹریڈ کا پیچھا نہ کریں'
+      : exhaustionTrap === 'BEAR_EXHAUSTION'
+        ? '3 مسلسل سرخ کینڈلز کا کھچاؤ — نیچے کی ٹریڈ کا پیچھا نہ کریں'
+        : !bodyDominanceOk
+          ? 'کمزور ڈوجی / چھوٹی کینڈل باڈی — صاف کینڈل کا انتظار کریں'
+          : emaSlopeBias !== 'NEUTRAL'
+            ? `EMA9/21 ڈھلان اور RSI ${emaSlopeBias === 'UP' ? 'UP' : 'DOWN'} کی تصدیق`
+            : 'OTC اینٹی ٹریپ فلٹر صاف ڈھلان کے انتظار میں';
 
   return {
     items,
@@ -638,6 +737,12 @@ export function evaluateQuotexOtcStrategies(params: {
     bearCount,
     dominantBias,
     bestItem,
+    emaSlopeBias,
+    bodyDominanceOk,
+    exhaustionTrap,
+    antiTrapPassedCount,
+    antiTrapNoteEn,
+    antiTrapNoteUr,
     headlineEn:
       dominantBias === 'UP'
         ? `Quotex Pro Pack: ${bullCount} UP vs ${bearCount} DN (${bestItem?.name ?? 'Aligned'})`
