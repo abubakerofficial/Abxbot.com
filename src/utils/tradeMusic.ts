@@ -135,6 +135,17 @@ export async function startTradeMusic(targetVolume = TARGET_VOLUME): Promise<voi
       musicPlaying = false;
       return;
     }
+    // Race guard: if stopTradeMusic() fired while play() was resolving, immediately stop & reset!
+    if (!musicPlaying) {
+      try {
+        el.pause();
+        el.currentTime = 0;
+        el.volume = 0;
+      } catch {
+        // ignore media state errors
+      }
+      return;
+    }
   }
   fadeVolumeTo(el, safeVol, FADE_IN_MS);
 }

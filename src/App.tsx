@@ -36,7 +36,7 @@ import type {
   TradeDirection,
   TradeRecord,
 } from './types/trading';
-import { computeSmartForexPipPlan } from './utils/forexRiskEngine';
+import { computeSmartForexPipPlan, getInstrumentPipSpec } from './utils/forexRiskEngine';
 import { t } from './utils/i18n';
 import {
   computeJournalStats,
@@ -133,6 +133,41 @@ const STORAGE_OTC_ONLY_KEY = 'ab_bot_otc_only_v1';
 const STORAGE_MARKET_FILTER_KEY = 'ab_bot_market_filter_v1';
 const STORAGE_PC_WINDOW_KEY = 'ab_bot_pc_window_v1';
 const STORAGE_COOLDOWN_UNLOCK_KEY = 'ab_bot_cooldown_unlock_v1';
+
+function readSavedForexLotSize(): number {
+  try {
+    const raw = Number(localStorage.getItem('ab_bot_fx_lot_size'));
+    if (Number.isFinite(raw) && raw >= 0.01 && raw <= 50) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 0.01;
+}
+
+function sanitizeSlTpForEntry(
+  direction: TradeDirection,
+  entryPrice: number,
+  stopLoss?: number,
+  takeProfit?: number
+): { stopLoss?: number; takeProfit?: number } {
+  const validSl =
+    typeof stopLoss === 'number' &&
+    Number.isFinite(stopLoss) &&
+    stopLoss > 0 &&
+    ((direction === 'UP' && stopLoss < entryPrice) ||
+      (direction === 'DOWN' && stopLoss > entryPrice))
+      ? stopLoss
+      : undefined;
+  const validTp =
+    typeof takeProfit === 'number' &&
+    Number.isFinite(takeProfit) &&
+    takeProfit > 0 &&
+    ((direction === 'UP' && takeProfit > entryPrice) ||
+      (direction === 'DOWN' && takeProfit < entryPrice))
+      ? takeProfit
+      : undefined;
+  return { stopLoss: validSl, takeProfit: validTp };
+}
 
 interface DocumentPictureInPictureAPI {
   requestWindow: (options?: { width?: number; height?: number }) => Promise<Window>;
@@ -708,8 +743,10 @@ export default function App() {
     };
   }, []);
 
-  // Automatically play uploaded trade music on active trades (instant soft bed on 5s/10s/30s OTC, full volume right after voice finishes; stop immediately on close!)
-  const isTradeRunningForMusic = Boolean(anyActiveUserTrade || tradeCycle.phase === 'LOCKED');
+  // Play trade music strictly while the VISIBLE current-pair trade is running (never from an invisible orphan trade on another pair!)
+  const isTradeRunningForMusic = Boolean(
+    activeTrade || (tradeCycle.phase === 'LOCKED' && tradeCycle.locked)
+  );
   const activeMusicExpirySeconds =
     activeTrade?.expirySeconds ?? tradeCycle.locked?.expirySeconds ?? effectiveExpirySeconds;
   useEffect(() => {
@@ -1481,11 +1518,18 @@ export default function App() {
             const autoId = `auto-${lockedItem.id}`;
             if (
               !autoPlacedCycleIdsRef.current.has(lockedItem.id) &&
-              !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE')
+              !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol)
             ) {
               autoPlacedCycleIdsRef.current.add(lockedItem.id);
               const autoEntry = lockedItem.entryPrice > 0 ? lockedItem.entryPrice : getLatestLivePrice();
               if (autoEntry > 0) {
+                const { stopLoss: safeSl, takeProfit: safeTp } = sanitizeSlTpForEntry(
+                  lockedItem.direction,
+                  autoEntry,
+                  lockedItem.stopLoss,
+                  lockedItem.takeProfit
+                );
+                const savedLot = forexOnlyMode ? readSavedForexLotSize() : undefined;
                 const autoRecord: TradeRecord = {
                   id: autoId,
                   asset: lockedItem.asset || asset.displayName,
@@ -1504,9 +1548,9 @@ export default function App() {
                   confidence: lockedItem.confidence ?? 80,
                   sourceMode: 'live-chart',
                   tradeMode: forexOnlyMode ? 'forex' : 'binary',
-                  stopLoss: lockedItem.stopLoss,
-                  takeProfit: lockedItem.takeProfit,
-                  lotSize: forexOnlyMode ? 0.01 : undefined,
+                  stopLoss: safeSl,
+                  takeProfit: safeTp,
+                  lotSize: savedLot,
                 };
                 setTrades((prev) =>
                   prev.some((tr) => tr.id === autoId || (tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol))
@@ -1551,7 +1595,7 @@ export default function App() {
                 orderflowAligned: livePattern?.orderflow?.orderflowBias === dir,
                 accountBalanceUsd: fxBal,
                 maxRiskPct: fxRisk,
-                selectedLotSize: 0.1,
+                selectedLotSize: readSavedForexLotSize(),
               });
               forexPipVoice = lang === 'ur' ? plan.voiceSummaryUr : plan.voiceSummaryEn;
             }
@@ -1967,7 +2011,7 @@ export default function App() {
         fallbackPollId = window.setInterval(() => {
           if (typeof document !== 'undefined' && document.hidden) return;
           void pollSpot();
-        }, hasOpenPositionOnPair ? 2000 : 2800);
+        }, hasOpenPositionOnPair ? 700 : 1000);
       };
       triggerRestFallback = startRestFallback;
       if (pendingRestFallback && !cancelled && marketStatus.isOpen) {
@@ -2194,7 +2238,7 @@ export default function App() {
         fallbackPollId = window.setInterval(() => {
           if (typeof document !== 'undefined' && document.hidden) return;
           void pollTick();
-        }, hasOpenPositionOnPair ? 2000 : 3000);
+        }, hasOpenPositionOnPair ? 700 : 1000);
       };
 
       let lastSseStateFlush = 0;
@@ -2474,11 +2518,14 @@ export default function App() {
         ? tradesRef.current.filter((tr) => {
             if (tr.outcome !== 'ACTIVE' || tr.symbol !== selectedSymbol) return false;
             if (tr.tradeMode === 'forex') {
+              const pastEntryGrace = nowMs - tr.entryTime >= 4000;
               const hitTp =
+                pastEntryGrace &&
                 typeof tr.takeProfit === 'number' &&
                 ((tr.direction === 'UP' && liveExitPrice >= tr.takeProfit) ||
                   (tr.direction === 'DOWN' && liveExitPrice <= tr.takeProfit));
               const hitSl =
+                pastEntryGrace &&
                 typeof tr.stopLoss === 'number' &&
                 ((tr.direction === 'UP' && liveExitPrice <= tr.stopLoss) ||
                   (tr.direction === 'DOWN' && liveExitPrice >= tr.stopLoss));
@@ -2497,30 +2544,51 @@ export default function App() {
 
       for (const tr of dueOnSelected) {
         if (tr.tradeMode === 'forex') {
+          const pastEntryGrace = nowMs - tr.entryTime >= 4000;
+          const spec = getInstrumentPipSpec(tr.symbol, tr.entryPrice);
+          const pipSize = spec.pipSize > 0 ? spec.pipSize : 0.0001;
+          const lot = tr.lotSize && tr.lotSize > 0 ? tr.lotSize : readSavedForexLotSize();
+          const pipVal = spec.pipValuePerStdLot * lot;
+          const signedDiff =
+            tr.direction === 'UP' ? exitPrice - tr.entryPrice : tr.entryPrice - exitPrice;
+          const livePips = signedDiff / pipSize;
+          const realUsd = Number((livePips * pipVal).toFixed(2));
           const hitTp =
+            pastEntryGrace &&
             typeof tr.takeProfit === 'number' &&
             ((tr.direction === 'UP' && exitPrice >= tr.takeProfit) ||
               (tr.direction === 'DOWN' && exitPrice <= tr.takeProfit));
           const hitSl =
+            pastEntryGrace &&
             typeof tr.stopLoss === 'number' &&
             ((tr.direction === 'UP' && exitPrice <= tr.stopLoss) ||
               (tr.direction === 'DOWN' && exitPrice >= tr.stopLoss));
           if (hitTp) {
+            const tpPips = Math.abs(tr.takeProfit! - tr.entryPrice) / pipSize;
+            const tpUsd = Number(Math.max(Math.abs(realUsd), tpPips * pipVal).toFixed(2));
             settledMap.set(tr.id, {
               outcome: 'PROFIT',
-              profitLoss: Number((tr.stake * Math.max(tr.payoutRate, 1.5)).toFixed(2)),
+              profitLoss: tpUsd,
               asset: tr.asset,
             });
             continue;
           }
           if (hitSl) {
+            const slPips = Math.abs(tr.entryPrice - tr.stopLoss!) / pipSize;
+            const slUsd = Number((-Math.max(Math.abs(realUsd), slPips * pipVal)).toFixed(2));
             settledMap.set(tr.id, {
               outcome: 'LOSS',
-              profitLoss: Number((-tr.stake).toFixed(2)),
+              profitLoss: slUsd,
               asset: tr.asset,
             });
             continue;
           }
+          settledMap.set(tr.id, {
+            outcome: realUsd > 0 ? 'PROFIT' : realUsd < 0 ? 'LOSS' : 'TIE',
+            profitLoss: realUsd,
+            asset: tr.asset,
+          });
+          continue;
         }
         const settled = evaluateTradeOutcome(
           tr.direction,
@@ -2592,6 +2660,18 @@ export default function App() {
               playCycleSettledAlert(settled.outcome, soundAlerts, tr.asset, lang, voiceAlerts, trMode);
             }
           })
+          .catch(() => {
+            // Never leave an expired orphan ACTIVE trade stuck forever if offline/remote symbol fails
+            if (Date.now() - tr.expiryTime > 20_000) {
+              setTrades((prev) =>
+                prev.map((item) =>
+                  item.id === tr.id && item.outcome === 'ACTIVE'
+                    ? { ...item, exitPrice: tr.entryPrice, outcome: 'TIE', profitLoss: 0 }
+                    : item
+                )
+              );
+            }
+          })
           .finally(() => {
             settlingOtherIdsRef.current.delete(tr.id);
           });
@@ -2659,11 +2739,18 @@ export default function App() {
       const autoId = `auto-${lockedItem.id}`;
       if (
         !autoPlacedCycleIdsRef.current.has(lockedItem.id) &&
-        !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE')
+        !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol)
       ) {
         autoPlacedCycleIdsRef.current.add(lockedItem.id);
         const autoEntry = lockedItem.entryPrice > 0 ? lockedItem.entryPrice : getLatestLivePrice();
         if (autoEntry > 0) {
+          const { stopLoss: safeSl, takeProfit: safeTp } = sanitizeSlTpForEntry(
+            lockedItem.direction,
+            autoEntry,
+            lockedItem.stopLoss,
+            lockedItem.takeProfit
+          );
+          const savedLot = forexOnlyMode ? readSavedForexLotSize() : undefined;
           const autoRecord: TradeRecord = {
             id: autoId,
             asset: lockedItem.asset || asset.displayName,
@@ -2682,9 +2769,9 @@ export default function App() {
             confidence: lockedItem.confidence ?? 80,
             sourceMode: 'live-chart',
             tradeMode: forexOnlyMode ? 'forex' : 'binary',
-            stopLoss: lockedItem.stopLoss,
-            takeProfit: lockedItem.takeProfit,
-            lotSize: forexOnlyMode ? 0.01 : undefined,
+            stopLoss: safeSl,
+            takeProfit: safeTp,
+            lotSize: savedLot,
           };
           setTrades((prev) =>
             prev.some((tr) => tr.id === autoId || (tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol))
@@ -2952,11 +3039,18 @@ export default function App() {
         const autoId = `auto-${lockedItem.id}`;
         if (
           !autoPlacedCycleIdsRef.current.has(lockedItem.id) &&
-          !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE')
+          !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol)
         ) {
           autoPlacedCycleIdsRef.current.add(lockedItem.id);
           const autoEntry = lockedItem.entryPrice > 0 ? lockedItem.entryPrice : getLatestLivePrice();
           if (autoEntry > 0) {
+            const { stopLoss: safeSl, takeProfit: safeTp } = sanitizeSlTpForEntry(
+              lockedItem.direction,
+              autoEntry,
+              lockedItem.stopLoss,
+              lockedItem.takeProfit
+            );
+            const savedLot = forexOnlyMode ? readSavedForexLotSize() : undefined;
             const autoRecord: TradeRecord = {
               id: autoId,
               asset: lockedItem.asset || asset.displayName,
@@ -2975,9 +3069,9 @@ export default function App() {
               confidence: lockedItem.confidence ?? 80,
               sourceMode: 'live-chart',
               tradeMode: forexOnlyMode ? 'forex' : 'binary',
-              stopLoss: lockedItem.stopLoss,
-              takeProfit: lockedItem.takeProfit,
-              lotSize: forexOnlyMode ? 0.01 : undefined,
+              stopLoss: safeSl,
+              takeProfit: safeTp,
+              lotSize: savedLot,
             };
             setTrades((prev) =>
               prev.some((tr) => tr.id === autoId || (tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol))
@@ -3022,7 +3116,7 @@ export default function App() {
             orderflowAligned: livePattern?.orderflow?.orderflowBias === dir,
             accountBalanceUsd: fxBal,
             maxRiskPct: fxRisk,
-            selectedLotSize: 0.1,
+            selectedLotSize: readSavedForexLotSize(),
           });
           forexPipVoice = lang === 'ur' ? plan.voiceSummaryUr : plan.voiceSummaryEn;
         }

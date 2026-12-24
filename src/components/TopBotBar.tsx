@@ -37,6 +37,7 @@ import type {
 import type { ChartFeedTelemetry } from './CandlestickChart';
 import { FilterTransparencyPanel } from './FilterTransparencyPanel';
 import { ForexSlTpGuideCard } from './ForexSlTpGuideCard';
+import { computeForexTradeGuide } from '../utils/forexTradeGuide';
 import { formatFeedBadgeInfo } from '../utils/exnessBridge';
 import { matchGoldNewsItem } from '../utils/goldNewsEngine';
 import { t } from '../utils/i18n';
@@ -1592,7 +1593,36 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                           : 'text-red-400 font-bold'
                     }
                   >
-                    {isTie ? 'AT ENTRY' : isLiveProfit ? 'IN PROFIT' : 'IN LOSS'}
+                    {(() => {
+                      if (isTie) return 'AT ENTRY $0.00';
+                      if (activeTrade.tradeMode === 'forex' && currentPrice > 0) {
+                        const lot =
+                          (() => {
+                            try {
+                              const raw = Number(localStorage.getItem('ab_bot_fx_lot_size'));
+                              if (Number.isFinite(raw) && raw >= 0.01 && raw <= 50) return raw;
+                            } catch {
+                              // ignore
+                            }
+                            return activeTrade.lotSize ?? 0.01;
+                          })();
+                        const g = computeForexTradeGuide({
+                          symbol: activeTrade.symbol,
+                          direction: activeTrade.direction,
+                          entryPrice: activeTrade.entryPrice,
+                          currentPrice,
+                          lotSize: lot,
+                        });
+                        if (g) {
+                          const s = g.liveUsd > 0 ? '+' : g.liveUsd < 0 ? '-' : '';
+                          return `${isLiveProfit ? 'PROFIT' : 'LOSS'} ${s}$${Math.abs(g.liveUsd).toFixed(2)}`;
+                        }
+                      }
+                      const estUsd = isLiveProfit
+                        ? activeTrade.stake * activeTrade.payoutRate
+                        : -activeTrade.stake;
+                      return `${isLiveProfit ? 'IN PROFIT' : 'IN LOSS'} ${formatSignedCurrency(estUsd)}`;
+                    })()}
                   </span>
                   <button
                     type="button"

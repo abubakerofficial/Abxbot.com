@@ -30,6 +30,8 @@ function readSavedLotSize(): number {
   return 0.01;
 }
 
+const LOT_PRESETS = [0.01, 0.05, 0.1, 0.5, 1] as const;
+
 export const ForexSlTpGuideCard: React.FC<ForexSlTpGuideCardProps> = ({
   symbol,
   assetName,
@@ -46,8 +48,23 @@ export const ForexSlTpGuideCard: React.FC<ForexSlTpGuideCardProps> = ({
   lang,
 }) => {
   const [copiedKey, setCopiedKey] = useState<'sl' | 'tp1' | 'tp2' | null>(null);
+  const [savedLot, setSavedLot] = useState<number>(() => readSavedLotSize());
 
-  const effectiveLot = lotSize ?? readSavedLotSize();
+  const effectiveLot =
+    typeof lotSize === 'number' && Number.isFinite(lotSize) && lotSize >= 0.01
+      ? lotSize
+      : savedLot;
+
+  const handleCycleLot = () => {
+    const idx = LOT_PRESETS.findIndex((v) => Math.abs(v - effectiveLot) < 0.001);
+    const next = LOT_PRESETS[(idx + 1) % LOT_PRESETS.length];
+    setSavedLot(next);
+    try {
+      localStorage.setItem('ab_bot_fx_lot_size', String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const guide = useMemo(
     () =>
@@ -235,16 +252,20 @@ export const ForexSlTpGuideCard: React.FC<ForexSlTpGuideCardProps> = ({
           </div>
         )}
 
-        <span
-          className="hidden xl:inline text-[9px] text-slate-400 whitespace-nowrap"
+        <button
+          type="button"
+          data-testid="forex-lot-cycle-btn"
+          onClick={handleCycleLot}
+          className="px-1.5 py-[1px] rounded bg-slate-800/90 hover:bg-slate-700 border border-slate-600/80 text-[9px] text-cyan-200 font-bold whitespace-nowrap cursor-pointer"
           title={
             isUr
-              ? `MT5/Exness میں یہی SL/TP رکھیں · لاٹ ${guide.lotSize}`
-              : `Enter in MT5/Exness · ${guide.lotSize} lot`
+              ? `لاٹ سائز تبدیل کریں (ابھی ${guide.lotSize} لاٹ) — Exness/MT5 کے برابر رکھیں`
+              : `Tap to change lot size (now ${guide.lotSize} lot) to match Exness/MT5`
           }
         >
-          {guide.rr1 ? `R:R ${guide.rr1}` : ''} · {guide.lotSize} lot
-        </span>
+          {guide.rr1 ? `R:R ${guide.rr1} · ` : ''}
+          {guide.lotSize}L
+        </button>
       </div>
     </div>
   );

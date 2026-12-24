@@ -1302,13 +1302,13 @@ export interface LiveZeroLagQuote {
 
 const zeroLagQuoteCache = new Map<string, { fetchedAt: number; quote: LiveZeroLagQuote }>();
 const zeroLagQuoteInFlight = new Map<string, Promise<LiveZeroLagQuote>>();
-const ZERO_LAG_CACHE_TTL_MS = 1200;
+const ZERO_LAG_CACHE_TTL_MS = 220;
 const ZERO_LAG_STALE_MAX_MS = 15_000;
 
 /**
  * Fetches sub-second real institutional spot price + market session status for SSE zero-lag streaming.
- * Coalesced with a 1200ms cache + stale-while-revalidate instant return so 100-1000+ concurrent
- * phones opening the same link never stampede upstream brokers or suffer 400ms-1000ms+ stalls.
+ * Coalesced with a 220ms cache + stale-while-revalidate instant return so charts stream smoothly
+ * without 2–3s jumps while protecting upstream brokers from stampedes.
  */
 export async function fetchLiveZeroLagQuote(symbol: string): Promise<LiveZeroLagQuote> {
   const key = symbol.toUpperCase();

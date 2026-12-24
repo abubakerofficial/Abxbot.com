@@ -1927,7 +1927,7 @@ export function evaluateLivePattern(
       : (strategyConsensus?.bullVotes ?? 0),
     mtfAligned: Boolean(mtfMatrix && mtfMatrix.alignedDirection === (isUp ? 'UP' : 'DOWN')),
     orderflowAligned: Boolean(orderflow && orderflow.orderflowBias === (isUp ? 'UP' : 'DOWN')),
-    selectedLotSize: 0.1,
+    selectedLotSize: 0.01,
     liquidityPoolTarget: liquidityPoolTarget > 0 ? liquidityPoolTarget : undefined,
     weightedScore: weightedConsensus.score,
   });

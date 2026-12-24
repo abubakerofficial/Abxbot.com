@@ -181,7 +181,14 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   const [showMT5Map, setShowMT5Map] = useState(true);
   const [showAllStrategies, setShowAllStrategies] = useState(false);
   const [stake, setStake] = useState<number>(50);
-  const [lotSize, setLotSize] = useState<number>(0.1);
+  const [lotSize, setLotSize] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('ab_bot_fx_lot_size'));
+      return Number.isFinite(saved) && saved >= 0.01 && saved <= 50 ? saved : 0.01;
+    } catch {
+      return 0.01;
+    }
+  });
   const [accountBalanceUsd, setAccountBalanceUsd] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem('ab_bot_fx_balance_usd'));
@@ -199,6 +206,14 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
     }
   });
   const [pairSearch, setPairSearch] = useState('');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ab_bot_fx_lot_size', String(lotSize));
+    } catch {
+      // ignore storage errors
+    }
+  }, [lotSize]);
 
   useEffect(() => {
     try {
