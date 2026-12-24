@@ -284,20 +284,20 @@ test('computeDynamicBookConsensus shifts weights by ADX regime and maps tiers (A
   assert.equal(computeDynamicForexLotSize(0.2, 0.5), 0.1);
 });
 
-test('evaluateKillSwitchAndPairMemory enforces 4h COOLDOWN_MODE on 3 losses or -5% drawdown and flags <40% pair memory', () => {
+test('evaluateKillSwitchAndPairMemory enforces 1h COOLDOWN_MODE on 5 consecutive losses or -5% drawdown and flags <40% pair memory', () => {
   const now = Date.UTC(2026, 5, 10, 14, 0, 0);
   const makeTrade = (id: string, offsetMin: number, outcome: 'PROFIT' | 'LOSS', pnl: number, asset = 'EUR/USD'): TradeRecord => ({
     id,
     asset,
     symbol: 'EURUSDT',
-    timeframe: '1m',
+    timeframe: '5m',
     direction: 'UP',
     stake: 50,
     payoutRate: 0.89,
     entryPrice: 1.08,
     entryTime: now - offsetMin * 60_000,
-    expirySeconds: 60,
-    expiryTime: now - (offsetMin - 1) * 60_000,
+    expirySeconds: 300,
+    expiryTime: now - (offsetMin - 5) * 60_000,
     outcome,
     profitLoss: pnl,
     patternName: 'Engulfing',
@@ -312,29 +312,51 @@ test('evaluateKillSwitchAndPairMemory enforces 4h COOLDOWN_MODE on 3 losses or -
     makeTrade('w1', 40, 'PROFIT', 44.5),
   ];
 
-  const locked = evaluateKillSwitchAndPairMemory({
+  // 3 losses (-$150 = -3% on $5k) should stay unlocked under the relaxed 5-loss shield
+  const notLockedYet = evaluateKillSwitchAndPairMemory({
     trades: threeLosses,
     assetName: 'EUR/USD',
     sessionId: 'LONDON_NY_OVERLAP',
     patternName: 'Engulfing',
     nowMs: now,
-    dailyBaselineUsd: 1000,
+    dailyBaselineUsd: 5000,
+  });
+  assert.equal(notLockedYet.cooldown.active, false);
+  assert.equal(notLockedYet.cooldown.consecutiveLosses, 3);
+  assert.ok(notLockedYet.pairMemory);
+  assert.equal(notLockedYet.pairMemory.winRate, 25);
+  assert.equal(notLockedYet.pairMemory.blocked, true);
+
+  const fiveLosses = [
+    makeTrade('l1', 5, 'LOSS', -50),
+    makeTrade('l2', 15, 'LOSS', -50),
+    makeTrade('l3', 25, 'LOSS', -50),
+    makeTrade('l4', 35, 'LOSS', -50),
+    makeTrade('l5', 45, 'LOSS', -50),
+    makeTrade('w1', 60, 'PROFIT', 44.5),
+  ];
+
+  // 5 consecutive losses trigger 1h COOLDOWN_MODE even before hitting -5% daily drawdown
+  const locked = evaluateKillSwitchAndPairMemory({
+    trades: fiveLosses,
+    assetName: 'EUR/USD',
+    sessionId: 'LONDON_NY_OVERLAP',
+    patternName: 'Engulfing',
+    nowMs: now,
+    dailyBaselineUsd: 10000,
   });
 
   assert.equal(locked.cooldown.active, true);
-  assert.equal(locked.cooldown.consecutiveLosses, 3);
-  assert.ok(locked.pairMemory);
-  assert.equal(locked.pairMemory.winRate, 25);
-  assert.equal(locked.pairMemory.blocked, true);
+  assert.equal(locked.cooldown.consecutiveLosses, 5);
 
-  // Manual override after latest loss unlocks cleanly
+  // Manual override or app-reopen unlock timestamp clears cleanly
   const unlocked = evaluateKillSwitchAndPairMemory({
-    trades: threeLosses,
+    trades: fiveLosses,
     assetName: 'EUR/USD',
     sessionId: 'LONDON_NY_OVERLAP',
     patternName: 'Engulfing',
     nowMs: now,
-    dailyBaselineUsd: 1000,
+    dailyBaselineUsd: 10000,
     cooldownUnlockedAt: now,
   });
   assert.equal(unlocked.cooldown.active, false);

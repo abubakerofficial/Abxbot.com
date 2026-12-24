@@ -303,14 +303,16 @@ export default function App() {
     const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
     if (sharedUrlInit.timeframe) {
       if (mode === 'otc' && !['1m', '2m', '5m'].includes(sharedUrlInit.timeframe)) return '1m';
+      if (mode === 'forex' && ['1m', '2m'].includes(sharedUrlInit.timeframe)) return '15m';
       return sharedUrlInit.timeframe;
     }
     return mode === 'forex' ? '15m' : '1m';
   });
   const [expirySeconds, setExpirySeconds] = useState<number>(() => {
     const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
-    const raw = sharedUrlInit.expirySeconds ?? 60;
+    const raw = sharedUrlInit.expirySeconds ?? (mode === 'forex' ? 900 : 60);
     if (mode !== 'forex' && ![5, 10, 30, 60, 120, 300].includes(raw)) return 60;
+    if (mode === 'forex' && raw < 300) return 900;
     return raw;
   });
   const [candles, setCandles] = useState<Candle[]>([]);
@@ -326,11 +328,11 @@ export default function App() {
   const [syncCsmSmt, setSyncCsmSmt] = useState<CurrencyStrengthSnapshot | null>(null);
   const [cooldownUnlockedAt, setCooldownUnlockedAt] = useState<number>(() => {
     try {
-      const saved = Number(localStorage.getItem(STORAGE_COOLDOWN_UNLOCK_KEY) || 0);
-      return Number.isFinite(saved) && saved > 0 ? saved : 0;
+      localStorage.removeItem(STORAGE_COOLDOWN_UNLOCK_KEY);
     } catch {
-      return 0;
+      // ignore storage errors
     }
+    return Date.now();
   });
   const [serverMarketStatus, setServerMarketStatus] = useState<{
     symbol: string;
@@ -406,6 +408,7 @@ export default function App() {
   const lastPreAlertAtRef = useRef<number>(0);
   const lastReadyAtRef = useRef<number>(0);
   const lastLockedCycleIdRef = useRef<string>('');
+  const autoPlacedCycleIdsRef = useRef<Set<string>>(new Set());
   const lastVipNotifiedKeyRef = useRef<string>('');
   const lastReversalAlertKeyRef = useRef<string>('');
   const lastNewsNotifiedKeyRef = useRef<string>('');
@@ -1033,7 +1036,8 @@ export default function App() {
       const next: MarketFilterMode = prev === 'forex' ? 'all' : 'forex';
       if (next === 'forex') {
         setSelectedSymbol((curr) => resolveForexPairSymbol(curr, Date.now()));
-        setTimeframe((tf) => (tf === '2m' ? '5m' : tf));
+        setTimeframe((tf) => (['1m', '2m'].includes(tf) ? '15m' : tf));
+        setExpirySeconds((sec) => (sec >= 300 ? sec : 900));
       } else {
         setTimeframe((tf) => (tf === '4h' ? '1h' : tf));
       }
@@ -1074,13 +1078,7 @@ export default function App() {
     }
   }, [pcWindowMode]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_COOLDOWN_UNLOCK_KEY, String(cooldownUnlockedAt || 0));
-    } catch {
-      // ignore
-    }
-  }, [cooldownUnlockedAt]);
+  // Cooldown auto-lock is intentionally session-only and clears whenever the app is closed and reopened.
 
   const handleResetCooldown = useCallback(() => {
     setCooldownUnlockedAt(Date.now());
@@ -1479,6 +1477,44 @@ export default function App() {
             lastLockedCycleIdRef.current !== nextCycle.locked.id
           ) {
             lastLockedCycleIdRef.current = nextCycle.locked.id;
+            const lockedItem = nextCycle.locked;
+            const autoId = `auto-${lockedItem.id}`;
+            if (
+              !autoPlacedCycleIdsRef.current.has(lockedItem.id) &&
+              !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE')
+            ) {
+              autoPlacedCycleIdsRef.current.add(lockedItem.id);
+              const autoEntry = lockedItem.entryPrice > 0 ? lockedItem.entryPrice : getLatestLivePrice();
+              if (autoEntry > 0) {
+                const autoRecord: TradeRecord = {
+                  id: autoId,
+                  asset: lockedItem.asset || asset.displayName,
+                  symbol: asset.symbol,
+                  timeframe,
+                  direction: lockedItem.direction,
+                  stake: 50,
+                  payoutRate: asset.payout,
+                  entryPrice: autoEntry,
+                  entryTime: lockedItem.lockedAt || Date.now(),
+                  expirySeconds: lockedItem.expirySeconds,
+                  expiryTime: lockedItem.expiresAt || Date.now() + lockedItem.expirySeconds * 1000,
+                  outcome: 'ACTIVE',
+                  profitLoss: 0,
+                  patternName: lockedItem.patternName || 'Price Action Setup',
+                  confidence: lockedItem.confidence ?? 80,
+                  sourceMode: 'live-chart',
+                  tradeMode: forexOnlyMode ? 'forex' : 'binary',
+                  stopLoss: lockedItem.stopLoss,
+                  takeProfit: lockedItem.takeProfit,
+                  lotSize: forexOnlyMode ? 0.01 : undefined,
+                };
+                setTrades((prev) =>
+                  prev.some((tr) => tr.id === autoId || (tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol))
+                    ? prev
+                    : [autoRecord, ...prev]
+                );
+              }
+            }
             let forexPipVoice: string | undefined;
             if (voiceMarketMode === 'forex' && technical.currentPrice > 0) {
               let fxBal = 1000;
@@ -2619,6 +2655,44 @@ export default function App() {
 
     if (result.newlyLocked && lastLockedCycleIdRef.current !== result.newlyLocked.id) {
       lastLockedCycleIdRef.current = result.newlyLocked.id;
+      const lockedItem = result.newlyLocked;
+      const autoId = `auto-${lockedItem.id}`;
+      if (
+        !autoPlacedCycleIdsRef.current.has(lockedItem.id) &&
+        !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE')
+      ) {
+        autoPlacedCycleIdsRef.current.add(lockedItem.id);
+        const autoEntry = lockedItem.entryPrice > 0 ? lockedItem.entryPrice : getLatestLivePrice();
+        if (autoEntry > 0) {
+          const autoRecord: TradeRecord = {
+            id: autoId,
+            asset: lockedItem.asset || asset.displayName,
+            symbol: asset.symbol,
+            timeframe,
+            direction: lockedItem.direction,
+            stake: 50,
+            payoutRate: asset.payout,
+            entryPrice: autoEntry,
+            entryTime: lockedItem.lockedAt || Date.now(),
+            expirySeconds: lockedItem.expirySeconds,
+            expiryTime: lockedItem.expiresAt || Date.now() + lockedItem.expirySeconds * 1000,
+            outcome: 'ACTIVE',
+            profitLoss: 0,
+            patternName: lockedItem.patternName || 'Price Action Setup',
+            confidence: lockedItem.confidence ?? 80,
+            sourceMode: 'live-chart',
+            tradeMode: forexOnlyMode ? 'forex' : 'binary',
+            stopLoss: lockedItem.stopLoss,
+            takeProfit: lockedItem.takeProfit,
+            lotSize: forexOnlyMode ? 0.01 : undefined,
+          };
+          setTrades((prev) =>
+            prev.some((tr) => tr.id === autoId || (tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol))
+              ? prev
+              : [autoRecord, ...prev]
+          );
+        }
+      }
       const lockedTargetVoice =
         lang === 'ur'
           ? result.newlyLocked.targetWindowUr ?? result.newlyLocked.targetWindowEn
@@ -2874,6 +2948,44 @@ export default function App() {
         lastLockedCycleIdRef.current !== lockedState.locked.id;
       if (triggeredNewLock && lockedState.locked) {
         lastLockedCycleIdRef.current = lockedState.locked.id;
+        const lockedItem = lockedState.locked;
+        const autoId = `auto-${lockedItem.id}`;
+        if (
+          !autoPlacedCycleIdsRef.current.has(lockedItem.id) &&
+          !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE')
+        ) {
+          autoPlacedCycleIdsRef.current.add(lockedItem.id);
+          const autoEntry = lockedItem.entryPrice > 0 ? lockedItem.entryPrice : getLatestLivePrice();
+          if (autoEntry > 0) {
+            const autoRecord: TradeRecord = {
+              id: autoId,
+              asset: lockedItem.asset || asset.displayName,
+              symbol: asset.symbol,
+              timeframe,
+              direction: lockedItem.direction,
+              stake: 50,
+              payoutRate: asset.payout,
+              entryPrice: autoEntry,
+              entryTime: lockedItem.lockedAt || Date.now(),
+              expirySeconds: lockedItem.expirySeconds,
+              expiryTime: lockedItem.expiresAt || Date.now() + lockedItem.expirySeconds * 1000,
+              outcome: 'ACTIVE',
+              profitLoss: 0,
+              patternName: lockedItem.patternName || 'Price Action Setup',
+              confidence: lockedItem.confidence ?? 80,
+              sourceMode: 'live-chart',
+              tradeMode: forexOnlyMode ? 'forex' : 'binary',
+              stopLoss: lockedItem.stopLoss,
+              takeProfit: lockedItem.takeProfit,
+              lotSize: forexOnlyMode ? 0.01 : undefined,
+            };
+            setTrades((prev) =>
+              prev.some((tr) => tr.id === autoId || (tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol))
+                ? prev
+                : [autoRecord, ...prev]
+            );
+          }
+        }
         let forexPipVoice: string | undefined;
         if (voiceMarketMode === 'forex' && technical.currentPrice > 0) {
           let fxBal = 1000;

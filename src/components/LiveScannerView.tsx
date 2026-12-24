@@ -39,8 +39,6 @@ import type { LivePatternReadout } from '../utils/patternEngine';
 import { timeframeToSeconds } from '../utils/patternEngine';
 import { buildChartBlueprint } from '../utils/chartBlueprint';
 import { evaluateNewsReactionStatus } from '../utils/goldNewsEngine';
-import { isGoldRealSymbol } from '../utils/goldRotationEngine';
-import { GoldRotationPanel } from './GoldRotationPanel';
 import { getGlobalMarketSession } from '../utils/marketSessions';
 import { CandlestickChart, type ChartFeedTelemetry, type LiveQuoteSnapshot } from './CandlestickChart';
 
@@ -92,7 +90,7 @@ interface LiveScannerViewProps {
 }
 
 const BINARY_TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m'];
-const FOREX_TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1d'];
+const FOREX_TIMEFRAMES: Timeframe[] = ['5m', '15m', '30m', '1h', '2h', '4h', '1d'];
 const EXPIRY_OPTIONS = [
   { label: '5s', seconds: 5 },
   { label: '10s', seconds: 10 },
@@ -1029,29 +1027,6 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 </div>
               )}
             </div>
-          )}
-
-          {/* Exness / MT5 XAUUSD Auto-Strategy Rotation & Profit-Lock Engine (Forex Gold only) */}
-          {chartBlueprint && isGoldRealSymbol(asset.symbol, otcOnlyMode) && (
-            <GoldRotationPanel
-              candles={candles}
-              spotPrice={livePrice}
-              technical={technical}
-              zones={chartBlueprint.zones}
-              levels={chartBlueprint.levels}
-              newsFreezeActive={Boolean(marketIntelligence?.newsFreezeActive)}
-              signalDirection={
-                livePattern?.confirmed && livePattern.direction !== 'SKIP'
-                  ? livePattern.direction
-                  : null
-              }
-              entryPriceOverride={activeTrade?.entryPrice ?? null}
-              stopLossOverride={
-                activeTrade?.stopLoss ?? livePattern?.tradeSetup?.stopLoss ?? null
-              }
-              nowMs={nowMs}
-              lang={lang}
-            />
           )}
 
           {/* Flat 5-Column Market Telemetry Strip */}

@@ -909,7 +909,7 @@ export function evaluateLivePattern(
       experienceNoteEn = `History caution: ${primary.name} lost ${patternTotal - patternWins}/${patternTotal} times — tighter filter applied.`;
       experienceNoteUr = `تجربے سے احتیاط: ${primary.nameUr} حالیہ ٹریڈز میں کمزور رہا، سخت کنفرمیشن لاگو ہے۔`;
     }
-  } else if (consecutiveLosses >= 2) {
+  } else if (consecutiveLosses >= 4) {
     experienceNoteEn = `Risk shield active after ${consecutiveLosses} losses — only confirming A+ ${expiryLabel} setups.`;
     experienceNoteUr = `مسلسل ${consecutiveLosses} لاس کے بعد حفاظتی فلٹر آن ہے — صرف A+ کنفرم ${expiryLabelUr} ٹریڈ۔`;
   } else if (consecutiveWins >= 2) {
@@ -975,31 +975,31 @@ export function evaluateLivePattern(
     (bullScore > bearScore && microImpulse.state === 'CLEAN_BREAKOUT_UP') ||
     (bearScore > bullScore && microImpulse.state === 'CLEAN_BREAKOUT_DOWN');
   const baseRequiredEdge = isOtcMode
-    ? consecutiveLosses >= 2
+    ? consecutiveLosses >= 4
       ? 20
       : expirySeconds <= 30
         ? cleanBreakoutAligned ? 11 : 14
         : expirySeconds <= 60
           ? cleanBreakoutAligned ? 12 : 14
           : 15
-    : consecutiveLosses >= 2
-      ? 22
+    : consecutiveLosses >= 4
+      ? 24
       : experienceBoost < 0
-        ? 17
+        ? 19
         : isSwingHorizon
-          ? 11
+          ? 13
           : isScalpHorizon
-            ? cleanBreakoutAligned ? 12 : 15
-            : 14;
+            ? cleanBreakoutAligned ? 14 : 17
+            : 16;
   const requiredEdge = isOtcMode
     ? Math.max(10, baseRequiredEdge - chainEdgeRelief)
-    : Math.max(isSwingHorizon ? 10 : 12, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
+    : Math.max(isSwingHorizon ? 11 : 13, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
   const candidateChecks = Math.min(totalChecks, isCandidateUp ? bullChecks : bearChecks);
   const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < (isOtcMode ? 18 : 26);
-  const blockedByLossShield = consecutiveLosses >= 2 && candidateChecks < 3;
+  const blockedByLossShield = consecutiveLosses >= 4 && candidateChecks < 3;
 
   // 1-Second Spike Exhaustion & Chop Guard (active on ALL 5s/15s/30s/60s trades — OTC AND Forex!)
   const microTrapBlocked = Boolean(
@@ -1059,8 +1059,8 @@ export function evaluateLivePattern(
     bookBrain?.divergence !== 'NONE';
   const counterHtfConflict =
     !isOtcFastScan &&
-    ((isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < (atKeyReversalZone ? 17 : 21)) ||
-      (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < (atKeyReversalZone ? 17 : 21)));
+    ((isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)) ||
+      (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)));
 
   // Candle-by-Candle Confirmation Guard (prevents entering when candle explicitly opposes unless a verified 1s breakout/snapback confirms!)
   const candleScan = bookBrain?.candleScan;
@@ -1117,7 +1117,7 @@ export function evaluateLivePattern(
   const blockedByPatternReversal = Boolean(
     !isOtcFastScan &&
       (opposingReversalPattern ||
-        (primary.strength >= 74 &&
+        (primary.strength >= 70 &&
           primary.bias !== 'NEUTRAL' &&
           primary.bias !== (isCandidateUp ? 'BULLISH' : 'BEARISH')))
   );
@@ -1139,12 +1139,12 @@ export function evaluateLivePattern(
     !isOtcFastScan &&
       snap1d &&
       !hasVerifiedReversal &&
-      rawEdge < 23 &&
+      rawEdge < 28 &&
       ((isCandidateUp && snap1d.bias === 'DOWN') ||
         (!isCandidateUp && snap1d.bias === 'UP'))
   );
   const mtfWeakAlignment = Boolean(
-    !isOtcFastScan && hasMtf && mtfMatrix && mtfMatrix.alignmentScore < 38
+    !isOtcFastScan && hasMtf && mtfMatrix && mtfMatrix.alignmentScore < 45
   );
   const blockedByDeadRange = Boolean(
     !isOtcFastScan &&
@@ -1843,10 +1843,10 @@ export function evaluateLivePattern(
     ? Math.min(88, Math.max(60, 56 + Math.round(adjustedEdge * 0.75)))
     : Math.min(89, Math.max(66, 59 + Math.round(adjustedEdge * 0.6)));
   const minConfirmedChecks = isOtcMode
-    ? consecutiveLosses >= 2
+    ? consecutiveLosses >= 4
       ? 3
       : 2
-    : consecutiveLosses >= 2
+    : consecutiveLosses >= 4
       ? 4
       : 3;
   const minConfirmedConfidence = isOtcMode
