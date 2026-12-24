@@ -39,6 +39,8 @@ import type { LivePatternReadout } from '../utils/patternEngine';
 import { timeframeToSeconds } from '../utils/patternEngine';
 import { buildChartBlueprint } from '../utils/chartBlueprint';
 import { evaluateNewsReactionStatus } from '../utils/goldNewsEngine';
+import { isGoldRealSymbol } from '../utils/goldRotationEngine';
+import { GoldRotationPanel } from './GoldRotationPanel';
 import { getGlobalMarketSession } from '../utils/marketSessions';
 import { CandlestickChart, type ChartFeedTelemetry, type LiveQuoteSnapshot } from './CandlestickChart';
 
@@ -1027,6 +1029,29 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 </div>
               )}
             </div>
+          )}
+
+          {/* Exness / MT5 XAUUSD Auto-Strategy Rotation & Profit-Lock Engine (Forex Gold only) */}
+          {chartBlueprint && isGoldRealSymbol(asset.symbol, otcOnlyMode) && (
+            <GoldRotationPanel
+              candles={candles}
+              spotPrice={livePrice}
+              technical={technical}
+              zones={chartBlueprint.zones}
+              levels={chartBlueprint.levels}
+              newsFreezeActive={Boolean(marketIntelligence?.newsFreezeActive)}
+              signalDirection={
+                livePattern?.confirmed && livePattern.direction !== 'SKIP'
+                  ? livePattern.direction
+                  : null
+              }
+              entryPriceOverride={activeTrade?.entryPrice ?? null}
+              stopLossOverride={
+                activeTrade?.stopLoss ?? livePattern?.tradeSetup?.stopLoss ?? null
+              }
+              nowMs={nowMs}
+              lang={lang}
+            />
           )}
 
           {/* Flat 5-Column Market Telemetry Strip */}
