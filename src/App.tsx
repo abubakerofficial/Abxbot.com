@@ -455,10 +455,15 @@ export default function App() {
   const lastSyncOkAtRef = useRef<number>(0);
   const syncReqSeqRef = useRef<number>(0);
   const tradeCycleRef = useRef<TradeCycleState>(tradeCycle);
+  const activeViewRef = useRef<ActiveView>(activeView);
 
   useEffect(() => {
     tradesRef.current = trades;
   }, [trades]);
+
+  useEffect(() => {
+    activeViewRef.current = activeView;
+  }, [activeView]);
 
   // First 6 seconds after a trade LOCKS on the board: emit rhythmic audible/spoken back-countdown (6 → 5 → 4 → 3 → 2 → 1)
   useEffect(() => {
@@ -1458,8 +1463,9 @@ export default function App() {
           setRadarItems(filterRadarItemsByMode(sorted, marketFilter));
         }
 
-        // Do NOT let stale tickless server cycle frames overwrite fast live-tick Quotex OTC (5s/10s/30s/1m) cycles
-        if (snap.tradeCycle && !isFastOtcMode) {
+        // Do NOT let stale tickless server cycle frames overwrite fast live-tick Quotex OTC (5s/10s/30s/1m) cycles,
+        // and NEVER fire background reference-chart locks/alerts while the user is in Connect Quotex screen scan mode.
+        if (snap.tradeCycle && !isFastOtcMode && activeViewRef.current !== 'quotex') {
           const prevCycle = tradeCycleRef.current;
           const hasAnyExternalTrade = Boolean(tradesRef.current.find((tr) => tr.outcome === 'ACTIVE'));
           const serverSyncedNow = Date.now() + serverOffsetMsRef.current;
@@ -2744,7 +2750,9 @@ export default function App() {
   }, [nowMs, getLatestLivePrice, selectedSymbol, soundAlerts, lang, voiceAlerts, voiceMarketMode]);
 
   // Local Trade Cycle Progression: ALWAYS active for fast Quotex OTC (<=60s), and fallback offline for Forex/1m+
+  // Paused while inside Connect Quotex view so mismatched reference-chart alerts never conflict with live Quotex scans.
   useEffect(() => {
+    if (activeView === 'quotex') return;
     if (!isFastOtcMode && Date.now() - lastSyncOkAtRef.current < 4500) return;
     if (!marketStatus.isOpen) return;
     const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
@@ -2922,6 +2930,7 @@ export default function App() {
       );
     }
   }, [
+    activeView,
     tradeCycle,
     nowMs,
     asset.displayName,
@@ -3561,6 +3570,7 @@ export default function App() {
     });
     renderPipWidgetCanvas(ctx, canvas.width, canvas.height, model);
   }, [
+    activeView,
     asset.displayName,
     asset.decimals,
     timeframe,
