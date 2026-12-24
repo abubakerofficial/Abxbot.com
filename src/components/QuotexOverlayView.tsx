@@ -474,14 +474,14 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
     }
   }, [stream, capturedPreview, capturedMime, onAnalyzeImage, selectedAssetName]);
 
-  // Automatic 12s live scan for connected Camera or Screen stream
+  // Automatic 4s live scan for connected Camera or Screen stream
   useEffect(() => {
     if (!autoScanFeed || !stream) return;
     const id = window.setInterval(() => {
       if (!isScanningVision) {
         captureVideoAndScan();
       }
-    }, 12000);
+    }, 4000);
     return () => window.clearInterval(id);
   }, [autoScanFeed, stream, isScanningVision, captureVideoAndScan]);
 

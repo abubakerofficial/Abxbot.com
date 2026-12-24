@@ -1222,9 +1222,12 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
           }
 
           // Settled trade PROFIT / LOSS markers stamped onto matching visible candles
+          // Cap count and avoid overlapping badges on compact phone screens
+          const maxStamps = width < 520 ? 2 : 5;
           const settledTrades = assetTrades
             .filter((t) => t.outcome === 'PROFIT' || t.outcome === 'LOSS')
-            .slice(0, 6);
+            .slice(0, maxStamps);
+          const placedRects: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
 
           const stepSec =
             visibleCandles.length >= 2
@@ -1254,18 +1257,35 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
             const x = indexToX(matchIdx);
             const isProfit = trade.outcome === 'PROFIT';
             const yAnchor = isProfit ? priceToY(candle.high) - 18 : priceToY(candle.low) + 18;
-            const clampedY = Math.max(padTop + 14, Math.min(padTop + priceAreaH - 14, yAnchor));
+            let clampedY = Math.max(padTop + 14, Math.min(padTop + priceAreaH - 14, yAnchor));
 
             const stamp = `${isProfit ? 'PROFIT' : 'LOSS'} ${formatSignedCurrency(trade.profitLoss)}`;
-            ctx.font = '700 10px "JetBrains Mono", monospace';
-            const tw = ctx.measureText(stamp).width + 12;
+            ctx.font = width < 520 ? '700 9px "JetBrains Mono", monospace' : '700 10px "JetBrains Mono", monospace';
+            const tw = ctx.measureText(stamp).width + 10;
+            const th = width < 520 ? 15 : 18;
             const bx = Math.max(padLeft + 4, Math.min(width - padRight - tw - 4, x - tw / 2));
 
+            const overlaps = (y: number) =>
+              placedRects.some(
+                (r) =>
+                  bx < r.x2 + 2 &&
+                  bx + tw + 2 > r.x1 &&
+                  y - th / 2 < r.y2 + 2 &&
+                  y + th / 2 + 2 > r.y1
+              );
+            if (overlaps(clampedY)) {
+              const shift = isProfit ? -(th + 4) : th + 4;
+              const altY = Math.max(padTop + 12, Math.min(padTop + priceAreaH - 12, clampedY + shift));
+              if (overlaps(altY)) return;
+              clampedY = altY;
+            }
+            placedRects.push({ x1: bx, y1: clampedY - th / 2, x2: bx + tw, y2: clampedY + th / 2 });
+
             ctx.fillStyle = isProfit ? '#059669' : '#DC2626';
-            ctx.fillRect(bx, clampedY - 9, tw, 18);
+            ctx.fillRect(bx, clampedY - th / 2, tw, th);
             ctx.fillStyle = '#FFFFFF';
             ctx.textAlign = 'center';
-            ctx.fillText(stamp, bx + tw / 2, clampedY + 3.5);
+            ctx.fillText(stamp, bx + tw / 2, clampedY + (width < 520 ? 3 : 3.5));
           });
 
           // Full MT5 / Exness crosshair (vertical + horizontal + exact price & time axis pills)

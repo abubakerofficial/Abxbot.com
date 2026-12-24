@@ -625,7 +625,14 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             ·
           </span>
           <span className="hidden md:inline text-slate-400 font-sans">
-            {feedSource === 'live' ? t(lang, 'liveFeed') : t(lang, 'demoFeed')} · {Math.round(asset.payout * 100)}%
+            {isOtcSymbol(asset.symbol)
+              ? lang === 'ur'
+                ? 'حوالہ: اصل مارکیٹ (کوٹیکس OTC نہیں)'
+                : 'REF: Real Spot (Not Quotex OTC)'
+              : feedSource === 'live'
+                ? t(lang, 'liveFeed')
+                : t(lang, 'demoFeed')}{' '}
+            · {Math.round(asset.payout * 100)}%
           </span>
         </div>
       </div>
@@ -887,8 +894,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         >
           <span className="flex-1 min-w-[180px]">
             {lang === 'ur'
-              ? 'اہم: کوٹیکس OTC کا اپنا پرائیویٹ سرور گراف ہوتا ہے (کوئی پبلک API نہیں) — اصل کوٹیکس گراف اور کینڈل میچنگ کے لیے Connect Quotex لائیو اسکرین اسکین استعمال کریں۔'
-              : 'Important: Quotex OTC uses private broker server candles (no public API) — use Connect Quotex Screen Scan to match your exact live Quotex chart.'}
+              ? 'اہم: کوٹیکس OTC کی قیمت اور کینڈلز پرائیویٹ سرور سے چلتی ہیں (مثلاً اصل BTC اور کوٹیکس BTC OTC میں ہزاروں ڈالر کا فرق ہوتا ہے، کیونکہ کوٹیکس کا کوئی پبلک API نہیں)۔ اس لیے یہاں صرف حوالہ چارٹ ہے — اصل کوٹیکس OTC گراف پڑھنے کے لیے Connect Quotex لائیو اسکرین/اسکرین شاٹ اسکین استعمال کریں۔'
+              : 'Important: Quotex OTC prices & candles run on Quotex private servers (no public API — real spot BTC/Gold can differ sharply from Quotex OTC). Do not trade blindly off this reference chart; use Connect Quotex Screen/Screenshot Scan for exact OTC candle matching.'}
           </span>
           {onOpenQuotexScan && (
             <button
