@@ -916,6 +916,9 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               blueprint={chartBlueprint}
               showMT5Map={showMT5Map}
               hideMacroTimeframeButtons={!isForexMode}
+              endingWallPrice={isForexMode ? livePattern?.forexHoldPlan?.endingPointWallPrice ?? null : null}
+              holdLabel={isForexMode ? livePattern?.forexHoldPlan?.holdLabelEn ?? null : null}
+              endingPointTrap={Boolean(isForexMode && livePattern?.forexHoldPlan?.endingPointTrap)}
             />
           )}
 
@@ -2234,6 +2237,52 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                           }`}
                         >
                           {lang === 'ur' ? livePattern.projectedMoveUr : livePattern.projectedMoveEn}
+                        </div>
+                      )}
+
+                      {/* Forex Long-Hold Duration, 1m Sniper Entry & Ending-Point Guard */}
+                      {livePattern?.forexHoldPlan && (
+                        <div
+                          data-testid="forex-long-hold-panel"
+                          dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                          className={`mt-1.5 p-2 rounded-md border text-[10px] font-sans space-y-1 ${
+                            livePattern.forexHoldPlan.endingPointTrap
+                              ? 'bg-amber-950/40 border-amber-400/60 text-amber-100'
+                              : 'bg-cyan-950/25 border-cyan-500/35 text-cyan-100'
+                          } ${lang === 'ur' ? 'urdu-text' : ''}`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5 font-mono">
+                            <span className="font-bold text-cyan-200 truncate">
+                              {lang === 'ur'
+                                ? livePattern.forexHoldPlan.holdLabelUr
+                                : livePattern.forexHoldPlan.holdLabelEn}
+                            </span>
+                            <span
+                              className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                                livePattern.forexHoldPlan.oneMinuteConfirm.status === 'READY'
+                                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                                  : livePattern.forexHoldPlan.oneMinuteConfirm.status === 'OVEREXTENDED'
+                                    ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                    : 'bg-slate-800 border-slate-600 text-slate-300'
+                              }`}
+                            >
+                              1m {livePattern.forexHoldPlan.oneMinuteConfirm.status}
+                            </span>
+                          </div>
+                          <div className="text-[10px] leading-snug text-slate-200/90">
+                            {lang === 'ur'
+                              ? livePattern.forexHoldPlan.oneMinuteConfirm.patternUr
+                              : livePattern.forexHoldPlan.oneMinuteConfirm.patternEn}
+                          </div>
+                          <div className="text-[9.5px] leading-snug text-slate-300/90 font-medium">
+                            {livePattern.forexHoldPlan.endingPointTrap
+                              ? lang === 'ur'
+                                ? livePattern.forexHoldPlan.endingPointReasonUr
+                                : livePattern.forexHoldPlan.endingPointReasonEn
+                              : lang === 'ur'
+                                ? livePattern.forexHoldPlan.lotHintUr
+                                : livePattern.forexHoldPlan.lotHintEn}
+                          </div>
                         </div>
                       )}
                     </div>

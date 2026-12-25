@@ -1187,7 +1187,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
             <div
               data-testid="ai-signal-result"
               dir={lang === 'ur' ? 'rtl' : 'ltr'}
-              className={`mt-0.5 sm:mt-1 flex items-center justify-between sm:justify-start gap-1.5 text-[11.5px] sm:text-lg font-extrabold font-display tracking-tight leading-tight sm:leading-snug ${verdictClass}`}
+              className={`mt-0.5 sm:mt-1 flex flex-wrap items-center justify-between sm:justify-start gap-x-1.5 gap-y-1 text-[11.5px] sm:text-lg font-extrabold font-display tracking-tight leading-tight sm:leading-snug ${verdictClass}`}
             >
               <span className="inline-flex items-center gap-1 sm:gap-1.5 min-w-0">
                 {isMarketClosed ? (
@@ -1209,19 +1209,37 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 )}
                 <span
                   dir={lang === 'ur' ? 'rtl' : 'ltr'}
-                  className={`truncate sm:whitespace-normal ${lang === 'ur' ? 'urdu-text leading-tight sm:leading-snug' : ''}`}
+                  className={`whitespace-normal ${lang === 'ur' ? 'urdu-text leading-tight sm:leading-snug' : ''}`}
                 >
                   {verdictLabel}
                 </span>
               </span>
               {!isMarketClosed && cyclePhase === 'LOCKED' && lockedCall ? (
-                <span className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-mono font-semibold text-slate-200 ml-1 tabular-nums shrink-0">
+                <span className="inline-flex flex-wrap items-center gap-1 text-[10px] sm:text-xs font-mono font-semibold text-slate-200 sm:ml-1 tabular-nums shrink-0">
                   <Lock className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-slate-400" />
                   {lockedCall.confidence}% · {lockedCall.checksPassed}/{lockedCall.totalChecks}
+                  {(lockedCall.holdLabelEn || livePattern?.forexHoldPlan?.holdLabelEn) && (
+                    <span
+                      data-testid="active-hold-duration-badge"
+                      className="sm:ml-1 px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/55 text-cyan-200 text-[9.5px] sm:text-[10.5px] font-bold whitespace-nowrap"
+                    >
+                      {lang === 'ur'
+                        ? lockedCall.holdLabelUr ?? livePattern?.forexHoldPlan?.holdLabelUr
+                        : lockedCall.holdLabelEn ?? livePattern?.forexHoldPlan?.holdLabelEn}
+                    </span>
+                  )}
                 </span>
               ) : !isMarketClosed && cyclePhase === 'WAITING' && livePattern ? (
-                <span className="text-[10px] sm:text-xs font-mono font-semibold text-slate-400 ml-1 tabular-nums shrink-0">
+                <span className="inline-flex flex-wrap items-center gap-1 text-[10px] sm:text-xs font-mono font-semibold text-slate-400 sm:ml-1 tabular-nums shrink-0">
                   {livePattern.checksPassed}/{livePattern.totalChecks}
+                  {forexOnlyMode && livePattern.forexHoldPlan?.endingPointTrap && (
+                    <span
+                      data-testid="ending-point-top-badge"
+                      className="sm:ml-1 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-amber-200 text-[9.5px] sm:text-[10px] font-bold whitespace-nowrap"
+                    >
+                      {lang === 'ur' ? 'اختتامی پوائنٹ — انتظار' : 'ENDING POINT · WAIT'}
+                    </span>
+                  )}
                 </span>
               ) : null}
             </div>
@@ -2023,6 +2041,26 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                         ? `سیف مارجن: ${livePattern.tradePlan.safeMarginPct}% · لاٹ ${livePattern.tradePlan.recommendedLotSize.toFixed(2)} · کلوز: ${livePattern.tradePlan.endTimePkt}`
                         : `Safe Margin: ${livePattern.tradePlan.safeMarginPct}% · Lot ${livePattern.tradePlan.recommendedLotSize.toFixed(2)} · END: ${livePattern.tradePlan.endTimePkt}`}
                     </span>
+                  )}
+                  {forexOnlyMode && livePattern?.forexHoldPlan && (
+                    <>
+                      <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/50 text-cyan-200 font-bold text-[10px] whitespace-nowrap">
+                        {lang === 'ur'
+                          ? livePattern.forexHoldPlan.holdLabelUr
+                          : livePattern.forexHoldPlan.holdLabelEn}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${
+                          livePattern.forexHoldPlan.oneMinuteConfirm.status === 'READY'
+                            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                            : livePattern.forexHoldPlan.oneMinuteConfirm.status === 'OVEREXTENDED'
+                              ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                              : 'bg-slate-800 border-slate-600 text-slate-300'
+                        }`}
+                      >
+                        1m: {livePattern.forexHoldPlan.oneMinuteConfirm.status}
+                      </span>
+                    </>
                   )}
                 </div>
               )}

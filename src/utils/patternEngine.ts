@@ -13,6 +13,10 @@ import type {
   WeightedConsensusResult,
 } from '../types/trading';
 import { computeSmartForexPipPlan } from './forexRiskEngine';
+import {
+  evaluateForexHoldPlan,
+  type ForexHoldPlan,
+} from './forexHoldPlanner';
 import { formatPrice } from './indicators';
 import {
   computeDynamicBookConsensus,
@@ -130,6 +134,7 @@ export interface LivePatternReadout {
   filterAudit?: FilterAuditItem[];
   fortyBookAudit?: FortyBookAuditReport;
   microImpulse?: MicroImpulseReport;
+  forexHoldPlan?: ForexHoldPlan;
 }
 
 export interface FilterAuditItem {
@@ -995,8 +1000,29 @@ export function evaluateLivePattern(
     ? Math.max(12, baseRequiredEdge - chainEdgeRelief)
     : Math.max(isSwingHorizon ? 11 : 13, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
-  const adjustedEdge = Math.max(0, rawEdge + experienceBoost);
   const isCandidateUp = bullScore > bearScore;
+
+  // Forex-only Top-Down Long-Hold Duration Planner, Ending-Point Exhaustion Guard & 1m Sniper Entry
+  const forexHoldPlan: ForexHoldPlan | undefined =
+    !isOtcMode && recentCandles.length >= 12
+      ? evaluateForexHoldPlan({
+          candles: recentCandles,
+          lowerTfCandles: options?.lowerTfCandles,
+          currentPrice: technical.currentPrice,
+          ema21: technical.ema21,
+          rsi14: technical.rsi14,
+          atr14: technical.atr14 ?? 0,
+          adx: bookBrain?.adx ?? 20,
+          nearestSupport: technical.supportLevel,
+          nearestResistance: technical.resistanceLevel,
+          isCandidateUp,
+          expirySeconds,
+          mtfMatrix,
+          confidence: Math.min(89, Math.max(58, 56 + Math.round(rawEdge * 0.55))),
+        })
+      : undefined;
+  const sniperBoost = forexHoldPlan ? forexHoldPlan.oneMinuteConfirm.scoreBoost : 0;
+  const adjustedEdge = Math.max(0, rawEdge + experienceBoost + sniperBoost);
   const candidateChecks = Math.min(totalChecks, isCandidateUp ? bullChecks : bearChecks);
   const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < (isOtcMode ? 22 : 26);
   const blockedByLossShield = consecutiveLosses >= 4 && candidateChecks < 3;
@@ -1305,12 +1331,14 @@ export function evaluateLivePattern(
   const blockedBySpread = Boolean(!isOtcMode && spreadGuard?.blocked);
   const blockedByCooldown = cooldownStatus.active;
   const blockedByPairMemory = Boolean(pairMemory?.blocked);
+  const blockedByEndingPoint = Boolean(!isOtcMode && forexHoldPlan?.endingPointTrap);
 
   const blockedByTrap =
     microTrapBlocked ||
     blockedByPatternReversal ||
     sellingIntoOversoldTrap ||
     buyingIntoOverboughtTrap ||
+    blockedByEndingPoint ||
     lowerTfReversal.blocked ||
     counterHtfConflict ||
     counterPrimaryTrendGuard ||
@@ -1456,13 +1484,16 @@ export function evaluateLivePattern(
       status:
         sellingIntoOversoldTrap ||
         buyingIntoOverboughtTrap ||
+        blockedByEndingPoint ||
         blockedByDeadRange ||
         blockedByOtcAntiTrap ||
         lowerTfReversal.blocked ||
         bookVetoTriggered
           ? 'BLOCK'
           : 'PASS',
-      detailEn: blockedByOtcAntiTrap && qPack?.antiTrapNoteEn
+      detailEn: blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
+        ? forexHoldPlan.endingPointReasonEn.slice(0, 62)
+        : blockedByOtcAntiTrap && qPack?.antiTrapNoteEn
         ? qPack.antiTrapNoteEn
         : blockedByDeadRange
           ? `Flat chop ADX ${bookBrain?.adx ?? 0}`
@@ -1475,7 +1506,9 @@ export function evaluateLivePattern(
                 : bookVetoTriggered && bookBrain
                   ? bookBrain.vetoReasonEn.slice(0, 44)
                   : `Clear · RSI ${technical.rsi14.toFixed(0)} · ADX ${(bookBrain?.adx ?? 0).toFixed(1)}`,
-      detailUr: blockedByOtcAntiTrap && qPack?.antiTrapNoteUr
+      detailUr: blockedByEndingPoint && forexHoldPlan?.endingPointReasonUr
+        ? forexHoldPlan.endingPointReasonUr.slice(0, 58)
+        : blockedByOtcAntiTrap && qPack?.antiTrapNoteUr
         ? qPack.antiTrapNoteUr
         : blockedByDeadRange
           ? `سائیڈ ویز ADX ${bookBrain?.adx ?? 0}`
@@ -1576,6 +1609,25 @@ export function evaluateLivePattern(
         : `${sessionContext.sessionNameUr}`,
       sourceNote: 'Douglas / Steenbarger / Hougaard',
     },
+    ...(!isOtcMode && forexHoldPlan
+      ? [
+          {
+            id: 'sniper1m',
+            labelEn: '1m Sniper Entry & Long-Hold Plan',
+            labelUr: '1 منٹ اسنائپر انٹری اور لانگ ہولڈ پلان',
+            status: (forexHoldPlan.endingPointTrap
+              ? 'BLOCK'
+              : forexHoldPlan.oneMinuteConfirm.status === 'READY'
+                ? 'PASS'
+                : forexHoldPlan.oneMinuteConfirm.status === 'OVEREXTENDED'
+                  ? 'WAIT'
+                  : 'PASS') as FilterAuditItem['status'],
+            detailEn: `${forexHoldPlan.holdLabelEn} · ${forexHoldPlan.oneMinuteConfirm.patternEn}`,
+            detailUr: `${forexHoldPlan.holdLabelUr} · ${forexHoldPlan.oneMinuteConfirm.patternUr}`,
+            sourceNote: 'Top-Down 1m BOS/EMA Pullback Engine',
+          },
+        ]
+      : []),
   ];
 
   if (
@@ -1668,7 +1720,9 @@ export function evaluateLivePattern(
           ? spreadGuard.reasonEn
           : ffFreezeEn
             ? ffFreezeEn
-            : bookVetoTriggered && bookBrain
+            : blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
+              ? forexHoldPlan.endingPointReasonEn
+              : bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonEn
       : mtfConflictEn
         ? mtfConflictEn
@@ -1724,7 +1778,9 @@ export function evaluateLivePattern(
           ? spreadGuard.reasonUr
           : ffFreezeUr
             ? ffFreezeUr
-            : bookVetoTriggered && bookBrain
+            : blockedByEndingPoint && forexHoldPlan?.endingPointReasonUr
+              ? forexHoldPlan.endingPointReasonUr
+              : bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonUr
       : mtfConflictUr
         ? mtfConflictUr
@@ -1841,6 +1897,7 @@ export function evaluateLivePattern(
       filterAudit,
       fortyBookAudit,
       microImpulse,
+      forexHoldPlan,
       preAlert: canEarlyWarn && !blockedByCooldown
         ? {
             direction: earlyDir,
@@ -2091,6 +2148,7 @@ export function evaluateLivePattern(
       filterAudit,
       fortyBookAudit,
       microImpulse,
+      forexHoldPlan,
     };
   }
 
@@ -2158,5 +2216,6 @@ export function evaluateLivePattern(
     filterAudit,
     fortyBookAudit,
     microImpulse,
+    forexHoldPlan,
   };
 }

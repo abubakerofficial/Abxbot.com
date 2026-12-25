@@ -62,6 +62,11 @@ export interface LockedTradeCall {
   exitRuleEn?: string;
   exitRuleUr?: string;
   weightedScore?: number;
+  holdLabelEn?: string;
+  holdLabelUr?: string;
+  estimatedHoldMinutes?: number;
+  holdClass?: 'SCALP' | 'INTRADAY' | 'SWING' | 'POSITION_1D';
+  oneMinuteStatus?: 'READY' | 'PULLBACK' | 'OVEREXTENDED' | 'NEUTRAL';
 }
 
 export interface CompletedCycleOutcome {
@@ -544,6 +549,11 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       exitRuleEn: lp.exitRuleEn,
       exitRuleUr: lp.exitRuleUr,
       weightedScore: lp.weightedConsensus?.score,
+      holdLabelEn: lp.forexHoldPlan?.holdLabelEn,
+      holdLabelUr: lp.forexHoldPlan?.holdLabelUr,
+      estimatedHoldMinutes: lp.forexHoldPlan?.estimatedHoldMinutes,
+      holdClass: lp.forexHoldPlan?.holdClass,
+      oneMinuteStatus: lp.forexHoldPlan?.oneMinuteConfirm.status,
     };
 
     return {

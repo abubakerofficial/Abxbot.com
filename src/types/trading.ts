@@ -360,6 +360,9 @@ export interface TradeRecord {
   takeProfit2?: number;
   tp1Hit?: boolean;
   lotSize?: number;
+  holdLabelEn?: string;
+  holdLabelUr?: string;
+  estimatedHoldMinutes?: number;
 }
 
 export interface JournalStats {

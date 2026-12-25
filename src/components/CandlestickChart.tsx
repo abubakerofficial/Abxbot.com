@@ -94,6 +94,9 @@ interface CandlestickChartProps {
   blueprint?: ChartBlueprint | null;
   showMT5Map?: boolean;
   hideMacroTimeframeButtons?: boolean;
+  endingWallPrice?: number | null;
+  holdLabel?: string | null;
+  endingPointTrap?: boolean;
 }
 
 export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickChartProps>(({
@@ -112,6 +115,9 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
   blueprint,
   showMT5Map = true,
   hideMacroTimeframeButtons = false,
+  endingWallPrice = null,
+  holdLabel = null,
+  endingPointTrap = false,
 }, ref) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -220,6 +226,9 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     keyLevels,
     blueprint,
     showMT5Map,
+    endingWallPrice,
+    holdLabel,
+    endingPointTrap,
   });
   latestPropsRef.current = {
     candles,
@@ -238,6 +247,9 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     keyLevels,
     blueprint,
     showMT5Map,
+    endingWallPrice,
+    holdLabel,
+    endingPointTrap,
   };
 
   const smoothedPriceRef = useRef<{ symbol: string; price: number }>({
@@ -363,6 +375,9 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         keyLevels: currKeyLevels,
         blueprint: currBlueprint,
         showMT5Map: drawMT5Map,
+        endingWallPrice: currEndingWall,
+        holdLabel: currHoldLabel,
+        endingPointTrap: currEndingTrap,
       } = latestPropsRef.current;
 
       const canvas = canvasRef.current;
@@ -913,6 +928,40 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
                 boxW >= 82 ? `TP3 +${p.tp3Pips}p` : 'TP3',
                 '#DDD6FE'
               );
+            }
+
+            // Ending-Point / Exhaustion Wall & Long-Hold horizon label on Forex chart
+            if (typeof currEndingWall === 'number' && currEndingWall > 0 && currEndingTrap) {
+              const wallY = priceToY(currEndingWall);
+              if (wallY >= padTop + 6 && wallY <= padTop + priceAreaH - 6) {
+                ctx.strokeStyle = '#F59E0B';
+                ctx.lineWidth = 1.4;
+                ctx.setLineDash([5, 3]);
+                ctx.beginPath();
+                ctx.moveTo(padLeft, wallY);
+                ctx.lineTo(rightEdgeX, wallY);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                const wallLabel = `END WALL ${formatPrice(currEndingWall, currAsset.decimals)}`;
+                ctx.font = '700 8.5px "JetBrains Mono", monospace';
+                const wW = ctx.measureText(wallLabel).width;
+                ctx.fillStyle = 'rgba(120, 53, 15, 0.92)';
+                ctx.fillRect(rightEdgeX - wW - 8, Math.max(padTop + 2, wallY - 12), wW + 6, 12);
+                ctx.fillStyle = '#FDE68A';
+                ctx.textAlign = 'right';
+                ctx.fillText(wallLabel, rightEdgeX - 5, Math.max(padTop + 11, wallY - 3));
+              }
+            }
+            if (currHoldLabel && boxW >= 54) {
+              const holdY = Math.max(padTop + 14, Math.min(padTop + priceAreaH - 18, entryY + (isBuyPlan ? -14 : 14)));
+              ctx.font = '700 8px "JetBrains Mono", monospace';
+              const hTxt = currHoldLabel.slice(0, 18);
+              const hW = ctx.measureText(hTxt).width;
+              ctx.fillStyle = 'rgba(8, 51, 68, 0.9)';
+              ctx.fillRect(rightEdgeX - hW - 8, holdY - 9, hW + 6, 12);
+              ctx.fillStyle = '#67E8F9';
+              ctx.textAlign = 'right';
+              ctx.fillText(hTxt, rightEdgeX - 5, holdY);
             }
 
             // Projected Path Curve / Arrow showing where price is mapped to travel next
