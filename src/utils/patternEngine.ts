@@ -17,6 +17,10 @@ import {
   evaluateForexHoldPlan,
   type ForexHoldPlan,
 } from './forexHoldPlanner';
+import {
+  evaluateSmartMoneyTraps,
+  type SmartMoneyTrapReport,
+} from './smartMoneyTrapEngine';
 import { formatPrice } from './indicators';
 import {
   computeDynamicBookConsensus,
@@ -135,6 +139,7 @@ export interface LivePatternReadout {
   fortyBookAudit?: FortyBookAuditReport;
   microImpulse?: MicroImpulseReport;
   forexHoldPlan?: ForexHoldPlan;
+  smartMoneyTrap?: SmartMoneyTrapReport;
 }
 
 export interface FilterAuditItem {
@@ -1021,8 +1026,24 @@ export function evaluateLivePattern(
           confidence: Math.min(89, Math.max(58, 56 + Math.round(rawEdge * 0.55))),
         })
       : undefined;
+  // Smart-Money Buyer/Seller Footprint & Liquidity Trap Detection (active on chart everywhere; veto/boost in Forex mode)
+  const smartMoneyTrap: SmartMoneyTrapReport | undefined =
+    recentCandles.length >= 12
+      ? evaluateSmartMoneyTraps({
+          candles: recentCandles,
+          currentPrice: technical.currentPrice,
+          ema21: technical.ema21,
+          atr14: technical.atr14 ?? 0,
+          adx: bookBrain?.adx ?? 20,
+          expirySeconds,
+          isCandidateUp,
+          mtfMatrix,
+          isOtcMode,
+        })
+      : undefined;
   const sniperBoost = forexHoldPlan ? forexHoldPlan.oneMinuteConfirm.scoreBoost : 0;
-  const adjustedEdge = Math.max(0, rawEdge + experienceBoost + sniperBoost);
+  const trapBoost = !isOtcMode && smartMoneyTrap ? smartMoneyTrap.scoreBoost : 0;
+  const adjustedEdge = Math.max(0, rawEdge + experienceBoost + sniperBoost + trapBoost);
   const candidateChecks = Math.min(totalChecks, isCandidateUp ? bullChecks : bearChecks);
   const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < (isOtcMode ? 22 : 26);
   const blockedByLossShield = consecutiveLosses >= 4 && candidateChecks < 3;
@@ -1332,6 +1353,7 @@ export function evaluateLivePattern(
   const blockedByCooldown = cooldownStatus.active;
   const blockedByPairMemory = Boolean(pairMemory?.blocked);
   const blockedByEndingPoint = Boolean(!isOtcMode && forexHoldPlan?.endingPointTrap);
+  const blockedBySmartMoneyTrap = Boolean(!isOtcMode && smartMoneyTrap?.opposesCandidate);
 
   const blockedByTrap =
     microTrapBlocked ||
@@ -1339,6 +1361,7 @@ export function evaluateLivePattern(
     sellingIntoOversoldTrap ||
     buyingIntoOverboughtTrap ||
     blockedByEndingPoint ||
+    blockedBySmartMoneyTrap ||
     lowerTfReversal.blocked ||
     counterHtfConflict ||
     counterPrimaryTrendGuard ||
@@ -1485,13 +1508,16 @@ export function evaluateLivePattern(
         sellingIntoOversoldTrap ||
         buyingIntoOverboughtTrap ||
         blockedByEndingPoint ||
+        blockedBySmartMoneyTrap ||
         blockedByDeadRange ||
         blockedByOtcAntiTrap ||
         lowerTfReversal.blocked ||
         bookVetoTriggered
           ? 'BLOCK'
           : 'PASS',
-      detailEn: blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
+      detailEn: blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
+        ? `${smartMoneyTrap.activeTrap.titleEn} (${smartMoneyTrap.activeTrap.strengthPct}%)`
+        : blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
         ? forexHoldPlan.endingPointReasonEn.slice(0, 62)
         : blockedByOtcAntiTrap && qPack?.antiTrapNoteEn
         ? qPack.antiTrapNoteEn
@@ -1506,7 +1532,9 @@ export function evaluateLivePattern(
                 : bookVetoTriggered && bookBrain
                   ? bookBrain.vetoReasonEn.slice(0, 44)
                   : `Clear · RSI ${technical.rsi14.toFixed(0)} · ADX ${(bookBrain?.adx ?? 0).toFixed(1)}`,
-      detailUr: blockedByEndingPoint && forexHoldPlan?.endingPointReasonUr
+      detailUr: blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
+        ? smartMoneyTrap.activeTrap.titleUr
+        : blockedByEndingPoint && forexHoldPlan?.endingPointReasonUr
         ? forexHoldPlan.endingPointReasonUr.slice(0, 58)
         : blockedByOtcAntiTrap && qPack?.antiTrapNoteUr
         ? qPack.antiTrapNoteUr
@@ -1628,6 +1656,25 @@ export function evaluateLivePattern(
           },
         ]
       : []),
+    ...(smartMoneyTrap
+      ? [
+          {
+            id: 'smartmoney',
+            labelEn: 'Buyers / Sellers & Trap Radar',
+            labelUr: 'بائیر / سیلر اور ٹریپ ریڈار',
+            status: (blockedBySmartMoneyTrap
+              ? 'BLOCK'
+              : smartMoneyTrap.activeTrap
+                ? 'PASS'
+                : smartMoneyTrap.longHorizonDirection === 'SIDEWAYS'
+                  ? 'WAIT'
+                  : 'PASS') as FilterAuditItem['status'],
+            detailEn: smartMoneyTrap.forecastSummaryEn,
+            detailUr: smartMoneyTrap.forecastSummaryUr,
+            sourceNote: 'Wyckoff / Liquidity Trap / Demand-Supply',
+          },
+        ]
+      : []),
   ];
 
   if (
@@ -1720,8 +1767,10 @@ export function evaluateLivePattern(
           ? spreadGuard.reasonEn
           : ffFreezeEn
             ? ffFreezeEn
-            : blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
-              ? forexHoldPlan.endingPointReasonEn
+            : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
+              ? `${smartMoneyTrap.activeTrap.titleEn}: ${smartMoneyTrap.activeTrap.reasonEn}`
+              : blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
+                ? forexHoldPlan.endingPointReasonEn
               : bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonEn
       : mtfConflictEn
@@ -1778,8 +1827,10 @@ export function evaluateLivePattern(
           ? spreadGuard.reasonUr
           : ffFreezeUr
             ? ffFreezeUr
-            : blockedByEndingPoint && forexHoldPlan?.endingPointReasonUr
-              ? forexHoldPlan.endingPointReasonUr
+            : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
+              ? `${smartMoneyTrap.activeTrap.titleUr}: ${smartMoneyTrap.activeTrap.reasonUr}`
+              : blockedByEndingPoint && forexHoldPlan?.endingPointReasonUr
+                ? forexHoldPlan.endingPointReasonUr
               : bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonUr
       : mtfConflictUr
@@ -1898,6 +1949,7 @@ export function evaluateLivePattern(
       fortyBookAudit,
       microImpulse,
       forexHoldPlan,
+      smartMoneyTrap,
       preAlert: canEarlyWarn && !blockedByCooldown
         ? {
             direction: earlyDir,
@@ -2149,6 +2201,7 @@ export function evaluateLivePattern(
       fortyBookAudit,
       microImpulse,
       forexHoldPlan,
+      smartMoneyTrap,
     };
   }
 
@@ -2217,5 +2270,6 @@ export function evaluateLivePattern(
     fortyBookAudit,
     microImpulse,
     forexHoldPlan,
+    smartMoneyTrap,
   };
 }

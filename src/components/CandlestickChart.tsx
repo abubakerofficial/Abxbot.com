@@ -19,6 +19,7 @@ import {
 } from '../utils/chartViewport';
 import { formatFeedBadgeInfo, type FeedSourceType } from '../utils/exnessBridge';
 import type { ChartBlueprint } from '../utils/chartBlueprint';
+import type { SmartMoneyTrapReport } from '../utils/smartMoneyTrapEngine';
 import { calculateBollingerBands, calculateEMA, formatPrice, formatSignedCurrency } from '../utils/indicators';
 import { getIntervalStepSeconds } from '../utils/marketFeed';
 
@@ -97,6 +98,7 @@ interface CandlestickChartProps {
   endingWallPrice?: number | null;
   holdLabel?: string | null;
   endingPointTrap?: boolean;
+  smartMoneyTrap?: SmartMoneyTrapReport | null;
 }
 
 export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickChartProps>(({
@@ -118,6 +120,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
   endingWallPrice = null,
   holdLabel = null,
   endingPointTrap = false,
+  smartMoneyTrap = null,
 }, ref) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -229,6 +232,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     endingWallPrice,
     holdLabel,
     endingPointTrap,
+    smartMoneyTrap,
   });
   latestPropsRef.current = {
     candles,
@@ -250,6 +254,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     endingWallPrice,
     holdLabel,
     endingPointTrap,
+    smartMoneyTrap,
   };
 
   const smoothedPriceRef = useRef<{ symbol: string; price: number }>({
@@ -378,6 +383,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         endingWallPrice: currEndingWall,
         holdLabel: currHoldLabel,
         endingPointTrap: currEndingTrap,
+        smartMoneyTrap: currSmartMoneyTrap,
       } = latestPropsRef.current;
 
       const canvas = canvasRef.current;
@@ -659,6 +665,81 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
                 ctx.fillText(`${spec.label} ${formatPrice(spec.value, currAsset.decimals)}`, padLeft + 4, textY);
                 placedLeftLabelYs.push(textY);
               }
+            }
+          }
+
+          // Institutional Buyers / Sellers Zones & Retail Trap Sweep Marker
+          if (currSmartMoneyTrap && visibleCandles.length >= 6) {
+            const firstVisTime = visibleCandles[0].time;
+            const findTrapTimeX = (t: number): number => {
+              let best = 0;
+              for (let i = 0; i < visibleCandles.length; i++) {
+                if (visibleCandles[i].time <= t) best = i;
+                else break;
+              }
+              return indexToX(best);
+            };
+            const drawFootprintZone = (
+              zone: NonNullable<SmartMoneyTrapReport['buyerZone']>,
+              isBuyer: boolean
+            ) => {
+              const xStart = zone.time <= firstVisTime ? padLeft : findTrapTimeX(zone.time);
+              const yTop = Math.max(padTop + 2, Math.min(padTop + priceAreaH - 4, priceToY(zone.high)));
+              const yBot = Math.max(padTop + 2, Math.min(padTop + priceAreaH - 4, priceToY(zone.low)));
+              const yBox = Math.min(yTop, yBot);
+              const h = Math.max(6, Math.abs(yBot - yTop));
+              const wBox = Math.max(20, width - padRight - xStart);
+              ctx.fillStyle = isBuyer ? 'rgba(16, 185, 129, 0.12)' : 'rgba(244, 63, 94, 0.12)';
+              ctx.fillRect(xStart, yBox, wBox, h);
+              ctx.strokeStyle = isBuyer ? 'rgba(52, 211, 153, 0.55)' : 'rgba(251, 113, 133, 0.55)';
+              ctx.lineWidth = 1;
+              ctx.setLineDash([4, 3]);
+              ctx.strokeRect(xStart, yBox, wBox, h);
+              ctx.setLineDash([]);
+              const zText = isBuyer ? `BUYERS ${zone.strengthPct}%` : `SELLERS ${zone.strengthPct}%`;
+              ctx.font = '700 8px "JetBrains Mono", monospace';
+              const zW = ctx.measureText(zText).width;
+              const zLabelX = Math.max(padLeft + 4, Math.min(xStart, width - padRight - zW - 150));
+              const zLabelY = isBuyer ? Math.min(padTop + priceAreaH - 12, yBox + h - 2) : Math.max(padTop + 10, yBox + 9);
+              ctx.fillStyle = isBuyer ? 'rgba(6, 78, 59, 0.88)' : 'rgba(136, 19, 55, 0.88)';
+              ctx.fillRect(zLabelX - 2, zLabelY - 8, zW + 5, 11);
+              ctx.fillStyle = isBuyer ? '#6EE7B7' : '#FDA4AF';
+              ctx.textAlign = 'left';
+              ctx.fillText(zText, zLabelX, zLabelY);
+            };
+            if (currSmartMoneyTrap.buyerZone) {
+              drawFootprintZone(currSmartMoneyTrap.buyerZone, true);
+            }
+            if (currSmartMoneyTrap.sellerZone) {
+              drawFootprintZone(currSmartMoneyTrap.sellerZone, false);
+            }
+            if (currSmartMoneyTrap.activeTrap) {
+              const tr = currSmartMoneyTrap.activeTrap;
+              const tx = Math.max(padLeft + 26, Math.min(width - padRight - 26, findTrapTimeX(tr.time)));
+              const tyRaw = priceToY(tr.trapPrice);
+              const isBullishReversal = tr.expectedDirection === 'UP';
+              const ty = Math.max(
+                padTop + 14,
+                Math.min(padTop + priceAreaH - 14, isBullishReversal ? tyRaw + 12 : tyRaw - 12)
+              );
+              const badgeTxt =
+                tr.kind === 'BEAR_TRAP'
+                  ? 'BEAR TRAP ↑'
+                  : tr.kind === 'BULL_TRAP'
+                    ? 'BULL TRAP ↓'
+                    : tr.expectedDirection === 'UP'
+                      ? 'FAKEOUT ↑'
+                      : 'FAKEOUT ↓';
+              ctx.font = '800 8.5px "JetBrains Mono", monospace';
+              const bw = ctx.measureText(badgeTxt).width + 10;
+              ctx.fillStyle = isBullishReversal ? 'rgba(6, 78, 59, 0.94)' : 'rgba(136, 19, 55, 0.94)';
+              ctx.strokeStyle = isBullishReversal ? '#34D399' : '#FB7185';
+              ctx.lineWidth = 1.1;
+              ctx.fillRect(tx - bw / 2, ty - 7, bw, 14);
+              ctx.strokeRect(tx - bw / 2, ty - 7, bw, 14);
+              ctx.fillStyle = isBullishReversal ? '#A7F3D0' : '#FECDD3';
+              ctx.textAlign = 'center';
+              ctx.fillText(badgeTxt, tx, ty + 3);
             }
           }
 

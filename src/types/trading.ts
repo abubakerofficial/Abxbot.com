@@ -363,6 +363,8 @@ export interface TradeRecord {
   holdLabelEn?: string;
   holdLabelUr?: string;
   estimatedHoldMinutes?: number;
+  forecastSummaryEn?: string;
+  forecastSummaryUr?: string;
 }
 
 export interface JournalStats {

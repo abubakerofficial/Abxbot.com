@@ -1243,6 +1243,34 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 </span>
               ) : null}
             </div>
+            {!isMarketClosed && forexOnlyMode && (lockedCall?.forecastSummaryEn || livePattern?.smartMoneyTrap?.forecastSummaryEn) && (
+              <div
+                data-testid="active-forecast-strip"
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`mt-1 flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px] font-semibold leading-snug ${
+                  (livePattern?.smartMoneyTrap?.longHorizonDirection === 'UP' ||
+                    lockedCall?.direction === 'UP')
+                    ? 'text-emerald-300'
+                    : (livePattern?.smartMoneyTrap?.longHorizonDirection === 'DOWN' ||
+                        lockedCall?.direction === 'DOWN')
+                      ? 'text-rose-300'
+                      : 'text-slate-300'
+                } ${lang === 'ur' ? 'urdu-text' : ''}`}
+              >
+                {(lockedCall?.trapTitleEn || livePattern?.smartMoneyTrap?.activeTrap?.titleEn) && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/55 text-amber-200 font-mono text-[9px] font-extrabold whitespace-nowrap">
+                    {lang === 'ur'
+                      ? lockedCall?.trapTitleUr ?? livePattern?.smartMoneyTrap?.activeTrap?.titleUr
+                      : lockedCall?.trapTitleEn ?? livePattern?.smartMoneyTrap?.activeTrap?.titleEn}
+                  </span>
+                )}
+                <span>
+                  {lang === 'ur'
+                    ? lockedCall?.forecastSummaryUr ?? livePattern?.smartMoneyTrap?.forecastSummaryUr
+                    : lockedCall?.forecastSummaryEn ?? livePattern?.smartMoneyTrap?.forecastSummaryEn}
+                </span>
+              </div>
+            )}
 
             {/* Always-Visible ENTRY / EXIT / END Clock Strip right under the live timer */}
             {!isMarketClosed && (activeTrade || (cyclePhase === 'LOCKED' && lockedCall)) && (() => {

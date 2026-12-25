@@ -67,6 +67,10 @@ export interface LockedTradeCall {
   estimatedHoldMinutes?: number;
   holdClass?: 'SCALP' | 'INTRADAY' | 'SWING' | 'POSITION_1D';
   oneMinuteStatus?: 'READY' | 'PULLBACK' | 'OVEREXTENDED' | 'NEUTRAL';
+  forecastSummaryEn?: string;
+  forecastSummaryUr?: string;
+  trapTitleEn?: string;
+  trapTitleUr?: string;
 }
 
 export interface CompletedCycleOutcome {
@@ -554,6 +558,10 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       estimatedHoldMinutes: lp.forexHoldPlan?.estimatedHoldMinutes,
       holdClass: lp.forexHoldPlan?.holdClass,
       oneMinuteStatus: lp.forexHoldPlan?.oneMinuteConfirm.status,
+      forecastSummaryEn: lp.smartMoneyTrap?.forecastSummaryEn,
+      forecastSummaryUr: lp.smartMoneyTrap?.forecastSummaryUr,
+      trapTitleEn: lp.smartMoneyTrap?.activeTrap?.titleEn,
+      trapTitleUr: lp.smartMoneyTrap?.activeTrap?.titleUr,
     };
 
     return {

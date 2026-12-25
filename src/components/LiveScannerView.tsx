@@ -919,6 +919,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               endingWallPrice={isForexMode ? livePattern?.forexHoldPlan?.endingPointWallPrice ?? null : null}
               holdLabel={isForexMode ? livePattern?.forexHoldPlan?.holdLabelEn ?? null : null}
               endingPointTrap={Boolean(isForexMode && livePattern?.forexHoldPlan?.endingPointTrap)}
+              smartMoneyTrap={isForexMode ? livePattern?.smartMoneyTrap ?? null : null}
             />
           )}
 
@@ -2282,6 +2283,70 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                               : lang === 'ur'
                                 ? livePattern.forexHoldPlan.lotHintUr
                                 : livePattern.forexHoldPlan.lotHintEn}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Institutional Buyers / Sellers Footprint, Trap Radar & Long-Horizon Forecast */}
+                      {livePattern?.smartMoneyTrap && (
+                        <div
+                          data-testid="smart-money-trap-panel"
+                          dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                          className={`mt-1.5 p-2 rounded-md border text-[10px] font-sans space-y-1.5 ${
+                            livePattern.smartMoneyTrap.activeTrap
+                              ? livePattern.smartMoneyTrap.activeTrap.expectedDirection === 'UP'
+                                ? 'bg-emerald-950/35 border-emerald-400/55 text-emerald-100'
+                                : 'bg-rose-950/35 border-rose-400/55 text-rose-100'
+                              : 'bg-slate-900/70 border-slate-700/70 text-slate-100'
+                          } ${lang === 'ur' ? 'urdu-text' : ''}`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[9.5px]">
+                            <span className="font-bold text-emerald-300">
+                              {lang === 'ur' ? 'بائیر' : 'BUYERS'} {livePattern.smartMoneyTrap.buyerPressurePct}%
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-bold border text-[8.5px] ${
+                                livePattern.smartMoneyTrap.activeTrap
+                                  ? livePattern.smartMoneyTrap.activeTrap.expectedDirection === 'UP'
+                                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                                    : 'bg-rose-500/20 border-rose-400/60 text-rose-200'
+                                  : 'bg-slate-800 border-slate-600 text-slate-300'
+                              }`}
+                            >
+                              {livePattern.smartMoneyTrap.activeTrap
+                                ? lang === 'ur'
+                                  ? livePattern.smartMoneyTrap.activeTrap.kind === 'BEAR_TRAP'
+                                    ? 'بیئر ٹریپ ↑'
+                                    : livePattern.smartMoneyTrap.activeTrap.kind === 'BULL_TRAP'
+                                      ? 'بل ٹریپ ↓'
+                                      : 'فیک بریک آؤٹ'
+                                  : livePattern.smartMoneyTrap.activeTrap.kind.replace('_', ' ')
+                                : lang === 'ur'
+                                  ? 'کوئی ٹریپ نہیں'
+                                  : 'NO TRAP'}
+                            </span>
+                            <span className="font-bold text-rose-300">
+                              {lang === 'ur' ? 'سیلر' : 'SELLERS'} {livePattern.smartMoneyTrap.sellerPressurePct}%
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-rose-500/35 overflow-hidden flex">
+                            <div
+                              className="h-full bg-emerald-400 transition-all duration-300"
+                              style={{ width: `${livePattern.smartMoneyTrap.buyerPressurePct}%` }}
+                            />
+                          </div>
+                          <div
+                            className={`text-[10px] font-semibold leading-snug ${
+                              livePattern.smartMoneyTrap.longHorizonDirection === 'UP'
+                                ? 'text-emerald-200'
+                                : livePattern.smartMoneyTrap.longHorizonDirection === 'DOWN'
+                                  ? 'text-rose-200'
+                                  : 'text-slate-300'
+                            }`}
+                          >
+                            {lang === 'ur'
+                              ? livePattern.smartMoneyTrap.forecastSummaryUr
+                              : livePattern.smartMoneyTrap.forecastSummaryEn}
                           </div>
                         </div>
                       )}
