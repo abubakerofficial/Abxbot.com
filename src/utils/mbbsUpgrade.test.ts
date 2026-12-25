@@ -38,14 +38,15 @@ function makeBullTech(): TechnicalSummary {
   };
 }
 
-test('TRADING_BOOKS library contains all 40 institutional MBBS books with unique IDs', () => {
-  assert.equal(TRADING_BOOKS.length, 40);
+test('TRADING_BOOKS library contains all 41 institutional MBBS books with unique IDs', () => {
+  assert.equal(TRADING_BOOKS.length, 41);
   const uniqueIds = new Set(TRADING_BOOKS.map((b) => b.id));
-  assert.equal(uniqueIds.size, 40);
+  assert.equal(uniqueIds.size, 41);
   assert.ok(TRADING_BOOKS.some((b) => b.id === 'donnelly-alpha-trader'));
   assert.ok(TRADING_BOOKS.some((b) => b.id === 'chan-quantitative'));
   assert.ok(TRADING_BOOKS.some((b) => b.id === 'oneil-canslim'));
   assert.ok(TRADING_BOOKS.some((b) => b.id === 'hougaard-best-loser-wins'));
+  assert.ok(TRADING_BOOKS.some((b) => b.id === 'seiden-supply-demand'));
 });
 
 test('parseForexFactoryCalendar strictly ignores past news and focuses only on upcoming events', () => {
@@ -179,9 +180,9 @@ test('buildVoiceAnnouncement announces Well, start trade now! on locked ENTRY in
   assert.match(urOtc, /Well, start trade now!/i);
 });
 
-test('BOOK_EXECUTION_MODULE_MAP maps all 40/40 TRADING_BOOKS to executable TypeScript modules', async () => {
+test('BOOK_EXECUTION_MODULE_MAP maps all 41/41 TRADING_BOOKS to executable TypeScript modules', async () => {
   const { BOOK_EXECUTION_MODULE_MAP } = await import('./fortyBookEngine');
-  assert.equal(Object.keys(BOOK_EXECUTION_MODULE_MAP).length, 40);
+  assert.equal(Object.keys(BOOK_EXECUTION_MODULE_MAP).length, 41);
   for (const book of TRADING_BOOKS) {
     assert.ok(
       BOOK_EXECUTION_MODULE_MAP[book.id] && BOOK_EXECUTION_MODULE_MAP[book.id].length > 5,
@@ -233,8 +234,8 @@ test('evaluateFortyBookKnowledge detects Kangaroo Tail, Z-Score mean reversion, 
     isCandidateUp: true,
   });
 
-  assert.equal(report.totalLibraryBooks, 40);
-  assert.equal(report.mappedBooksCount, 40);
+  assert.equal(report.totalLibraryBooks, 41);
+  assert.equal(report.mappedBooksCount, 41);
   assert.equal(report.checks.length, 8);
   const kangaroo = report.checks.find((c) => c.bookId === 'nekritin-naked-forex');
   assert.equal(kangaroo?.status, 'PASS');
@@ -306,8 +307,9 @@ test('evaluateFortyBookKnowledge detects Kangaroo Tail, Z-Score mean reversion, 
     undefined,
     { operatingMode: 'forex' }
   );
-  assert.equal(readout?.fortyBookAudit?.mappedBooksCount, 40);
+  assert.equal(readout?.fortyBookAudit?.mappedBooksCount, 41);
   assert.equal(readout?.fortyBookAudit?.checks.length, 8);
+  assert.equal(readout?.samSeiden?.bookNumber, 41);
 });
 
 test('All Exness pairs from user screenshots exist in QUOTEX_ASSETS with proper Exness mapping & 24/7 Gold support', async () => {

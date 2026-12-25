@@ -50,7 +50,7 @@ const OTC_STRATEGIES = [
 
 const TWELVE_FILTERS = [
   '1. Operating Mode (Forex Real vs OTC Isolated)',
-  '2. 40-Book MBBS Consensus Score (0–100)',
+  '2. 41-Book MBBS Consensus Score (0–100)',
   '3. Trend & Structure (EMA 9/21/50 + HH/HL)',
   '4. Candle Anatomy (31 Nison / Al Brooks Patterns)',
   '5. 16 Mode-Specific Strategy Votes',

@@ -25,6 +25,10 @@ import {
   evaluateIctSmcSuite,
   type IctSmcSuiteReport,
 } from './ictSmcSuiteEngine';
+import {
+  evaluateSamSeidenZones,
+  type SamSeidenReport,
+} from './samSeidenZoneEngine';
 import { formatPrice } from './indicators';
 import {
   computeDynamicBookConsensus,
@@ -145,6 +149,7 @@ export interface LivePatternReadout {
   forexHoldPlan?: ForexHoldPlan;
   smartMoneyTrap?: SmartMoneyTrapReport;
   ictSuite?: IctSmcSuiteReport;
+  samSeiden?: SamSeidenReport;
 }
 
 export interface FilterAuditItem {
@@ -859,7 +864,7 @@ export function evaluateLivePattern(
     }
   }
 
-  // Check 13: 40-Book MBBS Live Execution Audit (8 Modern Master Book Quantitative Rules)
+  // Check 13: 41-Book MBBS Live Execution Audit (Modern Master Book Quantitative Rules + Sam Seiden Book #41)
   const fortyBookAudit = evaluateFortyBookKnowledge({
     candles: recentCandles,
     technical,
@@ -868,17 +873,38 @@ export function evaluateLivePattern(
     isCandidateUp: bullScore >= bearScore,
     hasHighImpactLiveNews: Boolean(!isOtcMode && effectiveIntel?.newsTarget?.mode === 'LIVE_TARGET'),
   });
+  const samSeiden: SamSeidenReport | undefined =
+    recentCandles.length >= 10
+      ? evaluateSamSeidenZones({
+          candles: recentCandles,
+          timeframe,
+          currentPrice: technical.currentPrice,
+          atr14: technical.atr14 ?? 0,
+        })
+      : undefined;
   if (fortyBookAudit.bullBoost > 0) {
     bullScore += Math.min(10, fortyBookAudit.bullBoost);
     bullReasons.push(
-      fortyBookAudit.activeSignalsEn[0] ?? `40-Book MBBS +${Math.min(10, fortyBookAudit.bullBoost)}`
+      fortyBookAudit.activeSignalsEn[0] ?? `41-Book MBBS +${Math.min(10, fortyBookAudit.bullBoost)}`
     );
   }
   if (fortyBookAudit.bearBoost > 0) {
     bearScore += Math.min(10, fortyBookAudit.bearBoost);
     bearReasons.push(
-      fortyBookAudit.activeSignalsEn[0] ?? `40-Book MBBS +${Math.min(10, fortyBookAudit.bearBoost)}`
+      fortyBookAudit.activeSignalsEn[0] ?? `41-Book MBBS +${Math.min(10, fortyBookAudit.bearBoost)}`
     );
+  }
+  if (samSeiden && samSeiden.bullBoost !== 0) {
+    bullScore = Math.max(0, bullScore + samSeiden.bullBoost);
+    if (samSeiden.bestDemand?.priceAtZone) {
+      bullReasons.push(samSeiden.bestDemand.shortTagEn);
+    }
+  }
+  if (samSeiden && samSeiden.bearBoost !== 0) {
+    bearScore = Math.max(0, bearScore + samSeiden.bearBoost);
+    if (samSeiden.bestSupply?.priceAtZone) {
+      bearReasons.push(samSeiden.bestSupply.shortTagEn);
+    }
   }
 
   // Personal Profit/Loss Experience Memory (Mark Douglas & Live Journal Adaptation)
@@ -1464,12 +1490,12 @@ export function evaluateLivePattern(
     },
     {
       id: 'weighted',
-      labelEn: `40-Book MBBS Score`,
-      labelUr: `40 کتابوں کا MBBS اسکور`,
+      labelEn: `41-Book MBBS Score`,
+      labelUr: `41 کتابوں کا MBBS اسکور`,
       status: blockedByWeightedThreshold ? 'WAIT' : 'PASS',
       detailEn: `${weightedConsensus.score}/100 (min ${minWeightedScore}) · ${weightedConsensus.tier}`,
       detailUr: `${weightedConsensus.score}/100 (حد ${minWeightedScore}) · ${weightedConsensus.tier}`,
-      sourceNote: `${fortyBookAudit.mappedBooksCount}/${fortyBookAudit.totalLibraryBooks} Live · ${weightedConsensus.dominantBooks.slice(0, 2).join(', ') || '40 Books Active'}`,
+      sourceNote: `${fortyBookAudit.mappedBooksCount}/${fortyBookAudit.totalLibraryBooks} Live · ${weightedConsensus.dominantBooks.slice(0, 2).join(', ') || '41 Books Active'}`,
     },
     {
       id: 'chain-1m-1h',
@@ -1740,6 +1766,23 @@ export function evaluateLivePattern(
               ? ictSuite.biasReasonUr
               : `${ictSuite.autoPlaybook.titleUr} · ${ictSuite.autoPlaybook.targetLabelUr}`,
             sourceNote: `AUTO: ${ictSuite.autoPlaybook.titleEn}`,
+          },
+        ]
+      : []),
+    ...(samSeiden
+      ? [
+          {
+            id: 'sam_seiden_b41',
+            labelEn: 'Book #41: Sam Seiden S&D Zones',
+            labelUr: 'کتاب #41: سیم سیڈن S&D زونز',
+            status: (samSeiden.activeZone?.freshness === 'WEAK_TESTED'
+              ? 'WAIT'
+              : samSeiden.activeZone?.freshness === 'FRESH'
+                ? 'PASS'
+                : 'PASS') as FilterAuditItem['status'],
+            detailEn: samSeiden.summaryEn,
+            detailUr: samSeiden.summaryUr,
+            sourceNote: 'RBR/DBR Demand · DBD/RBD Supply · Fresh vs Tested',
           },
         ]
       : []),
@@ -2027,6 +2070,7 @@ export function evaluateLivePattern(
       forexHoldPlan,
       smartMoneyTrap,
       ictSuite,
+      samSeiden,
       preAlert: canEarlyWarn && !blockedByCooldown
         ? {
             direction: earlyDir,
@@ -2232,8 +2276,8 @@ export function evaluateLivePattern(
       headlineUr: isConfirmed
         ? `کنفرم ٹریڈ — اگلے ${expiryLabelUr} میں اپ (UP) جائے گی (${checksPassed}/${totalChecks})`
         : `اگلے ${expiryLabelUr} میں اپ (UP) کا امکان (${checksPassed}/${totalChecks})`,
-      reasonEn: `Next-${expiryLabel} UP forecast on ${assetName}${bookTagEn}: ${topFactors.join(' · ')}.`,
-      reasonUr: `${assetName} اگلے ${expiryLabelUr} میں اوپر (UP) جانے کے مضبوط آثار${bookTagUr}: ${primary.nameUr} اور ${topFactors.length} بک فلٹرز ایک ساتھ کنفرم ہیں۔`,
+      reasonEn: `Next-${expiryLabel} UP forecast on ${assetName}${bookTagEn}: ${topFactors.join(' · ')}${samSeiden?.bestDemand ? ` · ${samSeiden.bestDemand.labelEn} (${samSeiden.bestDemand.pattern}, Proximal ${formatPrice(samSeiden.bestDemand.proximalLine, technical.currentPrice >= 100 ? 2 : 5)})` : ''}.`,
+      reasonUr: `${assetName} اگلے ${expiryLabelUr} میں اوپر (UP) جانے کے مضبوط آثار${bookTagUr}: ${primary.nameUr} اور ${topFactors.length} بک فلٹرز ایک ساتھ کنفرم ہیں${samSeiden?.bestDemand ? ` · ${samSeiden.bestDemand.labelUr} (${samSeiden.bestDemand.pattern})` : ''}۔`,
       experienceNoteEn,
       experienceNoteUr,
       factorsAligned: topFactors,
@@ -2280,6 +2324,7 @@ export function evaluateLivePattern(
       forexHoldPlan,
       smartMoneyTrap,
       ictSuite,
+      samSeiden,
     };
   }
 
@@ -2302,8 +2347,8 @@ export function evaluateLivePattern(
     headlineUr: isConfirmed
       ? `کنفرم ٹریڈ — اگلے ${expiryLabelUr} میں ڈاؤن (DOWN) جائے گی (${checksPassed}/${totalChecks})`
       : `اگلے ${expiryLabelUr} میں ڈاؤن (DOWN) کا امکان (${checksPassed}/${totalChecks})`,
-    reasonEn: `Next-${expiryLabel} DOWN forecast on ${assetName}${bookTagEn}: ${topFactors.join(' · ')}.`,
-    reasonUr: `${assetName} اگلے ${expiryLabelUr} میں نیچے (DOWN) جانے کے مضبوط آثار${bookTagUr}: ${primary.nameUr} اور ${topFactors.length} بک فلٹرز ایک ساتھ کنفرم ہیں۔`,
+    reasonEn: `Next-${expiryLabel} DOWN forecast on ${assetName}${bookTagEn}: ${topFactors.join(' · ')}${samSeiden?.bestSupply ? ` · ${samSeiden.bestSupply.labelEn} (${samSeiden.bestSupply.pattern}, Proximal ${formatPrice(samSeiden.bestSupply.proximalLine, technical.currentPrice >= 100 ? 2 : 5)})` : ''}.`,
+    reasonUr: `${assetName} اگلے ${expiryLabelUr} میں نیچے (DOWN) جانے کے مضبوط آثار${bookTagUr}: ${primary.nameUr} اور ${topFactors.length} بک فلٹرز ایک ساتھ کنفرم ہیں${samSeiden?.bestSupply ? ` · ${samSeiden.bestSupply.labelUr} (${samSeiden.bestSupply.pattern})` : ''}۔`,
     experienceNoteEn,
     experienceNoteUr,
     factorsAligned: topFactors,
@@ -2350,5 +2395,6 @@ export function evaluateLivePattern(
     forexHoldPlan,
     smartMoneyTrap,
     ictSuite,
+    samSeiden,
   };
 }

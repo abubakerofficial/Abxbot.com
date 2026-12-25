@@ -931,6 +931,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               endingPointTrap={Boolean(isForexMode && livePattern?.forexHoldPlan?.endingPointTrap)}
               smartMoneyTrap={isForexMode ? livePattern?.smartMoneyTrap ?? null : null}
               ictSuite={isForexMode ? livePattern?.ictSuite ?? null : null}
+              samSeiden={livePattern?.samSeiden ?? null}
             />
           )}
 
@@ -1015,6 +1016,28 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                         : chartBlueprint.activeZoneTouch.noteEn}
                     </span>
                   )}
+                  {livePattern?.samSeiden && (livePattern.samSeiden.activeZone || livePattern.samSeiden.bestDemand || livePattern.samSeiden.bestSupply) && (() => {
+                    const sd = livePattern.samSeiden!;
+                    const z = sd.activeZone ?? (sd.bestDemand?.freshness === 'FRESH' ? sd.bestDemand : sd.bestSupply?.freshness === 'FRESH' ? sd.bestSupply : sd.bestDemand ?? sd.bestSupply);
+                    if (!z) return null;
+                    return (
+                      <span
+                        data-testid="sam-seiden-blueprint-pill"
+                        title={lang === 'ur' ? z.reasonUr : z.reasonEn}
+                        className={`px-1.5 py-0.5 rounded-[3px] font-mono text-[9.5px] font-extrabold shrink-0 border ${
+                          z.type === 'DEMAND'
+                            ? z.freshness === 'FRESH'
+                              ? 'bg-emerald-950/85 border-emerald-400/70 text-emerald-200'
+                              : 'bg-emerald-950/40 border-emerald-500/35 text-emerald-300'
+                            : z.freshness === 'FRESH'
+                              ? 'bg-rose-950/85 border-rose-400/70 text-rose-200'
+                              : 'bg-rose-950/40 border-rose-500/35 text-rose-300'
+                        } ${lang === 'ur' ? 'urdu-text' : ''}`}
+                      >
+                        B41 · {lang === 'ur' ? `${z.labelUr} (${z.pattern})` : `${z.labelEn} · ${z.pattern}`}
+                      </span>
+                    );
+                  })()}
                 </div>
                 {newsReaction.status !== 'NONE' && (
                   <button

@@ -691,6 +691,24 @@ export const TRADING_BOOKS: TradingBook[] = [
     ],
     signalBiasNote: 'Harmonize trade duration, volatility regime, and market-mode isolation.',
   },
+  {
+    id: 'seiden-supply-demand',
+    title: 'Supply & Demand Trading',
+    author: 'Sam Seiden',
+    year: 2012,
+    category: 'Smart Money',
+    corePhilosophyEn:
+      'Price turns violently where institutional unfilled buy and sell orders remain trapped inside compact base candles (RBR, DBR, DBD, RBD). Fresh unmitigated bases with explosive departures offer the highest-probability risk/reward entries.',
+    corePhilosophyUr:
+      'مارکیٹ وہیں سے تیزی سے پلٹتی ہے جہاں بڑے اداروں کے باقی آرڈرز (Unfilled Orders) کمپیکٹ بیس کینڈلز (RBR/DBR/DBD/RBD) میں چھپے ہوں۔ صرف تازہ (Fresh) اور طاقتور اخراج والے زون سب سے مضبوط ہوتے ہیں۔',
+    keyRules: [
+      'Trade only clean Demand (RBR, DBR) and Supply (DBD, RBD) base zones.',
+      'Prioritize Fresh (0-test unmitigated) zones; downgrade zones tested 2 or more times as weak.',
+      'Require explosive Strong Departure candles (imbalance/FVG) immediately leaving the base.',
+      'Enter at the Proximal Line (inner edge) and place a tight SL outside the Distal Line (outer edge).',
+    ],
+    signalBiasNote: 'Favor fresh RBR/DBR Demand and DBD/RBD Supply bases with explosive departure and proximal/distal risk framing.',
+  },
 ];
 
 export const DEFAULT_ACTIVE_BOOK_IDS = TRADING_BOOKS.map((b) => b.id);

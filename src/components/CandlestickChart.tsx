@@ -21,6 +21,7 @@ import { formatFeedBadgeInfo, type FeedSourceType } from '../utils/exnessBridge'
 import type { ChartBlueprint } from '../utils/chartBlueprint';
 import type { SmartMoneyTrapReport } from '../utils/smartMoneyTrapEngine';
 import type { IctSmcSuiteReport } from '../utils/ictSmcSuiteEngine';
+import type { SamSeidenReport } from '../utils/samSeidenZoneEngine';
 import { calculateBollingerBands, calculateEMA, formatPrice, formatSignedCurrency } from '../utils/indicators';
 import { getIntervalStepSeconds } from '../utils/marketFeed';
 
@@ -101,6 +102,7 @@ interface CandlestickChartProps {
   endingPointTrap?: boolean;
   smartMoneyTrap?: SmartMoneyTrapReport | null;
   ictSuite?: IctSmcSuiteReport | null;
+  samSeiden?: SamSeidenReport | null;
 }
 
 export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickChartProps>(({
@@ -124,6 +126,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
   endingPointTrap = false,
   smartMoneyTrap = null,
   ictSuite = null,
+  samSeiden = null,
 }, ref) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -237,6 +240,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     endingPointTrap,
     smartMoneyTrap,
     ictSuite,
+    samSeiden,
   });
   latestPropsRef.current = {
     candles,
@@ -260,6 +264,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     endingPointTrap,
     smartMoneyTrap,
     ictSuite,
+    samSeiden,
   };
 
   const smoothedPriceRef = useRef<{ symbol: string; price: number }>({
@@ -390,6 +395,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         endingPointTrap: currEndingTrap,
         smartMoneyTrap: currSmartMoneyTrap,
         ictSuite: currIctSuite,
+        samSeiden: currSamSeiden,
       } = latestPropsRef.current;
 
       const canvas = canvasRef.current;
@@ -781,6 +787,83 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
                   : Math.max(padTop + 12, oyRaw - 14);
               ctx.fillStyle = o.side === 'BUYER' ? '#10B981' : '#F43F5E';
               ctx.fillText(o.label, ox, oy);
+            }
+          }
+
+          // Book #41: Sam Seiden Supply & Demand Base Zones (FRESH / TESTED / WEAK) with Proximal & Distal edges
+          if (currSamSeiden && visibleCandles.length >= 6) {
+            const firstVisT = visibleCandles[0].time;
+            const sdTimeToX = (t: number): number => {
+              let best = 0;
+              for (let i = 0; i < visibleCandles.length; i++) {
+                if (visibleCandles[i].time <= t) best = i;
+                else break;
+              }
+              return indexToX(best);
+            };
+            const sdZones = [
+              ...(currSamSeiden.bestDemand ? [currSamSeiden.bestDemand] : []),
+              ...(currSamSeiden.bestSupply ? [currSamSeiden.bestSupply] : []),
+            ];
+            for (const z of sdZones) {
+              const xStart = z.baseStartTime <= firstVisT ? padLeft : sdTimeToX(z.baseStartTime);
+              const xEnd = width - padRight;
+              const yProx = Math.max(padTop + 2, Math.min(padTop + priceAreaH - 4, priceToY(z.proximalLine)));
+              const yDist = Math.max(padTop + 2, Math.min(padTop + priceAreaH - 4, priceToY(z.distalLine)));
+              const yTop = Math.min(yProx, yDist);
+              const boxH = Math.max(6, Math.abs(yDist - yProx));
+              const isDemand = z.type === 'DEMAND';
+              const isFresh = z.freshness === 'FRESH';
+              const isWeak = z.freshness === 'WEAK_TESTED';
+
+              // Transparent shaded institutional order zone
+              ctx.fillStyle = isDemand
+                ? isFresh
+                  ? 'rgba(16, 185, 129, 0.14)'
+                  : isWeak
+                    ? 'rgba(16, 185, 129, 0.05)'
+                    : 'rgba(16, 185, 129, 0.09)'
+                : isFresh
+                  ? 'rgba(244, 63, 94, 0.14)'
+                  : isWeak
+                    ? 'rgba(244, 63, 94, 0.05)'
+                    : 'rgba(244, 63, 94, 0.09)';
+              ctx.fillRect(xStart, yTop, Math.max(24, xEnd - xStart), boxH);
+
+              // Solid Proximal Line (Entry Edge)
+              ctx.strokeStyle = isDemand
+                ? isFresh
+                  ? 'rgba(52, 211, 153, 0.8)'
+                  : 'rgba(52, 211, 153, 0.4)'
+                : isFresh
+                  ? 'rgba(251, 113, 133, 0.8)'
+                  : 'rgba(251, 113, 133, 0.4)';
+              ctx.lineWidth = isFresh ? 1.4 : 0.9;
+              ctx.beginPath();
+              ctx.moveTo(xStart, yProx);
+              ctx.lineTo(xEnd, yProx);
+              ctx.stroke();
+
+              // Dashed Distal Line (Tight SL Edge)
+              ctx.setLineDash([3, 3]);
+              ctx.lineWidth = 0.9;
+              ctx.beginPath();
+              ctx.moveTo(xStart, yDist);
+              ctx.lineTo(xEnd, yDist);
+              ctx.stroke();
+              ctx.setLineDash([]);
+
+              // Crisp left-anchored label away from right-edge price badges
+              const tagText = `${z.labelEn} · ${z.pattern}`;
+              ctx.font = '700 8px "JetBrains Mono", monospace';
+              const tw = ctx.measureText(tagText).width;
+              const lx = Math.min(Math.max(padLeft + 4, xStart + 4), Math.max(padLeft + 4, xEnd - tw - 110));
+              const ly = Math.max(padTop + 10, Math.min(padTop + priceAreaH - 6, isDemand ? yTop + 9 : yTop - 3));
+              ctx.fillStyle = 'rgba(7, 16, 25, 0.72)';
+              ctx.fillRect(lx - 2, ly - 8, tw + 4, 10);
+              ctx.fillStyle = isDemand ? '#6EE7B7' : '#FDA4AF';
+              ctx.textAlign = 'left';
+              ctx.fillText(tagText, lx, ly);
             }
           }
 

@@ -32,7 +32,7 @@ export interface FortyBookAuditReport {
 }
 
 /**
- * Honest execution map linking all 40 books in TRADING_BOOKS to the real TypeScript module
+ * Honest execution map linking all 41 books in TRADING_BOOKS to the real TypeScript module
  * that executes each book's quantitative rules, entry triggers, and trap vetoes.
  */
 export const BOOK_EXECUTION_MODULE_MAP: Record<string, string> = {
@@ -77,6 +77,7 @@ export const BOOK_EXECUTION_MODULE_MAP: Record<string, string> = {
   'hougaard-best-loser-wins': 'fortyBookEngine.ts + patternEngine.ts (body asymmetry & realistic TP1 runner)',
   'beggs-price-action': 'fortyBookEngine.ts (trapped-trader failure test)',
   'schwager-new-wizards': 'fortyBookEngine.ts (volatility-to-horizon fit check)',
+  'seiden-supply-demand': 'samSeidenZoneEngine.ts (RBR/DBR/DBD/RBD fresh base zones & proximal/distal SL)',
 };
 
 function medianOf(values: number[]): number {
@@ -95,8 +96,8 @@ function getRoundStep(price: number): number {
 }
 
 /**
- * Evaluates live quantitative rules from the 8 modern MBBS master books alongside
- * our full 40-book execution mapping on every candle tick.
+ * Evaluates live quantitative rules from the modern MBBS master books alongside
+ * our full 41-book execution mapping on every candle tick.
  */
 export function evaluateFortyBookKnowledge(params: {
   candles: Candle[];

@@ -2570,7 +2570,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         </div>
       )}
 
-      {/* Live Strategy, 40-Book MBBS Brain & 12-Filter Transparency Panel */}
+      {/* Live Strategy, 41-Book MBBS Brain & 12-Filter Transparency Panel */}
       {livePattern && (
         <FilterTransparencyPanel
           livePattern={livePattern}
