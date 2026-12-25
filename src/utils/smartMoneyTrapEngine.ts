@@ -56,6 +56,8 @@ export interface SmartMoneyTrapInput {
   candles: Candle[];
   currentPrice: number;
   ema21: number;
+  ema50?: number;
+  structureTrend?: 'BULLISH' | 'BEARISH' | 'RANGING';
   atr14: number;
   adx?: number;
   expirySeconds: number;
@@ -369,15 +371,36 @@ export function evaluateSmartMoneyTraps(input: SmartMoneyTrapInput): SmartMoneyT
   }
   if (currentPrice > ema21 + safeAtr * 0.12) dirScore += 1;
   else if (currentPrice < ema21 - safeAtr * 0.12) dirScore -= 1;
+  if (input.ema50 && input.ema50 > 0) {
+    if (ema21 > input.ema50 && currentPrice > input.ema50) dirScore += 1.5;
+    else if (ema21 < input.ema50 && currentPrice < input.ema50) dirScore -= 1.5;
+  }
+  if (input.structureTrend === 'BULLISH') dirScore += 1.5;
+  else if (input.structureTrend === 'BEARISH') dirScore -= 1.5;
   if (mtfMatrix) {
-    if (mtfMatrix.alignedDirection === 'UP') dirScore += 2;
-    else if (mtfMatrix.alignedDirection === 'DOWN') dirScore -= 2;
-    if (mtfMatrix.macroBias === 'UPTREND') dirScore += 1;
-    else if (mtfMatrix.macroBias === 'DOWNTREND') dirScore -= 1;
+    if (mtfMatrix.alignedDirection === 'UP') dirScore += 2.5;
+    else if (mtfMatrix.alignedDirection === 'DOWN') dirScore -= 2.5;
+    if (mtfMatrix.macroBias === 'UPTREND') dirScore += 2;
+    else if (mtfMatrix.macroBias === 'DOWNTREND') dirScore -= 2;
   }
 
-  const longHorizonDirection: 'UP' | 'DOWN' | 'SIDEWAYS' =
-    dirScore >= 1.5 ? 'UP' : dirScore <= -1.5 ? 'DOWN' : 'SIDEWAYS';
+  // Hard HTF Direction Guard: never print "Likely UP" during a bearish HTF downtrend (or "Likely DOWN" in bullish HTF uptrend)!
+  const strictBearHtf = Boolean(
+    mtfMatrix?.macroBias === 'DOWNTREND' &&
+      (currentPrice < ema21 || input.structureTrend === 'BEARISH')
+  );
+  const strictBullHtf = Boolean(
+    mtfMatrix?.macroBias === 'UPTREND' &&
+      (currentPrice > ema21 || input.structureTrend === 'BULLISH')
+  );
+
+  let longHorizonDirection: 'UP' | 'DOWN' | 'SIDEWAYS' =
+    dirScore >= 1.75 ? 'UP' : dirScore <= -1.75 ? 'DOWN' : 'SIDEWAYS';
+  if (strictBearHtf && longHorizonDirection === 'UP') {
+    longHorizonDirection = 'SIDEWAYS';
+  } else if (strictBullHtf && longHorizonDirection === 'DOWN') {
+    longHorizonDirection = 'SIDEWAYS';
+  }
 
   // Estimate realistic long-horizon duration
   const tfMins = Math.max(5, Math.round(expirySeconds / 60));

@@ -91,7 +91,7 @@ interface LiveScannerViewProps {
 }
 
 const BINARY_TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m'];
-const FOREX_TIMEFRAMES: Timeframe[] = ['5m', '15m', '30m', '1h', '2h', '4h', '1d'];
+const FOREX_TIMEFRAMES: Timeframe[] = ['1m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', '1d'];
 const EXPIRY_OPTIONS = [
   { label: '5s', seconds: 5 },
   { label: '10s', seconds: 10 },
@@ -234,6 +234,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   const [radarFilter, setRadarFilter] = useState<
     'all' | 'otc' | 'crypto-otc' | 'forex' | 'forex-gold-btc' | 'forex-majors' | 'forex-crosses'
   >('otc');
+  const [selectedIctId, setSelectedIctId] = useState<string>('MSS');
 
   const effectiveFilter: MarketFilterMode = marketFilter ?? (otcOnlyMode ? 'otc' : 'all');
   const isForexMode = effectiveFilter === 'forex';
@@ -382,6 +383,14 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             lotSize,
             supportLevel: technical.supportLevel,
             resistanceLevel: technical.resistanceLevel,
+            preferredBias:
+              livePattern?.ictSuite?.biasVerdict === 'STRONG_BUY' ||
+              livePattern?.ictSuite?.biasVerdict === 'LEAN_BUY'
+                ? 'UP'
+                : livePattern?.ictSuite?.biasVerdict === 'STRONG_SELL' ||
+                    livePattern?.ictSuite?.biasVerdict === 'LEAN_SELL'
+                  ? 'DOWN'
+                  : null,
           })
         : null,
     [
@@ -396,6 +405,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
       lotSize,
       technical.supportLevel,
       technical.resistanceLevel,
+      livePattern?.ictSuite?.biasVerdict,
     ]
   );
 
@@ -920,6 +930,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               holdLabel={isForexMode ? livePattern?.forexHoldPlan?.holdLabelEn ?? null : null}
               endingPointTrap={Boolean(isForexMode && livePattern?.forexHoldPlan?.endingPointTrap)}
               smartMoneyTrap={isForexMode ? livePattern?.smartMoneyTrap ?? null : null}
+              ictSuite={isForexMode ? livePattern?.ictSuite ?? null : null}
             />
           )}
 
@@ -1040,6 +1051,132 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               )}
             </div>
           )}
+
+          {/* v0.4 Per-TF Market Structure, Bias Lock, Keywords, SLR & All 16 ICT/SMC Concepts from Video */}
+          {isForexMode && livePattern?.ictSuite && (() => {
+            const suite = livePattern.ictSuite;
+            const activeConcept =
+              suite.concepts.find((c) => c.id === selectedIctId) ?? suite.concepts[0];
+            return (
+              <div
+                data-testid="v04-ict-smc-panel"
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className="border-t border-emerald-500/25 bg-[#071019] px-3 py-2 space-y-2 text-[10px]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-mono font-extrabold text-[9px]">
+                      AB Bot v0.4
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded border font-mono font-bold text-[9.5px] ${
+                        suite.structureTrend === 'BULLISH'
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                          : suite.structureTrend === 'BEARISH'
+                            ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                            : 'bg-slate-800 border-slate-600 text-slate-300'
+                      }`}
+                    >
+                      {lang === 'ur' ? suite.structureSummaryUr : suite.structureSummaryEn}
+                    </span>
+                    <span
+                      data-testid="v04-bias-badge"
+                      className={`px-1.5 py-0.5 rounded border font-mono font-extrabold text-[9.5px] ${
+                        suite.biasVerdict === 'STRONG_BUY' || suite.biasVerdict === 'LEAN_BUY'
+                          ? 'bg-emerald-950/80 border-emerald-400/60 text-emerald-200'
+                          : suite.biasVerdict === 'STRONG_SELL' || suite.biasVerdict === 'LEAN_SELL'
+                            ? 'bg-rose-950/80 border-rose-400/60 text-rose-200'
+                            : 'bg-slate-800 border-slate-600 text-slate-200'
+                      }`}
+                    >
+                      {lang === 'ur' ? suite.biasLabelUr : suite.biasLabelEn} ({suite.biasScore > 0 ? '+' : ''}{suite.biasScore})
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-400/40 text-indigo-200 font-mono text-[9px] font-bold">
+                      PO3: {suite.po3Phase}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[9.5px] text-slate-300 tabular-nums">
+                    <span className="text-emerald-300">S {formatPrice(suite.slr.support, asset.decimals)}</span>
+                    <span className="text-rose-300">R {formatPrice(suite.slr.resistance, asset.decimals)}</span>
+                    <span className="text-amber-300">BSL {formatPrice(suite.slr.liquidityHigh, asset.decimals)}</span>
+                    <span className="text-violet-300">SSL {formatPrice(suite.slr.liquidityLow, asset.decimals)}</span>
+                    <span className="px-1 py-0.2 rounded bg-slate-800 text-slate-200 text-[8.5px]">
+                      {suite.slr.zoneTag}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Active Keywords / When-to-use Context */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {suite.activeKeywords.map((kw) => (
+                    <span
+                      key={kw.keyword}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] ${
+                        kw.tone === 'BULL'
+                          ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-200'
+                          : kw.tone === 'BEAR'
+                            ? 'bg-rose-950/50 border-rose-500/40 text-rose-200'
+                            : kw.tone === 'WARN'
+                              ? 'bg-amber-950/50 border-amber-500/45 text-amber-200'
+                              : 'bg-slate-900 border-slate-700 text-slate-200'
+                      } ${lang === 'ur' ? 'urdu-text' : ''}`}
+                    >
+                      <b className="font-mono text-[9px]">{kw.keyword}:</b>
+                      <span>{lang === 'ur' ? kw.meaningUr : kw.meaningEn}</span>
+                    </span>
+                  ))}
+                </div>
+
+                {/* All 16 ICT/SMC Concepts Grid (tap any concept for exact level + when to use) */}
+                <div className="grid grid-cols-4 sm:grid-cols-8 gap-1">
+                  {suite.concepts.map((c) => {
+                    const isSel = c.id === activeConcept.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setSelectedIctId(c.id)}
+                        className={`px-1 py-1 rounded border font-mono text-[8.5px] font-bold transition-colors cursor-pointer text-center truncate ${
+                          c.status === 'BULL'
+                            ? 'bg-emerald-950/70 border-emerald-500/55 text-emerald-200'
+                            : c.status === 'BEAR'
+                              ? 'bg-rose-950/70 border-rose-500/55 text-rose-200'
+                              : c.status === 'WAIT'
+                                ? 'bg-amber-950/60 border-amber-500/45 text-amber-200'
+                                : 'bg-slate-900/80 border-slate-700/70 text-slate-400'
+                        } ${isSel ? 'ring-1 ring-cyan-400' : ''}`}
+                        title={c.nameEn}
+                      >
+                        {c.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Selected Concept Explanation + Exact Price */}
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 px-2 py-1 rounded bg-slate-900/80 border border-slate-700/60 text-[9.5px] ${
+                    lang === 'ur' ? 'urdu-text' : ''
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <span className="font-mono font-bold text-cyan-300 mr-1.5">
+                      {lang === 'ur' ? activeConcept.nameUr : `${activeConcept.shortLabel} · ${activeConcept.nameEn}`}
+                    </span>
+                    <span className="text-slate-200">
+                      {lang === 'ur' ? activeConcept.detailUr : activeConcept.detailEn}
+                    </span>
+                  </div>
+                  <div className="text-slate-400 font-medium">
+                    <span className="text-amber-300 font-bold mr-1">
+                      {lang === 'ur' ? 'استعمال:' : 'USE:'}
+                    </span>
+                    {lang === 'ur' ? activeConcept.whenToUseUr : activeConcept.whenToUseEn}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Flat 5-Column Market Telemetry Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-800/90 border-t border-slate-800/90 bg-[#101726]">

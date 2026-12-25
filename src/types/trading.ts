@@ -6,7 +6,7 @@ import type {
 export type SignalDirection = 'UP' | 'DOWN' | 'SKIP';
 export type TradeDirection = 'UP' | 'DOWN';
 export type TradeOutcome = 'ACTIVE' | 'PROFIT' | 'LOSS' | 'TIE';
-export type Timeframe = '1m' | '2m' | '5m' | '15m' | '30m' | '1h' | '2h' | '4h' | '1d';
+export type Timeframe = '1m' | '2m' | '5m' | '10m' | '15m' | '30m' | '1h' | '2h' | '4h' | '1d';
 export type Language = 'en' | 'ur';
 export type ActiveView = 'desk' | 'quotex' | 'journal';
 export type OperatingMode = 'forex' | 'otc' | 'all';

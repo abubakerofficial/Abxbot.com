@@ -246,6 +246,7 @@ export function buildChartBlueprint(input: {
   lotSize?: number;
   supportLevel?: number;
   resistanceLevel?: number;
+  preferredBias?: 'UP' | 'DOWN' | null;
 }): ChartBlueprint {
   const { candles, asset, timeframe, session } = input;
   const playbook = getSessionPlaybook(session, asset.symbol);
@@ -422,6 +423,8 @@ export function buildChartBlueprint(input: {
   let planDir: 'UP' | 'DOWN' | 'WAIT' = 'WAIT';
   if (isConfirmedSignal && input.signalDirection && input.signalDirection !== 'SKIP') {
     planDir = input.signalDirection;
+  } else if (input.preferredBias === 'UP' || input.preferredBias === 'DOWN') {
+    planDir = input.preferredBias;
   } else if (structureBreak) {
     planDir = structureBreak.isBull ? 'UP' : 'DOWN';
   } else if (windowBars.length >= 10) {

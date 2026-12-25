@@ -286,7 +286,7 @@ function loadSavedPcWindow(): boolean {
   }
 }
 
-const VALID_URL_TIMEFRAMES = new Set<Timeframe>(['1m', '2m', '5m', '15m', '30m', '1h', '2h', '4h', '1d']);
+const VALID_URL_TIMEFRAMES = new Set<Timeframe>(['1m', '2m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', '1d']);
 
 function readInitialSharedUrlState(): {
   symbol?: string;
@@ -338,7 +338,7 @@ export default function App() {
     const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
     if (sharedUrlInit.timeframe) {
       if (mode === 'otc' && !['1m', '2m', '5m'].includes(sharedUrlInit.timeframe)) return '1m';
-      if (mode === 'forex' && ['1m', '2m'].includes(sharedUrlInit.timeframe)) return '15m';
+      if (mode === 'forex' && sharedUrlInit.timeframe === '2m') return '15m';
       return sharedUrlInit.timeframe;
     }
     return mode === 'forex' ? '15m' : '1m';
@@ -347,7 +347,7 @@ export default function App() {
     const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
     const raw = sharedUrlInit.expirySeconds ?? (mode === 'forex' ? 900 : 60);
     if (mode !== 'forex' && ![5, 10, 30, 60, 120, 300].includes(raw)) return 60;
-    if (mode === 'forex' && raw < 300) return 900;
+    if (mode === 'forex' && raw < 60) return 900;
     return raw;
   });
   const [candles, setCandles] = useState<Candle[]>([]);
@@ -1079,8 +1079,8 @@ export default function App() {
       const next: MarketFilterMode = prev === 'forex' ? 'all' : 'forex';
       if (next === 'forex') {
         setSelectedSymbol((curr) => resolveForexPairSymbol(curr, Date.now()));
-        setTimeframe((tf) => (['1m', '2m'].includes(tf) ? '15m' : tf));
-        setExpirySeconds((sec) => (sec >= 300 ? sec : 900));
+        setTimeframe((tf) => (tf === '2m' ? '15m' : tf));
+        setExpirySeconds((sec) => (sec >= 60 ? sec : 900));
       } else {
         setTimeframe((tf) => (tf === '4h' ? '1h' : tf));
       }

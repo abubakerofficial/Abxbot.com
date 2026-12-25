@@ -9,7 +9,7 @@ import {
   type FeedSourceType,
 } from './exnessBridge.ts';
 
-export const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '20m', '30m', '1h', '2h', '4h', '1d']);
+export const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '10m', '15m', '20m', '30m', '1h', '2h', '4h', '1d']);
 
 interface FxRateCache {
   fetchedAt: number;
@@ -541,6 +541,8 @@ export function getIntervalStepSeconds(interval: string): number {
       return 120;
     case '5m':
       return 300;
+    case '10m':
+      return 600;
     case '15m':
       return 900;
     case '20m':
@@ -959,10 +961,10 @@ async function fetchMarketCandlesDataUncached(
     return { source: 'live', candles: exnessBars };
   }
 
-  // Synthesize exact 20m, 30m or 2h bars from live lower candles when upstream lacks native interval
-  if (interval === '20m' || interval === '30m') {
-    const stepSec = interval === '20m' ? 1200 : 1800;
-    const mult = interval === '20m' ? 4 : 6;
+  // Synthesize exact 10m, 20m, 30m or 2h bars from live lower candles when upstream lacks native interval
+  if (interval === '10m' || interval === '20m' || interval === '30m') {
+    const stepSec = interval === '10m' ? 600 : interval === '20m' ? 1200 : 1800;
+    const mult = interval === '10m' ? 2 : interval === '20m' ? 4 : 6;
     const raw5m = await fetchMarketCandlesDataUncached(symbol, '5m', Math.min(480, limit * mult + 8));
     if (raw5m.candles.length >= mult * 2) {
       return {

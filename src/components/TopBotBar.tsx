@@ -72,7 +72,9 @@ const EXPIRY_HORIZONS = [
 ];
 
 const FOREX_TOP_TIMEFRAMES: ReadonlyArray<{ tf: Timeframe; label: string }> = [
+  { tf: '1m', label: '1m' },
   { tf: '5m', label: '5m' },
+  { tf: '10m', label: '10m' },
   { tf: '15m', label: '15m' },
   { tf: '30m', label: '30m' },
   { tf: '1h', label: '1H' },
@@ -1118,11 +1120,11 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         {/* Left: Compact AB Bot Identity + Disciplined WAIT -> PRE_ALERT -> GET READY -> LOCKED -> NEXT READY Verdict */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 2xl:flex-1">
           <div className="min-w-0 flex-1 max-w-full">
-            <div className="flex flex-nowrap sm:flex-wrap items-center justify-between sm:justify-start gap-x-1.5 sm:gap-x-2 gap-y-0.5 text-[10px] sm:text-[11px] font-mono text-slate-400">
+            <div className="flex flex-wrap items-center justify-between sm:justify-start gap-x-1.5 sm:gap-x-2 gap-y-1 text-[10px] sm:text-[11px] font-mono text-slate-400">
               <span className="truncate">
-                <span className="sm:hidden">{assetName} · {forexOnlyMode ? timeframe.toUpperCase() : expiryLabel.toUpperCase()}</span>
+                <span className="sm:hidden">v0.4 · {assetName} · {forexOnlyMode ? timeframe.toUpperCase() : expiryLabel.toUpperCase()}</span>
                 <span className="hidden sm:inline">
-                  AB Bot · {assetName} ·{' '}
+                  AB Bot <span className="text-cyan-300 font-bold">v0.4</span> · {assetName} ·{' '}
                   {cyclePhase === 'PRE_ALERT'
                     ? 'EARLY HEADS-UP'
                     : cyclePhase === 'GET_READY'
@@ -1143,7 +1145,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   role="group"
                   data-testid="forex-timeframe-group"
                   aria-label="Forex institutional chart timeframe"
-                  className="inline-flex items-center gap-0.5 p-0.5 bg-[#0B0F17] border border-emerald-500/35 rounded-md shrink-0"
+                  className="inline-flex flex-wrap items-center gap-0.5 p-0.5 bg-[#0B0F17] border border-emerald-500/35 rounded-md max-w-full"
                 >
                   {FOREX_TOP_TIMEFRAMES.map((opt) => (
                     <button

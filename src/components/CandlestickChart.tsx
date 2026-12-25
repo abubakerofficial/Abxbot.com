@@ -20,6 +20,7 @@ import {
 import { formatFeedBadgeInfo, type FeedSourceType } from '../utils/exnessBridge';
 import type { ChartBlueprint } from '../utils/chartBlueprint';
 import type { SmartMoneyTrapReport } from '../utils/smartMoneyTrapEngine';
+import type { IctSmcSuiteReport } from '../utils/ictSmcSuiteEngine';
 import { calculateBollingerBands, calculateEMA, formatPrice, formatSignedCurrency } from '../utils/indicators';
 import { getIntervalStepSeconds } from '../utils/marketFeed';
 
@@ -99,6 +100,7 @@ interface CandlestickChartProps {
   holdLabel?: string | null;
   endingPointTrap?: boolean;
   smartMoneyTrap?: SmartMoneyTrapReport | null;
+  ictSuite?: IctSmcSuiteReport | null;
 }
 
 export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickChartProps>(({
@@ -121,6 +123,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
   holdLabel = null,
   endingPointTrap = false,
   smartMoneyTrap = null,
+  ictSuite = null,
 }, ref) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -233,6 +236,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     holdLabel,
     endingPointTrap,
     smartMoneyTrap,
+    ictSuite,
   });
   latestPropsRef.current = {
     candles,
@@ -255,6 +259,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     holdLabel,
     endingPointTrap,
     smartMoneyTrap,
+    ictSuite,
   };
 
   const smoothedPriceRef = useRef<{ symbol: string; price: number }>({
@@ -384,6 +389,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         holdLabel: currHoldLabel,
         endingPointTrap: currEndingTrap,
         smartMoneyTrap: currSmartMoneyTrap,
+        ictSuite: currIctSuite,
       } = latestPropsRef.current;
 
       const canvas = canvasRef.current;
@@ -665,6 +671,116 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
                 ctx.fillText(`${spec.label} ${formatPrice(spec.value, currAsset.decimals)}`, padLeft + 4, textY);
                 placedLeftLabelYs.push(textY);
               }
+            }
+          }
+
+          // v0.4 Per-Timeframe Market Structure Zigzag (HH/HL/LH/LL), Buyer/Seller Origins (B↑/S↓), OTE, BPR & Breaker
+          if (currIctSuite && visibleCandles.length >= 8) {
+            const firstVisT = visibleCandles[0].time;
+            const mapTimeToX = (t: number): number => {
+              let best = 0;
+              for (let i = 0; i < visibleCandles.length; i++) {
+                if (visibleCandles[i].time <= t) best = i;
+                else break;
+              }
+              return indexToX(best);
+            };
+
+            // OTE 0.618–0.786 Fibonacci pocket (subtle indigo strip)
+            if (currIctSuite.oteZone) {
+              const ote = currIctSuite.oteZone;
+              const yTop = Math.max(padTop + 2, Math.min(padTop + priceAreaH - 4, priceToY(ote.topPrice)));
+              const yBot = Math.max(padTop + 2, Math.min(padTop + priceAreaH - 4, priceToY(ote.bottomPrice)));
+              const h = Math.max(4, Math.abs(yBot - yTop));
+              const yBox = Math.min(yTop, yBot);
+              ctx.fillStyle = ote.inZone ? 'rgba(99, 102, 241, 0.16)' : 'rgba(99, 102, 241, 0.07)';
+              ctx.fillRect(padLeft, yBox, width - padRight - padLeft, h);
+              ctx.font = '700 8px "JetBrains Mono", monospace';
+              ctx.fillStyle = '#A5B4FC';
+              ctx.textAlign = 'left';
+              ctx.fillText(ote.inZone ? 'OTE 0.705 (ACTIVE)' : 'OTE 0.618–0.786', padLeft + 6, Math.max(padTop + 10, yBox + 9));
+            }
+
+            // BPR (Balanced Price Range) magnet band
+            if (currIctSuite.bprZone) {
+              const bpr = currIctSuite.bprZone;
+              const xS = bpr.startTime <= firstVisT ? padLeft : mapTimeToX(bpr.startTime);
+              const yT = Math.max(padTop + 2, Math.min(padTop + priceAreaH - 4, priceToY(bpr.topPrice)));
+              const yB = Math.max(padTop + 2, Math.min(padTop + priceAreaH - 4, priceToY(bpr.bottomPrice)));
+              const h = Math.max(4, Math.abs(yB - yT));
+              ctx.fillStyle = 'rgba(245, 158, 11, 0.11)';
+              ctx.fillRect(xS, Math.min(yT, yB), Math.max(18, width - padRight - xS), h);
+              ctx.font = '700 7.5px "JetBrains Mono", monospace';
+              ctx.fillStyle = '#FCD34D';
+              ctx.textAlign = 'left';
+              ctx.fillText('BPR', Math.min(xS + 3, width - padRight - 140), Math.min(yT, yB) + Math.min(h, 9));
+            }
+
+            // Breaker Block dashed box
+            if (currIctSuite.breakerZone) {
+              const bb = currIctSuite.breakerZone;
+              const xS = bb.startTime <= firstVisT ? padLeft : mapTimeToX(bb.startTime);
+              const yT = Math.max(padTop + 2, Math.min(padTop + priceAreaH - 4, priceToY(bb.topPrice)));
+              const yB = Math.max(padTop + 2, Math.min(padTop + priceAreaH - 4, priceToY(bb.bottomPrice)));
+              ctx.strokeStyle = bb.type === 'BULL_BREAKER' ? 'rgba(45, 212, 191, 0.55)' : 'rgba(244, 114, 182, 0.55)';
+              ctx.lineWidth = 1;
+              ctx.setLineDash([2, 2]);
+              ctx.strokeRect(xS, Math.min(yT, yB), Math.max(18, width - padRight - xS), Math.max(4, Math.abs(yB - yT)));
+              ctx.setLineDash([]);
+            }
+
+            // Per-Timeframe Swing Structure Zigzag (HH / HL / LH / LL)
+            const visPts = currIctSuite.structurePoints.filter((pt) => pt.time >= firstVisT);
+            if (visPts.length >= 2) {
+              ctx.strokeStyle =
+                currIctSuite.structureTrend === 'BULLISH'
+                  ? 'rgba(52, 211, 153, 0.45)'
+                  : currIctSuite.structureTrend === 'BEARISH'
+                    ? 'rgba(251, 113, 133, 0.45)'
+                    : 'rgba(148, 163, 184, 0.35)';
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              visPts.forEach((pt, idx) => {
+                const px = mapTimeToX(pt.time);
+                const py = priceToY(pt.price);
+                if (idx === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+              });
+              ctx.stroke();
+
+              ctx.font = '700 8px "JetBrains Mono", monospace';
+              ctx.textAlign = 'center';
+              for (const pt of visPts.slice(-6)) {
+                const px = mapTimeToX(pt.time);
+                if (px > width - padRight - 14) continue;
+                const pyRaw = priceToY(pt.price);
+                const py = pt.isHigh
+                  ? Math.max(padTop + 9, pyRaw - 5)
+                  : Math.min(padTop + priceAreaH - 3, pyRaw + 10);
+                ctx.fillStyle =
+                  pt.label === 'HH' || pt.label === 'HL'
+                    ? '#6EE7B7'
+                    : pt.label === 'LH' || pt.label === 'LL'
+                      ? '#FDA4AF'
+                      : '#CBD5E1';
+                ctx.fillText(pt.label, px, py);
+              }
+            }
+
+            // Buyer / Seller Origin Pivot Markers (B↑ / S↓)
+            ctx.font = '800 8px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+            for (const o of currIctSuite.origins) {
+              if (o.time < firstVisT) continue;
+              const ox = mapTimeToX(o.time);
+              if (ox > width - padRight - 22) continue;
+              const oyRaw = priceToY(o.price);
+              const oy =
+                o.side === 'BUYER'
+                  ? Math.min(padTop + priceAreaH - 4, oyRaw + 19)
+                  : Math.max(padTop + 12, oyRaw - 14);
+              ctx.fillStyle = o.side === 'BUYER' ? '#10B981' : '#F43F5E';
+              ctx.fillText(o.label, ox, oy);
             }
           }
 

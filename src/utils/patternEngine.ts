@@ -21,6 +21,10 @@ import {
   evaluateSmartMoneyTraps,
   type SmartMoneyTrapReport,
 } from './smartMoneyTrapEngine';
+import {
+  evaluateIctSmcSuite,
+  type IctSmcSuiteReport,
+} from './ictSmcSuiteEngine';
 import { formatPrice } from './indicators';
 import {
   computeDynamicBookConsensus,
@@ -140,6 +144,7 @@ export interface LivePatternReadout {
   microImpulse?: MicroImpulseReport;
   forexHoldPlan?: ForexHoldPlan;
   smartMoneyTrap?: SmartMoneyTrapReport;
+  ictSuite?: IctSmcSuiteReport;
 }
 
 export interface FilterAuditItem {
@@ -250,6 +255,8 @@ export function timeframeToSeconds(tf: Timeframe): number {
       return 120;
     case '5m':
       return 300;
+    case '10m':
+      return 600;
     case '15m':
       return 900;
     case '30m':
@@ -1026,13 +1033,32 @@ export function evaluateLivePattern(
           confidence: Math.min(89, Math.max(58, 56 + Math.round(rawEdge * 0.55))),
         })
       : undefined;
-  // Smart-Money Buyer/Seller Footprint & Liquidity Trap Detection (active on chart everywhere; veto/boost in Forex mode)
+  // v0.4 Full 16-Concept ICT/SMC Suite + Per-TF Structure (HH/HL/LH/LL) + SLR + Strict Bias Lock
+  const ictSuite: IctSmcSuiteReport | undefined =
+    recentCandles.length >= 12
+      ? evaluateIctSmcSuite({
+          candles: recentCandles,
+          timeframe,
+          currentPrice: technical.currentPrice,
+          ema21: technical.ema21,
+          ema50: technical.ema50,
+          atr14: technical.atr14 ?? 0,
+          supportLevel: technical.supportLevel,
+          resistanceLevel: technical.resistanceLevel,
+          mtfMatrix,
+          newsHeadline: effectiveIntel?.newsEvents?.[0]?.title ?? effectiveIntel?.summaryEn ?? null,
+          newsBias: effectiveIntel?.newsBias ?? null,
+        })
+      : undefined;
+  // Smart-Money Buyer/Seller Footprint & Liquidity Trap Detection (strictly guarded against HTF counter-trend flips!)
   const smartMoneyTrap: SmartMoneyTrapReport | undefined =
     recentCandles.length >= 12
       ? evaluateSmartMoneyTraps({
           candles: recentCandles,
           currentPrice: technical.currentPrice,
           ema21: technical.ema21,
+          ema50: technical.ema50,
+          structureTrend: ictSuite?.structureTrend,
           atr14: technical.atr14 ?? 0,
           adx: bookBrain?.adx ?? 20,
           expirySeconds,
@@ -1354,6 +1380,20 @@ export function evaluateLivePattern(
   const blockedByPairMemory = Boolean(pairMemory?.blocked);
   const blockedByEndingPoint = Boolean(!isOtcMode && forexHoldPlan?.endingPointTrap);
   const blockedBySmartMoneyTrap = Boolean(!isOtcMode && smartMoneyTrap?.opposesCandidate);
+  // v0.4 Hard Anti-Counter-Trend Bias Lock (stops wrong 1D/4H/1H trades against HTF trend & structure!)
+  const blockedByV04BiasLock = Boolean(
+    !isOtcMode &&
+      ictSuite &&
+      ((isCandidateUp && ictSuite.blocksCounterTrendUp) ||
+        (!isCandidateUp && ictSuite.blocksCounterTrendDown) ||
+        (expirySeconds >= 14400 &&
+          ((isCandidateUp &&
+            ictSuite.biasVerdict !== 'STRONG_BUY' &&
+            ictSuite.biasVerdict !== 'LEAN_BUY') ||
+            (!isCandidateUp &&
+              ictSuite.biasVerdict !== 'STRONG_SELL' &&
+              ictSuite.biasVerdict !== 'LEAN_SELL'))))
+  );
 
   const blockedByTrap =
     microTrapBlocked ||
@@ -1362,6 +1402,7 @@ export function evaluateLivePattern(
     buyingIntoOverboughtTrap ||
     blockedByEndingPoint ||
     blockedBySmartMoneyTrap ||
+    blockedByV04BiasLock ||
     lowerTfReversal.blocked ||
     counterHtfConflict ||
     counterPrimaryTrendGuard ||
@@ -1675,6 +1716,27 @@ export function evaluateLivePattern(
           },
         ]
       : []),
+    ...(ictSuite
+      ? [
+          {
+            id: 'ict_v04',
+            labelEn: 'v0.4 ICT/SMC 16-Concept & Bias Lock',
+            labelUr: 'v0.4 ICT/SMC اور بائیس لاک',
+            status: (blockedByV04BiasLock
+              ? 'BLOCK'
+              : ictSuite.biasVerdict === 'NEUTRAL'
+                ? 'WAIT'
+                : 'PASS') as FilterAuditItem['status'],
+            detailEn: blockedByV04BiasLock
+              ? ictSuite.biasReasonEn
+              : `${ictSuite.biasLabelEn} (${ictSuite.bullConceptCount}B/${ictSuite.bearConceptCount}S) · ${ictSuite.structureSummaryEn}`,
+            detailUr: blockedByV04BiasLock
+              ? ictSuite.biasReasonUr
+              : `${ictSuite.biasLabelUr} · ${ictSuite.structureSummaryUr}`,
+            sourceNote: 'FVG/OB/MSS/MSB/CHoCH/CISD/PO3/AMD/OTE/BPR/BB/IDM',
+          },
+        ]
+      : []),
   ];
 
   if (
@@ -1767,10 +1829,12 @@ export function evaluateLivePattern(
           ? spreadGuard.reasonEn
           : ffFreezeEn
             ? ffFreezeEn
-            : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
-              ? `${smartMoneyTrap.activeTrap.titleEn}: ${smartMoneyTrap.activeTrap.reasonEn}`
-              : blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
-                ? forexHoldPlan.endingPointReasonEn
+            : blockedByV04BiasLock && ictSuite
+              ? `v0.4 BIAS LOCK: ${ictSuite.biasReasonEn}`
+              : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
+                ? `${smartMoneyTrap.activeTrap.titleEn}: ${smartMoneyTrap.activeTrap.reasonEn}`
+                : blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
+                  ? forexHoldPlan.endingPointReasonEn
               : bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonEn
       : mtfConflictEn
@@ -1827,10 +1891,12 @@ export function evaluateLivePattern(
           ? spreadGuard.reasonUr
           : ffFreezeUr
             ? ffFreezeUr
-            : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
-              ? `${smartMoneyTrap.activeTrap.titleUr}: ${smartMoneyTrap.activeTrap.reasonUr}`
-              : blockedByEndingPoint && forexHoldPlan?.endingPointReasonUr
-                ? forexHoldPlan.endingPointReasonUr
+            : blockedByV04BiasLock && ictSuite
+              ? `v0.4 بائیس لاک: ${ictSuite.biasReasonUr}`
+              : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
+                ? `${smartMoneyTrap.activeTrap.titleUr}: ${smartMoneyTrap.activeTrap.reasonUr}`
+                : blockedByEndingPoint && forexHoldPlan?.endingPointReasonUr
+                  ? forexHoldPlan.endingPointReasonUr
               : bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonUr
       : mtfConflictUr
@@ -1950,6 +2016,7 @@ export function evaluateLivePattern(
       microImpulse,
       forexHoldPlan,
       smartMoneyTrap,
+      ictSuite,
       preAlert: canEarlyWarn && !blockedByCooldown
         ? {
             direction: earlyDir,
@@ -2202,6 +2269,7 @@ export function evaluateLivePattern(
       microImpulse,
       forexHoldPlan,
       smartMoneyTrap,
+      ictSuite,
     };
   }
 
@@ -2271,5 +2339,6 @@ export function evaluateLivePattern(
     microImpulse,
     forexHoldPlan,
     smartMoneyTrap,
+    ictSuite,
   };
 }
