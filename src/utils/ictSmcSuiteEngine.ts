@@ -82,6 +82,34 @@ export interface KeywordContextItem {
   meaningUr: string;
 }
 
+export type AutoPlaybookId =
+  | 'ACCUMULATION_WAIT'
+  | 'IDM_WAIT'
+  | 'MANIPULATION_REVERSAL'
+  | 'BREAKER_FLIP'
+  | 'OTE_BPR_PULLBACK'
+  | 'DISTRIBUTION_CONTINUATION'
+  | 'STANDBY_WAIT';
+
+export interface AutoIctPlaybook {
+  id: AutoPlaybookId;
+  action: 'AUTO_BUY' | 'AUTO_SELL' | 'AUTO_WAIT';
+  grade: 'A+' | 'A' | 'WAIT';
+  confidencePct: number;
+  titleEn: string;
+  titleUr: string;
+  sequenceText: string;
+  activeConceptIds: IctConceptId[];
+  whyNowEn: string;
+  whyNowUr: string;
+  targetLabelEn: string;
+  targetLabelUr: string;
+  targetPrice: number | null;
+  entryZonePrice: number | null;
+  edgeAdjustment: number;
+  vetoesEntry: boolean;
+}
+
 export interface IctSmcSuiteReport {
   version: 'v0.4';
   timeframe: Timeframe;
@@ -96,6 +124,7 @@ export interface IctSmcSuiteReport {
   biasReasonUr: string;
   po3Phase: 'ACCUMULATION' | 'MANIPULATION' | 'DISTRIBUTION';
   concepts: IctConceptReading[];
+  autoPlaybook: AutoIctPlaybook;
   structurePoints: StructurePivotPoint[];
   origins: BuyerSellerOrigin[];
   slr: SlrLevels;
@@ -243,6 +272,24 @@ export function evaluateIctSmcSuite(input: IctSmcSuiteInput): IctSmcSuiteReport 
       biasReasonUr: 'چارٹ ڈیٹا کا انتظار',
       po3Phase: 'ACCUMULATION',
       concepts: emptyConcepts,
+      autoPlaybook: {
+        id: 'STANDBY_WAIT',
+        action: 'AUTO_WAIT',
+        grade: 'WAIT',
+        confidencePct: 0,
+        titleEn: 'Auto-Pilot Loading Candles',
+        titleUr: 'آٹو پائلٹ کینڈلز پڑھ رہا ہے',
+        sequenceText: 'PO3 → Loading',
+        activeConceptIds: ['PO3', 'AMD', 'BSL', 'SSL'],
+        whyNowEn: 'Bot is waiting for enough OHLC candles before choosing the right ICT/SMC setup automatically.',
+        whyNowUr: 'مکمل کینڈلز آنے کے بعد بوٹ خودکار طریقے سے صحیح ICT/SMC سیٹ اپ چنے گا۔',
+        targetLabelEn: 'Waiting for range',
+        targetLabelUr: 'رینج کا انتظار',
+        targetPrice: null,
+        entryZonePrice: null,
+        edgeAdjustment: 0,
+        vetoesEntry: false,
+      },
       structurePoints: [],
       origins: [],
       slr: {
@@ -969,6 +1016,281 @@ export function evaluateIctSmcSuite(input: IctSmcSuiteInput): IctSmcSuiteReport 
     });
   }
 
+  // 7. Automatic ICT/SMC Playbook Orchestrator (bot picks WHICH concepts to apply right now!)
+  const hasBullSweep = turtleStatus === 'BULL' || sslSwept;
+  const hasBearSweep = turtleStatus === 'BEAR' || bslSwept;
+  const hasBullShift = mssStatus === 'BULL' || chochStatus === 'BULL' || cisdStatus === 'BULL';
+  const hasBearShift = mssStatus === 'BEAR' || chochStatus === 'BEAR' || cisdStatus === 'BEAR';
+  const hasBullBreaker = Boolean(breakerZone?.type === 'BULL_BREAKER');
+  const hasBearBreaker = Boolean(breakerZone?.type === 'BEAR_BREAKER');
+  const nearSpot = (lvl: number | null | undefined) =>
+    lvl !== null && lvl !== undefined && Math.abs(spot - lvl) <= atr * 0.9;
+  const inBullOte = Boolean(oteZone && oteZone.direction === 'UP' && oteZone.inZone);
+  const inBearOte = Boolean(oteZone && oteZone.direction === 'DOWN' && oteZone.inZone);
+  const inBpr = Boolean(bprZone && spot >= bprZone.bottomPrice - atr * 0.35 && spot <= bprZone.topPrice + atr * 0.35);
+  const idmUnswept = Boolean(
+    idmLevel &&
+      !hasBullSweep &&
+      !hasBearSweep &&
+      !inBullOte &&
+      !inBearOte &&
+      !inBpr &&
+      ((idmLevel.side === 'LOW' && structureTrend === 'BULLISH' && last.low > idmLevel.price) ||
+        (idmLevel.side === 'HIGH' && structureTrend === 'BEARISH' && last.high < idmLevel.price))
+  );
+  const isFlatRange =
+    rangeSpan <= atr * 4.5 &&
+    Math.abs(spot - ema21) <= atr * 0.65 &&
+    Math.abs(ema21 - ema50) <= atr * 0.35;
+  const rangeTooTight =
+    po3Phase === 'ACCUMULATION' &&
+    !hasBullSweep &&
+    !hasBearSweep &&
+    !hasBullShift &&
+    !hasBearShift &&
+    !displacementUp &&
+    !displacementDown &&
+    (isFlatRange || (structureTrend === 'RANGING' && Math.abs(biasScore) < 30));
+  const bullConfluence = bullConceptCount;
+  const bearConfluence = bearConceptCount;
+  const honestConfidence = (base: number, bonus: number) =>
+    Math.max(35, Math.min(91, Math.round(base + bonus)));
+
+  let autoPlaybook: AutoIctPlaybook;
+
+  // Priority 1: Manipulation / Liquidity Sweep + Shift Reversal (Turtle Soup + BSL/SSL + MSS/CHoCH/CISD)
+  if ((hasBullSweep && hasBullShift) || (hasBearSweep && hasBearShift)) {
+    const wantsUp = hasBullSweep && hasBullShift && !(hasBearSweep && hasBearShift && bearConfluence > bullConfluence);
+    const blocked = wantsUp ? blocksCounterTrendUp : blocksCounterTrendDown;
+    const sweepId: IctConceptId = wantsUp ? 'SSL' : 'BSL';
+    const shiftId: IctConceptId =
+      (wantsUp ? mssStatus === 'BULL' : mssStatus === 'BEAR')
+        ? 'MSS'
+        : (wantsUp ? cisdStatus === 'BULL' : cisdStatus === 'BEAR')
+          ? 'CISD'
+          : 'CHoCH';
+    const targetP = wantsUp ? liquidityHigh : liquidityLow;
+    const entryP = activeOb
+      ? (activeOb.top + activeOb.bottom) / 2
+      : activeFvg
+        ? (activeFvg.top + activeFvg.bottom) / 2
+        : spot;
+    const activeIds: IctConceptId[] = [
+      'TURTLE_SOUP',
+      sweepId,
+      shiftId,
+      ...(cisdStatus !== 'WATCH' && shiftId !== 'CISD' ? (['CISD'] as IctConceptId[]) : []),
+      activeOb ? 'OB' : 'FVG',
+      wantsUp ? 'BSL' : 'SSL',
+    ];
+    autoPlaybook = {
+      id: 'MANIPULATION_REVERSAL',
+      action: blocked ? 'AUTO_WAIT' : wantsUp ? 'AUTO_BUY' : 'AUTO_SELL',
+      grade: blocked ? 'WAIT' : 'A+',
+      confidencePct: blocked ? 46 : honestConfidence(76, (wantsUp ? bullConfluence : bearConfluence) * 2),
+      titleEn: blocked
+        ? `Sweep Reversal Held (${wantsUp ? 'BUY' : 'SELL'} Blocked by HTF Bias)`
+        : `Auto Liquidity Sweep Reversal (${wantsUp ? 'BUY' : 'SELL'})`,
+      titleUr: blocked
+        ? `سویپ ریورسل روکا گیا (بڑے بائیس کے خلاف)`
+        : `آٹو لیکویڈیٹی سویپ ریورسل (${wantsUp ? 'BUY' : 'SELL'})`,
+      sequenceText: `${sweepId} Sweep → T-SOUP → ${shiftId} → ${activeOb ? 'OB' : 'FVG'} → Target ${wantsUp ? 'BSL' : 'SSL'}`,
+      activeConceptIds: activeIds,
+      whyNowEn: blocked
+        ? `Bot detected ${sweepId} sweep + ${shiftId}, but locked the entry because higher-timeframe bias still opposes ${wantsUp ? 'BUY' : 'SELL'}.`
+        : `Bot automatically combined ${sweepId} sweep, Turtle Soup, and ${shiftId} — smart money trapped retail traders before reversing toward ${wantsUp ? 'BSL' : 'SSL'}.`,
+      whyNowUr: blocked
+        ? `بوٹ کو سویپ اور ${shiftId} ملا، لیکن اکاؤنٹ بچانے کے لیے بڑے بائیس کے خلاف ٹریڈ روک دی۔`
+        : `بوٹ نے خودکار طریقے سے ${sweepId} سویپ، ٹرٹل سوپ اور ${shiftId} ملا کر ریورسل ٹریڈ پکڑی۔`,
+      targetLabelEn: `Target ${wantsUp ? 'BSL' : 'SSL'}: ${fmtLvl(targetP)}`,
+      targetLabelUr: `ٹارگٹ ${wantsUp ? 'BSL' : 'SSL'}: ${fmtLvl(targetP)}`,
+      targetPrice: targetP,
+      entryZonePrice: entryP,
+      edgeAdjustment: blocked ? -4 : 6,
+      vetoesEntry: false,
+    };
+  }
+  // Priority 2: Breaker Block Flip (failed OB flipped into opposite S/R)
+  else if (
+    (hasBullBreaker && !blocksCounterTrendUp && nearSpot(breakerZone ? (breakerZone.topPrice + breakerZone.bottomPrice) / 2 : null)) ||
+    (hasBearBreaker && !blocksCounterTrendDown && nearSpot(breakerZone ? (breakerZone.topPrice + breakerZone.bottomPrice) / 2 : null))
+  ) {
+    const wantsUp = hasBullBreaker && !blocksCounterTrendUp;
+    const targetP = wantsUp ? liquidityHigh : liquidityLow;
+    const entryP = breakerZone ? (breakerZone.topPrice + breakerZone.bottomPrice) / 2 : spot;
+    autoPlaybook = {
+      id: 'BREAKER_FLIP',
+      action: wantsUp ? 'AUTO_BUY' : 'AUTO_SELL',
+      grade: 'A',
+      confidencePct: honestConfidence(72, (wantsUp ? bullConfluence : bearConfluence) * 2),
+      titleEn: `Auto Breaker Block Flip (${wantsUp ? 'BUY' : 'SELL'})`,
+      titleUr: `آٹو بریکر بلاک فلپ (${wantsUp ? 'BUY' : 'SELL'})`,
+      sequenceText: `Failed OB → BB Flip → ${bprZone ? 'BPR' : 'FVG'} → Target ${wantsUp ? 'BSL' : 'SSL'}`,
+      activeConceptIds: ['BREAKER', 'POI', bprZone ? 'BPR' : 'FVG', wantsUp ? 'BSL' : 'SSL', 'MSB'],
+      whyNowEn: `Bot automatically switched to Breaker Block mode because a broken Order Block is now being retested as ${wantsUp ? 'support' : 'resistance'} in trend direction.`,
+      whyNowUr: `ٹوٹا ہوا آرڈر بلاک اب ${wantsUp ? 'سپورٹ' : 'مزاحمت'} بن گیا ہے — بوٹ نے خود بریکر بلاک اسٹریٹجی لگا دی۔`,
+      targetLabelEn: `Target ${wantsUp ? 'BSL' : 'SSL'}: ${fmtLvl(targetP)}`,
+      targetLabelUr: `ٹارگٹ ${wantsUp ? 'BSL' : 'SSL'}: ${fmtLvl(targetP)}`,
+      targetPrice: targetP,
+      entryZonePrice: entryP,
+      edgeAdjustment: 5,
+      vetoesEntry: false,
+    };
+  }
+  // Priority 3: OTE (61.8–78.6% Fib) / BPR Magnet Pullback in Bias Direction
+  else if (
+    (inBullOte && !blocksCounterTrendUp && biasScore >= 12) ||
+    (inBearOte && !blocksCounterTrendDown && biasScore <= -12) ||
+    (inBpr && Math.abs(biasScore) >= 18)
+  ) {
+    const wantsUp = inBullOte || (!inBearOte && biasScore > 0);
+    const blocked = wantsUp ? blocksCounterTrendUp : blocksCounterTrendDown;
+    const targetP = wantsUp ? liquidityHigh : liquidityLow;
+    const entryP = oteZone?.inZone
+      ? oteZone.level705
+      : bprZone
+        ? (bprZone.topPrice + bprZone.bottomPrice) / 2
+        : spot;
+    const mainZoneId: IctConceptId = oteZone?.inZone ? 'OTE' : 'BPR';
+    autoPlaybook = {
+      id: 'OTE_BPR_PULLBACK',
+      action: blocked ? 'AUTO_WAIT' : wantsUp ? 'AUTO_BUY' : 'AUTO_SELL',
+      grade: blocked ? 'WAIT' : oteZone?.inZone && (activeOb || activeFvg) ? 'A+' : 'A',
+      confidencePct: blocked ? 45 : honestConfidence(74, (wantsUp ? bullConfluence : bearConfluence) * 2),
+      titleEn: blocked
+        ? `${mainZoneId} Pocket Against HTF Bias — Waiting`
+        : `Auto ${mainZoneId} Pullback Entry (${wantsUp ? 'BUY' : 'SELL'})`,
+      titleUr: blocked
+        ? `${mainZoneId} زون بڑے بائیس کے خلاف — انتظار`
+        : `آٹو ${mainZoneId} پل بیک انٹری (${wantsUp ? 'BUY' : 'SELL'})`,
+      sequenceText: `${zoneTag} → ${mainZoneId} → ${activeOb ? 'OB' : 'FVG'} → Target ${wantsUp ? 'BSL' : 'SSL'}`,
+      activeConceptIds: [
+        mainZoneId,
+        'POI',
+        activeOb ? 'OB' : 'FVG',
+        ...(bprZone && mainZoneId !== 'BPR' ? (['BPR'] as IctConceptId[]) : []),
+        wantsUp ? 'BSL' : 'SSL',
+      ],
+      whyNowEn: blocked
+        ? `Price tapped ${mainZoneId}, but bot holds back because higher-timeframe bias conflicts.`
+        : `Bot automatically selected ${mainZoneId} pullback mode: price returned to the ideal ${zoneTag.toLowerCase()} pocket matching the live ${biasLabelEn}.`,
+      whyNowUr: blocked
+        ? `قیمت ${mainZoneId} پر ہے مگر بڑا ٹرینڈ مخالف ہونے کی وجہ سے بوٹ انتظار کر رہا ہے۔`
+        : `قیمت ${zoneTag === 'DISCOUNT' ? 'سستے' : 'مہنگے'} ${mainZoneId} انٹری زون میں ٹرینڈ کے ساتھ آ گئی — بوٹ نے خود بہترین پل بیک چن لیا۔`,
+      targetLabelEn: `Target ${wantsUp ? 'BSL' : 'SSL'}: ${fmtLvl(targetP)}`,
+      targetLabelUr: `ٹارگٹ ${wantsUp ? 'BSL' : 'SSL'}: ${fmtLvl(targetP)}`,
+      targetPrice: targetP,
+      entryZonePrice: entryP,
+      edgeAdjustment: blocked ? -3 : 6,
+      vetoesEntry: false,
+    };
+  }
+  // Priority 4: Pure AMD Accumulation Chop (auto-skip bad sideways trades!)
+  else if (rangeTooTight) {
+    autoPlaybook = {
+      id: 'ACCUMULATION_WAIT',
+      action: 'AUTO_WAIT',
+      grade: 'WAIT',
+      confidencePct: 38,
+      titleEn: 'Auto-Skip: AMD Accumulation Range',
+      titleUr: 'آٹو اسکیپ: مارکیٹ سائیڈ ویز (Accumulation) ہے',
+      sequenceText: 'PO3: ACCUMULATION → Wait BSL/SSL Sweep',
+      activeConceptIds: ['PO3', 'AMD', 'BSL', 'SSL'],
+      whyNowEn: 'Market is trapped inside a tight sideways range building orders. Bot automatically blocks random entries until Manipulation sweeps BSL or SSL.',
+      whyNowUr: 'مارکیٹ ابھی تنگ رینج میں آرڈر جمع کر رہی ہے۔ بوٹ خودکار طریقے سے غلط ٹریڈ روک کر BSL یا SSL سویپ کا انتظار کر رہا ہے۔',
+      targetLabelEn: `Watch BSL ${fmtLvl(liquidityHigh)} / SSL ${fmtLvl(liquidityLow)}`,
+      targetLabelUr: `BSL ${fmtLvl(liquidityHigh)} / SSL ${fmtLvl(liquidityLow)} پر نظر`,
+      targetPrice: null,
+      entryZonePrice: midpoint,
+      edgeAdjustment: -8,
+      vetoesEntry: true,
+    };
+  }
+  // Priority 5: Distribution Trend Continuation (PO3 Distribution + MSB + OB/FVG)
+  else if (
+    (po3Phase === 'DISTRIBUTION' || msbStatus !== 'WATCH') &&
+    ((structureTrend === 'BULLISH' && !blocksCounterTrendUp && biasScore >= 20) ||
+      (structureTrend === 'BEARISH' && !blocksCounterTrendDown && biasScore <= -20)) &&
+    !idmUnswept
+  ) {
+    const wantsUp = structureTrend === 'BULLISH' && !blocksCounterTrendUp;
+    const targetP = wantsUp ? liquidityHigh : liquidityLow;
+    const entryP = activeFvg
+      ? (activeFvg.top + activeFvg.bottom) / 2
+      : activeOb
+        ? (activeOb.top + activeOb.bottom) / 2
+        : spot;
+    autoPlaybook = {
+      id: 'DISTRIBUTION_CONTINUATION',
+      action: wantsUp ? 'AUTO_BUY' : 'AUTO_SELL',
+      grade: Math.abs(biasScore) >= 42 ? 'A+' : 'A',
+      confidencePct: honestConfidence(70, (wantsUp ? bullConfluence : bearConfluence) * 2),
+      titleEn: `Auto PO3 Distribution Trend (${wantsUp ? 'BUY' : 'SELL'})`,
+      titleUr: `آٹو PO3 ٹرینڈ تسلسل (${wantsUp ? 'BUY' : 'SELL'})`,
+      sequenceText: `PO3: ${po3Phase} → MSB → ${activeFvg ? 'FVG' : 'OB'} → Target ${wantsUp ? 'BSL' : 'SSL'}`,
+      activeConceptIds: ['PO3', 'MSB', activeFvg ? 'FVG' : 'OB', 'AMD', wantsUp ? 'BSL' : 'SSL'],
+      whyNowEn: `Market is in clean ${po3Phase} with ${structureSummaryEn}. Bot automatically rides the trend toward ${wantsUp ? 'BSL' : 'SSL'} liquidity.`,
+      whyNowUr: `مارکیٹ صاف ${wantsUp ? 'اوپر' : 'نیچے'} ڈسٹری بیوشن ٹرینڈ میں ہے — بوٹ خود ${wantsUp ? 'BSL' : 'SSL'} ٹارگٹ تک ٹرینڈ کے ساتھ چل رہا ہے۔`,
+      targetLabelEn: `Target ${wantsUp ? 'BSL' : 'SSL'}: ${fmtLvl(targetP)}`,
+      targetLabelUr: `ٹارگٹ ${wantsUp ? 'BSL' : 'SSL'}: ${fmtLvl(targetP)}`,
+      targetPrice: targetP,
+      entryZonePrice: entryP,
+      edgeAdjustment: 4,
+      vetoesEntry: false,
+    };
+  }
+  // Priority 6: Inducement (IDM) Wait — avoid entering right before smart money sweeps minor swing
+  else if (idmUnswept && idmLevel) {
+    const wantsUp = structureTrend === 'BULLISH';
+    autoPlaybook = {
+      id: 'IDM_WAIT',
+      action: 'AUTO_WAIT',
+      grade: 'WAIT',
+      confidencePct: 48,
+      titleEn: `Auto-Wait: Inducement (IDM) Not Swept`,
+      titleUr: `آٹو انتظار: انڈیوسمنٹ (IDM) سویپ باقی ہے`,
+      sequenceText: `IDM ${fmtLvl(idmLevel.price)} Sweep → POI/OTE → ${wantsUp ? 'BUY' : 'SELL'}`,
+      activeConceptIds: ['IDM', 'POI', 'OB', 'OTE'],
+      whyNowEn: `A minor ${idmLevel.side} bait level sits at ${fmtLvl(idmLevel.price)}. Bot waits for smart money to sweep IDM into ${wantsUp ? 'Discount OB/OTE' : 'Premium OB/OTE'} instead of getting trapped early.`,
+      whyNowUr: `${fmtLvl(idmLevel.price)} پر پھنسانے والا چھوٹا لیول (IDM) ہے۔ بوٹ جلدی انٹری کے بجائے پہلے سویپ اور پھر صحیح زون کا انتظار کر رہا ہے۔`,
+      targetLabelEn: `Watch IDM Sweep: ${fmtLvl(idmLevel.price)}`,
+      targetLabelUr: `IDM لیول: ${fmtLvl(idmLevel.price)}`,
+      targetPrice: wantsUp ? liquidityHigh : liquidityLow,
+      entryZonePrice: poiPrice,
+      edgeAdjustment: -4,
+      vetoesEntry: false,
+    };
+  }
+  // Priority 7: Standby — align with Bias Lock
+  else {
+    autoPlaybook = {
+      id: 'STANDBY_WAIT',
+      action: 'AUTO_WAIT',
+      grade: 'WAIT',
+      confidencePct: 44,
+      titleEn: `Auto-Scanning Best ICT/SMC Setup`,
+      titleUr: `بہترین ICT/SMC سیٹ اپ کی خودکار تلاش`,
+      sequenceText: `AMD (${po3Phase}) → Wait Sweep / OTE / MSS`,
+      activeConceptIds: ['AMD', 'POI', 'BSL', 'SSL'],
+      whyNowEn: blocksCounterTrendUp
+        ? biasReasonEn
+        : blocksCounterTrendDown
+          ? biasReasonEn
+          : `All 16 concepts are monitored live. Bot waits automatically for a clean Sweep, Breaker, OTE, or MSS aligned with ${biasLabelEn}.`,
+      whyNowUr: blocksCounterTrendUp
+        ? biasReasonUr
+        : blocksCounterTrendDown
+          ? biasReasonUr
+          : `تمام 16 کونسیپٹس لائیو چل رہے ہیں۔ جیسے ہی سویپ، بریکر، OTE یا MSS بائیس کے ساتھ میچ ہوگا بوٹ خود ٹریڈ چن لے گا۔`,
+      targetLabelEn: `S ${fmtLvl(support)} / R ${fmtLvl(resistance)}`,
+      targetLabelUr: `سپورٹ ${fmtLvl(support)} / مزاحمت ${fmtLvl(resistance)}`,
+      targetPrice: null,
+      entryZonePrice: poiPrice,
+      edgeAdjustment: 0,
+      vetoesEntry: false,
+    };
+  }
+
   return {
     version: 'v0.4',
     timeframe,
@@ -983,6 +1305,7 @@ export function evaluateIctSmcSuite(input: IctSmcSuiteInput): IctSmcSuiteReport 
     biasReasonUr,
     po3Phase,
     concepts,
+    autoPlaybook,
     structurePoints,
     origins: trimmedOrigins,
     slr,

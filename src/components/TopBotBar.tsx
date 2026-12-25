@@ -1266,6 +1266,24 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                       : lockedCall?.trapTitleEn ?? livePattern?.smartMoneyTrap?.activeTrap?.titleEn}
                   </span>
                 )}
+                {livePattern?.ictSuite?.autoPlaybook && (
+                  <span
+                    data-testid="topbar-auto-playbook-tag"
+                    className={`px-1.5 py-0.5 rounded border font-mono text-[9px] font-extrabold whitespace-nowrap ${
+                      livePattern.ictSuite.autoPlaybook.action === 'AUTO_BUY'
+                        ? 'bg-emerald-500/20 border-emerald-400/55 text-emerald-200'
+                        : livePattern.ictSuite.autoPlaybook.action === 'AUTO_SELL'
+                          ? 'bg-rose-500/20 border-rose-400/55 text-rose-200'
+                          : 'bg-cyan-500/15 border-cyan-400/45 text-cyan-200'
+                    }`}
+                  >
+                    {livePattern.ictSuite.autoPlaybook.action === 'AUTO_BUY'
+                      ? `AUTO BUY · ${livePattern.ictSuite.autoPlaybook.grade}`
+                      : livePattern.ictSuite.autoPlaybook.action === 'AUTO_SELL'
+                        ? `AUTO SELL · ${livePattern.ictSuite.autoPlaybook.grade}`
+                        : `AUTO: ${livePattern.ictSuite.autoPlaybook.id === 'ACCUMULATION_WAIT' ? 'AMD RANGE' : livePattern.ictSuite.autoPlaybook.id === 'IDM_WAIT' ? 'IDM WAIT' : 'SCANNING'}`}
+                  </span>
+                )}
                 <span>
                   {lang === 'ur'
                     ? lockedCall?.forecastSummaryUr ?? livePattern?.smartMoneyTrap?.forecastSummaryUr

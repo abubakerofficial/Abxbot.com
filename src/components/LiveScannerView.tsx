@@ -234,7 +234,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   const [radarFilter, setRadarFilter] = useState<
     'all' | 'otc' | 'crypto-otc' | 'forex' | 'forex-gold-btc' | 'forex-majors' | 'forex-crosses'
   >('otc');
-  const [selectedIctId, setSelectedIctId] = useState<string>('MSS');
+  const [selectedIctId, setSelectedIctId] = useState<string | null>(null);
 
   const effectiveFilter: MarketFilterMode = marketFilter ?? (otcOnlyMode ? 'otc' : 'all');
   const isForexMode = effectiveFilter === 'forex';
@@ -1052,17 +1052,72 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             </div>
           )}
 
-          {/* v0.4 Per-TF Market Structure, Bias Lock, Keywords, SLR & All 16 ICT/SMC Concepts from Video */}
+          {/* v0.4 Auto-Pilot ICT/SMC Playbook + Per-TF Structure, Bias Lock, Keywords, SLR & All 16 Concepts */}
           {isForexMode && livePattern?.ictSuite && (() => {
             const suite = livePattern.ictSuite;
+            const auto = suite.autoPlaybook;
+            const activeSet = new Set(auto.activeConceptIds);
+            const primaryAutoConcept = suite.concepts.find((c) => c.id === auto.activeConceptIds[0]);
             const activeConcept =
-              suite.concepts.find((c) => c.id === selectedIctId) ?? suite.concepts[0];
+              suite.concepts.find((c) => c.id === selectedIctId) ??
+              primaryAutoConcept ??
+              suite.concepts[0];
             return (
               <div
                 data-testid="v04-ict-smc-panel"
                 dir={lang === 'ur' ? 'rtl' : 'ltr'}
                 className="border-t border-emerald-500/25 bg-[#071019] px-3 py-2 space-y-2 text-[10px]"
               >
+                {/* AUTO-PILOT HERO BANNER — Bot automatically chooses & applies the right concepts */}
+                <div
+                  data-testid="v04-auto-playbook-banner"
+                  className={`rounded-md border px-2.5 py-2 space-y-1 ${
+                    auto.action === 'AUTO_BUY'
+                      ? 'bg-emerald-950/55 border-emerald-400/60'
+                      : auto.action === 'AUTO_SELL'
+                        ? 'bg-rose-950/55 border-rose-400/60'
+                        : 'bg-slate-900/90 border-cyan-500/45'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className="px-1.5 py-0.5 rounded bg-cyan-500/25 border border-cyan-400/65 text-cyan-100 font-mono font-extrabold text-[9px] tracking-wide whitespace-nowrap">
+                        {lang === 'ur' ? 'آٹو پائلٹ آن' : 'AUTO-PILOT ON'}
+                      </span>
+                      <span
+                        data-testid="v04-auto-action-badge"
+                        className={`px-1.5 py-0.5 rounded border font-mono font-extrabold text-[9px] whitespace-nowrap ${
+                          auto.action === 'AUTO_BUY'
+                            ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                            : auto.action === 'AUTO_SELL'
+                              ? 'bg-rose-500/25 border-rose-400 text-rose-200'
+                              : 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                        }`}
+                      >
+                        {auto.action === 'AUTO_BUY'
+                          ? `AUTO BUY · ${auto.grade} (${auto.confidencePct}%)`
+                          : auto.action === 'AUTO_SELL'
+                            ? `AUTO SELL · ${auto.grade} (${auto.confidencePct}%)`
+                            : `AUTO WAIT`}
+                      </span>
+                      <span className={`font-bold text-[10.5px] text-slate-100 ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                        {lang === 'ur' ? auto.titleUr : auto.titleEn}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[9px] font-bold text-amber-300 tabular-nums whitespace-nowrap">
+                      {lang === 'ur' ? auto.targetLabelUr : auto.targetLabelEn}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[9.5px]">
+                    <span className="font-mono font-bold text-cyan-200 bg-slate-950/70 border border-cyan-500/30 rounded px-1.5 py-0.5">
+                      {auto.sequenceText}
+                    </span>
+                    <span className={`text-slate-200 leading-snug ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                      {lang === 'ur' ? auto.whyNowUr : auto.whyNowEn}
+                    </span>
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-mono font-extrabold text-[9px]">
@@ -1127,16 +1182,18 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                   ))}
                 </div>
 
-                {/* All 16 ICT/SMC Concepts Grid (tap any concept for exact level + when to use) */}
+                {/* All 16 ICT/SMC Concepts Grid (highlighted ones are being used AUTOMATICALLY by bot right now!) */}
                 <div className="grid grid-cols-4 sm:grid-cols-8 gap-1">
                   {suite.concepts.map((c) => {
                     const isSel = c.id === activeConcept.id;
+                    const isAutoUsed = activeSet.has(c.id);
                     return (
                       <button
                         key={c.id}
                         type="button"
-                        onClick={() => setSelectedIctId(c.id)}
-                        className={`px-1 py-1 rounded border font-mono text-[8.5px] font-bold transition-colors cursor-pointer text-center truncate ${
+                        data-auto-active={isAutoUsed ? 'true' : 'false'}
+                        onClick={() => setSelectedIctId((prev) => (prev === c.id ? null : c.id))}
+                        className={`relative px-1 py-1 rounded border font-mono text-[8.5px] font-bold transition-colors cursor-pointer text-center truncate ${
                           c.status === 'BULL'
                             ? 'bg-emerald-950/70 border-emerald-500/55 text-emerald-200'
                             : c.status === 'BEAR'
@@ -1144,9 +1201,19 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                               : c.status === 'WAIT'
                                 ? 'bg-amber-950/60 border-amber-500/45 text-amber-200'
                                 : 'bg-slate-900/80 border-slate-700/70 text-slate-400'
-                        } ${isSel ? 'ring-1 ring-cyan-400' : ''}`}
-                        title={c.nameEn}
+                        } ${
+                          isAutoUsed
+                            ? 'ring-1 ring-amber-400/90 shadow-[0_0_8px_rgba(251,191,36,0.28)]'
+                            : ''
+                        } ${isSel ? 'ring-2 ring-cyan-400' : ''}`}
+                        title={`${c.nameEn}${isAutoUsed ? ' (AUTO-ACTIVE NOW)' : ''}`}
                       >
+                        {isAutoUsed && (
+                          <span
+                            aria-hidden="true"
+                            className="inline-block w-1.5 h-1.5 rounded-full bg-amber-300 mr-1 align-middle"
+                          />
+                        )}
                         {c.shortLabel}
                       </button>
                     );
@@ -1163,6 +1230,11 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                     <span className="font-mono font-bold text-cyan-300 mr-1.5">
                       {lang === 'ur' ? activeConcept.nameUr : `${activeConcept.shortLabel} · ${activeConcept.nameEn}`}
                     </span>
+                    {activeSet.has(activeConcept.id) && (
+                      <span className="px-1 py-0.2 mr-1.5 rounded bg-amber-500/20 border border-amber-400/55 text-amber-200 font-mono text-[8px] font-bold">
+                        {lang === 'ur' ? 'آٹو فعال' : 'AUTO NOW'}
+                      </span>
+                    )}
                     <span className="text-slate-200">
                       {lang === 'ur' ? activeConcept.detailUr : activeConcept.detailEn}
                     </span>

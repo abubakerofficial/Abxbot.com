@@ -1069,7 +1069,8 @@ export function evaluateLivePattern(
       : undefined;
   const sniperBoost = forexHoldPlan ? forexHoldPlan.oneMinuteConfirm.scoreBoost : 0;
   const trapBoost = !isOtcMode && smartMoneyTrap ? smartMoneyTrap.scoreBoost : 0;
-  const adjustedEdge = Math.max(0, rawEdge + experienceBoost + sniperBoost + trapBoost);
+  const autoPlaybookBoost = !isOtcMode && ictSuite ? ictSuite.autoPlaybook.edgeAdjustment : 0;
+  const adjustedEdge = Math.max(0, rawEdge + experienceBoost + sniperBoost + trapBoost + autoPlaybookBoost);
   const candidateChecks = Math.min(totalChecks, isCandidateUp ? bullChecks : bearChecks);
   const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < (isOtcMode ? 22 : 26);
   const blockedByLossShield = consecutiveLosses >= 4 && candidateChecks < 3;
@@ -1395,6 +1396,10 @@ export function evaluateLivePattern(
               ictSuite.biasVerdict !== 'LEAN_SELL'))))
   );
 
+  const blockedByAutoAccumulation = Boolean(
+    !isOtcMode && ictSuite?.autoPlaybook?.vetoesEntry
+  );
+
   const blockedByTrap =
     microTrapBlocked ||
     blockedByPatternReversal ||
@@ -1403,6 +1408,7 @@ export function evaluateLivePattern(
     blockedByEndingPoint ||
     blockedBySmartMoneyTrap ||
     blockedByV04BiasLock ||
+    blockedByAutoAccumulation ||
     lowerTfReversal.blocked ||
     counterHtfConflict ||
     counterPrimaryTrendGuard ||
@@ -1720,20 +1726,20 @@ export function evaluateLivePattern(
       ? [
           {
             id: 'ict_v04',
-            labelEn: 'v0.4 ICT/SMC 16-Concept & Bias Lock',
-            labelUr: 'v0.4 ICT/SMC اور بائیس لاک',
-            status: (blockedByV04BiasLock
+            labelEn: 'v0.4 Auto ICT/SMC Playbook & Bias Lock',
+            labelUr: 'v0.4 آٹو ICT/SMC پلے بک اور بائیس لاک',
+            status: (blockedByV04BiasLock || blockedByAutoAccumulation
               ? 'BLOCK'
-              : ictSuite.biasVerdict === 'NEUTRAL'
+              : ictSuite.autoPlaybook.action === 'AUTO_WAIT'
                 ? 'WAIT'
                 : 'PASS') as FilterAuditItem['status'],
             detailEn: blockedByV04BiasLock
               ? ictSuite.biasReasonEn
-              : `${ictSuite.biasLabelEn} (${ictSuite.bullConceptCount}B/${ictSuite.bearConceptCount}S) · ${ictSuite.structureSummaryEn}`,
+              : `${ictSuite.autoPlaybook.action.replace('AUTO_', '')} · ${ictSuite.autoPlaybook.sequenceText}`,
             detailUr: blockedByV04BiasLock
               ? ictSuite.biasReasonUr
-              : `${ictSuite.biasLabelUr} · ${ictSuite.structureSummaryUr}`,
-            sourceNote: 'FVG/OB/MSS/MSB/CHoCH/CISD/PO3/AMD/OTE/BPR/BB/IDM',
+              : `${ictSuite.autoPlaybook.titleUr} · ${ictSuite.autoPlaybook.targetLabelUr}`,
+            sourceNote: `AUTO: ${ictSuite.autoPlaybook.titleEn}`,
           },
         ]
       : []),
@@ -1831,6 +1837,8 @@ export function evaluateLivePattern(
             ? ffFreezeEn
             : blockedByV04BiasLock && ictSuite
               ? `v0.4 BIAS LOCK: ${ictSuite.biasReasonEn}`
+              : blockedByAutoAccumulation && ictSuite
+                ? `AUTO ICT PLAYBOOK: ${ictSuite.autoPlaybook.whyNowEn}`
               : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
                 ? `${smartMoneyTrap.activeTrap.titleEn}: ${smartMoneyTrap.activeTrap.reasonEn}`
                 : blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
@@ -1893,6 +1901,8 @@ export function evaluateLivePattern(
             ? ffFreezeUr
             : blockedByV04BiasLock && ictSuite
               ? `v0.4 بائیس لاک: ${ictSuite.biasReasonUr}`
+              : blockedByAutoAccumulation && ictSuite
+                ? `آٹو ICT پلے بک: ${ictSuite.autoPlaybook.whyNowUr}`
               : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
                 ? `${smartMoneyTrap.activeTrap.titleUr}: ${smartMoneyTrap.activeTrap.reasonUr}`
                 : blockedByEndingPoint && forexHoldPlan?.endingPointReasonUr
