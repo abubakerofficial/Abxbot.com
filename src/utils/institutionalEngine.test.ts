@@ -336,8 +336,8 @@ test('evaluateKillSwitchAndPairMemory enforces 1h COOLDOWN_MODE on 5 consecutive
     makeTrade('w1', 60, 'PROFIT', 44.5),
   ];
 
-  // 5 consecutive losses trigger 1h COOLDOWN_MODE even before hitting -5% daily drawdown
-  const locked = evaluateKillSwitchAndPairMemory({
+  // 5 consecutive losses must NOT trigger COOLDOWN_MODE (disabled in OTC & Forex)
+  const afterFive = evaluateKillSwitchAndPairMemory({
     trades: fiveLosses,
     assetName: 'EUR/USD',
     sessionId: 'LONDON_NY_OVERLAP',
@@ -346,22 +346,11 @@ test('evaluateKillSwitchAndPairMemory enforces 1h COOLDOWN_MODE on 5 consecutive
     dailyBaselineUsd: 10000,
   });
 
-  assert.equal(locked.cooldown.active, true);
-  assert.equal(locked.cooldown.consecutiveLosses, 5);
+  assert.equal(afterFive.cooldown.active, false);
+  assert.equal(afterFive.cooldown.consecutiveLosses, 5);
+  assert.equal(afterFive.cooldown.untilMs, 0);
 
-  // Manual override or app-reopen unlock timestamp clears cleanly
-  const unlocked = evaluateKillSwitchAndPairMemory({
-    trades: fiveLosses,
-    assetName: 'EUR/USD',
-    sessionId: 'LONDON_NY_OVERLAP',
-    patternName: 'Engulfing',
-    nowMs: now,
-    dailyBaselineUsd: 10000,
-    cooldownUnlockedAt: now,
-  });
-  assert.equal(unlocked.cooldown.active, false);
-
-  // Single -5.5% loss triggers daily drawdown lock
+  // Single -5.5% loss must NOT lock COOLDOWN_MODE either
   const drawdown = evaluateKillSwitchAndPairMemory({
     trades: [makeTrade('dd1', 10, 'LOSS', -55)],
     assetName: 'GBP/USD',
@@ -370,8 +359,8 @@ test('evaluateKillSwitchAndPairMemory enforces 1h COOLDOWN_MODE on 5 consecutive
     nowMs: now,
     dailyBaselineUsd: 1000,
   });
-  assert.equal(drawdown.cooldown.active, true);
-  assert.match(drawdown.cooldown.reasonEn ?? '', /drawdown/i);
+  assert.equal(drawdown.cooldown.active, false);
+  assert.equal(drawdown.cooldown.dailyPnlPct, -5.5);
 });
 
 test('buildPipWidgetModel shows [OTC] tag and cooldown lock state cleanly', () => {

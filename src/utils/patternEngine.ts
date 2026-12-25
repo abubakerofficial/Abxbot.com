@@ -1403,7 +1403,7 @@ export function evaluateLivePattern(
   });
 
   const blockedBySpread = Boolean(!isOtcMode && spreadGuard?.blocked);
-  const blockedByCooldown = cooldownStatus.active;
+  const blockedByCooldown = false;
   const blockedByPairMemory = Boolean(pairMemory?.blocked);
   const blockedByEndingPoint = Boolean(!isOtcMode && forexHoldPlan?.endingPointTrap);
   const blockedBySmartMoneyTrap = Boolean(!isOtcMode && smartMoneyTrap?.opposesCandidate);
@@ -1699,15 +1699,11 @@ export function evaluateLivePattern(
     },
     {
       id: 'risk',
-      labelEn: 'Session & Loss Cooldown Shield',
-      labelUr: 'سیشن اور لاس کول ڈاؤن شیلڈ',
-      status: blockedByCooldown || blockedByPairMemory || blockedByLossShield ? 'BLOCK' : 'PASS',
-      detailEn: blockedByCooldown
-        ? 'Cooldown active'
-        : `${sessionContext.sessionNameEn}${consecutiveLosses > 0 ? ` · ${consecutiveLosses}L` : ''}`,
-      detailUr: blockedByCooldown
-        ? 'کول ڈاؤن آن ہے'
-        : `${sessionContext.sessionNameUr}`,
+      labelEn: 'Session Shield (Cooldown OFF)',
+      labelUr: 'سیشن شیلڈ (کول ڈاؤن بند)',
+      status: blockedByPairMemory || blockedByLossShield ? 'BLOCK' : 'PASS',
+      detailEn: `${sessionContext.sessionNameEn}${consecutiveLosses > 0 ? ` · ${consecutiveLosses}L` : ''} · No Lock`,
+      detailUr: `${sessionContext.sessionNameUr} · لاک بند`,
       sourceNote: 'Douglas / Steenbarger / Hougaard',
     },
     ...(!isOtcMode && forexHoldPlan

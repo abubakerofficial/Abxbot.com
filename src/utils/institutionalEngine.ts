@@ -453,26 +453,9 @@ export function evaluateKillSwitchAndPairMemory(params: {
     todaysTrades.find((tr) => tr.outcome === 'LOSS')?.entryTime ??
     latestLossTs;
 
-  const lossStreakLock = consecutiveLosses >= 5;
-  const drawdownLock = dailyPnlPct <= -5;
-  const triggerTs = Math.max(latestLossTs, latestTodayLossTs);
-  const lockDurationMs = 60 * 60 * 1000; // 1 hour (auto-clears on app restart)
-  const untilMs = triggerTs > 0 ? triggerTs + lockDurationMs : 0;
-  const unlockedAfterTrigger = cooldownUnlockedAt >= triggerTs;
-  const active = Boolean((lossStreakLock || drawdownLock) && untilMs > nowMs && !unlockedAfterTrigger);
-
-  let reasonEn: string | undefined;
-  let reasonUr: string | undefined;
-  if (active) {
-    const minsLeft = Math.max(1, Math.ceil((untilMs - nowMs) / 60_000));
-    const hoursStr = minsLeft >= 60 ? `${Math.floor(minsLeft / 60)}h ${minsLeft % 60}m` : `${minsLeft}m`;
-    reasonEn = lossStreakLock
-      ? `COOLDOWN MODE (${hoursStr} left): ${consecutiveLosses} consecutive losses — capital shield locked for 1h.`
-      : `COOLDOWN MODE (${hoursStr} left): Daily drawdown ${dailyPnlPct}% hit -5% limit — capital shield locked.`;
-    reasonUr = lossStreakLock
-      ? `کول ڈاؤن موڈ (${hoursStr} باقی): مسلسل ${consecutiveLosses} لاس کے بعد سرمایہ بچانے کے لیے 1 گھنٹہ لاک آن ہے۔`
-      : `کول ڈاؤن موڈ (${hoursStr} باقی): آج کا لاس ${dailyPnlPct}% حد (-5%) تک پہنچ گیا — بوٹ عارضی لاک ہے۔`;
-  }
+  // Cooldown Mode removed per user request — never lock trading in OTC or Forex
+  const active = false;
+  const untilMs = 0;
 
   const cooldown: CooldownStatus = {
     active,
@@ -480,8 +463,8 @@ export function evaluateKillSwitchAndPairMemory(params: {
     consecutiveLosses,
     dailyPnlUsd,
     dailyPnlPct,
-    reasonEn,
-    reasonUr,
+    reasonEn: undefined,
+    reasonUr: undefined,
   };
 
   // Jack Schwager Pair + Session + Pattern Memory
