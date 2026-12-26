@@ -29,6 +29,10 @@ import {
   evaluateSamSeidenZones,
   type SamSeidenReport,
 } from './samSeidenZoneEngine';
+import {
+  evaluateTradingPsychology,
+  type TradingPsychologyReport,
+} from './tradingPsychologyEngine';
 import { formatPrice } from './indicators';
 import {
   computeDynamicBookConsensus,
@@ -150,6 +154,7 @@ export interface LivePatternReadout {
   smartMoneyTrap?: SmartMoneyTrapReport;
   ictSuite?: IctSmcSuiteReport;
   samSeiden?: SamSeidenReport;
+  psychologyBrain?: TradingPsychologyReport;
 }
 
 export interface FilterAuditItem {
@@ -1017,6 +1022,7 @@ export function evaluateLivePattern(
   const cleanBreakoutAligned =
     (bullScore > bearScore && microImpulse.state === 'CLEAN_BREAKOUT_UP') ||
     (bearScore > bullScore && microImpulse.state === 'CLEAN_BREAKOUT_DOWN');
+  const isIntradayForexOrBtc = !isOtcMode && expirySeconds < 3600;
   const baseRequiredEdge = isOtcMode
     ? consecutiveLosses >= 4
       ? 18
@@ -1026,17 +1032,17 @@ export function evaluateLivePattern(
           ? cleanBreakoutAligned ? 11 : 12
           : 14
     : consecutiveLosses >= 4
-      ? 24
+      ? 22
       : experienceBoost < 0
-        ? 19
+        ? 17
         : isSwingHorizon
           ? 13
-          : isScalpHorizon
-            ? cleanBreakoutAligned ? 14 : 17
+          : isIntradayForexOrBtc
+            ? cleanBreakoutAligned ? 12 : 14
             : 16;
   const requiredEdge = isOtcMode
     ? Math.max(10, baseRequiredEdge - chainEdgeRelief)
-    : Math.max(isSwingHorizon ? 11 : 13, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
+    : Math.max(isSwingHorizon ? 11 : 12, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const isCandidateUp = bullScore > bearScore;
 
@@ -1183,11 +1189,16 @@ export function evaluateLivePattern(
       rawEdge < (isOtcMode ? 12 : 14)
   );
 
-  // Institutional Book Brain Veto: HARD veto in Forex Real; soft score influence in streamlined OTC so Volman/ADX don't choke crisp binary setups
+  // Institutional Book Brain Veto: HARD veto on high-risk Forex swings & non-barbwire vetoes;
+  // allow clean intraday Forex/BTC structure setups to avoid starving signals on minor 3/4 wicky overlap
+  const isMinorBarbwireVeto = Boolean(
+    bookBrain && /barbwire/i.test(bookBrain.vetoReasonEn ?? '')
+  );
   const bookVetoTriggered = Boolean(
     !isOtcMode &&
       bookBrain &&
       bookBrain.veto &&
+      !(isIntradayForexOrBtc && isMinorBarbwireVeto && rawEdge >= 13) &&
       (bookBrain.vetoDirection === 'BOTH' ||
         (bookBrain.vetoDirection === 'UP' && isCandidateUp) ||
         (bookBrain.vetoDirection === 'DOWN' && !isCandidateUp))
@@ -1195,7 +1206,7 @@ export function evaluateLivePattern(
   const bookStrongOpposition = Boolean(
     !isOtcMode &&
       bookBrain &&
-      bookBrain.scoreDelta >= 15 &&
+      bookBrain.scoreDelta >= (isIntradayForexOrBtc ? 19 : 15) &&
       ((isCandidateUp && bookBrain.bias === 'BEARISH') ||
         (!isCandidateUp && bookBrain.bias === 'BULLISH'))
   );
@@ -1309,28 +1320,34 @@ export function evaluateLivePattern(
                 mtfMatrix.intradayBias === 'UP')))
   );
 
+  // Only block Forex/BTC when external multi-source orderbook strongly opposes (not tiny mixed disagreement on free feeds!)
   const intelOpposesUp = Boolean(
     hasIntel &&
       effectiveIntel &&
       isCandidateUp &&
-      (effectiveIntel.consensusDirection === 'DOWN' ||
-        (effectiveIntel.orderbookBuyPct !== null && effectiveIntel.orderbookBuyPct <= 34))
+      (isIntradayForexOrBtc
+        ? (effectiveIntel.orderbookBuyPct !== null && effectiveIntel.orderbookBuyPct <= 26) ||
+          (effectiveIntel.consensusDirection === 'DOWN' && effectiveIntel.sourcesVisitedCount >= 4 && rawEdge < 20)
+        : effectiveIntel.consensusDirection === 'DOWN' ||
+          (effectiveIntel.orderbookBuyPct !== null && effectiveIntel.orderbookBuyPct <= 34))
   );
   const intelOpposesDown = Boolean(
     hasIntel &&
       effectiveIntel &&
       !isCandidateUp &&
-      (effectiveIntel.consensusDirection === 'UP' ||
-        (effectiveIntel.orderbookBuyPct !== null && effectiveIntel.orderbookBuyPct >= 66))
+      (isIntradayForexOrBtc
+        ? (effectiveIntel.orderbookBuyPct !== null && effectiveIntel.orderbookBuyPct >= 74) ||
+          (effectiveIntel.consensusDirection === 'UP' && effectiveIntel.sourcesVisitedCount >= 4 && rawEdge < 20)
+        : effectiveIntel.consensusDirection === 'UP' ||
+          (effectiveIntel.orderbookBuyPct !== null && effectiveIntel.orderbookBuyPct >= 66))
   );
-  // Only block mixed CONFLICT feeds when orderbook is dead-neutral AND chart edge is weak;
-  // never choke strong chart+strategy setups just because 2 minor free feeds slightly disagreed.
   const obNearNeutral =
     effectiveIntel?.orderbookBuyPct === null ||
     effectiveIntel?.orderbookBuyPct === undefined ||
     Math.abs(effectiveIntel.orderbookBuyPct - 50) <= 4;
   const intelHasDivergence = Boolean(
-    hasIntel &&
+    !isIntradayForexOrBtc &&
+      hasIntel &&
       effectiveIntel &&
       effectiveIntel.consensusDirection === 'CONFLICT' &&
       obNearNeutral &&
@@ -1432,7 +1449,9 @@ export function evaluateLivePattern(
   );
 
   const blockedByAutoAccumulation = Boolean(
-    !isOtcMode && ictSuite?.autoPlaybook?.vetoesEntry
+    !isOtcMode &&
+      ictSuite?.autoPlaybook?.vetoesEntry &&
+      !(isIntradayForexOrBtc && rawEdge >= 18)
   );
 
   const blockedByTrap =
@@ -1481,7 +1500,7 @@ export function evaluateLivePattern(
   const chainScoreRelief = strongChainAlign ? 2 : 0;
   const minWeightedScore = isOtcMode
     ? Math.max(54, (expirySeconds <= 30 ? 56 : expirySeconds <= 60 ? 58 : 60) - chainScoreRelief)
-    : (isSwingHorizon ? 63 : expirySeconds >= 300 ? 66 : expirySeconds <= 30 ? 63 : 64) - chainScoreRelief;
+    : (isSwingHorizon ? 63 : isIntradayForexOrBtc ? 58 : expirySeconds >= 300 ? 63 : 62) - chainScoreRelief;
   const blockedByWeightedThreshold = Boolean(
     recentCandles.length >= 16 && weightedConsensus.score < minWeightedScore
   );
@@ -2080,6 +2099,17 @@ export function evaluateLivePattern(
       smartMoneyTrap,
       ictSuite,
       samSeiden,
+      psychologyBrain: evaluateTradingPsychology({
+        recentTrades,
+        consecutiveLosses,
+        rsi14: technical.rsi14,
+        isCandidateUp,
+        direction: 'SKIP',
+        confirmed: false,
+        posInRange,
+        expirySeconds,
+        rawEdge,
+      }),
       preAlert: canEarlyWarn && !blockedByCooldown
         ? {
             direction: earlyDir,
@@ -2334,6 +2364,17 @@ export function evaluateLivePattern(
       smartMoneyTrap,
       ictSuite,
       samSeiden,
+      psychologyBrain: evaluateTradingPsychology({
+        recentTrades,
+        consecutiveLosses,
+        rsi14: technical.rsi14,
+        isCandidateUp: true,
+        direction: 'UP',
+        confirmed: isConfirmed,
+        posInRange,
+        expirySeconds,
+        rawEdge,
+      }),
     };
   }
 
@@ -2405,5 +2446,16 @@ export function evaluateLivePattern(
     smartMoneyTrap,
     ictSuite,
     samSeiden,
+    psychologyBrain: evaluateTradingPsychology({
+      recentTrades,
+      consecutiveLosses,
+      rsi14: technical.rsi14,
+      isCandidateUp: false,
+      direction: 'DOWN',
+      confirmed: isConfirmed,
+      posInRange,
+      expirySeconds,
+      rawEdge,
+    }),
   };
 }

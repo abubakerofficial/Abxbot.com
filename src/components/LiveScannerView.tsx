@@ -1072,8 +1072,116 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                   {lang === 'ur' ? newsReaction.adviceUr : newsReaction.adviceEn}
                 </div>
               )}
+
+              {/* Plain-Language Chart Line Guide: crystal-clear explanation of WHY SL is above/below */}
+              <div
+                data-testid="chart-plain-guide"
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className="mt-1 rounded border border-slate-700/80 bg-[#050b12] px-2.5 py-2 grid grid-cols-1 md:grid-cols-2 gap-2 text-[10.5px]"
+              >
+                <div className="space-y-1">
+                  <div className={`font-extrabold text-cyan-200 ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                    {lang === 'ur'
+                      ? chartBlueprint.plan.direction === 'UP'
+                        ? 'اس چارٹ کا سیدھا مطلب: اوپر (BUY ▲)'
+                        : chartBlueprint.plan.direction === 'DOWN'
+                          ? 'اس چارٹ کا سیدھا مطلب: نیچے (SELL ▼)'
+                          : 'اس چارٹ کا سیدھا مطلب: ابھی انتظار (RANGE)'
+                      : chartBlueprint.plan.direction === 'UP'
+                        ? 'Simple Chart Read: Expecting UP (BUY ▲)'
+                        : chartBlueprint.plan.direction === 'DOWN'
+                          ? 'Simple Chart Read: Expecting DOWN (SELL ▼)'
+                          : 'Simple Chart Read: Sideways Range (WAIT)'}
+                  </div>
+                  <p className={`text-slate-300 leading-relaxed ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                    {lang === 'ur'
+                      ? chartBlueprint.plan.direction === 'UP'
+                        ? 'سبز لائن (TP) اوپر ہے کیونکہ قیمت اوپر جانے کا امکان ہے — سرخ لائن (SL) نیچے ہے تاکہ اگر قیمت الٹی چلے تو کم لاس پر ٹریڈ خود بند ہو جائے۔'
+                        : chartBlueprint.plan.direction === 'DOWN'
+                          ? 'سرخ لائن (SL) اوپر ہے اور سبز لائن (TP) نیچے ہے — SELL ٹریڈ میں منافع نیچے ملتا ہے اور حفاظت والا اسٹاپ لاس ہمیشہ اوپر ہوتا ہے۔'
+                          : 'مارکیٹ ابھی رینج میں ہے، اس لیے جھوٹی SL/TP لائن نہیں لگائی گئی۔ جیسے ہی واضح بریک آؤٹ آئے گا، بوٹ خود BUY ▲ یا SELL ▼ اور SL/TP دکھا دے گا۔'
+                      : chartBlueprint.plan.direction === 'UP'
+                        ? 'Green TP line is ABOVE (where you take profit going UP). Red SL line is BELOW (auto-protects your account if price drops).'
+                        : chartBlueprint.plan.direction === 'DOWN'
+                          ? 'Red SL line is ABOVE (stops loss if price rises against SELL). Green TP line is BELOW (where you book profit as price falls).'
+                          : 'Price is sideways inside a range, so no fake SL/TP box is drawn. Wait until a clean BUY ▲ or SELL ▼ breakout prints.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap content-center gap-1.5 text-[9.5px] font-mono">
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/40 text-emerald-200">
+                    {lang === 'ur' ? 'سبز = TP منافع' : 'GREEN = TP Profit'}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-500/40 text-rose-200">
+                    {lang === 'ur' ? 'سرخ = SL لاس حد' : 'RED = SL Max Loss'}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/40 text-cyan-200">
+                    {lang === 'ur' ? 'ڈبہ = S&D خرید/فروخت زون' : 'BOX = S&D Zone'}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-500/40 text-amber-200">
+                    {lang === 'ur' ? 'PDH/PDL = کل کا ہائی/لو' : 'PDH/PDL = Yesterday H/L'}
+                  </span>
+                </div>
+              </div>
             </div>
           )}
+
+          {/* World-Class Trading Psychology Brain Card (Douglas · Steenbarger · Hougaard · Tendler · Van Tharp) */}
+          {livePattern?.psychologyBrain && (() => {
+            const psy = livePattern.psychologyBrain!;
+            const isDanger = psy.gameTier === 'C-GAME';
+            const isCaution = psy.gameTier === 'B-GAME';
+            return (
+              <div
+                data-testid="psychology-brain-card"
+                dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                className={`border-t px-3 py-2.5 flex flex-col gap-1.5 text-[11px] ${
+                  isDanger
+                    ? 'border-rose-500/45 bg-[#190a10]'
+                    : isCaution
+                      ? 'border-amber-500/35 bg-[#131108]'
+                      : 'border-emerald-500/35 bg-[#071512]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-mono text-[9.5px] font-extrabold border shrink-0 ${
+                        isDanger
+                          ? 'bg-rose-500/20 border-rose-400/60 text-rose-200'
+                          : isCaution
+                            ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                            : 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                      }`}
+                    >
+                      {psy.gameTier} · {psy.disciplineScore}/100
+                    </span>
+                    <span className={`font-extrabold text-slate-100 ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                      {lang === 'ur' ? `سائیکلوجی برین: ${psy.mentalLabelUr}` : `Psychology Brain: ${psy.mentalLabelEn}`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[9.5px]">
+                    <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200">
+                      {lang === 'ur' ? `ہجوم: ${psy.crowdLabelUr}` : `Crowd: ${psy.crowdLabelEn}`}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/40 text-cyan-200 font-bold">
+                      {lang === 'ur'
+                        ? `محفوظ رسک: ${psy.recommendedRiskPct}%`
+                        : `Risk Limit: ${psy.recommendedRiskPct}%`}
+                    </span>
+                  </div>
+                </div>
+                <div className={`font-semibold ${isDanger ? 'text-rose-200' : isCaution ? 'text-amber-200' : 'text-emerald-200'} ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                  {lang === 'ur' ? psy.ruleHeadlineUr : psy.ruleHeadlineEn}
+                </div>
+                <div className={`text-slate-300 leading-relaxed ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                  {lang === 'ur' ? psy.actionGuideUr : psy.actionGuideEn}
+                </div>
+                <div className={`text-[10px] text-slate-400 italic ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                  {lang === 'ur' ? psy.mentorQuoteUr : psy.mentorQuoteEn}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* v0.4 Auto-Pilot ICT/SMC Playbook + Per-TF Structure, Bias Lock, Keywords, SLR & All 16 Concepts */}
           {isForexMode && livePattern?.ictSuite && (() => {
@@ -2223,8 +2331,17 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               selectedLotSize: lotSize,
             });
             const isUpSignal =
-              livePattern?.direction === 'UP' ||
-              (livePattern?.direction !== 'DOWN' && technical.trend !== 'DOWNTREND');
+              livePattern?.confirmed && livePattern.direction === 'UP'
+                ? true
+                : livePattern?.confirmed && livePattern.direction === 'DOWN'
+                  ? false
+                  : chartBlueprint?.plan.direction === 'DOWN'
+                    ? false
+                    : chartBlueprint?.plan.direction === 'UP'
+                      ? true
+                      : livePattern?.direction === 'DOWN'
+                        ? false
+                        : technical.trend !== 'DOWNTREND';
             const previewPlan = isUpSignal ? buyPlan : sellPlan;
             const buySl = buyPlan.slPrice;
             const buyTp2 = buyPlan.tp2Price;

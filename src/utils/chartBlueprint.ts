@@ -415,11 +415,14 @@ export function buildChartBlueprint(input: {
     }
   }
 
-  // 5. Build clear projected Entry / SL / TP1 / TP2 roadmap
+  // 5. Build clear projected Entry / SL / TP1 / TP2 roadmap anchored on CLOSED candles
+  // so SL never jumps above/below randomly on every 1-second forming tick!
   const isConfirmedSignal = Boolean(
     input.signalConfirmed &&
       (input.signalDirection === 'UP' || input.signalDirection === 'DOWN')
   );
+  const closedWindow = windowBars.length >= 12 ? windowBars.slice(0, -1) : windowBars;
+  const closedRefSpot = closedWindow[closedWindow.length - 1]?.close ?? spot;
   let planDir: 'UP' | 'DOWN' | 'WAIT' = 'WAIT';
   if (isConfirmedSignal && input.signalDirection && input.signalDirection !== 'SKIP') {
     planDir = input.signalDirection;
@@ -427,10 +430,10 @@ export function buildChartBlueprint(input: {
     planDir = input.preferredBias;
   } else if (structureBreak) {
     planDir = structureBreak.isBull ? 'UP' : 'DOWN';
-  } else if (windowBars.length >= 10) {
-    const refClose = windowBars[windowBars.length - 10].close;
-    if (spot > refClose + atr * 0.35) planDir = 'UP';
-    else if (spot < refClose - atr * 0.35) planDir = 'DOWN';
+  } else if (closedWindow.length >= 10) {
+    const refClose = closedWindow[closedWindow.length - 10].close;
+    if (closedRefSpot > refClose + atr * 0.45) planDir = 'UP';
+    else if (closedRefSpot < refClose - atr * 0.45) planDir = 'DOWN';
   }
 
   const effectiveDir: 'UP' | 'DOWN' = planDir === 'DOWN' ? 'DOWN' : 'UP';

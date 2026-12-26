@@ -1135,12 +1135,14 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
           }
 
           // MT5 Projected Position Box (Entry → SL / TP1 / TP2) + Future Path Arrow
+          // Only draw when a clear UP or DOWN direction exists (never draw a confusing fake BUY box during WAIT!)
           if (
             drawMT5Map &&
             currBlueprint &&
             currSlice.isAtLiveEdge &&
             visibleCandles.length >= 2 &&
-            activeTrades.length === 0
+            activeTrades.length === 0 &&
+            (currBlueprint.plan.isConfirmedSignal || currBlueprint.plan.direction !== 'WAIT')
           ) {
             const p = currBlueprint.plan;
             const isBuyPlan = p.direction !== 'DOWN';
@@ -1181,23 +1183,29 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               ctx.fillText(text, rightEdgeX - 2, y < entryY ? Math.max(padTop + 9, y - 2) : Math.min(padTop + priceAreaH - 2, y + 9));
             };
             const tp3Y = Math.max(padTop + 4, Math.min(padTop + priceAreaH - 4, priceToY(p.tp3)));
+            const slArrow = isBuyPlan ? '▼' : '▲';
+            const tpArrow = isBuyPlan ? '▲' : '▼';
             drawProjLine(
               slY,
               '#ff3b5c',
-              boxW >= 82 ? `SL ${formatPrice(p.stopLoss, currAsset.decimals)} (-${p.slPips}p)` : `SL -${p.slPips}p`,
+              boxW >= 96
+                ? `SL ${slArrow} LOSS ${formatPrice(p.stopLoss, currAsset.decimals)}`
+                : `SL ${slArrow} -${p.slPips}p`,
               '#FDA4AF'
             );
             drawProjLine(
               tp1Y,
               '#00ff9c',
-              boxW >= 82 ? `TP1 ${formatPrice(p.tp1, currAsset.decimals)} (+${p.tp1Pips}p)` : `TP1 +${p.tp1Pips}p`,
+              boxW >= 96
+                ? `TP1 ${tpArrow} PROFIT ${formatPrice(p.tp1, currAsset.decimals)}`
+                : `TP1 ${tpArrow} +${p.tp1Pips}p`,
               '#6EE7B7'
             );
             if (Math.abs(tp2Y - tp1Y) > 13 && tp2Y >= padTop + 6 && tp2Y <= padTop + priceAreaH - 6) {
               drawProjLine(
                 tp2Y,
                 '#00e5ff',
-                boxW >= 82 ? `TP2 +${p.tp2Pips}p` : 'TP2',
+                boxW >= 82 ? `TP2 ${tpArrow} +${p.tp2Pips}p` : 'TP2',
                 '#67E8F9'
               );
             }
@@ -1205,7 +1213,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               drawProjLine(
                 tp3Y,
                 '#a78bfa',
-                boxW >= 82 ? `TP3 +${p.tp3Pips}p` : 'TP3',
+                boxW >= 82 ? `TP3 ${tpArrow} +${p.tp3Pips}p` : 'TP3',
                 '#DDD6FE'
               );
             }

@@ -39,6 +39,9 @@
     text-rendering: geometricPrecision;
     scroll-behavior: smooth;
     -webkit-overflow-scrolling: touch;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: manipulation;
   }
 
   /* 1. Deep Cyber-Black Tactical Grid Background */
@@ -53,14 +56,19 @@
     font-family: var(--font-body);
     overflow-x: clip;
     overscroll-behavior-y: auto;
-    touch-action: pan-y;
+    touch-action: pan-y manipulation;
     min-height: 100vh;
   }
 
   button,
   a,
   select,
-  input {
+  input,
+  canvas,
+  main,
+  header,
+  aside,
+  nav {
     touch-action: manipulation;
   }
 
