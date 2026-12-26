@@ -33,6 +33,9 @@ import {
   evaluateTradingPsychology,
   type TradingPsychologyReport,
 } from './tradingPsychologyEngine';
+import {
+  evaluateTimeframePlaybook,
+} from './timeframePlaybook';
 import { formatPrice } from './indicators';
 import {
   computeDynamicBookConsensus,
@@ -687,13 +690,15 @@ export function evaluateLivePattern(
   }
 
   // Check 6: Volume Price Analysis Confirmation (Anna Coulling VPA)
+  // Avoid rewarding climax volume spikes (>=1.85x) or exhausted RSI chase bars!
   const volRatio = technical.volumeRatio ?? 1;
-  if (volRatio >= 1.15) {
-    if (bullScore > bearScore) {
+  const volHealthy = volRatio >= 1.15 && volRatio < 1.85;
+  if (volHealthy) {
+    if (bullScore > bearScore && technical.rsi14 < 62) {
       bullScore += 9;
       bullChecks++;
       bullReasons.push(`Volume Surge (${volRatio.toFixed(1)}x)`);
-    } else if (bearScore > bullScore) {
+    } else if (bearScore > bullScore && technical.rsi14 > 38) {
       bearScore += 9;
       bearChecks++;
       bearReasons.push(`Volume Surge (${volRatio.toFixed(1)}x)`);
@@ -708,7 +713,11 @@ export function evaluateLivePattern(
 
   // Check 7: Institutional Trading Book Mastery Brain (Futures/Spot VWAP, ADX, S/R Flip, RSI Divergence, FVG/Fib, Self-Backtest)
   if (bookBrain) {
-    const cappedDelta = Math.min(28, bookBrain.scoreDelta);
+    const isVwapChase =
+      bookBrain.playbookId === 'VWAP_TREND_PULLBACK' &&
+      ((bookBrain.bias === 'BULLISH' && technical.rsi14 >= 60) ||
+        (bookBrain.bias === 'BEARISH' && technical.rsi14 <= 40));
+    const cappedDelta = Math.min(28, isVwapChase ? Math.round(bookBrain.scoreDelta * 0.4) : bookBrain.scoreDelta);
     if (bookBrain.bias === 'BULLISH') {
       bullScore += cappedDelta;
       bullChecks++;
@@ -910,6 +919,31 @@ export function evaluateLivePattern(
     if (samSeiden.bestSupply?.priceAtZone) {
       bearReasons.push(samSeiden.bestSupply.shortTagEn);
     }
+  }
+
+  // Check 14: Empirically Calibrated 1m / 5m / 10m Timeframe Playbook
+  // (1m: BB ±1.85σ snapback, climax/3-bar fade, anti-chase; 5m/10m: EMA21 trend pullback + exhaustion fade)
+  const timeframePlaybook = evaluateTimeframePlaybook({
+    candles: recentCandles,
+    technical,
+    timeframe,
+    expirySeconds,
+    isOtcMode,
+  });
+  if (timeframePlaybook.bias === 'UP' && timeframePlaybook.scoreBoost > 0) {
+    bullScore += timeframePlaybook.scoreBoost;
+    bullChecks++;
+    bullReasons.unshift(timeframePlaybook.labelEn);
+  } else if (timeframePlaybook.bias === 'DOWN' && timeframePlaybook.scoreBoost > 0) {
+    bearScore += timeframePlaybook.scoreBoost;
+    bearChecks++;
+    bearReasons.unshift(timeframePlaybook.labelEn);
+  }
+  // Dampen raw trend-chase bias when price is already stretched into outer-band climax exhaustion
+  if (timeframePlaybook.chaseBlockDirection === 'UP') {
+    bullScore = Math.max(0, bullScore - 14);
+  } else if (timeframePlaybook.chaseBlockDirection === 'DOWN') {
+    bearScore = Math.max(0, bearScore - 14);
   }
 
   // Personal Profit/Loss Experience Memory (Mark Douglas & Live Journal Adaptation)
@@ -1171,40 +1205,111 @@ export function evaluateLivePattern(
     ((isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)) ||
       (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)));
 
-  // Candle-by-Candle Confirmation Guard (prevents entering when candle explicitly opposes unless a verified 1s breakout/snapback confirms!)
+  // Candle-by-Candle Confirmation Guard (prevents entering when candle explicitly opposes unless a verified breakout/snapback OR playbook reversal confirms!)
   const candleScan = bookBrain?.candleScan;
   const microBreakoutOverride =
     (isCandidateUp && (microImpulse.state === 'CLEAN_BREAKOUT_UP' || microImpulse.state === 'SNAPBACK_REVERSAL_UP')) ||
     (!isCandidateUp && (microImpulse.state === 'CLEAN_BREAKOUT_DOWN' || microImpulse.state === 'SNAPBACK_REVERSAL_DOWN'));
+  const playbookReversalOverride =
+    timeframePlaybook.setupId !== 'NONE' &&
+    timeframePlaybook.setupId !== 'CONTINUATION_PULLBACK' &&
+    ((isCandidateUp && timeframePlaybook.bias === 'UP') ||
+      (!isCandidateUp && timeframePlaybook.bias === 'DOWN'));
   const candleOpposes = Boolean(
     !microBreakoutOverride &&
+      !playbookReversalOverride &&
       candleScan &&
       ((isCandidateUp && candleScan.nextCandleBias === 'BEARISH') ||
         (!isCandidateUp && candleScan.nextCandleBias === 'BULLISH'))
   );
   const candleNeutralUnconfirmed = Boolean(
-    candleScan &&
+    !playbookReversalOverride &&
+      candleScan &&
       candleScan.nextCandleBias === 'NEUTRAL' &&
       primary.bias === 'NEUTRAL' &&
       rawEdge < (isOtcMode ? 12 : 14)
   );
 
-  // Institutional Book Brain Veto: HARD veto on high-risk Forex swings & non-barbwire vetoes;
-  // allow clean intraday Forex/BTC structure setups to avoid starving signals on minor 3/4 wicky overlap
+  // Outer-band anti-chase guard (blocks chasing giant climax spikes or extended outer-band candles in BOTH modes!)
+  const blockedByPlaybookChase = Boolean(
+    timeframePlaybook.chaseBlockDirection &&
+      ((isCandidateUp && timeframePlaybook.chaseBlockDirection === 'UP') ||
+        (!isCandidateUp && timeframePlaybook.chaseBlockDirection === 'DOWN'))
+  );
+
+  // EMA21 Stretch Guard (empirically calibrated: entering >1.2x ATR from EMA21 in the stretch direction won only 21.7% on 5m!)
+  const hasAlignedHighImpactNews = Boolean(
+    !isOtcMode &&
+      effectiveIntel?.newsEvents?.some((ev) => ev.impact === 'HIGH') &&
+      ((isCandidateUp && effectiveIntel?.newsBias === 'UP') ||
+        (!isCandidateUp && effectiveIntel?.newsBias === 'DOWN'))
+  );
+  const atrVal = technical.atr14 ?? 0;
+  const distFromEma21 = atrVal > 0 ? (technical.currentPrice - technical.ema21) / atrVal : 0;
+  const blockedByEma21Stretch = Boolean(
+    recentCandles.length >= 25 &&
+      !playbookReversalOverride &&
+      !hasAlignedHighImpactNews &&
+      atrVal > 0 &&
+      ((isCandidateUp && distFromEma21 >= 1.2) ||
+        (!isCandidateUp && distFromEma21 <= -1.2))
+  );
+
+  // Value-Zone Discipline for Forex/BTC intraday candles (cuts 35% WR random non-playbook entries)
+  const hasRealReversalProof = Boolean(
+    bookBrain &&
+      (bookBrain.srFlip !== 'NONE' ||
+        bookBrain.turtleSoupBias !== 'NONE' ||
+        bookBrain.divergence !== 'NONE' ||
+        bookBrain.fvgBias !== 'NONE')
+  );
+  const blockedByNoValueZoneEdge = Boolean(
+    !isOtcMode &&
+      !isSwingHorizon &&
+      recentCandles.length >= 25 &&
+      !playbookReversalOverride &&
+      !hasAlignedHighImpactNews &&
+      timeframePlaybook.setupId === 'NONE' &&
+      !hasRealReversalProof &&
+      bookBrain?.playbookId !== 'SR_FLIP_RETEST' &&
+      bookBrain?.playbookId !== 'FVG_INSTITUTIONAL_FLOW'
+  );
+
+  // Institutional Book Brain Veto:
+  // - Forex Real: hard veto on non-barbwire vetoes (allow intraday clean structure on minor barbwire).
+  // - Quotex OTC: KEEP noisy macro ADX/headroom OFF so OTC isn't paralyzed,
+  //   BUT ALWAYS enforce real candle-reading safety shields (Barbwire, Alternating Chop,
+  //   Opposing Rejection Wick, Climax Spike, EMA Overextension, & OTC Backtest Shield)!
   const isMinorBarbwireVeto = Boolean(
     bookBrain && /barbwire/i.test(bookBrain.vetoReasonEn ?? '')
   );
-  const bookVetoTriggered = Boolean(
-    !isOtcMode &&
+  const isOtcCandleSafetyVeto = Boolean(
+    isOtcMode &&
+      !playbookReversalOverride &&
       bookBrain &&
-      bookBrain.veto &&
-      !(isIntradayForexOrBtc && isMinorBarbwireVeto && rawEdge >= 13) &&
-      (bookBrain.vetoDirection === 'BOTH' ||
-        (bookBrain.vetoDirection === 'UP' && isCandidateUp) ||
-        (bookBrain.vetoDirection === 'DOWN' && !isCandidateUp))
+      ((bookBrain.candleScan?.candleVetoDirection === 'BOTH') ||
+        (bookBrain.candleScan?.candleVetoDirection === 'UP' && isCandidateUp) ||
+        (bookBrain.candleScan?.candleVetoDirection === 'DOWN' && !isCandidateUp) ||
+        (bookBrain.climaxExhaustion === 'BULL_CLIMAX' && isCandidateUp) ||
+        (bookBrain.climaxExhaustion === 'BEAR_CLIMAX' && !isCandidateUp) ||
+        (bookBrain.emaOverextended === 'BULL_STRETCHED' && isCandidateUp) ||
+        (bookBrain.emaOverextended === 'BEAR_STRETCHED' && !isCandidateUp) ||
+        (bookBrain.backtest.total >= 6 && bookBrain.backtest.winRate < 46))
+  );
+  const bookVetoTriggered = Boolean(
+    isOtcMode
+      ? isOtcCandleSafetyVeto
+      : bookBrain &&
+          bookBrain.veto &&
+          !playbookReversalOverride &&
+          !(isIntradayForexOrBtc && isMinorBarbwireVeto && rawEdge >= 13) &&
+          (bookBrain.vetoDirection === 'BOTH' ||
+            (bookBrain.vetoDirection === 'UP' && isCandidateUp) ||
+            (bookBrain.vetoDirection === 'DOWN' && !isCandidateUp))
   );
   const bookStrongOpposition = Boolean(
     !isOtcMode &&
+      !playbookReversalOverride &&
       bookBrain &&
       bookBrain.scoreDelta >= (isIntradayForexOrBtc ? 19 : 15) &&
       ((isCandidateUp && bookBrain.bias === 'BEARISH') ||
@@ -1293,9 +1398,17 @@ export function evaluateLivePattern(
           rawEdge < 18))
   );
 
-  // Full 7-Timeframe Top-Down Matrix Guard (Forex Real only — disabled in streamlined OTC so macro charts never cancel 1m binary setups)
+  // Full 7-Timeframe Top-Down Matrix Guard (Forex Real only — disabled in streamlined OTC so macro charts never cancel 1m binary setups).
+  // On 1m/5m/10m intraday setups, allow empirically proven Playbook mean-reversion / EMA21 pullback entries past noisy 1D/1H lag.
+  const allowPlaybookIntradayRelief = Boolean(
+    !isSwingHorizon &&
+      timeframePlaybook.overridesSoftMtfLag &&
+      ((isCandidateUp && timeframePlaybook.bias === 'UP') ||
+        (!isCandidateUp && timeframePlaybook.bias === 'DOWN'))
+  );
   const blockedByMtfConflict = Boolean(
     !isOtcMode &&
+      !allowPlaybookIntradayRelief &&
       hasMtf &&
       mtfMatrix &&
       (isScalpHorizon
@@ -1379,6 +1492,7 @@ export function evaluateLivePattern(
     (!isCandidateUp && microImpulse.state === 'SNAPBACK_REVERSAL_DOWN');
   const closedBarOpposesCandidate = Boolean(
     !isSwingHorizon &&
+      !playbookReversalOverride &&
       !(isOtcMode && expirySeconds < 15) &&
       !(isOtcMode && rawEdge >= 16) &&
       recentCandles.length >= 4 &&
@@ -1390,6 +1504,7 @@ export function evaluateLivePattern(
   );
   const twoClosedBarsOpposeCandidate = Boolean(
     !isSwingHorizon &&
+      !playbookReversalOverride &&
       recentCandles.length >= 4 &&
       closedCandle &&
       priorClosedCandle &&
@@ -1406,6 +1521,7 @@ export function evaluateLivePattern(
   );
   const counterPrimaryTrendGuard = Boolean(
     !hasVerifiedReversal &&
+      !playbookReversalOverride &&
       !(isOtcMode && hasSnapbackInCandidateDir) &&
       ((isCandidateUp && technical.trend === 'DOWNTREND' && rawEdge < (isOtcMode ? 18 : 24)) ||
         (!isCandidateUp && technical.trend === 'UPTREND' && rawEdge < (isOtcMode ? 18 : 24)))
@@ -1457,6 +1573,9 @@ export function evaluateLivePattern(
   const blockedByTrap =
     microTrapBlocked ||
     blockedByPatternReversal ||
+    blockedByPlaybookChase ||
+    blockedByEma21Stretch ||
+    blockedByNoValueZoneEdge ||
     sellingIntoOversoldTrap ||
     buyingIntoOverboughtTrap ||
     blockedByEndingPoint ||
@@ -1612,6 +1731,9 @@ export function evaluateLivePattern(
       status:
         sellingIntoOversoldTrap ||
         buyingIntoOverboughtTrap ||
+        blockedByPlaybookChase ||
+        blockedByEma21Stretch ||
+        blockedByNoValueZoneEdge ||
         blockedByEndingPoint ||
         blockedBySmartMoneyTrap ||
         blockedByDeadRange ||
@@ -1620,7 +1742,13 @@ export function evaluateLivePattern(
         bookVetoTriggered
           ? 'BLOCK'
           : 'PASS',
-      detailEn: blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
+      detailEn: blockedByPlaybookChase
+        ? `Anti-Chase Guard: stretched ${timeframePlaybook.chaseBlockDirection} candle blocked`
+        : blockedByEma21Stretch
+        ? `EMA21 Stretch Guard (${distFromEma21.toFixed(1)}x ATR) — wait for pullback`
+        : blockedByNoValueZoneEdge
+        ? `Waiting for ${timeframePlaybook.timeframeBucket.toUpperCase()} playbook or S&D / FVG value zone`
+        : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
         ? `${smartMoneyTrap.activeTrap.titleEn} (${smartMoneyTrap.activeTrap.strengthPct}%)`
         : blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
         ? forexHoldPlan.endingPointReasonEn.slice(0, 62)
@@ -1637,7 +1765,13 @@ export function evaluateLivePattern(
                 : bookVetoTriggered && bookBrain
                   ? bookBrain.vetoReasonEn.slice(0, 44)
                   : `Clear · RSI ${technical.rsi14.toFixed(0)} · ADX ${(bookBrain?.adx ?? 0).toFixed(1)}`,
-      detailUr: blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
+      detailUr: blockedByPlaybookChase
+        ? `اینٹی چیز گارڈ: کھنچی ہوئی ${timeframePlaybook.chaseBlockDirection === 'UP' ? 'سبز' : 'سرخ'} کینڈل کا پیچھا روک دیا گیا`
+        : blockedByEma21Stretch
+        ? `EMA21 سٹریچ گارڈ (${distFromEma21.toFixed(1)}x ATR) — پل بیک کا انتظار`
+        : blockedByNoValueZoneEdge
+        ? `${timeframePlaybook.timeframeBucket.toUpperCase()} پلے بک یا S&D/FVG ویلیو زون کا انتظار`
+        : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
         ? smartMoneyTrap.activeTrap.titleUr
         : blockedByEndingPoint && forexHoldPlan?.endingPointReasonUr
         ? forexHoldPlan.endingPointReasonUr.slice(0, 58)

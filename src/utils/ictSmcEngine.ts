@@ -320,37 +320,43 @@ export function evaluateIctSmcModels(params: {
       latestBearFvg.high >= bearBreakerCand.low
   );
 
-  // 1) ICT Unicorn Setup (Breaker Block + overlapping FVG)
+  // 1) ICT Unicorn Setup (Breaker Block + overlapping FVG — strictly in Discount/Eq for BUY, Premium/Eq for SELL)
   let hasBreakerBlock: IctSmcSummary['hasBreakerBlock'] = 'NONE';
   const unicorn = emptyItem('ict_unicorn', 'ICT Unicorn Setup', 'ICT یونی کارن سیٹ اپ');
-  if (bullFvgOverlap && (displacementBull || bullSweep)) {
+  const nearBullZone = Boolean(
+    bullBreakerCand && last.close <= bullBreakerCand.high * 1.0015 && zone !== 'PREMIUM'
+  );
+  const nearBearZone = Boolean(
+    bearBreakerCand && last.close >= bearBreakerCand.low * 0.9985 && zone !== 'DISCOUNT'
+  );
+  if (bullFvgOverlap && nearBullZone && (displacementBull || bullSweep)) {
     hasBreakerBlock = 'BULLISH';
     unicorn.bias = 'UP';
     unicorn.active = true;
     unicorn.strength = 92;
-    unicorn.reasonEn = 'Bullish Unicorn: Breaker Block overlaps active FVG after displacement — high-conviction UP.';
-    unicorn.reasonUr = 'بلش یونی کارن سیٹ اپ: بریکر بلاک اور FVG ایک ساتھ ملے ہیں — مضبوط UP سگنل۔';
-  } else if (bearFvgOverlap && (displacementBear || bearSweep)) {
+    unicorn.reasonEn = 'Bullish Unicorn: Breaker Block overlaps active FVG in value zone — high-conviction UP.';
+    unicorn.reasonUr = 'بلش یونی کارن سیٹ اپ: ڈسکاؤنٹ/متوازن زون میں بریکر بلاک اور FVG ایک ساتھ ملے ہیں۔';
+  } else if (bearFvgOverlap && nearBearZone && (displacementBear || bearSweep)) {
     hasBreakerBlock = 'BEARISH';
     unicorn.bias = 'DOWN';
     unicorn.active = true;
     unicorn.strength = 92;
-    unicorn.reasonEn = 'Bearish Unicorn: Breaker Block overlaps active FVG after displacement — high-conviction DOWN.';
-    unicorn.reasonUr = 'بیرش یونی کارن سیٹ اپ: بریکر بلاک اور FVG ایک ساتھ ملے ہیں — مضبوط DOWN سگنل۔';
-  } else if (bullBreakerCand && bullSweep) {
+    unicorn.reasonEn = 'Bearish Unicorn: Breaker Block overlaps active FVG in value zone — high-conviction DOWN.';
+    unicorn.reasonUr = 'بیرش یونی کارن سیٹ اپ: پریمیم/متوازن زون میں بریکر بلاک اور FVG ایک ساتھ ملے ہیں۔';
+  } else if (bullBreakerCand && bullSweep && zone === 'DISCOUNT') {
     hasBreakerBlock = 'BULLISH';
     unicorn.bias = 'UP';
     unicorn.active = true;
     unicorn.strength = 81;
-    unicorn.reasonEn = 'Bullish Breaker retest after sell-side sweep (forming Unicorn).';
-    unicorn.reasonUr = 'بلش بریکر ری ٹیسٹ (یونی کارن بن رہا ہے)۔';
-  } else if (bearBreakerCand && bearSweep) {
+    unicorn.reasonEn = 'Bullish Breaker retest after sell-side sweep in Discount (forming Unicorn).';
+    unicorn.reasonUr = 'ڈسکاؤنٹ زون میں بلش بریکر ری ٹیسٹ (یونی کارن بن رہا ہے)۔';
+  } else if (bearBreakerCand && bearSweep && zone === 'PREMIUM') {
     hasBreakerBlock = 'BEARISH';
     unicorn.bias = 'DOWN';
     unicorn.active = true;
     unicorn.strength = 81;
-    unicorn.reasonEn = 'Bearish Breaker retest after buy-side sweep (forming Unicorn).';
-    unicorn.reasonUr = 'بیرش بریکر ری ٹیسٹ (یونی کارن بن رہا ہے)۔';
+    unicorn.reasonEn = 'Bearish Breaker retest after buy-side sweep in Premium (forming Unicorn).';
+    unicorn.reasonUr = 'پریمیم زون میں بیرش بریکر ری ٹیسٹ (یونی کارن بن رہا ہے)۔';
   }
 
   // 2) ICT 2022 Mentorship Model (Liquidity Sweep -> MSS + Displacement -> FVG in Discount/Premium)
