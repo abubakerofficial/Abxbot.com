@@ -132,7 +132,7 @@ export const QUOTEX_ASSETS: AssetPair[] = [
   { id: 'uscrude', symbol: 'USCRUDE', displayName: 'USOIL (Crude Oil)', category: 'Commodities', payout: 0.87, decimals: 3, basePrice: 81.807, yahooSymbol: 'CL=F' },
   { id: 'ukbrent', symbol: 'UKBRENT', displayName: 'UKOIL (Brent Oil)', category: 'Commodities', payout: 0.87, decimals: 3, basePrice: 85.1, yahooSymbol: 'BZ=F' },
   { id: 'btc-xau', symbol: 'BTCXAU', displayName: 'BTC/XAU (BTC/Gold)', category: 'Commodities', payout: 0.90, decimals: 5, basePrice: 12.48402, yahooSymbol: 'BTC-USD' },
-  { id: 'xau-usd-otc', symbol: 'XAUUSD_OTC', displayName: 'XAU/USD Gold (OTC)', category: 'Commodities', payout: 0.91, decimals: 2, basePrice: 3620.15, spotBinanceSymbol: 'PAXGUSDT', goldApiSymbol: 'XAU', swissquotePair: 'XAU/USD', yahooSymbol: 'GC=F', bybitSymbol: 'PAXGUSDT' },
+  { id: 'xau-usd-otc', symbol: 'XAUUSD_OTC', displayName: 'XAU/USD Gold (OTC)', category: 'Commodities', payout: 0.91, decimals: 2, basePrice: 3620.15, binanceFapiSymbol: 'XAUUSDT', spotBinanceSymbol: 'PAXGUSDT', goldApiSymbol: 'XAU', swissquotePair: 'XAU/USD', yahooSymbol: 'GC=F', bybitSymbol: 'PAXGUSDT' },
   { id: 'xag-usd-otc', symbol: 'XAGUSD_OTC', displayName: 'XAG/USD Silver (OTC)', category: 'Commodities', payout: 0.89, decimals: 3, basePrice: 42.05, goldApiSymbol: 'XAG', swissquotePair: 'XAG/USD', yahooSymbol: 'SI=F' },
   { id: 'uscrude-otc', symbol: 'USCRUDE_OTC', displayName: 'USCrude Oil (OTC)', category: 'Commodities', payout: 0.88, decimals: 2, basePrice: 81.81, yahooSymbol: 'CL=F' },
   { id: 'ukbrent-otc', symbol: 'UKBRENT_OTC', displayName: 'UKBrent Oil (OTC)', category: 'Commodities', payout: 0.88, decimals: 2, basePrice: 85.1, yahooSymbol: 'BZ=F' },

@@ -1019,12 +1019,12 @@ export function evaluateLivePattern(
     (bearScore > bullScore && microImpulse.state === 'CLEAN_BREAKOUT_DOWN');
   const baseRequiredEdge = isOtcMode
     ? consecutiveLosses >= 4
-      ? 22
+      ? 18
       : expirySeconds <= 30
-        ? cleanBreakoutAligned ? 13 : 15
+        ? cleanBreakoutAligned ? 10 : 11
         : expirySeconds <= 60
-          ? cleanBreakoutAligned ? 14 : 16
-          : 18
+          ? cleanBreakoutAligned ? 11 : 12
+          : 14
     : consecutiveLosses >= 4
       ? 24
       : experienceBoost < 0
@@ -1035,7 +1035,7 @@ export function evaluateLivePattern(
             ? cleanBreakoutAligned ? 14 : 17
             : 16;
   const requiredEdge = isOtcMode
-    ? Math.max(12, baseRequiredEdge - chainEdgeRelief)
+    ? Math.max(10, baseRequiredEdge - chainEdgeRelief)
     : Math.max(isSwingHorizon ? 11 : 13, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const isCandidateUp = bullScore > bearScore;
@@ -1126,28 +1126,32 @@ export function evaluateLivePattern(
 
   const sellingIntoOversoldTrap =
     !isCandidateUp &&
-    (technical.rsi14 <= 26 ||
-      (posInRange <= 0.12 && technical.rsi14 <= 34) ||
-      (technical.bollingerLower > 0 &&
-        technical.currentPrice <= technical.bollingerLower * 1.0001 &&
-        technical.rsi14 <= 34) ||
-      sellingIntoMacroFloor);
+    (isOtcMode
+      ? technical.rsi14 <= 22
+      : technical.rsi14 <= 26 ||
+        (posInRange <= 0.12 && technical.rsi14 <= 34) ||
+        (technical.bollingerLower > 0 &&
+          technical.currentPrice <= technical.bollingerLower * 1.0001 &&
+          technical.rsi14 <= 34) ||
+        sellingIntoMacroFloor);
 
   const buyingIntoOverboughtTrap =
     isCandidateUp &&
-    (technical.rsi14 >= 74 ||
-      (posInRange >= 0.88 && technical.rsi14 >= 66) ||
-      (technical.bollingerUpper > 0 &&
-        technical.currentPrice >= technical.bollingerUpper * 0.9999 &&
-        technical.rsi14 >= 66) ||
-      buyingIntoMacroCeiling);
+    (isOtcMode
+      ? technical.rsi14 >= 78
+      : technical.rsi14 >= 74 ||
+        (posInRange >= 0.88 && technical.rsi14 >= 66) ||
+        (technical.bollingerUpper > 0 &&
+          technical.currentPrice >= technical.bollingerUpper * 0.9999 &&
+          technical.rsi14 >= 66) ||
+        buyingIntoMacroCeiling);
 
   const lowerTfReversal =
-    !isOtcFastScan && timeframe !== '1m' && options?.lowerTfCandles?.length
+    !isOtcMode && !isOtcFastScan && timeframe !== '1m' && options?.lowerTfCandles?.length
       ? detectLowerTfReversalOpposition(options.lowerTfCandles, isCandidateUp)
       : { blocked: false, reasonEn: '', reasonUr: '' };
 
-  // Elder Triple Screen HTF Conflict Guard: avoid counter-1H-trend entries on 1m+ unless strong key-level setup
+  // Elder Triple Screen HTF Conflict Guard: avoid counter-1H-trend entries on Forex 1m+ (disabled in streamlined OTC)
   const atKeyReversalZone =
     posInRange <= 0.22 ||
     posInRange >= 0.78 ||
@@ -1156,6 +1160,7 @@ export function evaluateLivePattern(
     bookBrain?.srFlip !== 'NONE' ||
     bookBrain?.divergence !== 'NONE';
   const counterHtfConflict =
+    !isOtcMode &&
     !isOtcFastScan &&
     ((isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)) ||
       (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)));
@@ -1175,19 +1180,21 @@ export function evaluateLivePattern(
     candleScan &&
       candleScan.nextCandleBias === 'NEUTRAL' &&
       primary.bias === 'NEUTRAL' &&
-      rawEdge < (isOtcMode ? 16 : 14)
+      rawEdge < (isOtcMode ? 12 : 14)
   );
 
-  // Institutional Book Brain Veto (ADX Choppy Filter, Al Brooks Climax Exhaustion, Walk-Forward Chart Backtest Shield, Candle Guard, or Strong Institutional Opposition)
+  // Institutional Book Brain Veto: HARD veto in Forex Real; soft score influence in streamlined OTC so Volman/ADX don't choke crisp binary setups
   const bookVetoTriggered = Boolean(
-    bookBrain &&
+    !isOtcMode &&
+      bookBrain &&
       bookBrain.veto &&
       (bookBrain.vetoDirection === 'BOTH' ||
         (bookBrain.vetoDirection === 'UP' && isCandidateUp) ||
         (bookBrain.vetoDirection === 'DOWN' && !isCandidateUp))
   );
   const bookStrongOpposition = Boolean(
-    bookBrain &&
+    !isOtcMode &&
+      bookBrain &&
       bookBrain.scoreDelta >= 15 &&
       ((isCandidateUp && bookBrain.bias === 'BEARISH') ||
         (!isCandidateUp && bookBrain.bias === 'BULLISH'))
@@ -1244,12 +1251,12 @@ export function evaluateLivePattern(
   const blockedByDeadRange = Boolean(
     recentCandles.length >= 16 &&
       bookBrain &&
-      bookBrain.adx < (isOtcMode ? 14 : 15) &&
+      bookBrain.adx < (isOtcMode ? 11 : 15) &&
       orderflow &&
       orderflow.orderflowBias !== (isCandidateUp ? 'UP' : 'DOWN') &&
       (!strategyConsensus || strategyConsensus.consensusBias !== (isCandidateUp ? 'UP' : 'DOWN'))
   );
-  const minOppOrderflowScore = isOtcMode ? 65 : 68;
+  const minOppOrderflowScore = isOtcMode ? 78 : 68;
   const blockedByOrderflowOpposition = Boolean(
     !hasVerifiedReversal &&
       orderflow &&
@@ -1257,7 +1264,7 @@ export function evaluateLivePattern(
       ((isCandidateUp && orderflow.orderflowBias === 'DOWN') ||
         (!isCandidateUp && orderflow.orderflowBias === 'UP'))
   );
-  const oppVoteMargin = isOtcMode ? 2 : 3;
+  const oppVoteMargin = isOtcMode ? 4 : 3;
   const blockedByStrategyOpposition = Boolean(
     !hasVerifiedReversal &&
       strategyConsensus &&
@@ -1272,17 +1279,17 @@ export function evaluateLivePattern(
         (!isCandidateUp && qPack.exhaustionTrap === 'BEAR_EXHAUSTION') ||
         (qPack.bodyDominanceOk === false &&
           !hasVerifiedReversal &&
-          rawEdge < 20))
+          rawEdge < 18))
   );
 
-  // Full 7-Timeframe Top-Down Matrix Guard (1D -> 4H -> 1H -> 15m -> 5m -> 2m -> 1m)
+  // Full 7-Timeframe Top-Down Matrix Guard (Forex Real only — disabled in streamlined OTC so macro charts never cancel 1m binary setups)
   const blockedByMtfConflict = Boolean(
-    hasMtf &&
+    !isOtcMode &&
+      hasMtf &&
       mtfMatrix &&
       (isScalpHorizon
-        ? !isOtcMode &&
-          ((isCandidateUp && mtfMatrix.intradayBias === 'DOWN') ||
-            (!isCandidateUp && mtfMatrix.intradayBias === 'UP'))
+        ? (isCandidateUp && mtfMatrix.intradayBias === 'DOWN') ||
+          (!isCandidateUp && mtfMatrix.intradayBias === 'UP')
         : isSwingHorizon
           ? mtfWeakAlignment ||
             dailyOpposesCandidate ||
@@ -1356,6 +1363,7 @@ export function evaluateLivePattern(
   const closedBarOpposesCandidate = Boolean(
     !isSwingHorizon &&
       !(isOtcMode && expirySeconds < 15) &&
+      !(isOtcMode && rawEdge >= 16) &&
       recentCandles.length >= 4 &&
       closedCandle &&
       !hasVerifiedReversal &&
@@ -1382,14 +1390,15 @@ export function evaluateLivePattern(
   const counterPrimaryTrendGuard = Boolean(
     !hasVerifiedReversal &&
       !(isOtcMode && hasSnapbackInCandidateDir) &&
-      ((isCandidateUp && technical.trend === 'DOWNTREND' && rawEdge < (isOtcMode ? 22 : 24)) ||
-        (!isCandidateUp && technical.trend === 'UPTREND' && rawEdge < (isOtcMode ? 22 : 24)))
+      ((isCandidateUp && technical.trend === 'DOWNTREND' && rawEdge < (isOtcMode ? 18 : 24)) ||
+        (!isCandidateUp && technical.trend === 'UPTREND' && rawEdge < (isOtcMode ? 18 : 24)))
   );
   const counter1mMacroGuard = Boolean(
-    mtfMatrix?.macro1mBias &&
+    !isOtcMode &&
+      mtfMatrix?.macro1mBias &&
       !hasVerifiedReversal &&
-      ((isCandidateUp && mtfMatrix.macro1mBias === 'DOWNTREND' && rawEdge < (isOtcMode ? 22 : 24)) ||
-        (!isCandidateUp && mtfMatrix.macro1mBias === 'UPTREND' && rawEdge < (isOtcMode ? 22 : 24)))
+      ((isCandidateUp && mtfMatrix.macro1mBias === 'DOWNTREND' && rawEdge < 24) ||
+        (!isCandidateUp && mtfMatrix.macro1mBias === 'UPTREND' && rawEdge < 24))
   );
 
   const { cooldown: cooldownStatus, pairMemory } = evaluateKillSwitchAndPairMemory({
@@ -1471,7 +1480,7 @@ export function evaluateLivePattern(
   });
   const chainScoreRelief = strongChainAlign ? 2 : 0;
   const minWeightedScore = isOtcMode
-    ? Math.max(58, (expirySeconds <= 30 ? 61 : expirySeconds <= 60 ? 63 : 65) - chainScoreRelief)
+    ? Math.max(54, (expirySeconds <= 30 ? 56 : expirySeconds <= 60 ? 58 : 60) - chainScoreRelief)
     : (isSwingHorizon ? 63 : expirySeconds >= 300 ? 66 : expirySeconds <= 30 ? 63 : 64) - chainScoreRelief;
   const blockedByWeightedThreshold = Boolean(
     recentCandles.length >= 16 && weightedConsensus.score < minWeightedScore
@@ -1481,11 +1490,11 @@ export function evaluateLivePattern(
   const filterAudit: FilterAuditItem[] = [
     {
       id: 'mode',
-      labelEn: isOtcMode ? 'Mode: Quotex OTC (16 OTC Strategies)' : 'Mode: Forex Real (16 Institutional)',
-      labelUr: isOtcMode ? 'موڈ: کوٹیکس OTC (16 OTC سٹریٹجیز)' : 'موڈ: فوریکس ریل مارکیٹ (16 ادارہ جاتی سٹریٹجیز)',
+      labelEn: isOtcMode ? 'Mode: Quotex OTC (Core 6 Streamlined)' : 'Mode: Forex Real (16 Institutional)',
+      labelUr: isOtcMode ? 'موڈ: کوٹیکس OTC (کور 6 سٹریٹجیز آن)' : 'موڈ: فوریکس ریل مارکیٹ (16 ادارہ جاتی سٹریٹجیز)',
       status: 'PASS',
-      detailEn: isOtcMode ? 'External News & OB AUTO-OFF' : 'News, OB, CSM & SMT ACTIVE',
-      detailUr: isOtcMode ? 'بیرونی نیوز اور آرڈر بک بند' : 'نیوز، آرڈر بک اور SMT آن',
+      detailEn: isOtcMode ? 'Core 6 Vote · Conflicting Vetoes OFF' : 'News, OB, CSM & SMT ACTIVE',
+      detailUr: isOtcMode ? 'کور 6 ووٹ · متضاد رکاوٹیں بند' : 'نیوز، آرڈر بک اور SMT آن',
       sourceNote: 'Dual-Mode Isolation',
     },
     {
@@ -1536,15 +1545,15 @@ export function evaluateLivePattern(
     },
     {
       id: 'strategies',
-      labelEn: isOtcMode ? '16 Quotex OTC Strategies' : '16 Forex / ICT / SMC Strategies',
-      labelUr: isOtcMode ? '16 کوٹیکس OTC سٹریٹجیز' : '16 فوریکس / ICT / SMC سٹریٹجیز',
+      labelEn: isOtcMode ? 'Quotex OTC Core 6 (of 16)' : '16 Forex / ICT / SMC Strategies',
+      labelUr: isOtcMode ? 'کوٹیکس OTC کور 6 سٹریٹجیز' : '16 فوریکس / ICT / SMC سٹریٹجیز',
       status: blockedByStrategyOpposition ? 'BLOCK' : 'PASS',
       detailEn: strategyConsensus
         ? `${strategyConsensus.bullVotes} UP / ${strategyConsensus.bearVotes} DOWN (${strategyConsensus.consensusBias})`
-        : 'Scanning 16 strategies',
+        : 'Scanning strategies',
       detailUr: strategyConsensus
         ? `${strategyConsensus.bullVotes} اپ / ${strategyConsensus.bearVotes} ڈاؤن`
-        : '16 سٹریٹجیز سکین ہو رہی ہیں',
+        : 'سٹریٹجیز سکین ہو رہی ہیں',
       sourceNote: strategyConsensus?.bestStrategy?.name ?? 'Strategy Engine',
     },
     {
@@ -1562,15 +1571,19 @@ export function evaluateLivePattern(
     },
     {
       id: 'mtf',
-      labelEn: 'Multi-Timeframe Matrix',
-      labelUr: 'ملٹی ٹائم فریم میٹرکس',
-      status: blockedByMtfConflict ? 'BLOCK' : mtfMatrix ? 'PASS' : 'WAIT',
-      detailEn: mtfMatrix
-        ? `${mtfMatrix.alignedDirection} (${mtfMatrix.alignmentScore}%)`
-        : 'Loading MTF bars',
-      detailUr: mtfMatrix
-        ? `${mtfMatrix.alignedDirection} (${mtfMatrix.alignmentScore}%)`
-        : 'MTF لوڈ ہو رہا ہے',
+      labelEn: isOtcMode ? 'Multi-TF Matrix (Info Only)' : 'Multi-Timeframe Matrix',
+      labelUr: isOtcMode ? 'ملٹی ٹائم فریم (صرف معلومات)' : 'ملٹی ٹائم فریم میٹرکس',
+      status: isOtcMode ? 'OFF' : blockedByMtfConflict ? 'BLOCK' : mtfMatrix ? 'PASS' : 'WAIT',
+      detailEn: isOtcMode
+        ? mtfMatrix ? `${mtfMatrix.alignedDirection} (${mtfMatrix.alignmentScore}%) · Non-Blocking` : 'Non-blocking in OTC'
+        : mtfMatrix
+          ? `${mtfMatrix.alignedDirection} (${mtfMatrix.alignmentScore}%)`
+          : 'Loading MTF bars',
+      detailUr: isOtcMode
+        ? 'OTC ٹریڈ بلاک نہیں کرتا'
+        : mtfMatrix
+          ? `${mtfMatrix.alignedDirection} (${mtfMatrix.alignmentScore}%)`
+          : 'MTF لوڈ ہو رہا ہے',
       sourceNote: 'Elder Triple Screen / Miner',
     },
     {

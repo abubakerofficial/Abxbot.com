@@ -832,30 +832,43 @@ export function evaluateWorldStrategies(params: {
       ...quotexPack.items,
       ...coreOtcItems,
     ];
-    const activeOtc = otcStrategies.filter((s) => s.bias !== 'NEUTRAL');
-    const qBull = activeOtc.filter((s) => s.bias === 'UP').length;
-    const qBear = activeOtc.filter((s) => s.bias === 'DOWN').length;
-    const qBest = [...activeOtc].sort((a, b) => b.strength - a.strength)[0] ?? null;
+    // Streamlined Core 6 Voting Set: removes noisy overlapping oscillator conflicts
+    // while keeping all 16 strategy diagnostics visible for full transparency.
+    const CORE_OTC_VOTE_IDS = new Set([
+      'qx_alligator',
+      'qx_3_indicator',
+      'qx_otc_fakeout',
+      'qx_pinbar_snr',
+      'qx_donchian_break',
+      'sr_flip',
+    ]);
+    const coreVotes = otcStrategies.filter(
+      (s) => CORE_OTC_VOTE_IDS.has(s.id) && s.bias !== 'NEUTRAL'
+    );
+    const activeOtc = coreVotes;
+    const qBull = coreVotes.filter((s) => s.bias === 'UP').length;
+    const qBear = coreVotes.filter((s) => s.bias === 'DOWN').length;
+    const qBest = [...coreVotes].sort((a, b) => b.strength - a.strength)[0] ?? null;
     const qNet = qBull - qBear;
     const rawQBias: WorldStrategyConsensus['consensusBias'] =
-      (qBull >= 3 && qNet >= 2) || (qBull >= 2 && qBear === 0 && (qBest?.strength ?? 0) >= 78)
+      (qBull >= 2 && qBear === 0) || (qBull >= 3 && qNet >= 2)
         ? 'UP'
-        : (qBear >= 3 && qNet <= -2) || (qBear >= 2 && qBull === 0 && (qBest?.strength ?? 0) >= 78)
+        : (qBear >= 2 && qBull === 0) || (qBear >= 3 && qNet <= -2)
           ? 'DOWN'
           : 'NEUTRAL';
     const exhaustionBlocksDir =
       (rawQBias === 'UP' && quotexPack.exhaustionTrap === 'BULL_EXHAUSTION') ||
       (rawQBias === 'DOWN' && quotexPack.exhaustionTrap === 'BEAR_EXHAUSTION');
     const qBias: WorldStrategyConsensus['consensusBias'] =
-      exhaustionBlocksDir || (rawQBias !== 'NEUTRAL' && quotexPack.bodyDominanceOk === false && Math.abs(qNet) < 4)
+      exhaustionBlocksDir || (rawQBias !== 'NEUTRAL' && quotexPack.bodyDominanceOk === false && Math.abs(qNet) < 3)
         ? 'NEUTRAL'
         : rawQBias;
     const qScore = Math.max(
-      46,
+      48,
       Math.min(
         96,
-        (qBias === 'NEUTRAL' ? 48 : 54) +
-          Math.abs(qNet) * 6 +
+        (qBias === 'NEUTRAL' ? 50 : 58) +
+          Math.abs(qNet) * 7 +
           (qBest && qBias !== 'NEUTRAL' ? Math.round((qBest.strength - 70) * 0.45) : 0) +
           (qBias !== 'NEUTRAL' && quotexPack.emaSlopeBias === qBias ? 5 : 0) -
           (exhaustionBlocksDir ? 12 : 0)
@@ -874,16 +887,16 @@ export function evaluateWorldStrategies(params: {
       microCandleSignalUr: microUr,
       summaryEn:
         qBias === 'UP'
-          ? `Quotex Pro: ${qBull} UP vs ${qBear} DN (${qBest?.name ?? 'Aligned'})`
+          ? `OTC Core 6: ${qBull} UP vs ${qBear} DN (${qBest?.name ?? 'Aligned'})`
           : qBias === 'DOWN'
-            ? `Quotex Pro: ${qBear} DN vs ${qBull} UP (${qBest?.name ?? 'Aligned'})`
-            : `Quotex Pro: ${qBull} UP / ${qBear} DN — scanning OTC setup`,
+            ? `OTC Core 6: ${qBear} DN vs ${qBull} UP (${qBest?.name ?? 'Aligned'})`
+            : `OTC Core 6: ${qBull} UP / ${qBear} DN — scanning clean entry`,
       summaryUr:
         qBias === 'UP'
-          ? `کوٹیکس پرو: ${qBull} اپ بمقابلہ ${qBear} ڈاؤن (${qBest?.nameUr ?? 'کنفرم'})`
+          ? `OTC کور 6: ${qBull} اپ بمقابلہ ${qBear} ڈاؤن (${qBest?.nameUr ?? 'کنفرم'})`
           : qBias === 'DOWN'
-            ? `کوٹیکس پرو: ${qBear} ڈاؤن بمقابلہ ${qBull} اپ (${qBest?.nameUr ?? 'کنفرم'})`
-            : `کوٹیکس پرو: ${qBull} UP / ${qBear} DN — OTC سیٹ اپ سکین ہو رہا ہے`,
+            ? `OTC کور 6: ${qBear} ڈاؤن بمقابلہ ${qBull} اپ (${qBest?.nameUr ?? 'کنفرم'})`
+            : `OTC کور 6: ${qBull} UP / ${qBear} DN — صاف انٹری سکین جاری`,
       packMode: 'otc',
       quotexPack,
     };

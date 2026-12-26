@@ -426,11 +426,22 @@ test('evaluateLivePattern enforces 5-timeframe (1D/1H/5m/2m/1m) matrix alignment
     '2m': up,
     '1m': up,
   });
-  const blocked = evaluateLivePattern(tech, 'USD/CAD (OTC)', '1m', [], 60, [], [], 'UPTREND', conflictMatrix);
+  // Forex Real strictly enforces 1D/1H/5m/2m/1m matrix alignment
+  const blocked = evaluateLivePattern(tech, 'USD/CAD', '1m', [], 60, [], [], 'UPTREND', conflictMatrix, null, Date.now(), undefined, {
+    operatingMode: 'forex',
+  });
   assert.ok(blocked);
   assert.equal(blocked.direction, 'SKIP');
   assert.equal(blocked.confirmed, false);
   assert.ok(blocked.mtfMatrix);
+
+  // Streamlined Quotex OTC is NOT blocked by conflicting 1D/1H macro charts on 1m binary entries
+  const otcUnblocked = evaluateLivePattern(tech, 'USD/CAD (OTC)', '1m', [], 60, [], [], 'UPTREND', conflictMatrix, null, Date.now(), undefined, {
+    operatingMode: 'otc',
+  });
+  assert.ok(otcUnblocked);
+  assert.equal(otcUnblocked.direction, 'UP');
+  assert.equal(otcUnblocked.confirmed, true);
 
   const alignedMatrix = analyzeMultiTimeframeMatrix({
     '1d': up,
@@ -439,7 +450,9 @@ test('evaluateLivePattern enforces 5-timeframe (1D/1H/5m/2m/1m) matrix alignment
     '2m': up,
     '1m': up,
   });
-  const allowed = evaluateLivePattern(tech, 'USD/CAD (OTC)', '1m', [], 60, [], [], 'UPTREND', alignedMatrix);
+  const allowed = evaluateLivePattern(tech, 'USD/CAD', '1m', [], 60, [], [], 'UPTREND', alignedMatrix, null, Date.now(), undefined, {
+    operatingMode: 'forex',
+  });
   assert.ok(allowed);
   assert.equal(allowed.direction, 'UP');
   assert.equal(allowed.confirmed, true);

@@ -325,6 +325,8 @@ function foldLiveSpotAndBuffer(
     const bucket = Math.floor(tk.timeMs / 1000 / stepSeconds) * stepSeconds;
     const last = working[working.length - 1];
     if (bucket < last.time) continue;
+    // Ignore stale cross-basis ticks that jump >0.8% in a single tick vs candle close
+    if (last.close > 0 && Math.abs(rounded - last.close) / last.close > 0.008) continue;
     if (bucket > last.time) {
       if (!allowExtendBucket) continue;
       working.push({
@@ -1073,6 +1075,7 @@ async function fetchMarketCandlesDataUncached(
     const sessionStatus = getMarketSessionStatus(symbol, Date.now(), sq?.ageMs ?? null);
 
     if (fapiCandles.length >= 10) {
+      const is24x7Otc = /_OTC|\(OTC\)/i.test(symbol) || symbol === 'XAUUSD247';
       if (!sessionStatus.isOpen) {
         // Freeze chart cleanly at official closed interbank spot price when Metals rollover/weekend is active
         const anchorClosed = sq?.mid ?? (asset.goldApiSymbol ? await fetchLiveGoldApiSpot(asset.goldApiSymbol) : null);
@@ -1083,7 +1086,9 @@ async function fetchMarketCandlesDataUncached(
         return { source: 'live', candles: closedBars };
       }
 
-      if (sq && sq.ageMs < 120_000) {
+      // Match refreshZeroLagQuote freshness threshold (15s) so candles & SSE ticks stay on ONE unified price basis!
+      const sqFreshForBasis = Boolean(sq && sq.ageMs <= (is24x7Otc ? 15_000 : 120_000));
+      if (sq && sqFreshForBasis) {
         recordLiveTickForPair(symbol, sq.mid);
         return {
           source: 'live',
@@ -1120,9 +1125,15 @@ async function fetchMarketCandlesDataUncached(
     }
     if (direct.length >= 10) {
       if (asset.goldApiSymbol === 'XAU') {
+        const isOtcGold = /_OTC|\(OTC\)/i.test(symbol);
         const sqGold = asset.swissquotePair ? await fetchSwissquoteQuote(asset.swissquotePair) : null;
+        const sqGoldFresh = Boolean(sqGold && sqGold.mid > 0 && (!isOtcGold || sqGold.ageMs <= 15_000));
+        if (isOtcGold && !sqGoldFresh) {
+          // Interbank Gold is quiet/closed — keep raw 24/7 PAXGUSDT basis matching live ticks
+          return { source: 'live', candles: direct };
+        }
         const xauSpot =
-          sqGold && sqGold.mid > 0 ? sqGold.mid : await fetchLiveGoldApiSpot('XAU');
+          sqGoldFresh && sqGold ? sqGold.mid : await fetchLiveGoldApiSpot('XAU');
         if (xauSpot && xauSpot > 0) {
           const rescaled = rescaleCandlesToSpot(direct, xauSpot, asset.decimals);
           const sessionStatus = getMarketSessionStatus(symbol, Date.now(), sqGold?.ageMs ?? null);
@@ -1408,11 +1419,17 @@ async function refreshZeroLagQuote(key: string): Promise<LiveZeroLagQuote> {
     const marketStatus = getMarketSessionStatus(key, nowMs, ageMs);
 
     if (marketStatus.isOpen) {
-      if (asset.binanceFapiSymbol && (!price || (ageMs !== null && ageMs > 15_000))) {
+      let usedFapi = false;
+      const is24x7GoldBasis = isOtc || key === 'XAUUSD247';
+      if (asset.binanceFapiSymbol && (!price || (is24x7GoldBasis && (ageMs === null || ageMs > 15_000)))) {
         const fapiSpot = await fetchLiveBinanceFapiSpotPrice(asset.binanceFapiSymbol);
         if (fapiSpot && fapiSpot > 0) {
           price = Number(fapiSpot.toFixed(asset.decimals));
-          if (!bid) resolvedFeedSource = 'BINANCE_WS';
+          bid = null;
+          ask = null;
+          quoteTs = Date.now();
+          usedFapi = true;
+          resolvedFeedSource = 'BINANCE_WS';
         }
       }
       if (!price && asset.goldApiSymbol) {
@@ -1423,6 +1440,7 @@ async function refreshZeroLagQuote(key: string): Promise<LiveZeroLagQuote> {
         }
       }
       if (
+        !usedFapi &&
         (asset.binanceSymbol ?? asset.spotBinanceSymbol) &&
         (!price || (isOtc && ageMs !== null && ageMs > 15_000))
       ) {
