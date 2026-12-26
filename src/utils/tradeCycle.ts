@@ -1,9 +1,9 @@
-import type { AISignal, TradeDirection } from '../types/trading';
+import type { AISignal, TradeDirection } from '../types/trading.ts';
 import {
   formatExpiryLabel,
   formatExpiryLabelUr,
   type LivePatternReadout,
-} from './patternEngine';
+} from './patternEngine.ts';
 
 export type TradeCyclePhase = 'WAITING' | 'PRE_ALERT' | 'GET_READY' | 'LOCKED' | 'NEXT_READY';
 

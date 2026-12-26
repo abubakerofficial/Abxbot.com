@@ -6,7 +6,7 @@ import type {
   TradeDirection,
   TradeOutcome,
   TradeRecord,
-} from '../types/trading';
+} from '../types/trading.ts';
 
 export function calculateEMA(values: number[], period: number): number[] {
   if (values.length === 0 || period <= 0) return [];

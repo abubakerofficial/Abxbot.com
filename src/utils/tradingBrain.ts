@@ -1,11 +1,11 @@
-import type { Candle, TechnicalSummary } from '../types/trading';
+import type { Candle, TechnicalSummary } from '../types/trading.ts';
 import {
   calculateATR,
   calculateEMA,
   calculateRSI,
   computeTechnicalSummary,
-} from './indicators';
-import type { GlobalSessionContext } from './marketSessions';
+} from './indicators.ts';
+import type { GlobalSessionContext } from './marketSessions.ts';
 
 export type MarketRegime = 'STRONG_TREND' | 'TRENDING' | 'CHOPPY';
 export type DivergenceKind = 'BULLISH' | 'BEARISH' | 'NONE';

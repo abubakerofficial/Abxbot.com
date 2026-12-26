@@ -1,4 +1,4 @@
-import type { Language } from '../types/trading';
+import type { Language } from '../types/trading.ts';
 
 export const UI_COPY = {
   en: {

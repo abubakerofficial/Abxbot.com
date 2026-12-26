@@ -1,5 +1,5 @@
-import type { Candle, TechnicalSummary, Timeframe } from '../types/trading';
-import { TRADING_BOOKS } from '../data/tradingBooks';
+import type { Candle, TechnicalSummary, Timeframe } from '../types/trading.ts';
+import { TRADING_BOOKS } from '../data/tradingBooks.ts';
 
 export interface FortyBookCheckResult {
   bookId: string;

@@ -454,6 +454,7 @@ export default function App() {
   const serverOffsetMsRef = useRef<number>(0);
   const lastSyncOkAtRef = useRef<number>(0);
   const syncReqSeqRef = useRef<number>(0);
+  const syncBackoffUntilRef = useRef<number>(0);
   const tradeCycleRef = useRef<TradeCycleState>(tradeCycle);
   const activeViewRef = useRef<ActiveView>(activeView);
 
@@ -1370,6 +1371,7 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     const pullSync = async () => {
+      if (Date.now() < syncBackoffUntilRef.current) return;
       const seq = ++syncReqSeqRef.current;
       try {
         const reqStartedAt = Date.now();
@@ -1377,6 +1379,10 @@ export default function App() {
           `/api/market/sync?symbol=${encodeURIComponent(selectedSymbol)}&timeframe=${encodeURIComponent(timeframe)}&expiry=${effectiveExpirySeconds}&marketFilter=${marketFilter}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
           { credentials: 'same-origin' }
         );
+        if (resp.status === 429) {
+          syncBackoffUntilRef.current = Date.now() + 30_000;
+          return;
+        }
         if (!resp.ok) return;
         const parsed = parseSafeJsonText<CanonicalSyncSnapshot>(await resp.text(), resp.status);
         const reqFinishedAt = Date.now();
@@ -1698,10 +1704,11 @@ export default function App() {
     void pullSync();
     const id = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
+      if (Date.now() < syncBackoffUntilRef.current) return;
       if (autoScan || hasOpenPositionOnPair || activeView !== 'journal') {
         void pullSync();
       }
-    }, hasOpenPositionOnPair ? 2500 : 3800);
+    }, hasOpenPositionOnPair ? 6500 : 9000);
     return () => {
       cancelled = true;
       window.clearInterval(id);
@@ -1729,13 +1736,19 @@ export default function App() {
     pipActive,
   ]);
 
-  // Initial seed + fallback periodic anchor sync (skipped while /api/market/sync is active to keep 100-device load minimal)
+  // Initial seed + fallback periodic anchor sync (skipped while /api/market/sync is active to keep load minimal & prevent 429 rate limits)
   useEffect(() => {
     setPriceTicks([]);
-    fetchCandles(selectedSymbol, timeframe, true);
-    const syncMs = asset.binanceSymbol || asset.binanceFapiSymbol || asset.spotBinanceSymbol ? 2500 : 4000;
+    const seedTimer = window.setTimeout(() => {
+      if (Date.now() - lastSyncOkAtRef.current < 22_000) return;
+      if (Date.now() < syncBackoffUntilRef.current) return;
+      fetchCandles(selectedSymbol, timeframe, true);
+    }, 3500);
+    const syncMs = 12_000;
     const intervalId = window.setInterval(() => {
-      if (Date.now() - lastSyncOkAtRef.current < 2500) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (Date.now() - lastSyncOkAtRef.current < 22_000) return;
+      if (Date.now() < syncBackoffUntilRef.current) return;
       if (!marketStatus.isOpen) return;
       if (autoScan || hasOpenPositionOnPair) {
         if (
@@ -1749,7 +1762,10 @@ export default function App() {
         }
       }
     }, syncMs);
-    return () => window.clearInterval(intervalId);
+    return () => {
+      window.clearTimeout(seedTimer);
+      window.clearInterval(intervalId);
+    };
   }, [
     selectedSymbol,
     timeframe,
@@ -2270,8 +2286,9 @@ export default function App() {
       void pollTick();
       fallbackPollId = window.setInterval(() => {
         if (typeof document !== 'undefined' && document.hidden) return;
+        if (Date.now() < syncBackoffUntilRef.current) return;
         void pollTick();
-      }, hasOpenPositionOnPair ? 700 : 1000);
+      }, hasOpenPositionOnPair ? 3500 : 5000);
     };
 
     let lastSseStateFlush = 0;
@@ -2433,13 +2450,20 @@ export default function App() {
         // ignore transient MTF errors
       }
     };
-    loadMtf();
+    const initTimer = window.setTimeout(() => {
+      if (Date.now() - lastSyncOkAtRef.current < 22_000) return;
+      if (Date.now() < syncBackoffUntilRef.current) return;
+      void loadMtf();
+    }, 4500);
     const id = window.setInterval(() => {
-      if (Date.now() - lastSyncOkAtRef.current < 5000) return;
-      if (autoScan) loadMtf();
-    }, 15000);
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (Date.now() - lastSyncOkAtRef.current < 22_000) return;
+      if (Date.now() < syncBackoffUntilRef.current) return;
+      if (autoScan) void loadMtf();
+    }, 30_000);
     return () => {
       cancelled = true;
+      window.clearTimeout(initTimer);
       window.clearInterval(id);
     };
   }, [selectedSymbol, autoScan]);
@@ -2454,12 +2478,17 @@ export default function App() {
     }
     let cancelled = false;
     const loadIntelligence = async () => {
-      if (Date.now() - lastSyncOkAtRef.current < 5000) return;
+      if (Date.now() - lastSyncOkAtRef.current < 22_000) return;
+      if (Date.now() < syncBackoffUntilRef.current) return;
       try {
         const resp = await fetch(
           `/api/market/intelligence?symbol=${encodeURIComponent(selectedSymbol)}`,
           { credentials: 'same-origin' }
         );
+        if (resp.status === 429) {
+          syncBackoffUntilRef.current = Date.now() + 30_000;
+          return;
+        }
         if (!resp.ok) return;
         const parsed = parseSafeJsonText<MarketIntelligenceReport>(
           await resp.text(),
@@ -2472,12 +2501,16 @@ export default function App() {
         // ignore transient network errors
       }
     };
-    void loadIntelligence();
+    const initTimer = window.setTimeout(() => {
+      void loadIntelligence();
+    }, 5000);
     const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (autoScan) void loadIntelligence();
-    }, 11000);
+    }, 25_000);
     return () => {
       cancelled = true;
+      window.clearTimeout(initTimer);
       window.clearInterval(id);
     };
   }, [selectedSymbol, autoScan, isStrictOtcActive]);
@@ -2488,12 +2521,17 @@ export default function App() {
     if (!autoScan || activeView === 'journal') return;
     let cancelled = false;
     const runRadar = async () => {
-      if (Date.now() - lastSyncOkAtRef.current < 5000) return;
+      if (Date.now() - lastSyncOkAtRef.current < 22_000) return;
+      if (Date.now() < syncBackoffUntilRef.current) return;
       try {
         const resp = await fetch(
           `/api/market/otc-radar?timeframe=${encodeURIComponent(timeframe)}&expiry=${effectiveExpirySeconds}&marketFilter=${marketFilter}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
           { credentials: 'same-origin' }
         );
+        if (resp.status === 429) {
+          syncBackoffUntilRef.current = Date.now() + 30_000;
+          return;
+        }
         if (resp.ok) {
           const parsed = parseSafeJsonText<{ items?: PairRadarItem[] }>(
             await resp.text(),
@@ -2510,6 +2548,7 @@ export default function App() {
       } catch {
         // fallback below
       }
+      if (Date.now() < syncBackoffUntilRef.current) return;
       const items = await scanQuotexWatchlist(
         timeframe,
         effectiveExpirySeconds,
@@ -2525,8 +2564,11 @@ export default function App() {
         setRadarItems(filterRadarItemsByMode(sorted, marketFilter));
       }
     };
-    const pollMs = isWaitingForSetup ? 3200 : 6000;
-    const id = window.setInterval(runRadar, pollMs);
+    const pollMs = isWaitingForSetup ? 12_000 : 18_000;
+    const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void runRadar();
+    }, pollMs);
     return () => {
       cancelled = true;
       window.clearInterval(id);

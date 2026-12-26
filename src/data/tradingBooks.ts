@@ -1,4 +1,4 @@
-import type { TradingBook } from '../types/trading';
+import type { TradingBook } from '../types/trading.ts';
 
 export const TRADING_BOOKS: TradingBook[] = [
   {

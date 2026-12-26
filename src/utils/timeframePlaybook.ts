@@ -1,4 +1,4 @@
-import type { Candle, TechnicalSummary, Timeframe } from '../types/trading';
+import type { Candle, TechnicalSummary, Timeframe } from '../types/trading.ts';
 
 export type PlaybookSetupId =
   | 'BB_EXTREME_SNAPBACK'

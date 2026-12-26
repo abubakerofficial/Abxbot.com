@@ -11,57 +11,57 @@ import type {
   Timeframe,
   TradeRecord,
   WeightedConsensusResult,
-} from '../types/trading';
-import { computeSmartForexPipPlan } from './forexRiskEngine';
+} from '../types/trading.ts';
+import { computeSmartForexPipPlan } from './forexRiskEngine.ts';
 import {
   evaluateForexHoldPlan,
   type ForexHoldPlan,
-} from './forexHoldPlanner';
+} from './forexHoldPlanner.ts';
 import {
   evaluateSmartMoneyTraps,
   type SmartMoneyTrapReport,
-} from './smartMoneyTrapEngine';
+} from './smartMoneyTrapEngine.ts';
 import {
   evaluateIctSmcSuite,
   type IctSmcSuiteReport,
-} from './ictSmcSuiteEngine';
+} from './ictSmcSuiteEngine.ts';
 import {
   evaluateSamSeidenZones,
   type SamSeidenReport,
-} from './samSeidenZoneEngine';
+} from './samSeidenZoneEngine.ts';
 import {
   evaluateTradingPsychology,
   type TradingPsychologyReport,
-} from './tradingPsychologyEngine';
+} from './tradingPsychologyEngine.ts';
 import {
   evaluateTimeframePlaybook,
-} from './timeframePlaybook';
-import { formatPrice } from './indicators';
+} from './timeframePlaybook.ts';
+import { formatPrice } from './indicators.ts';
 import {
   computeDynamicBookConsensus,
   computeOtcCandleCloseSync,
   evaluateKillSwitchAndPairMemory,
-} from './institutionalEngine';
-import { getGlobalMarketSession, type GlobalSessionContext } from './marketSessions';
+} from './institutionalEngine.ts';
+import { getGlobalMarketSession, type GlobalSessionContext } from './marketSessions.ts';
 import {
   analyzeOrderflow,
   evaluateWorldStrategies,
   type OrderflowAnalysis,
   type WorldStrategyConsensus,
-} from './orderflowEngine';
+} from './orderflowEngine.ts';
 import {
   evaluateTradingBookBrain,
   type BookBrainVerdict,
   type MultiTimeframeMatrix,
-} from './tradingBrain';
+} from './tradingBrain.ts';
 import {
   evaluateFortyBookKnowledge,
   type FortyBookAuditReport,
-} from './fortyBookEngine';
+} from './fortyBookEngine.ts';
 import {
   evaluateMicroImpulse,
   type MicroImpulseReport,
-} from './microImpulseEngine';
+} from './microImpulseEngine.ts';
 
 export interface PriceTick {
   timeMs: number;

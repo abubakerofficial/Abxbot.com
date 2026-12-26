@@ -4,14 +4,14 @@ import type {
   MarketSessionStatus,
   Timeframe,
   TradeRecord,
-} from '../types/trading';
-import { formatPrice, formatSignedCurrency } from './indicators';
-import type { LivePatternReadout } from './patternEngine';
+} from '../types/trading.ts';
+import { formatPrice, formatSignedCurrency } from './indicators.ts';
+import type { LivePatternReadout } from './patternEngine.ts';
 import {
   formatCycleHeadline,
   getCycleRemainingSeconds,
   type TradeCycleState,
-} from './tradeCycle';
+} from './tradeCycle.ts';
 
 export interface DeviceCapabilities {
   isCoarsePointer: boolean;

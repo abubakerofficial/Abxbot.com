@@ -1,4 +1,4 @@
-import type { AssetPair } from '../types/trading';
+import type { AssetPair } from '../types/trading.ts';
 
 export const QUOTEX_ASSETS: AssetPair[] = [
   // ─── FOREX LIVE PAIRS (COMPLETE MAJORS, CROSSES, EXOTICS & SPOT METALS) ──

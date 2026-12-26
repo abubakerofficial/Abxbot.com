@@ -1,4 +1,4 @@
-import type { Candle } from '../types/trading';
+import type { Candle } from '../types/trading.ts';
 
 export interface MicroTick {
   timeMs: number;
