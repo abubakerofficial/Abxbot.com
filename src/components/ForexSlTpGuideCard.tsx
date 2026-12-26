@@ -141,20 +141,32 @@ export const ForexSlTpGuideCard: React.FC<ForexSlTpGuideCardProps> = ({
               : 'bg-red-950/80 border-red-500/60 text-red-300'
           }`}
         >
-          {guide.direction === 'UP' ? 'BUY' : 'SELL'}
+          {isLiveTrade
+            ? guide.direction === 'UP'
+              ? 'LIVE BUY'
+              : 'LIVE SELL'
+            : guide.direction === 'UP'
+              ? 'READY BUY'
+              : 'READY SELL'}
         </span>
 
         <span
           data-testid="forex-live-pips-badge"
           className={`px-1.5 py-[1px] rounded border font-extrabold whitespace-nowrap ${
-            livePos
-              ? 'bg-emerald-950/90 border-emerald-400/70 text-emerald-200'
-              : liveNeg
-                ? 'bg-red-950/90 border-red-400/70 text-red-200'
-                : 'bg-slate-800 border-slate-600 text-slate-200'
+            !isLiveTrade
+              ? 'bg-cyan-950/75 border-cyan-400/60 text-cyan-200'
+              : livePos
+                ? 'bg-emerald-950/90 border-emerald-400/70 text-emerald-200'
+                : liveNeg
+                  ? 'bg-red-950/90 border-red-400/70 text-red-200'
+                  : 'bg-slate-800 border-slate-600 text-slate-200'
           }`}
         >
-          {signedPipsLabel} · {signedUsdLabel}
+          {isLiveTrade
+            ? `${signedPipsLabel} · ${signedUsdLabel}`
+            : isUr
+              ? 'سیٹ اپ تیار · انٹری'
+              : 'SETUP READY · PREVIEW'}
         </span>
 
         {guide.slPrice !== null && guide.tp1Price !== null && (

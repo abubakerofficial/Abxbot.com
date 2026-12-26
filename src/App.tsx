@@ -22,6 +22,7 @@ import { setAutoUpdateTradeActive } from './utils/autoUpdate';
 import { QuotexOverlayView } from './components/QuotexOverlayView';
 import { TopBotBar } from './components/TopBotBar';
 import { TradeJournalView } from './components/TradeJournalView';
+import abHackerDp from './assets/images/ab_hacker_dp_1798327731729.jpg';
 import { ALLOWED_SYMBOLS, getAssetBySymbol } from './data/assets';
 import type {
   AISignal,
@@ -453,6 +454,12 @@ export default function App() {
   const lastBriefedPairRef = useRef<string>('');
   const serverOffsetMsRef = useRef<number>(0);
   const lastSyncOkAtRef = useRef<number>(0);
+  const lastHiddenSyncAtRef = useRef<number>(0);
+  const lastHiddenRadarAtRef = useRef<number>(0);
+  const radarItemsRef = useRef<PairRadarItem[]>(radarItems);
+  useEffect(() => {
+    radarItemsRef.current = radarItems;
+  }, [radarItems]);
   const syncReqSeqRef = useRef<number>(0);
   const syncBackoffUntilRef = useRef<number>(0);
   const tradeCycleRef = useRef<TradeCycleState>(tradeCycle);
@@ -1052,16 +1059,83 @@ export default function App() {
 
   const handleSelectAsset = useCallback(
     (nextSymbol: string) => {
-      setSelectedSymbol(
+      const targetSymbol =
         marketFilter === 'otc'
           ? resolveOtcPairSymbol(nextSymbol)
           : marketFilter === 'forex'
             ? resolveForexPairSymbol(nextSymbol)
-            : nextSymbol
+            : nextSymbol;
+      setSelectedSymbol(targetSymbol);
+
+      // Immediately promote & lock a confirmed radar setup when user taps OPEN NOW
+      const hit = radarItemsRef.current.find(
+        (item) =>
+          item.confirmed &&
+          item.direction !== 'SKIP' &&
+          !item.isClosed &&
+          (item.symbol === targetSymbol || item.symbol === nextSymbol)
       );
+      if (hit && hit.direction !== 'SKIP') {
+        const targetAsset = getAssetBySymbol(targetSymbol);
+        const now = Date.now() + serverOffsetMsRef.current;
+        const entryPx = hit.price > 0 ? hit.price : targetAsset.basePrice;
+        const expirySec = marketFilter === 'forex' ? Math.max(900, effectiveExpirySeconds) : effectiveExpirySeconds;
+        const lockId = `radar-${hit.symbol}-${Math.floor(now / 60_000)}-${hit.direction}`;
+        const lockedState: TradeCycleState = {
+          phase: 'LOCKED',
+          asset: targetAsset.displayName,
+          expirySeconds: expirySec,
+          mode: marketFilter === 'forex' ? 'forex' : 'binary',
+          waitStartedAt: now,
+          preAlert: null,
+          pending: null,
+          locked: {
+            id: lockId,
+            asset: targetAsset.displayName,
+            direction: hit.direction,
+            entryPrice: entryPx,
+            lockedAt: now,
+            expirySeconds: expirySec,
+            expiresAt: now + expirySec * 1000,
+            candleTime: Math.floor(now / 60_000) * 60,
+            confidence: hit.confidence,
+            patternName: `Confirmed Radar (${hit.htfTrend})`,
+            patternNameUr: 'کنفرم راڈار سیٹ اپ',
+            checksPassed: hit.checksPassed,
+            totalChecks: hit.totalChecks,
+            reasonEn: `${targetAsset.displayName} confirmed ${hit.direction === 'UP' ? 'BUY' : 'SELL'} (${hit.confidence}%) — opened & locked immediately.`,
+            reasonUr: `${targetAsset.displayName} کنفرم ${hit.direction === 'UP' ? 'BUY' : 'SELL'} (${hit.confidence}%) — فوری طور پر لاک کر دیا گیا۔`,
+            experienceNoteEn: 'Live radar promotion',
+            experienceNoteUr: 'لائیو راڈار لاک',
+            source: 'engine',
+            mode: marketFilter === 'forex' ? 'forex' : 'binary',
+          },
+          lastOutcome: null,
+          nextReadyUntil: 0,
+        };
+        setTradeCycle(lockedState);
+        lastLockedCycleIdRef.current = lockId;
+      }
     },
-    [marketFilter]
+    [marketFilter, effectiveExpirySeconds]
   );
+
+  // Keep browser tab title updated even when user is in another tab (Quotex/Exness/MT5)
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const locked = tradeCycle.phase === 'LOCKED' ? tradeCycle.locked : null;
+    if (activeTrade) {
+      const dirLabel = activeTrade.direction === 'UP' ? '🟢 BUY' : '🔴 SELL';
+      document.title = `${dirLabel} ${activeTrade.asset} · AB Bot v0.5`;
+    } else if (locked) {
+      const dirLabel = locked.direction === 'UP' ? '🟢 BUY' : '🔴 SELL';
+      document.title = `${dirLabel} ${locked.asset} · AB Bot v0.5`;
+    } else if (tradeCycle.phase === 'GET_READY' && tradeCycle.pending) {
+      document.title = `⚡ READY ${asset.displayName} · AB Bot v0.5`;
+    } else {
+      document.title = 'AB Bot v0.5 by Abubakar';
+    }
+  }, [activeTrade, tradeCycle.phase, tradeCycle.locked, tradeCycle.pending, asset.displayName]);
 
   const handleToggleOtcOnly = useCallback(() => {
     setMarketFilter((prev) => {
@@ -1703,8 +1777,16 @@ export default function App() {
 
     void pullSync();
     const id = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (Date.now() < syncBackoffUntilRef.current) return;
+      const nowTick = Date.now();
+      if (nowTick < syncBackoffUntilRef.current) return;
+      // Keep scanning in background tabs at a safe 15s throttle so trades auto-start & announce without rate-limit storms
+      if (typeof document !== 'undefined' && document.hidden) {
+        if (!autoScan && !hasOpenPositionOnPair) return;
+        if (nowTick - lastHiddenSyncAtRef.current < 15_000) return;
+        lastHiddenSyncAtRef.current = nowTick;
+        void pullSync();
+        return;
+      }
       if (autoScan || hasOpenPositionOnPair || activeView !== 'journal') {
         void pullSync();
       }
@@ -2566,7 +2648,12 @@ export default function App() {
     };
     const pollMs = isWaitingForSetup ? 12_000 : 18_000;
     const id = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
+      const nowTick = Date.now();
+      if (nowTick < syncBackoffUntilRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        if (nowTick - lastHiddenRadarAtRef.current < 30_000) return;
+        lastHiddenRadarAtRef.current = nowTick;
+      }
       void runRadar();
     }, pollMs);
     return () => {
@@ -3883,17 +3970,31 @@ export default function App() {
       <div className="sellix-app-shell relative z-10 min-h-screen flex flex-col lg:flex-row">
       {/* Desktop Sidebar Navigation (240px, strictly 3 focused items — no Book Library tab) */}
       <aside className="hidden lg:flex lg:flex-col lg:w-[240px] shrink-0 border-r border-white/10 bg-black/70">
-        <div className="h-14 px-5 flex items-center border-b border-slate-800/90">
+        <div className="h-16 px-4 flex items-center border-b border-emerald-500/20">
           <button
             type="button"
             onClick={() => setActiveView('desk')}
-            className="text-left cursor-pointer focus:outline-none"
+            className="flex items-center gap-2.5 text-left cursor-pointer focus:outline-none min-w-0"
           >
-            <div className="text-base font-extrabold font-display tracking-tight text-slate-100 whitespace-nowrap">
-              {t(lang, 'brandName')}
-            </div>
-            <div className="text-[11px] text-slate-400 leading-none mt-0.5">
-              {t(lang, 'brandByline')}
+            <span className="ab-hacker-dp w-9 h-9 shrink-0 inline-block">
+              <img
+                src={abHackerDp}
+                alt="AB Bot v0.5"
+                className="w-full h-full object-cover"
+              />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[15px] font-extrabold font-display tracking-tight text-slate-100 whitespace-nowrap">
+                  {t(lang, 'brandName')}
+                </span>
+                <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[9px] font-mono font-extrabold leading-none">
+                  v0.5
+                </span>
+              </div>
+              <div className="text-[10.5px] text-emerald-300/80 leading-none mt-0.5 font-mono truncate">
+                {t(lang, 'brandByline')}
+              </div>
             </div>
           </button>
         </div>
@@ -3964,15 +4065,25 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean Single-Row Top Header */}
-        <header className="h-11 sm:h-14 sticky top-0 z-30 flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-6 border-b border-slate-800/90 bg-[#0B0F17]/95 backdrop-blur-sm">
-          <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0">
-            <span className="font-bold font-display text-slate-100 whitespace-nowrap shrink-0">
-              AB Bot<span className="hidden sm:inline"> by Abubakar</span>
+        <header className="h-12 sm:h-14 sticky top-0 z-30 flex items-center justify-between gap-2 px-2.5 sm:px-6 border-b border-emerald-500/20 bg-[#04070b]/95 backdrop-blur-sm overflow-hidden">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0 shrink">
+            <span className="ab-hacker-dp w-7 h-7 sm:w-8 sm:h-8 shrink-0 inline-block lg:hidden">
+              <img
+                src={abHackerDp}
+                alt="AB Bot v0.5"
+                className="w-full h-full object-cover"
+              />
             </span>
-            <span className="text-slate-600 hidden sm:inline" aria-hidden="true">
+            <span className="hidden sm:inline font-bold font-display text-slate-100 whitespace-nowrap shrink-0">
+              AB Bot by Abubakar
+            </span>
+            <span className="ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[9px] sm:text-[10px] font-mono font-extrabold whitespace-nowrap shrink-0">
+              v0.5
+            </span>
+            <span className="text-slate-600 hidden md:inline" aria-hidden="true">
               /
             </span>
-            <span className="text-slate-400 truncate hidden sm:inline">
+            <span className="text-slate-400 truncate hidden md:inline">
               {currentViewLabel}
             </span>
           </div>
@@ -3985,11 +4096,10 @@ export default function App() {
                 onClick={() => setPdfGuideOpen(true)}
                 title={lang === 'ur' ? 'پریویو کے اندر مکمل PDF گائیڈ دیکھیں' : 'Preview Complete AB Bot PDF Guide (Preview Only)'}
                 aria-label="Preview Complete AB Bot PDF Guide"
-                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 sm:py-2 text-[10px] sm:text-xs font-bold rounded-[4px] border border-cyan-500/50 bg-cyan-950/50 hover:bg-cyan-900/70 text-cyan-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-2 text-[10px] sm:text-xs font-bold rounded-[4px] border border-cyan-500/50 bg-cyan-950/50 hover:bg-cyan-900/70 text-cyan-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <FileDown className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">{lang === 'ur' ? 'PDF گائیڈ' : 'PDF Guide'}</span>
-                <span className="sm:hidden">PDF</span>
               </button>
             )}
 

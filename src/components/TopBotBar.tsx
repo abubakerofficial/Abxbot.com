@@ -53,6 +53,11 @@ import {
   type GlobalSessionContext,
 } from '../utils/marketSessions';
 import {
+  buildV05MarketIntel,
+  getCanonicalMarketBase,
+} from '../utils/v05MarketIntel';
+import abHackerDp from '../assets/images/ab_hacker_dp_1798327731729.jpg';
+import {
   formatCycleHeadline,
   getCycleRemainingSeconds,
   type TradeCycleState,
@@ -277,27 +282,44 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   const mtfMatrix = livePattern?.mtfMatrix;
 
   const isMarketClosed = Boolean(marketStatus && !marketStatus.isOpen);
+  // Guarantee the top hero banner ALWAYS displays a running trade (never stuck on yellow WAITING)
+  const effectiveHeroActive = Boolean(
+    !isMarketClosed && (activeTrade || (cyclePhase === 'LOCKED' && lockedCall))
+  );
+  const heroDirection = activeTrade?.direction ?? lockedCall?.direction ?? null;
+  const heroConfidence = activeTrade?.confidence ?? lockedCall?.confidence ?? livePattern?.confidence ?? 0;
+  const heroRemainingSec = activeTrade ? remainingSec : cycleRemainingSec;
+  const heroEntryPrice = activeTrade?.entryPrice ?? lockedCall?.entryPrice ?? 0;
+
   const verdictLabel = isMarketClosed
     ? lang === 'ur'
       ? `مارکیٹ بند ہے (Market is Closed) · ${assetName}`
       : `MARKET IS CLOSED · ${assetName}`
-    : formatCycleHeadline(tradeCycle, lang, nowMs);
+    : effectiveHeroActive && cyclePhase !== 'LOCKED' && heroDirection
+      ? lang === 'ur'
+        ? `لائیو ٹریڈ ایکٹو: ${heroDirection === 'UP' ? 'BUY ▲' : 'SELL ▼'} ${assetName} (${heroConfidence}%) · ${heroRemainingSec}s باقی`
+        : `ACTIVE TRADE: ${heroDirection === 'UP' ? 'BUY ▲' : 'SELL ▼'} ${assetName} (${heroConfidence}%) · ${heroRemainingSec}s left`
+      : formatCycleHeadline(tradeCycle, lang, nowMs);
 
   const verdictClass = isMarketClosed
     ? 'text-amber-300'
-    : cyclePhase === 'PRE_ALERT'
-      ? 'text-sky-300'
-      : cyclePhase === 'GET_READY'
-        ? 'text-sky-400'
-        : cyclePhase === 'LOCKED' && lockedCall
-          ? lockedCall.direction === 'UP'
-            ? 'text-emerald-400'
-            : 'text-red-400'
-          : cyclePhase === 'NEXT_READY'
-            ? tradeCycle.lastOutcome?.outcome === 'PROFIT'
+    : effectiveHeroActive && heroDirection
+      ? heroDirection === 'UP'
+        ? 'text-[#00f59b]'
+        : 'text-[#ff3b69]'
+      : cyclePhase === 'PRE_ALERT'
+        ? 'text-sky-300'
+        : cyclePhase === 'GET_READY'
+          ? 'text-sky-400'
+          : cyclePhase === 'LOCKED' && lockedCall
+            ? lockedCall.direction === 'UP'
               ? 'text-emerald-400'
-              : 'text-blue-400'
-            : 'text-amber-400';
+              : 'text-red-400'
+            : cyclePhase === 'NEXT_READY'
+              ? tradeCycle.lastOutcome?.outcome === 'PROFIT'
+                ? 'text-emerald-400'
+                : 'text-blue-400'
+              : 'text-amber-400';
 
   const hasOpenTradeLock = Boolean(activeTrade || hasActiveUserTrade);
   const hasActiveCycleFocus =
@@ -307,15 +329,22 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       cyclePhase === 'LOCKED' ||
       hasOpenTradeLock);
 
+  const currentBase = getCanonicalMarketBase(symbol ?? assetName);
   const openOtherPairAlerts = (otherPairAlerts ?? []).filter(
     (p) => !p.isClosed && (!p.marketStatus || p.marketStatus.isOpen)
   );
+  const isSameCanonicalMarket = (pair: PairRadarItem) =>
+    pair.displayName === assetName ||
+    getCanonicalMarketBase(pair.symbol) === currentBase ||
+    getCanonicalMarketBase(pair.displayName) === currentBase;
+
   const vipSpotlightPair: PairRadarItem | null =
     (recommendedPair &&
       !recommendedPair.isClosed &&
       (!recommendedPair.marketStatus || recommendedPair.marketStatus.isOpen) &&
       recommendedPair.confirmed &&
       recommendedPair.direction !== 'SKIP' &&
+      !isSameCanonicalMarket(recommendedPair) &&
       getVipPriorityTier(recommendedPair.symbol) !== null
       ? recommendedPair
       : null) ??
@@ -323,6 +352,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       (p) =>
         p.confirmed &&
         p.direction !== 'SKIP' &&
+        !isSameCanonicalMarket(p) &&
         getVipPriorityTier(p.symbol) !== null
     ) ??
     null;
@@ -330,16 +360,18 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   const lockedElapsedSec =
     cyclePhase === 'LOCKED' && lockedCall
       ? Math.max(0, Math.floor((nowMs - lockedCall.lockedAt) / 1000))
-      : 999;
+      : activeTrade
+        ? Math.max(0, Math.floor((nowMs - activeTrade.entryTime) / 1000))
+        : 999;
   const startWindowLeftSec =
-    cyclePhase === 'LOCKED' && lockedCall && lockedElapsedSec < 6
+    effectiveHeroActive && lockedElapsedSec < 6
       ? Math.max(1, 6 - lockedElapsedSec)
       : 0;
 
   const isCurrentConfirmedStarting = Boolean(
     !isMarketClosed &&
       ((cyclePhase === 'GET_READY' && tradeCycle.pending) ||
-        (cyclePhase === 'LOCKED' && lockedCall && startWindowLeftSec > 0))
+        (effectiveHeroActive && startWindowLeftSec > 0))
   );
   const confirmedOtherPair: PairRadarItem | null =
     (recommendedPair &&
@@ -347,11 +379,11 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       (!recommendedPair.marketStatus || recommendedPair.marketStatus.isOpen) &&
       recommendedPair.confirmed &&
       recommendedPair.direction !== 'SKIP' &&
-      recommendedPair.displayName !== assetName
+      !isSameCanonicalMarket(recommendedPair)
       ? recommendedPair
       : null) ??
     openOtherPairAlerts.find(
-      (p) => p.confirmed && p.direction !== 'SKIP' && p.displayName !== assetName
+      (p) => p.confirmed && p.direction !== 'SKIP' && !isSameCanonicalMarket(p)
     ) ??
     null;
 
@@ -359,6 +391,8 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   const vipPreemptingCurrent = Boolean(
     vipSpotlightPair &&
       !isCurrentConfirmedStarting &&
+      !effectiveHeroActive &&
+      vipSpotlightPair.symbol !== confirmedOtherPair?.symbol &&
       !(cyclePhase === 'LOCKED' && isCurrentAssetVip)
   );
 
@@ -368,26 +402,80 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       ? null
       : (recommendedPair &&
         !recommendedPair.isClosed &&
-        (!recommendedPair.marketStatus || recommendedPair.marketStatus.isOpen)
+        (!recommendedPair.marketStatus || recommendedPair.marketStatus.isOpen) &&
+        !isSameCanonicalMarket(recommendedPair)
           ? recommendedPair
           : null) ??
-        openOtherPairAlerts.find((p) => p.confirmed && p.direction !== 'SKIP') ??
-        openOtherPairAlerts[0] ??
+        openOtherPairAlerts.find(
+          (p) => p.confirmed && p.direction !== 'SKIP' && !isSameCanonicalMarket(p)
+        ) ??
+        openOtherPairAlerts.find((p) => !isSameCanonicalMarket(p)) ??
         null;
 
   const showSeparateConfirmedAlert = Boolean(
     isCurrentConfirmedStarting || confirmedOtherPair
   );
 
+  // Never show BOTH the red CONFIRMED banner AND an amber VIP banner for the exact same pair
   const showSpotlight = Boolean(
     !isCurrentConfirmedStarting &&
       (vipPreemptingCurrent ||
         (!isMarketClosed &&
           (cyclePhase === 'PRE_ALERT' || cyclePhase === 'LOCKED')) ||
-        (spotlightPair && spotlightPair !== confirmedOtherPair))
+        (spotlightPair &&
+          spotlightPair.symbol !== confirmedOtherPair?.symbol &&
+          getCanonicalMarketBase(spotlightPair.symbol) !==
+            (confirmedOtherPair ? getCanonicalMarketBase(confirmedOtherPair.symbol) : '')))
   );
 
   const effectiveSession = sessionContext ?? getGlobalMarketSession(nowMs, assetName);
+  const v05Intel = React.useMemo(
+    () =>
+      buildV05MarketIntel({
+        assetName,
+        symbol: symbol ?? assetName,
+        timeframe,
+        expirySeconds,
+        nowMs,
+        isOtc: Boolean(otcOnlyMode || /\(OTC\)/i.test(assetName)),
+        isMarketOpen: !isMarketClosed,
+        livePattern,
+        sessionContext: effectiveSession,
+        hasActiveTrade: effectiveHeroActive,
+        activeDirection: heroDirection,
+        activeEntryPrice: heroEntryPrice > 0 ? heroEntryPrice : undefined,
+        activeEntryMs: activeTrade?.entryTime ?? lockedCall?.lockedAt,
+        activeExpiryMs: activeTrade?.expiryTime ?? lockedCall?.expiresAt,
+        activeStopLoss: activeTrade?.stopLoss ?? lockedCall?.stopLoss,
+        activeTakeProfit: activeTrade?.takeProfit ?? lockedCall?.takeProfit,
+        activeTakeProfit2: lockedCall?.takeProfit2 ?? livePattern?.tradeSetup?.takeProfit2,
+        currentPrice,
+      }),
+    [
+      assetName,
+      symbol,
+      timeframe,
+      expirySeconds,
+      nowMs,
+      otcOnlyMode,
+      isMarketClosed,
+      livePattern,
+      effectiveSession,
+      effectiveHeroActive,
+      heroDirection,
+      heroEntryPrice,
+      activeTrade?.entryTime,
+      activeTrade?.expiryTime,
+      activeTrade?.stopLoss,
+      activeTrade?.takeProfit,
+      lockedCall?.lockedAt,
+      lockedCall?.expiresAt,
+      lockedCall?.stopLoss,
+      lockedCall?.takeProfit,
+      lockedCall?.takeProfit2,
+      currentPrice,
+    ]
+  );
   const activeNewsTarget =
     !otcOnlyMode &&
     (marketIntelligence ?? livePattern?.marketIntelligence)?.newsTarget &&
@@ -1121,23 +1209,35 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 2xl:flex-1">
           <div className="min-w-0 flex-1 max-w-full">
             <div className="flex flex-wrap items-center justify-between sm:justify-start gap-x-1.5 sm:gap-x-2 gap-y-1 text-[10px] sm:text-[11px] font-mono text-slate-400">
-              <span className="truncate">
-                <span className="sm:hidden">v0.4 · {assetName} · {forexOnlyMode ? timeframe.toUpperCase() : expiryLabel.toUpperCase()}</span>
-                <span className="hidden sm:inline">
-                  AB Bot <span className="text-cyan-300 font-bold">v0.4</span> · {assetName} ·{' '}
-                  {cyclePhase === 'PRE_ALERT'
-                    ? 'EARLY HEADS-UP'
-                    : cyclePhase === 'GET_READY'
-                      ? 'GET READY'
-                      : cyclePhase === 'LOCKED'
-                        ? forexOnlyMode
-                          ? `FOREX ${timeframe.toUpperCase()} SL/TP`
-                          : `LOCKED ${expiryLabel.toUpperCase()}`
+              <span className="inline-flex items-center gap-1.5 truncate">
+                <span className="ab-hacker-dp w-6 h-6 sm:w-7 sm:h-7 shrink-0 inline-block">
+                  <img
+                    src={abHackerDp}
+                    alt="AB Bot v0.5"
+                    className="w-full h-full object-cover"
+                  />
+                </span>
+                <span className="sm:hidden inline-flex items-center gap-1">
+                  <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[9px] font-extrabold">v0.5</span>
+                  <span>{assetName} · {forexOnlyMode ? timeframe.toUpperCase() : expiryLabel.toUpperCase()}</span>
+                </span>
+                <span className="hidden sm:inline-flex items-center gap-1.5">
+                  <span className="font-bold text-slate-100">AB Bot</span>
+                  <span className="ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[9.5px] font-extrabold">v0.5</span>
+                  <span>· {assetName} ·{' '}
+                  {effectiveHeroActive
+                    ? forexOnlyMode
+                      ? `LIVE ${timeframe.toUpperCase()} SL/TP`
+                      : `ACTIVE ${expiryLabel.toUpperCase()}`
+                    : cyclePhase === 'PRE_ALERT'
+                      ? 'EARLY HEADS-UP'
+                      : cyclePhase === 'GET_READY'
+                        ? 'GET READY'
                         : cyclePhase === 'NEXT_READY'
                           ? 'NEXT CANDLE'
                           : forexOnlyMode
                             ? `FOREX ${timeframe.toUpperCase()} ENGINE`
-                            : `${expiryLabel.toUpperCase()} ENGINE`}
+                            : `${expiryLabel.toUpperCase()} ENGINE`}</span>
                 </span>
               </span>
               {forexOnlyMode && onSelectTimeframe ? (
@@ -1196,17 +1296,17 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   <ShieldAlert className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-amber-300" />
                 ) : (
                   <>
-                    {(cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY') && (
+                    {(cyclePhase === 'PRE_ALERT' || cyclePhase === 'GET_READY') && !effectiveHeroActive && (
                       <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                     )}
-                    {cyclePhase === 'LOCKED' && lockedCall?.direction === 'UP' && (
+                    {effectiveHeroActive && heroDirection === 'UP' && (
                       <ArrowUpRight className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
                     )}
-                    {cyclePhase === 'LOCKED' && lockedCall?.direction === 'DOWN' && (
+                    {effectiveHeroActive && heroDirection === 'DOWN' && (
                       <ArrowDownRight className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
                     )}
-                    {cyclePhase === 'WAITING' && <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
-                    {cyclePhase === 'NEXT_READY' && <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
+                    {!effectiveHeroActive && cyclePhase === 'WAITING' && <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
+                    {!effectiveHeroActive && cyclePhase === 'NEXT_READY' && <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
                   </>
                 )}
                 <span
@@ -1291,6 +1391,41 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 </span>
               </div>
             )}
+
+            {/* AB Bot v0.5 Market Reader — Live Condition, Timezone/Session & Exact Entry/Exit Plan */}
+            <div
+              data-testid="v05-market-reader-strip"
+              dir={lang === 'ur' ? 'rtl' : 'ltr'}
+              className="ab-v05-strip mt-1.5 px-2 py-1.5 rounded-[4px] flex flex-col gap-1 text-[10px] sm:text-[10.5px] font-mono"
+            >
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span
+                  className={`px-1.5 py-[1px] rounded-[3px] border text-[9px] font-extrabold tracking-wide whitespace-nowrap ${
+                    v05Intel.conditionTone === 'bull'
+                      ? 'bg-emerald-950/80 border-emerald-400/60 text-[#00f59b]'
+                      : v05Intel.conditionTone === 'bear'
+                        ? 'bg-rose-950/80 border-rose-400/60 text-[#ff3b69]'
+                        : v05Intel.conditionTone === 'cyan'
+                          ? 'bg-cyan-950/80 border-cyan-400/60 text-cyan-200'
+                          : 'bg-amber-950/75 border-amber-400/55 text-amber-200'
+                  }`}
+                >
+                  {lang === 'ur' ? v05Intel.conditionLabelUr : v05Intel.conditionLabelEn}
+                </span>
+                <span className="text-cyan-300/95 font-bold whitespace-nowrap">
+                  {lang === 'ur' ? v05Intel.killzoneTagUr : v05Intel.killzoneTagEn} · {v05Intel.timezoneTag}
+                </span>
+                <span className="text-slate-300 tabular-nums whitespace-nowrap">
+                  <strong className="text-[#00f59b]">{lang === 'ur' ? 'انٹری:' : 'IN:'}</strong> {v05Intel.entryTimePkt}
+                </span>
+                <span className="text-slate-300 tabular-nums whitespace-nowrap">
+                  <strong className="text-amber-300">{lang === 'ur' ? 'ایگزٹ:' : 'OUT:'}</strong> {v05Intel.exitTimePkt}
+                </span>
+              </div>
+              <p className={`text-[10px] text-slate-300/95 leading-snug ${lang === 'ur' ? 'urdu-text font-sans' : 'font-sans'}`}>
+                {lang === 'ur' ? v05Intel.planSummaryUr : v05Intel.planSummaryEn}
+              </p>
+            </div>
 
             {/* Always-Visible ENTRY / EXIT / END Clock Strip right under the live timer */}
             {!isMarketClosed && (activeTrade || (cyclePhase === 'LOCKED' && lockedCall)) && (() => {

@@ -8,21 +8,21 @@
 
 @layer base {
   :root {
-    --bg-obsidian: #04080a;
-    --bg-grid-cyan: rgba(0, 229, 255, 0.055);
-    --bg-grid-green: rgba(0, 255, 156, 0.03);
-    --surface-steel: #070e12;
-    --surface-card: #0e1a20;
-    --surface-recessed: #050a0d;
-    --border-metal: #26414e;
-    --border-bright: #2c4d5b;
+    --bg-obsidian: #04070b;
+    --bg-grid-cyan: rgba(34, 211, 238, 0.048);
+    --bg-grid-green: rgba(0, 245, 155, 0.032);
+    --surface-steel: #060c11;
+    --surface-card: #0b141b;
+    --surface-recessed: #04080c;
+    --border-metal: #1f3946;
+    --border-bright: #2a5163;
 
-    --neon-green: #00ff9c;
-    --neon-cyan: #00e5ff;
-    --neon-amber: #ffb800;
-    --neon-red: #ff3b5c;
-    --text-main: #e6f4f9;
-    --text-muted: #7ea0b0;
+    --neon-green: #00f59b;
+    --neon-cyan: #22d3ee;
+    --neon-amber: #fbbf24;
+    --neon-red: #ff3b69;
+    --text-main: #eaf6fb;
+    --text-muted: #7ea0b2;
 
     --font-display: 'Inter', 'Plus Jakarta Sans', 'Noto Sans Arabic', system-ui, -apple-system, sans-serif;
     --font-body: 'Inter', system-ui, -apple-system, sans-serif;
@@ -397,7 +397,39 @@ nav[aria-label="Mobile navigation"] {
   border-radius: 2px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #00e5ff;
+  background: #22d3ee;
+}
+
+/* AB Bot v0.5 — Dangerous Hacker DP Emblem & Terminal Accent */
+.ab-hacker-dp {
+  position: relative;
+  border-radius: 6px;
+  border: 1.5px solid rgba(0, 245, 155, 0.78);
+  box-shadow:
+    0 0 12px rgba(0, 245, 155, 0.36),
+    inset 0 0 8px rgba(34, 211, 238, 0.25);
+  overflow: hidden;
+  background: #04070b;
+}
+.ab-hacker-dp::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 58%, rgba(0, 245, 155, 0.16) 100%);
+  pointer-events: none;
+}
+
+.ab-v05-badge {
+  background: linear-gradient(90deg, rgba(0, 245, 155, 0.18), rgba(34, 211, 238, 0.18));
+  border: 1px solid rgba(0, 245, 155, 0.62);
+  color: #a7ffdc;
+  text-shadow: 0 0 8px rgba(0, 245, 155, 0.45);
+}
+
+.ab-v05-strip {
+  background: linear-gradient(180deg, rgba(6, 13, 19, 0.96), rgba(4, 8, 12, 0.98));
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  box-shadow: inset 0 1px 0 rgba(0, 245, 155, 0.12);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -413,3 +445,4 @@ nav[aria-label="Mobile navigation"] {
     transition-duration: 0.01ms !important;
   }
 }
+

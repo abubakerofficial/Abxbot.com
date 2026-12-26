@@ -1251,8 +1251,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
 
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-mono font-extrabold text-[9px]">
-                      AB Bot v0.4
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/50 text-emerald-200 font-mono font-extrabold text-[9px] tracking-wider">
+                      AB Bot v0.5
                     </span>
                     <span
                       className={`px-1.5 py-0.5 rounded border font-mono font-bold text-[9.5px] ${
