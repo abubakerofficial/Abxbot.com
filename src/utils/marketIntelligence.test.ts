@@ -153,10 +153,14 @@ test('QUOTEX_ASSETS catalog wires multi-exchange, Binance Futures Gold/Silver, S
   assert.equal(bySym.get('PAXGUSDT')?.binanceFapiSymbol, 'XAUUSDT');
   assert.equal(bySym.get('XAGUSD')?.binanceFapiSymbol, 'XAGUSDT');
   assert.equal(bySym.get('EURUSDT')?.swissquotePair, 'EUR/USD');
-  assert.equal(bySym.get('BTCUSD_OTC')?.spotBinanceSymbol, 'BTCUSDT');
-  assert.equal(bySym.get('BTCUSD_OTC')?.coinbasePair, 'BTC-USD');
-  assert.equal(bySym.get('USCRUDE_OTC')?.yahooSymbol, 'CL=F');
-  assert.equal(bySym.get('NASDAQ_OTC')?.yahooSymbol, '^NDX');
+  assert.equal(bySym.get('BTCUSDT')?.binanceSymbol, 'BTCUSDT');
+  assert.equal(bySym.get('BTCUSD_OTC'), undefined);
+  assert.equal(bySym.get('XAUUSD_OTC'), undefined);
+  assert.equal(bySym.get('META_OTC'), undefined);
+  assert.equal(bySym.get('USDTRY'), undefined);
+  assert.equal(bySym.get('USDTRY_OTC'), undefined);
+  assert.equal(bySym.get('USCRUDE_OTC'), undefined);
+  assert.equal(bySym.get('NASDAQ_OTC'), undefined);
 });
 
 test('parseRssHeadlines and analyzeNewsCatalysts score macro Fed/Dollar news accurately for Gold, USD/JPY, and BTC', async () => {

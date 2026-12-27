@@ -96,6 +96,7 @@ import {
   type MultiTimeframeCandleBundle,
 } from './utils/marketFeed';
 import { applyLiveTickToCandles, generateSubSecondOtcTick } from './utils/liveTickEngine';
+import { assessFeedAndPairQuality, isRemovedPairSymbol } from './utils/otcQualityGuard';
 import {
   ALL_FOREX_SYMBOLS,
   ALL_OTC_SYMBOLS,
@@ -327,8 +328,10 @@ export default function App() {
   const forexOnlyMode = marketFilter === 'forex';
   const [pcWindowMode, setPcWindowMode] = useState<boolean>(loadSavedPcWindow);
   const [selectedSymbol, setSelectedSymbol] = useState<string>(() => {
-    if (sharedUrlInit.symbol) return sharedUrlInit.symbol;
     const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
+    if (sharedUrlInit.symbol && !isRemovedPairSymbol(sharedUrlInit.symbol)) {
+      return sharedUrlInit.symbol;
+    }
     if (mode === 'otc') return 'EURUSD_OTC';
     if (mode === 'forex') return 'PAXGUSDT';
     return 'EURUSDT';
@@ -683,19 +686,46 @@ export default function App() {
   const syncPatternKey = `${selectedSymbol}:${timeframe}:${effectiveExpirySeconds}:${marketFilter}`;
   const livePattern: LivePatternReadout | null = useMemo(() => {
     if (!marketStatus.isOpen) return null;
-    if (isFastOtcMode) {
-      return localLivePattern;
+    const base = isFastOtcMode
+      ? localLivePattern
+      : syncLivePatternState &&
+          syncLivePatternState.key === syncPatternKey &&
+          Date.now() - syncLivePatternState.updatedAt < 4500 &&
+          !localLivePattern?.cooldownStatus?.active
+        ? syncLivePatternState.pattern
+        : localLivePattern;
+    if (!base) return null;
+    const quality = assessFeedAndPairQuality({
+      symbol: selectedSymbol,
+      source: feedSource,
+      candles: analysisCandles,
+      confidence: base.confidence,
+    });
+    if (!quality.tradable) {
+      return {
+        ...base,
+        direction: 'SKIP',
+        confirmed: false,
+        tradeVerdictStatus: 'WRONG_TRADE',
+        confidence: Math.min(base.confidence, quality.reasonCode === 'SIMULATED_FEED' ? 35 : 55),
+        preAlert: undefined,
+        reasonEn: quality.reasonEn,
+        reasonUr: quality.reasonUr,
+        explanationEn: quality.reasonEn,
+        explanationUr: quality.reasonUr,
+      };
     }
-    if (
-      syncLivePatternState &&
-      syncLivePatternState.key === syncPatternKey &&
-      Date.now() - syncLivePatternState.updatedAt < 4500 &&
-      !localLivePattern?.cooldownStatus?.active
-    ) {
-      return syncLivePatternState.pattern;
-    }
-    return localLivePattern;
-  }, [marketStatus.isOpen, isFastOtcMode, syncLivePatternState, syncPatternKey, localLivePattern]);
+    return base;
+  }, [
+    marketStatus.isOpen,
+    isFastOtcMode,
+    syncLivePatternState,
+    syncPatternKey,
+    localLivePattern,
+    selectedSymbol,
+    feedSource,
+    analysisCandles,
+  ]);
 
   // Keep shareable URL query synchronized so copying/sharing the link on WhatsApp opens identical pair, mode & timeframe
   useEffect(() => {
@@ -1545,6 +1575,12 @@ export default function App() {
 
         // Do NOT let stale tickless server cycle frames overwrite fast live-tick Quotex OTC (5s/10s/30s/1m) cycles,
         // and NEVER fire background reference-chart locks/alerts while the user is in Connect Quotex screen scan mode.
+        const snapFeedQuality = assessFeedAndPairQuality({
+          symbol: selectedSymbol,
+          source: snap.source,
+          candles: Array.isArray(snap.candles) && snap.candles.length > 0 ? snap.candles : candlesRef.current,
+          confidence: snap.livePattern?.confidence,
+        });
         if (snap.tradeCycle && !isFastOtcMode && activeViewRef.current !== 'quotex') {
           const prevCycle = tradeCycleRef.current;
           const hasAnyExternalTrade = Boolean(tradesRef.current.find((tr) => tr.outcome === 'ACTIVE'));
@@ -1557,7 +1593,7 @@ export default function App() {
           );
           setTradeCycle(nextCycle);
 
-          if (!snapIsOpen) {
+          if (!snapIsOpen || !snapFeedQuality.tradable) {
             return;
           }
 
@@ -2900,6 +2936,13 @@ export default function App() {
     if (activeView === 'quotex') return;
     if (!isFastOtcMode && Date.now() - lastSyncOkAtRef.current < 4500) return;
     if (!marketStatus.isOpen) return;
+    const activeFeedQuality = assessFeedAndPairQuality({
+      symbol: asset.symbol,
+      source: feedSource,
+      candles,
+      confidence: livePattern?.confidence,
+    });
+    if (!activeFeedQuality.tradable) return;
     const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
     const hasAnyExternalTrade = Boolean(anyActiveUserTrade);
     const result = advanceTradeCycle({

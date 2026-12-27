@@ -28,6 +28,7 @@ import { t } from '../utils/i18n';
 import { formatPrice, formatSignedCurrency } from '../utils/indicators';
 import { computeSmartForexPipPlan } from '../utils/forexRiskEngine';
 import { computeDynamicForexLotSize } from '../utils/institutionalEngine';
+import { assessFeedAndPairQuality, isRemovedPairSymbol } from '../utils/otcQualityGuard';
 import {
   filterRadarItemsByMode,
   isForexSymbol,
@@ -112,14 +113,14 @@ const FOREX_FEATURED_QUICK_MARKETS = [
   { symbol: 'USDJPY', label: 'USD/JPY' },
 ];
 const OTC_FEATURED_QUICK_MARKETS = [
-  { symbol: 'XAUUSD_OTC', label: 'XAU/USD Gold (OTC)' },
-  { symbol: 'BTCUSD_OTC', label: 'BTC/USD (OTC)' },
-  { symbol: 'EURUSD_OTC', label: 'EUR/USD (OTC)' },
-  { symbol: 'GBPUSD_OTC', label: 'GBP/USD (OTC)' },
-  { symbol: 'USDJPY_OTC', label: 'USD/JPY (OTC)' },
-  { symbol: 'USDPKR_OTC', label: 'USD/PKR (OTC)' },
-  { symbol: 'XAGUSD_OTC', label: 'XAG/USD Silver (OTC)' },
-  { symbol: 'SOLUSD_OTC', label: 'SOL/USD (OTC)' },
+  { symbol: 'CADJPY_OTC', label: 'CAD/JPY (OTC) 92%' },
+  { symbol: 'USDCAD_OTC', label: 'USD/CAD (OTC) 92%' },
+  { symbol: 'USDCHF_OTC', label: 'USD/CHF (OTC) 92%' },
+  { symbol: 'USDJPY_OTC', label: 'USD/JPY (OTC) 92%' },
+  { symbol: 'EURJPY_OTC', label: 'EUR/JPY (OTC) 90%' },
+  { symbol: 'GBPAUD_OTC', label: 'GBP/AUD (OTC) 88%' },
+  { symbol: 'AUDUSD_OTC', label: 'AUD/USD (OTC) 87%' },
+  { symbol: 'GBPUSD_OTC', label: 'GBP/USD (OTC) 84%' },
 ];
 const FOREX_MAJOR_SYMBOLS = new Set([
   'EURUSDT',
@@ -269,16 +270,27 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         ? radarFilter
         : 'forex'
       : effectiveFilter === 'otc'
-        ? radarFilter === 'crypto-otc'
-          ? 'crypto-otc'
-          : 'otc'
-        : radarFilter;
+        ? 'otc'
+        : radarFilter === 'crypto-otc'
+          ? 'otc'
+          : radarFilter;
 
   const isMarketClosed = Boolean(marketStatus && !marketStatus.isOpen);
 
+  const feedQuality = useMemo(
+    () =>
+      assessFeedAndPairQuality({
+        symbol: asset.symbol,
+        source: feedSource,
+        candles,
+        confidence: livePattern?.confidence,
+      }),
+    [asset.symbol, feedSource, candles, livePattern?.confidence]
+  );
+
   const baseAssets = useMemo(() => {
     const clean = QUOTEX_ASSETS.filter(
-      (item) => item.symbol !== 'BTCXAU' && item.symbol !== 'BTCXAU_OTC'
+      (item) => item.symbol !== 'BTCXAU' && item.symbol !== 'BTCXAU_OTC' && !isRemovedPairSymbol(item.symbol)
     );
     if (effectiveFilter === 'otc') {
       return clean.filter((item) => isOtcSymbol(item.symbol));
@@ -296,15 +308,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
 
   const visibleRadarItems = useMemo(() => {
     const filtered =
-      effectiveRadarFilter === 'crypto-otc'
-        ? poolRadar.filter(
-            (item) =>
-              item.isCryptoOtc ||
-              (item.symbol.includes('USD_OTC') &&
-                /(BTC|ETH|SOL|TON|XRP|DOGE|LTC|BNB|ADA|PEPE)/.test(item.symbol))
-          )
-        : effectiveRadarFilter === 'otc'
-          ? poolRadar.filter((item) => item.isOtc || item.symbol.includes('_OTC'))
+      effectiveRadarFilter === 'otc'
+        ? poolRadar.filter((item) => item.isOtc || item.symbol.includes('_OTC'))
           : effectiveRadarFilter === 'forex'
             ? poolRadar.filter((item) => item.isForex || isForexSymbol(item.symbol))
             : effectiveRadarFilter === 'forex-gold-btc'
@@ -634,13 +639,15 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
             ·
           </span>
           <span className="hidden md:inline text-slate-400 font-sans">
-            {isOtcSymbol(asset.symbol)
+            {feedSource === 'simulated'
               ? lang === 'ur'
-                ? 'Exness / لائیو مارکیٹ'
-                : 'EXNESS / LIVE MKT'
-              : feedSource === 'live'
-                ? t(lang, 'liveFeed')
-                : t(lang, 'demoFeed')}{' '}
+                ? 'لائیو ڈیٹا نہیں'
+                : 'NO LIVE 1M FEED'
+              : isOtcSymbol(asset.symbol)
+                ? lang === 'ur'
+                  ? 'Exness / لائیو مارکیٹ'
+                  : 'EXNESS / LIVE MKT'
+                : t(lang, 'liveFeed')}{' '}
             · {Math.round(asset.payout * 100)}%
           </span>
         </div>
@@ -678,7 +685,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
       ) : (
         <div
           data-testid="otc-featured-strip"
-          aria-label="Featured Quotex OTC Gold and Currency Markets"
+          aria-label="Featured Quotex OTC Currency Markets"
           className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto pb-0.5"
         >
           <span className="text-[9.5px] sm:text-[11px] font-mono font-semibold text-amber-300 uppercase tracking-wider shrink-0">
@@ -739,14 +746,10 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                     { id: 'forex-crosses', label: 'Crosses' },
                   ]
                 : effectiveFilter === 'otc'
-                  ? [
-                      { id: 'otc', label: `All OTC (${otcReadyCount})` },
-                      { id: 'crypto-otc', label: 'Crypto OTC' },
-                    ]
+                  ? [{ id: 'otc', label: `All OTC (${otcReadyCount})` }]
                   : [
                       { id: 'otc', label: `OTC (${otcReadyCount})` },
                       { id: 'forex', label: `Forex (${forexReadyCount})` },
-                      { id: 'crypto-otc', label: 'Crypto OTC' },
                       { id: 'all', label: 'All' },
                     ]) as ReadonlyArray<{
                 id:
@@ -891,6 +894,66 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           </div>
         );
       })()}
+
+      {/* Honest Feed-Quality Guard Banner (blocks fake confirmed signals on simulated/flat/low-conviction exotic feeds like USD/PKR) */}
+      {!isMarketClosed && !feedQuality.tradable && (
+        <div
+          data-testid="feed-quality-guard-banner"
+          dir={lang === 'ur' ? 'rtl' : 'ltr'}
+          className={`px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-lg border border-amber-500/50 bg-amber-950/40 flex flex-col gap-2 text-[10.5px] sm:text-xs text-amber-100 ${
+            lang === 'ur' ? 'urdu-text' : ''
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <span className="px-1.5 sm:px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-amber-300 font-mono font-bold uppercase">
+              {feedQuality.reasonCode === 'SIMULATED_FEED'
+                ? lang === 'ur'
+                  ? 'لائیو ڈیٹا دستیاب نہیں'
+                  : 'NO LIVE 1M FEED'
+                : feedQuality.reasonCode === 'DEAD_FLAT_CANDLES'
+                  ? lang === 'ur'
+                    ? 'کینڈلز فلیٹ ہیں'
+                    : 'FLAT FEED PAUSED'
+                  : lang === 'ur'
+                    ? 'کم لیکویڈیٹی گارڈ'
+                    : 'EXOTIC PAIR GUARD'}
+            </span>
+            <span className="font-semibold text-amber-100">
+              {asset.displayName} — {lang === 'ur' ? feedQuality.reasonUr : feedQuality.reasonEn}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-amber-500/25">
+            <span className="text-[10px] font-semibold text-emerald-300">
+              {lang === 'ur' ? 'لائیو کینڈلز والے بہترین پیئرز:' : 'Switch to Verified Live Pairs:'}
+            </span>
+            {(effectiveFilter === 'forex'
+              ? [
+                  { symbol: 'EURUSDT', label: 'EUR/USD' },
+                  { symbol: 'GBPUSDT', label: 'GBP/USD' },
+                  { symbol: 'USDJPY', label: 'USD/JPY' },
+                  { symbol: 'PAXGUSDT', label: 'Gold (XAU)' },
+                ]
+              : [
+                  { symbol: 'CADJPY_OTC', label: 'CAD/JPY 92%' },
+                  { symbol: 'USDCAD_OTC', label: 'USD/CAD 92%' },
+                  { symbol: 'USDCHF_OTC', label: 'USD/CHF 92%' },
+                  { symbol: 'USDJPY_OTC', label: 'USD/JPY 92%' },
+                  { symbol: 'EURUSD_OTC', label: 'EUR/USD 77%' },
+                ]
+            ).map((opt) => (
+              <button
+                key={opt.symbol}
+                type="button"
+                data-testid={`guard-jump-${opt.symbol}`}
+                onClick={() => onSelectAsset(opt.symbol)}
+                className="px-2 py-0.5 rounded border border-emerald-500/45 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-200 text-[10px] font-mono font-bold cursor-pointer whitespace-nowrap"
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Quotex-Style Trading Viewport Below the Top Bot Bar */}
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-2.5 sm:gap-4 items-start">

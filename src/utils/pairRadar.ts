@@ -4,6 +4,7 @@ import { computeTechnicalSummary } from './indicators.ts';
 import { fetchMarketCandlesData, getUpstreamQuoteAgeMs } from './marketFeed.ts';
 import { getMarketSessionStatus } from './marketHours.ts';
 import { evaluateLivePattern, timeframeToSeconds } from './patternEngine.ts';
+import { assessFeedAndPairQuality, isRemovedPairSymbol } from './otcQualityGuard.ts';
 
 export type MarketFilterMode = 'all' | 'otc' | 'forex';
 
@@ -50,32 +51,31 @@ export function isForexSymbol(symbol: string): boolean {
   );
 }
 
-export const ALL_OTC_SYMBOLS: string[] = QUOTEX_ASSETS.filter((a) =>
-  isOtcSymbol(a.symbol) && a.symbol !== 'BTCXAU_OTC'
+export const ALL_OTC_SYMBOLS: string[] = QUOTEX_ASSETS.filter(
+  (a) => isOtcSymbol(a.symbol) && !isRemovedPairSymbol(a.symbol)
 ).map((a) => a.symbol);
 
-export const ALL_FOREX_SYMBOLS: string[] = QUOTEX_ASSETS.filter((a) =>
-  isForexSymbol(a.symbol)
+export const ALL_FOREX_SYMBOLS: string[] = QUOTEX_ASSETS.filter(
+  (a) => isForexSymbol(a.symbol) && !isRemovedPairSymbol(a.symbol)
 ).map((a) => a.symbol);
 
 /**
  * Resolves any non-OTC symbol to its matching Quotex OTC pair (or default OTC pair),
- * keeping OTC-only mode strictly within Quotex OTC markets.
+ * keeping OTC-only mode strictly within Quotex OTC markets (no OTC Gold/BTC/Meta/TRY).
  */
 export function resolveOtcPairSymbol(symbol: string): string {
-  if (isOtcSymbol(symbol)) return symbol;
-  if (symbol === 'PAXGUSDT') return 'XAUUSD_OTC';
-  if (symbol === 'BTCXAU') return 'BTCXAU_OTC';
+  if (isOtcSymbol(symbol) && !isRemovedPairSymbol(symbol)) return symbol;
+  if (isRemovedPairSymbol(symbol)) return 'EURUSD_OTC';
   const current = getAssetBySymbol(symbol);
   if (current.symbol === symbol) {
     const exactDisplay = `${current.displayName} (OTC)`.toLowerCase();
     const byDisplay = QUOTEX_ASSETS.find(
-      (a) => isOtcSymbol(a.symbol) && a.displayName.toLowerCase() === exactDisplay
+      (a) =>
+        isOtcSymbol(a.symbol) &&
+        !isRemovedPairSymbol(a.symbol) &&
+        a.displayName.toLowerCase() === exactDisplay
     );
     if (byDisplay) return byDisplay.symbol;
-    if (current.category === 'Crypto' || current.category === 'Commodities') {
-      return 'BTCUSD_OTC';
-    }
   }
   return 'EURUSD_OTC';
 }
@@ -112,7 +112,7 @@ export function resolveForexPairSymbol(symbol: string, preferOpenAtMs?: number):
 
 export function filterOtcOnlyRadarItems(items: PairRadarItem[]): PairRadarItem[] {
   return items.filter(
-    (item) => item.symbol !== 'BTCXAU_OTC' && (item.isOtc || isOtcSymbol(item.symbol))
+    (item) => !isRemovedPairSymbol(item.symbol) && (item.isOtc || isOtcSymbol(item.symbol))
   );
 }
 
@@ -120,7 +120,7 @@ export function filterForexOnlyRadarItems(items: PairRadarItem[]): PairRadarItem
   return items.filter(
     (item) =>
       item.symbol !== 'BTCXAU' &&
-      item.symbol !== 'BTCXAU_OTC' &&
+      !isRemovedPairSymbol(item.symbol) &&
       (item.isForex || isForexSymbol(item.symbol))
   );
 }
@@ -131,7 +131,7 @@ export function filterRadarItemsByMode(
 ): PairRadarItem[] {
   if (mode === 'otc') return filterOtcOnlyRadarItems(items);
   if (mode === 'forex') return sortRadarItemsForexPriority(filterForexOnlyRadarItems(items));
-  return items.filter((item) => item.symbol !== 'BTCXAU' && item.symbol !== 'BTCXAU_OTC');
+  return items.filter((item) => item.symbol !== 'BTCXAU' && !isRemovedPairSymbol(item.symbol));
 }
 
 export type VipPriorityTier = 'GOLD' | 'BTC' | null;
@@ -139,7 +139,6 @@ export type VipPriorityTier = 'GOLD' | 'BTC' | null;
 const GOLD_VIP_SYMBOLS = new Set([
   'PAXGUSDT',
   'XAUUSD247',
-  'XAUUSD_OTC',
   'XAUEUR',
   'XAUGBP',
   'XAUAUD',
@@ -149,7 +148,6 @@ const GOLD_VIP_SYMBOLS = new Set([
 const BTC_VIP_SYMBOLS = new Set([
   'BTCUSDT',
   'BTCUSDT_LIVE',
-  'BTCUSD_OTC',
   'BTCJPY',
   'BTCTHB',
   'BTCXAG',
@@ -160,7 +158,7 @@ const BTC_VIP_SYMBOLS = new Set([
 
 export function getVipPriorityTier(symbolOrName: string): VipPriorityTier {
   const s = (symbolOrName || '').toUpperCase().replace(/[^A-Z0-9_]/g, '');
-  if (!s) return null;
+  if (!s || isRemovedPairSymbol(s)) return null;
   if (
     GOLD_VIP_SYMBOLS.has(s) ||
     s.includes('PAXG') ||
@@ -258,15 +256,17 @@ export const RADAR_WATCHLIST_SYMBOLS: string[] = Array.from(
 );
 
 const FEATURED_OTC_PRIORITY = new Map<string, number>([
-  ['XAUUSD_OTC', 0],
-  ['BTCUSD_OTC', 1],
-  ['EURUSD_OTC', 2],
-  ['GBPUSD_OTC', 3],
-  ['USDJPY_OTC', 4],
-  ['USDPKR_OTC', 5],
-  ['XAGUSD_OTC', 6],
-  ['ETHUSD_OTC', 7],
-  ['SOLUSD_OTC', 8],
+  ['CADJPY_OTC', 0],
+  ['USDCAD_OTC', 1],
+  ['USDCHF_OTC', 2],
+  ['USDJPY_OTC', 3],
+  ['NZDCHF_OTC', 4],
+  ['EURJPY_OTC', 5],
+  ['EURCAD_OTC', 6],
+  ['GBPAUD_OTC', 7],
+  ['AUDUSD_OTC', 8],
+  ['GBPUSD_OTC', 9],
+  ['EURUSD_OTC', 10],
 ]);
 
 /**
@@ -339,6 +339,7 @@ export async function scanQuotexWatchlist(
   const closedResults: PairRadarItem[] = [];
   const preScreened: Array<{
     asset: ReturnType<typeof getAssetBySymbol>;
+    source: 'live' | 'simulated';
     candles: Candle[];
     tech: ReturnType<typeof computeTechnicalSummary>;
     quickReadout: NonNullable<ReturnType<typeof evaluateLivePattern>>;
@@ -417,7 +418,15 @@ export async function scanQuotexWatchlist(
             tech.trend
           );
           if (!quickReadout) return null;
-          return { open: { asset, candles: primaryFeed.candles, tech, quickReadout } };
+          return {
+            open: {
+              asset,
+              source: primaryFeed.source,
+              candles: primaryFeed.candles,
+              tech,
+              quickReadout,
+            },
+          };
         } catch {
           const errStatus = getMarketSessionStatus(
             symbol,
@@ -437,7 +446,7 @@ export async function scanQuotexWatchlist(
   }
 
   const results = await Promise.all(
-    preScreened.map(async ({ asset, candles, tech, quickReadout }): Promise<PairRadarItem> => {
+    preScreened.map(async ({ asset, source, candles, tech, quickReadout }): Promise<PairRadarItem> => {
       const otc = isOtcSymbol(asset.symbol);
       const forex = isForexSymbol(asset.symbol);
       const cryptoOtc = isCryptoOtcSymbol(asset.symbol);
@@ -466,6 +475,35 @@ export async function scanQuotexWatchlist(
           decimals: asset.decimals,
           upcomingStatus: 'WAIT',
           isClosed: true,
+          marketStatus,
+        };
+      }
+
+      // Block fabricated fallback candles (e.g. USD/PKR when Yahoo lacks 1m bars) & frozen flat feeds
+      const feedCheck = assessFeedAndPairQuality({
+        symbol: asset.symbol,
+        source,
+        candles,
+        confidence: quickReadout.confidence,
+      });
+      if (!feedCheck.tradable) {
+        return {
+          symbol: asset.symbol,
+          displayName: asset.displayName,
+          payout: asset.payout,
+          isOtc: otc,
+          isForex: forex,
+          isCryptoOtc: cryptoOtc,
+          direction: 'SKIP',
+          confirmed: false,
+          confidence: Math.min(quickReadout.confidence, feedCheck.reasonCode === 'SIMULATED_FEED' ? 35 : 55),
+          checksPassed: quickReadout.checksPassed,
+          totalChecks: quickReadout.totalChecks,
+          htfTrend: tech.trend,
+          price: tech.currentPrice,
+          decimals: asset.decimals,
+          upcomingStatus: 'WAIT',
+          isClosed: false,
           marketStatus,
         };
       }
@@ -512,6 +550,14 @@ export async function scanQuotexWatchlist(
           htfTrend
         ) ?? quickReadout;
 
+      const finalCheck = assessFeedAndPairQuality({
+        symbol: asset.symbol,
+        source,
+        candles,
+        confidence: verified.confidence,
+      });
+      const allowVerified = finalCheck.tradable;
+
       return {
         symbol: asset.symbol,
         displayName: asset.displayName,
@@ -519,16 +565,17 @@ export async function scanQuotexWatchlist(
         isOtc: otc,
         isForex: forex,
         isCryptoOtc: cryptoOtc,
-        direction: verified.direction,
-        confirmed: verified.confirmed,
-        confidence: verified.confidence,
+        direction: allowVerified ? verified.direction : 'SKIP',
+        confirmed: allowVerified ? verified.confirmed : false,
+        confidence: allowVerified ? verified.confidence : Math.min(verified.confidence, 55),
         checksPassed: verified.checksPassed,
         totalChecks: verified.totalChecks,
         htfTrend,
         price: tech.currentPrice,
         decimals: asset.decimals,
-        upcomingStatus:
-          verified.confirmed && verified.direction !== 'SKIP'
+        upcomingStatus: !allowVerified
+          ? 'WAIT'
+          : verified.confirmed && verified.direction !== 'SKIP'
             ? 'READY'
             : verified.direction !== 'SKIP' ||
                 (verified.checksPassed >= 3 && verified.confidence >= 60)

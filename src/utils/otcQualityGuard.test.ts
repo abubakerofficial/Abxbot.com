@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { Candle } from '../types/trading.ts';
+import {
+  assessFeedAndPairQuality,
+  isExoticFxSymbol,
+  isRemovedPairSymbol,
+} from './otcQualityGuard.ts';
+
+function makeCandles(closes: number[], flat = false): Candle[] {
+  return closes.map((c, idx) => ({
+    time: 1700000000 + idx * 60,
+    open: flat ? c : c - 0.02,
+    high: flat ? c : c + 0.05,
+    low: flat ? c : c - 0.05,
+    close: c,
+    volume: 100,
+  }));
+}
+
+test('isRemovedPairSymbol marks OTC Gold, OTC BTC, Meta/Facebook, and TRY pairs removed', () => {
+  assert.equal(isRemovedPairSymbol('XAUUSD_OTC'), true);
+  assert.equal(isRemovedPairSymbol('BTCUSD_OTC'), true);
+  assert.equal(isRemovedPairSymbol('BTCXAU_OTC'), true);
+  assert.equal(isRemovedPairSymbol('META_OTC'), true);
+  assert.equal(isRemovedPairSymbol('USDTRY'), true);
+  assert.equal(isRemovedPairSymbol('USDTRY_OTC'), true);
+  // Real Forex/Crypto Gold and BTC remain active
+  assert.equal(isRemovedPairSymbol('PAXGUSDT'), false);
+  assert.equal(isRemovedPairSymbol('BTCUSDT'), false);
+  assert.equal(isRemovedPairSymbol('EURUSD_OTC'), false);
+});
+
+test('assessFeedAndPairQuality blocks simulated fallback feeds such as USD/PKR without live 1m bars', () => {
+  const res = assessFeedAndPairQuality({
+    symbol: 'USDPKR_OTC',
+    source: 'simulated',
+    candles: makeCandles([278.1, 278.2, 278.3, 278.25, 278.4, 278.5, 278.6, 278.55, 278.7, 278.8, 278.9, 279.0]),
+    confidence: 89,
+  });
+  assert.equal(res.tradable, false);
+  assert.equal(res.reasonCode, 'SIMULATED_FEED');
+  assert.equal(res.isExotic, true);
+  assert.match(res.reasonUr, /غلط ٹریڈ/);
+});
+
+test('assessFeedAndPairQuality blocks dead flat / frozen candles', () => {
+  const flatBars = makeCandles(Array(12).fill(1.0704), true);
+  const res = assessFeedAndPairQuality({
+    symbol: 'EURUSD_OTC',
+    source: 'live',
+    candles: flatBars,
+    confidence: 84,
+  });
+  assert.equal(res.tradable, false);
+  assert.equal(res.reasonCode, 'DEAD_FLAT_CANDLES');
+});
+
+test('assessFeedAndPairQuality enforces higher conviction and active candles on exotic FX pairs', () => {
+  assert.equal(isExoticFxSymbol('USDPKR_OTC'), true);
+  assert.equal(isExoticFxSymbol('USDBDT_OTC'), true);
+  assert.equal(isExoticFxSymbol('EURUSD_OTC'), false);
+
+  const activeBars = makeCandles([
+    278.1, 278.18, 278.25, 278.3, 278.22, 278.35, 278.42, 278.48, 278.51, 278.59, 278.64, 278.72,
+  ]);
+  const lowConv = assessFeedAndPairQuality({
+    symbol: 'USDPKR_OTC',
+    source: 'live',
+    candles: activeBars,
+    confidence: 69,
+  });
+  assert.equal(lowConv.tradable, false);
+  assert.equal(lowConv.reasonCode, 'EXOTIC_LOW_CONVICTION');
+
+  const highConv = assessFeedAndPairQuality({
+    symbol: 'USDPKR_OTC',
+    source: 'live',
+    candles: activeBars,
+    confidence: 80,
+  });
+  assert.equal(highConv.tradable, true);
+  assert.equal(highConv.reasonCode, 'OK');
+});

@@ -11,28 +11,39 @@ import {
   type PairRadarItem,
 } from './pairRadar';
 
-test('ALL_OTC_SYMBOLS covers Crypto OTC, Forex OTC, Commodity OTC, and Stock/Index OTC markets', () => {
-  assert.ok(ALL_OTC_SYMBOLS.length >= 55);
-  assert.equal(isOtcSymbol('BTCUSD_OTC'), true);
-  assert.equal(isCryptoOtcSymbol('BTCUSD_OTC'), true);
-  assert.equal(isCryptoOtcSymbol('ETHUSD_OTC'), true);
-  assert.equal(isCryptoOtcSymbol('SOLUSD_OTC'), true);
+test('ALL_OTC_SYMBOLS contains strictly the 40 Quotex OTC Currency pairs from user screenshots', () => {
+  assert.equal(ALL_OTC_SYMBOLS.length, 40);
+  // Explicitly removed OTC pairs must be absent
+  assert.equal(ALL_OTC_SYMBOLS.includes('XAUUSD_OTC'), false);
+  assert.equal(ALL_OTC_SYMBOLS.includes('BTCUSD_OTC'), false);
+  assert.equal(ALL_OTC_SYMBOLS.includes('BTCXAU_OTC'), false);
+  assert.equal(ALL_OTC_SYMBOLS.includes('ETHUSD_OTC'), false);
+  assert.equal(ALL_OTC_SYMBOLS.includes('SOLUSD_OTC'), false);
+  assert.equal(ALL_OTC_SYMBOLS.includes('META_OTC'), false);
+  assert.equal(ALL_OTC_SYMBOLS.includes('USDTRY_OTC'), false);
+  assert.equal(ALL_OTC_SYMBOLS.includes('USDZAR_OTC'), false);
+  assert.equal(ALL_OTC_SYMBOLS.includes('USCRUDE_OTC'), false);
+  assert.equal(ALL_OTC_SYMBOLS.includes('NASDAQ_OTC'), false);
+  // Screenshot pairs must be present
+  assert.equal(ALL_OTC_SYMBOLS.includes('AUDUSD_OTC'), true);
+  assert.equal(ALL_OTC_SYMBOLS.includes('USDDZD_OTC'), true);
+  assert.equal(ALL_OTC_SYMBOLS.includes('USDPHP_OTC'), true);
+  assert.equal(ALL_OTC_SYMBOLS.includes('CADJPY_OTC'), true);
+  assert.equal(ALL_OTC_SYMBOLS.includes('USDPKR_OTC'), true);
   assert.equal(isCryptoOtcSymbol('EURUSD_OTC'), false);
   assert.equal(isOtcSymbol('EURUSD_OTC'), true);
   assert.equal(isOtcSymbol('USDPKR_OTC'), true);
-  assert.equal(isOtcSymbol('USCRUDE_OTC'), true);
-  assert.equal(isOtcSymbol('NASDAQ_OTC'), true);
   assert.equal(isOtcSymbol('BTCUSDT'), false);
 });
 
-test('resolveOtcPairSymbol converts non-OTC markets to matching Quotex OTC pairs', () => {
+test('resolveOtcPairSymbol maps valid forex pairs to Quotex OTC currency pairs and falls back to EURUSD_OTC for removed assets', () => {
   assert.equal(resolveOtcPairSymbol('EURUSDT'), 'EURUSD_OTC');
   assert.equal(resolveOtcPairSymbol('GBPUSDT'), 'GBPUSD_OTC');
-  assert.equal(resolveOtcPairSymbol('BTCUSDT'), 'BTCUSD_OTC');
-  assert.equal(resolveOtcPairSymbol('SOLUSDT'), 'SOLUSD_OTC');
-  assert.equal(resolveOtcPairSymbol('PAXGUSDT'), 'XAUUSD_OTC');
-  assert.equal(resolveOtcPairSymbol('BTCXAU'), 'BTCXAU_OTC');
-  assert.equal(resolveOtcPairSymbol('AUDUSDT'), 'EURUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('BTCUSDT'), 'EURUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('SOLUSDT'), 'EURUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('PAXGUSDT'), 'EURUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('BTCXAU'), 'EURUSD_OTC');
+  assert.equal(resolveOtcPairSymbol('AUDUSDT'), 'AUDUSD_OTC');
   assert.equal(resolveOtcPairSymbol('USDPKR_OTC'), 'USDPKR_OTC');
 });
 

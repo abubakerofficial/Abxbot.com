@@ -22,6 +22,7 @@ import {
 import { getMarketSessionStatus } from './marketHours.ts';
 import { fetchLiveMarketIntelligence } from './marketIntelligence.ts';
 import { getGlobalMarketSession, type GlobalSessionContext } from './marketSessions.ts';
+import { assessFeedAndPairQuality } from './otcQualityGuard.ts';
 import {
   getBackendOtcRadarSnapshot,
   isOtcSymbol,
@@ -300,7 +301,7 @@ async function refreshCanonicalSyncSnapshot(
           })
         : null;
 
-      const livePattern = marketStatus.isOpen
+      const rawLivePattern = marketStatus.isOpen
         ? evaluateLivePattern(
             analysisTechnical,
             asset.displayName,
@@ -323,20 +324,47 @@ async function refreshCanonicalSyncSnapshot(
           )
         : null;
 
+      const feedQuality = assessFeedAndPairQuality({
+        symbol,
+        source: candlesRes.source,
+        candles: analysisCandles,
+        confidence: rawLivePattern?.confidence,
+      });
+
+      const livePattern =
+        rawLivePattern && !feedQuality.tradable
+          ? {
+              ...rawLivePattern,
+              direction: 'SKIP' as const,
+              confirmed: false,
+              tradeVerdictStatus: 'WRONG_TRADE' as const,
+              confidence: Math.min(
+                rawLivePattern.confidence,
+                feedQuality.reasonCode === 'SIMULATED_FEED' ? 35 : 55
+              ),
+              preAlert: undefined,
+              reasonEn: feedQuality.reasonEn,
+              reasonUr: feedQuality.reasonUr,
+              explanationEn: feedQuality.reasonEn,
+              explanationUr: feedQuality.reasonUr,
+            }
+          : rawLivePattern;
+
       const latestCandleTime = analysisCandles[analysisCandles.length - 1]?.time ?? candles[candles.length - 1]?.time ?? 0;
       const cycleKey = `${symbol}:${timeframe}:${effectiveHorizonSec}:${cycleMode}`;
-      const tradeCycle = marketStatus.isOpen
-        ? getOrAdvanceCanonicalCycle({
-            key: cycleKey,
-            assetName: asset.displayName,
-            expirySeconds: effectiveHorizonSec,
-            mode: cycleMode,
-            currentPrice: tech.currentPrice,
-            latestCandleTime,
-            livePattern,
-            nowMs: serverNowMs,
-          })
-        : createInitialTradeCycle(asset.displayName, effectiveHorizonSec, serverNowMs, cycleMode);
+      const tradeCycle =
+        marketStatus.isOpen && feedQuality.tradable
+          ? getOrAdvanceCanonicalCycle({
+              key: cycleKey,
+              assetName: asset.displayName,
+              expirySeconds: effectiveHorizonSec,
+              mode: cycleMode,
+              currentPrice: tech.currentPrice,
+              latestCandleTime,
+              livePattern,
+              nowMs: serverNowMs,
+            })
+          : createInitialTradeCycle(asset.displayName, effectiveHorizonSec, serverNowMs, cycleMode);
 
       const snapshot: CanonicalSyncSnapshot = {
         serverNowMs,

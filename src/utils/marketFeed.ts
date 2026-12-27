@@ -1199,7 +1199,7 @@ async function fetchMarketCandlesDataUncached(
 
     if (sq && sq.mid > 0) {
       return {
-        source: 'live',
+        source: 'simulated',
         candles: foldLiveSpotAndBuffer(
           generateFallbackCandles(symbol, interval, limit, sq.mid),
           symbol,
@@ -1217,7 +1217,7 @@ async function fetchMarketCandlesDataUncached(
     const metalSpot = await fetchLiveGoldApiSpot(asset.goldApiSymbol);
     if (metalSpot && metalSpot > 0) {
       return {
-        source: 'live',
+        source: 'simulated',
         candles: generateFallbackCandles(symbol, interval, limit, metalSpot),
       };
     }
@@ -1227,7 +1227,7 @@ async function fetchMarketCandlesDataUncached(
     const cbSpot = await fetchLiveCoinbaseSpotPrice(asset.coinbasePair);
     if (cbSpot && cbSpot > 0) {
       return {
-        source: 'live',
+        source: 'simulated',
         candles: generateFallbackCandles(symbol, interval, limit, cbSpot),
       };
     }
@@ -1286,7 +1286,7 @@ async function fetchMarketCandlesDataUncached(
       const liveCross = computeLiveCrossRate(rates, asset.fxBase, asset.fxQuote);
       if (liveCross && liveCross > 0) {
         return {
-          source: 'live',
+          source: 'simulated',
           candles: generateFallbackCandles(symbol, interval, limit, liveCross),
         };
       }

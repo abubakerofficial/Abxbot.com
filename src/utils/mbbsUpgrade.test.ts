@@ -391,14 +391,14 @@ test('tradeCycle verification delay is responsive (<= 1.5s)', async () => {
   assert.ok(GET_READY_VERIFY_MS <= 1500);
 });
 
-test('getVipPriorityTier classifies Gold and BTC pairs across Forex and OTC', async () => {
+test('getVipPriorityTier classifies real Forex Gold and BTC pairs and excludes removed OTC Gold/BTC', async () => {
   const { getVipPriorityTier } = await import('./pairRadar');
   assert.equal(getVipPriorityTier('PAXGUSDT'), 'GOLD');
   assert.equal(getVipPriorityTier('XAUUSD247'), 'GOLD');
-  assert.equal(getVipPriorityTier('XAUUSD_OTC'), 'GOLD');
+  assert.equal(getVipPriorityTier('XAUUSD_OTC'), null);
   assert.equal(getVipPriorityTier('XAUEUR'), 'GOLD');
   assert.equal(getVipPriorityTier('BTCUSDT'), 'BTC');
-  assert.equal(getVipPriorityTier('BTCUSD_OTC'), 'BTC');
+  assert.equal(getVipPriorityTier('BTCUSD_OTC'), null);
   assert.equal(getVipPriorityTier('BTCJPY'), 'BTC');
   assert.equal(getVipPriorityTier('EURUSDT'), null);
   assert.equal(getVipPriorityTier('GBPUSD_OTC'), null);
