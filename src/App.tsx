@@ -72,6 +72,22 @@ import {
 } from './utils/tradeMusic';
 import { startBackgroundTicker } from './utils/backgroundWorker';
 import {
+  CandleLruCache,
+  formatTabCountdownTitle,
+  getBackgroundRadarIntervalMs,
+  getBackgroundSyncIntervalMs,
+  shouldEmitTickerTick,
+} from './utils/backgroundSyncPolicy';
+import {
+  diagnoseOtcLoss,
+  getLatestOtcLessonForSymbol,
+  getOtcSelfCorrectionPenalty,
+  loadOtcSelfCorrectionState,
+  recordOtcOutcome,
+  saveOtcSelfCorrectionState,
+  type OtcSelfCorrectionState,
+} from './utils/otcSelfCorrect';
+import {
   evaluateLivePattern,
   formatExpiryLabel,
   timeframeToSeconds,
@@ -426,6 +442,9 @@ export default function App() {
   });
   const [feedTelemetry, setFeedTelemetry] = useState<ChartFeedTelemetry | null>(null);
   const [cycleExperience, setCycleExperience] = useState<TradeRecord[]>([]);
+  const [otcSelfCorrectState, setOtcSelfCorrectState] = useState<OtcSelfCorrectionState>(
+    loadOtcSelfCorrectionState
+  );
   const [tradeCycle, setTradeCycle] = useState<TradeCycleState>(() =>
     createInitialTradeCycle(
       'EUR/USD',
@@ -459,6 +478,23 @@ export default function App() {
   const lastSyncOkAtRef = useRef<number>(0);
   const lastHiddenSyncAtRef = useRef<number>(0);
   const lastHiddenRadarAtRef = useRef<number>(0);
+  const lastWorkerTickEmitRef = useRef<number>(0);
+  const lastHiddenFlushRef = useRef<number>(0);
+  const lastHiddenPollRef = useRef<number>(0);
+  const lastHiddenOtcTickRef = useRef<number>(0);
+  const candleLruCacheRef = useRef<CandleLruCache>(new CandleLruCache(60, 5 * 60_000));
+  const candleAbortRef = useRef<AbortController | null>(null);
+  const selectedSymbolRef = useRef<string>(selectedSymbol);
+  const timeframeRef = useRef<Timeframe>(timeframe);
+  useEffect(() => {
+    selectedSymbolRef.current = selectedSymbol;
+    timeframeRef.current = timeframe;
+  }, [selectedSymbol, timeframe]);
+  const hasOpenPositionRef = useRef<boolean>(false);
+  const autoScanRef = useRef<boolean>(autoScan);
+  useEffect(() => {
+    autoScanRef.current = autoScan;
+  }, [autoScan]);
   const radarItemsRef = useRef<PairRadarItem[]>(radarItems);
   useEffect(() => {
     radarItemsRef.current = radarItems;
@@ -633,6 +669,8 @@ export default function App() {
       : timeframe === '1m'
         ? candles
         : undefined;
+  // Bucket clock to 1-second steps so the 41-book MBBS engine runs 1x/s instead of 10x/s (eliminates pair-switch stalls!)
+  const nowSecondMs = Math.floor(nowMs / 1000) * 1000;
   const localLivePattern = useMemo(
     () =>
       marketStatus.isOpen
@@ -647,7 +685,7 @@ export default function App() {
             htfTrend,
             mtfMatrix,
             effectiveMarketIntelligence,
-            nowMs,
+            nowSecondMs,
             sessionContext,
             {
               operatingMode: isStrictOtcActive ? 'otc' : 'forex',
@@ -670,7 +708,7 @@ export default function App() {
       htfTrend,
       mtfMatrix,
       effectiveMarketIntelligence,
-      nowMs,
+      nowSecondMs,
       sessionContext,
       isStrictOtcActive,
       forexOnlyMode,
@@ -682,7 +720,7 @@ export default function App() {
   );
 
   // Authoritative cross-device sync for Forex/1m+; for fast Quotex OTC (5s/10s/30s/1m), ALWAYS use
-  // real-time localLivePattern fed by the 120ms tick buffer & 1s micro-impulse engine (never tickless stale server!)
+  // real-time localLivePattern fed by the tick buffer & micro-impulse engine (never tickless stale server!)
   const syncPatternKey = `${selectedSymbol}:${timeframe}:${effectiveExpirySeconds}:${marketFilter}`;
   const livePattern: LivePatternReadout | null = useMemo(() => {
     if (!marketStatus.isOpen) return null;
@@ -715,6 +753,29 @@ export default function App() {
         explanationUr: quality.reasonUr,
       };
     }
+    if (isStrictOtcActive && base.confirmed && base.direction !== 'SKIP') {
+      const penaltyPct = getOtcSelfCorrectionPenalty(
+        otcSelfCorrectState,
+        selectedSymbol,
+        base.patternName
+      );
+      if (penaltyPct > 0 && base.confidence - penaltyPct < 70) {
+        const msgEn = `Self-Correction Guard: "${base.patternName}" lost previously on ${asset.displayName} (-${penaltyPct}% penalty) — waiting for stronger A+ confirmation.`;
+        const msgUr = `سیلف کریکشن گارڈ: "${base.patternName}" پہلے ${asset.displayName} پر لاس دے چکا ہے (-${penaltyPct}%) — مضبوط کنفرمیشن کا انتظار ہے۔`;
+        return {
+          ...base,
+          direction: 'SKIP',
+          confirmed: false,
+          tradeVerdictStatus: 'WRONG_TRADE',
+          confidence: Math.max(40, base.confidence - penaltyPct),
+          preAlert: undefined,
+          reasonEn: msgEn,
+          reasonUr: msgUr,
+          explanationEn: msgEn,
+          explanationUr: msgUr,
+        };
+      }
+    }
     return base;
   }, [
     marketStatus.isOpen,
@@ -725,6 +786,9 @@ export default function App() {
     selectedSymbol,
     feedSource,
     analysisCandles,
+    isStrictOtcActive,
+    otcSelfCorrectState,
+    asset.displayName,
   ]);
 
   // Keep shareable URL query synchronized so copying/sharing the link on WhatsApp opens identical pair, mode & timeframe
@@ -1145,27 +1209,73 @@ export default function App() {
         };
         setTradeCycle(lockedState);
         lastLockedCycleIdRef.current = lockId;
+
+        // Also immediately plot the auto-locked trade on the live CandlestickChart map!
+        const autoId = `auto-${lockId}`;
+        if (
+          entryPx > 0 &&
+          !autoPlacedCycleIdsRef.current.has(lockId) &&
+          !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE' && tr.symbol === targetAsset.symbol)
+        ) {
+          autoPlacedCycleIdsRef.current.add(lockId);
+          const autoRecord: TradeRecord = {
+            id: autoId,
+            asset: targetAsset.displayName,
+            symbol: targetAsset.symbol,
+            timeframe,
+            direction: hit.direction,
+            stake: 50,
+            payoutRate: targetAsset.payout,
+            entryPrice: entryPx,
+            entryTime: now,
+            expirySeconds: expirySec,
+            expiryTime: now + expirySec * 1000,
+            outcome: 'ACTIVE',
+            profitLoss: 0,
+            patternName: `Confirmed Radar (${hit.htfTrend})`,
+            confidence: hit.confidence,
+            sourceMode: 'live-chart',
+            tradeMode: marketFilter === 'forex' ? 'forex' : 'binary',
+          };
+          setTrades((prev) =>
+            prev.some((tr) => tr.id === autoId || (tr.outcome === 'ACTIVE' && tr.symbol === targetAsset.symbol))
+              ? prev
+              : [autoRecord, ...prev]
+          );
+        }
       }
     },
-    [marketFilter, effectiveExpirySeconds]
+    [marketFilter, effectiveExpirySeconds, timeframe]
   );
 
-  // Keep browser tab title updated even when user is in another tab (Quotex/Exness/MT5)
+  // Keep browser tab title updated with live countdown seconds even when user is in Quotex/Exness/another tab
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const locked = tradeCycle.phase === 'LOCKED' ? tradeCycle.locked : null;
     if (activeTrade) {
-      const dirLabel = activeTrade.direction === 'UP' ? '🟢 BUY' : '🔴 SELL';
-      document.title = `${dirLabel} ${activeTrade.asset} · AB Bot v0.5`;
+      document.title = formatTabCountdownTitle({
+        activeDirection: activeTrade.direction,
+        activeAsset: activeTrade.asset,
+        expiresAtMs: activeTrade.expiryTime,
+        nowMs,
+      });
     } else if (locked) {
-      const dirLabel = locked.direction === 'UP' ? '🟢 BUY' : '🔴 SELL';
-      document.title = `${dirLabel} ${locked.asset} · AB Bot v0.5`;
+      document.title = formatTabCountdownTitle({
+        activeDirection: locked.direction,
+        activeAsset: locked.asset,
+        expiresAtMs: locked.expiresAt,
+        nowMs,
+      });
     } else if (tradeCycle.phase === 'GET_READY' && tradeCycle.pending) {
-      document.title = `⚡ READY ${asset.displayName} · AB Bot v0.5`;
+      document.title = formatTabCountdownTitle({
+        isGetReady: true,
+        readyAsset: asset.displayName,
+        nowMs,
+      });
     } else {
-      document.title = 'AB Bot v0.5 by Abubakar';
+      document.title = formatTabCountdownTitle({ nowMs });
     }
-  }, [activeTrade, tradeCycle.phase, tradeCycle.locked, tradeCycle.pending, asset.displayName]);
+  }, [activeTrade, tradeCycle.phase, tradeCycle.locked, tradeCycle.pending, asset.displayName, nowMs]);
 
   const handleToggleOtcOnly = useCallback(() => {
     setMarketFilter((prev) => {
@@ -1281,9 +1391,12 @@ export default function App() {
     }
   }, [voiceAlerts, soundAlerts, lang, voiceMarketMode]);
 
+  // Web Worker clock keeps countdown seconds, settlement & scanning LIVE even when user switches tabs or opens Exness/Quotex
   useEffect(() => {
-    const ticker = startBackgroundTicker(100, (ts) => {
-      if (typeof document !== 'undefined' && document.hidden) return;
+    const syncClockNow = (ts: number) => {
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      if (!shouldEmitTickerTick(ts, lastWorkerTickEmitRef.current, isHidden)) return;
+      lastWorkerTickEmitRef.current = ts;
       setNowMs(ts + serverOffsetMsRef.current);
       const q = liveQuoteRef.current;
       if (q && q.price > 0) {
@@ -1293,8 +1406,26 @@ export default function App() {
             : { symbol: q.symbol, price: q.price }
         );
       }
-    });
-    return () => ticker.stop();
+    };
+    const ticker = startBackgroundTicker(250, syncClockNow);
+    const handleWakeUp = () => {
+      lastWorkerTickEmitRef.current = 0;
+      const now = Date.now();
+      setNowMs(now + serverOffsetMsRef.current);
+      const q = liveQuoteRef.current;
+      if (q && q.price > 0) {
+        setLiveTickQuote({ symbol: q.symbol, price: q.price });
+      }
+    };
+    document.addEventListener('visibilitychange', handleWakeUp);
+    window.addEventListener('focus', handleWakeUp);
+    window.addEventListener('pageshow', handleWakeUp);
+    return () => {
+      ticker.stop();
+      document.removeEventListener('visibilitychange', handleWakeUp);
+      window.removeEventListener('focus', handleWakeUp);
+      window.removeEventListener('pageshow', handleWakeUp);
+    };
   }, []);
 
   const recordPriceTick = useCallback((latestCandles: Candle[]) => {
@@ -1332,47 +1463,65 @@ export default function App() {
         key: `${sym}:${tf}`,
         version: loadedFeedRef.current.version + 1,
       };
-      setCandles(merged);
-      setFeedSource(source);
-      recordPriceTick(merged);
+      candleLruCacheRef.current.set(sym, tf, merged, source, Date.now());
+      if (sym === selectedSymbolRef.current && tf === timeframeRef.current) {
+        setCandles(merged);
+        setFeedSource(source);
+        setIsLoadingCandles(false);
+        recordPriceTick(merged);
+      }
     },
     [recordPriceTick]
   );
 
   const fetchCandles = useCallback(
-    async (sym: string, tf: Timeframe, showSpinner: boolean) => {
-      if (showSpinner) setIsLoadingCandles(true);
+    async (sym: string, tf: Timeframe, showSpinner: boolean, signal?: AbortSignal) => {
+      if (showSpinner && sym === selectedSymbolRef.current && tf === timeframeRef.current) {
+        setIsLoadingCandles(true);
+      }
       try {
         const resp = await fetch(
           `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}&limit=220`,
-          { credentials: 'same-origin' }
+          { credentials: 'same-origin', signal }
         );
+        if (signal?.aborted) return;
         if (resp.ok) {
           const parsed = parseSafeJsonText<{
             source: 'live' | 'simulated';
             candles: Candle[];
           }>(await resp.text(), resp.status);
-          if (parsed.ok && Array.isArray(parsed.data.candles) && parsed.data.candles.length > 0) {
+          if (
+            !signal?.aborted &&
+            parsed.ok &&
+            Array.isArray(parsed.data.candles) &&
+            parsed.data.candles.length > 0
+          ) {
             commitSeedCandles(sym, tf, parsed.data.candles, parsed.data.source);
             return;
           }
         }
+        if (signal?.aborted) return;
         // Direct browser fallback (ensures live Binance + OTC charts work on Vercel / static hosts even if /api is unreachable)
         const direct = await fetchMarketCandlesData(sym, tf, 220);
-        if (direct.candles.length > 0) {
+        if (!signal?.aborted && direct.candles.length > 0) {
           commitSeedCandles(sym, tf, direct.candles, direct.source);
         }
-      } catch {
+      } catch (err) {
+        if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
         try {
           const direct = await fetchMarketCandlesData(sym, tf, 220);
-          if (direct.candles.length > 0) {
+          if (!signal?.aborted && direct.candles.length > 0) {
             commitSeedCandles(sym, tf, direct.candles, direct.source);
           }
         } catch {
           // keep existing candles
         }
       } finally {
-        if (showSpinner) setIsLoadingCandles(false);
+        if (showSpinner && sym === selectedSymbolRef.current && tf === timeframeRef.current) {
+          setIsLoadingCandles(false);
+        }
       }
     },
     [commitSeedCandles]
@@ -1384,7 +1533,12 @@ export default function App() {
     setLiveScanError(null);
   }, [selectedSymbol, timeframe, expirySeconds]);
 
+  // Instant cached pair switch (0ms on revisited pairs) + immediate parallel candle fetch (no 3.5s stall!)
   useEffect(() => {
+    candleAbortRef.current?.abort();
+    const controller = new AbortController();
+    candleAbortRef.current = controller;
+
     setVisionSignal(null);
     setVisionScanError(null);
     setMtfBundle(null);
@@ -1393,13 +1547,45 @@ export default function App() {
     setSyncSpreadGuard(null);
     setSyncCsmSmt(null);
     setServerMarketStatus(null);
-    candlesRef.current = [];
-    setCandles([]);
-    setIsLoadingCandles(true);
-    setLiveTickQuote({ symbol: selectedSymbol, price: 0 });
-    liveQuoteRef.current = null;
     lastSyncOkAtRef.current = 0;
-  }, [selectedSymbol]);
+
+    const cached = candleLruCacheRef.current.get(selectedSymbol, timeframe, Date.now());
+    if (cached && cached.candles.length > 0) {
+      const lastClose = cached.candles[cached.candles.length - 1]?.close ?? 0;
+      candlesRef.current = cached.candles;
+      loadedFeedRef.current = {
+        key: `${selectedSymbol}:${timeframe}`,
+        version: loadedFeedRef.current.version + 1,
+      };
+      setCandles(cached.candles);
+      setFeedSource(cached.source);
+      setIsLoadingCandles(false);
+      if (lastClose > 0) {
+        liveQuoteRef.current = { symbol: selectedSymbol, price: lastClose, timeMs: Date.now() };
+        setLiveTickQuote({ symbol: selectedSymbol, price: lastClose });
+      }
+      // Refresh silently in background without showing spinner
+      void fetchCandles(selectedSymbol, timeframe, false, controller.signal);
+    } else {
+      const radarHit = radarItemsRef.current.find((r) => r.symbol === selectedSymbol && r.price > 0);
+      candlesRef.current = [];
+      setCandles([]);
+      setIsLoadingCandles(true);
+      if (radarHit && radarHit.price > 0) {
+        liveQuoteRef.current = { symbol: selectedSymbol, price: radarHit.price, timeMs: Date.now() };
+        setLiveTickQuote({ symbol: selectedSymbol, price: radarHit.price });
+      } else {
+        setLiveTickQuote({ symbol: selectedSymbol, price: 0 });
+        liveQuoteRef.current = null;
+      }
+      // Paint fast chart candles immediately in parallel with heavier /api/market/sync
+      void fetchCandles(selectedSymbol, timeframe, true, controller.signal);
+    }
+
+    return () => {
+      controller.abort();
+    };
+  }, [selectedSymbol, timeframe, fetchCandles]);
 
   // Immediately clear any stale signal when a market closes or lacks data, and announce market status via voice calmly once per pair.
   useEffect(() => {
@@ -1469,6 +1655,9 @@ export default function App() {
   ]);
 
   const hasOpenPositionOnPair = Boolean(activeTrade || tradeCycle.phase === 'LOCKED');
+  useEffect(() => {
+    hasOpenPositionRef.current = hasOpenPositionOnPair;
+  }, [hasOpenPositionOnPair]);
 
   // Authoritative Synchronized Server Feed (/api/market/sync):
   // Guarantees 100+ simultaneous mobile & desktop users see 100% identical prices, signals, timers & OTC radar.
@@ -1815,10 +2004,15 @@ export default function App() {
     const id = window.setInterval(() => {
       const nowTick = Date.now();
       if (nowTick < syncBackoffUntilRef.current) return;
-      // Keep scanning in background tabs at a safe 15s throttle so trades auto-start & announce without rate-limit storms
-      if (typeof document !== 'undefined' && document.hidden) {
-        if (!autoScan && !hasOpenPositionOnPair) return;
-        if (nowTick - lastHiddenSyncAtRef.current < 15_000) return;
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      const targetInterval = getBackgroundSyncIntervalMs({
+        isHidden,
+        hasOpenPosition: hasOpenPositionOnPair,
+        autoScan,
+      });
+      if (targetInterval === null) return;
+      if (isHidden) {
+        if (nowTick - lastHiddenSyncAtRef.current < targetInterval) return;
         lastHiddenSyncAtRef.current = nowTick;
         void pullSync();
         return;
@@ -1826,10 +2020,19 @@ export default function App() {
       if (autoScan || hasOpenPositionOnPair || activeView !== 'journal') {
         void pullSync();
       }
-    }, hasOpenPositionOnPair ? 6500 : 9000);
+    }, hasOpenPositionOnPair ? 5500 : 8500);
+    const onResumeSync = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (Date.now() < syncBackoffUntilRef.current) return;
+      void pullSync();
+    };
+    document.addEventListener('visibilitychange', onResumeSync);
+    window.addEventListener('focus', onResumeSync);
     return () => {
       cancelled = true;
       window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onResumeSync);
+      window.removeEventListener('focus', onResumeSync);
     };
   }, [
     selectedSymbol,
@@ -2029,7 +2232,9 @@ export default function App() {
               if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
               sseReconnectTimer = window.setTimeout(() => {
                 sseReconnectTimer = null;
-                if (!document.hidden) connectMetalsSse();
+                if (!document.hidden || hasOpenPositionRef.current || autoScanRef.current) {
+                  connectMetalsSse();
+                }
               }, 3500);
             }
           };
@@ -2159,7 +2364,11 @@ export default function App() {
         };
         void pollSpot();
         fallbackPollId = window.setInterval(() => {
-          if (typeof document !== 'undefined' && document.hidden) return;
+          if (typeof document !== 'undefined' && document.hidden) {
+            if (!hasOpenPositionRef.current && !autoScanRef.current) return;
+            if (Date.now() - lastHiddenPollRef.current < 3500) return;
+            lastHiddenPollRef.current = Date.now();
+          }
           void pollSpot();
         }, hasOpenPositionOnPair ? 700 : 1000);
       };
@@ -2278,7 +2487,10 @@ export default function App() {
 
       flushId = window.setInterval(() => {
         if (cancelled) return;
-        if (typeof document !== 'undefined' && document.hidden) return;
+        if (typeof document !== 'undefined' && document.hidden) {
+          if (Date.now() - lastHiddenFlushRef.current < 900) return;
+          lastHiddenFlushRef.current = Date.now();
+        }
         const quote = liveQuoteRef.current;
         if (!quote || quote.symbol !== selectedSymbol || quote.price <= 0) return;
         const now = Date.now() + serverOffsetMsRef.current;
@@ -2403,7 +2615,11 @@ export default function App() {
       };
       void pollTick();
       fallbackPollId = window.setInterval(() => {
-        if (typeof document !== 'undefined' && document.hidden) return;
+        if (typeof document !== 'undefined' && document.hidden) {
+          if (!hasOpenPositionRef.current && !autoScanRef.current) return;
+          if (Date.now() - lastHiddenPollRef.current < 3500) return;
+          lastHiddenPollRef.current = Date.now();
+        }
         if (Date.now() < syncBackoffUntilRef.current) return;
         void pollTick();
       }, hasOpenPositionOnPair ? 3500 : 5000);
@@ -2489,7 +2705,9 @@ export default function App() {
             if (sseReconnectTimer !== null) window.clearTimeout(sseReconnectTimer);
             sseReconnectTimer = window.setTimeout(() => {
               sseReconnectTimer = null;
-              if (!document.hidden) connectMarketSse();
+              if (!document.hidden || hasOpenPositionRef.current || autoScanRef.current) {
+                connectMarketSse();
+              }
             }, 3500);
           }
         };
@@ -2502,7 +2720,10 @@ export default function App() {
     if (isCurrentOtc) {
       otcTickId = window.setInterval(() => {
         if (cancelled) return;
-        if (typeof document !== 'undefined' && document.hidden) return;
+        if (typeof document !== 'undefined' && document.hidden) {
+          if (Date.now() - lastHiddenOtcTickRef.current < 900) return;
+          lastHiddenOtcTickRef.current = Date.now();
+        }
         // Stay completely hands-off whenever real Exness/MT5 or live broker quotes are flowing
         if (Date.now() - lastRealTickAt < 2800) return;
         if (loadedFeedRef.current.key !== expectedKey) return;
@@ -2523,19 +2744,19 @@ export default function App() {
             feedSource: 'OTC_SYNC',
           };
 
-          if (Date.now() - lastFallbackTickEmit >= 120) {
+          if (Date.now() - lastFallbackTickEmit >= 350) {
             lastFallbackTickEmit = Date.now();
             candlesRef.current = workingCandles;
             setLiveTickQuote({ symbol: selectedSymbol, price: tick.price });
             setCandles(workingCandles);
             setPriceTicks((prev) => {
               const lastTick = prev[prev.length - 1];
-              if (lastTick && now - lastTick.timeMs < 100) return prev;
+              if (lastTick && now - lastTick.timeMs < 300) return prev;
               return [...prev.slice(-119), { timeMs: now, price: tick.price }];
             });
           }
         }
-      }, 120);
+      }, 250);
     }
 
     return () => {
@@ -2686,15 +2907,23 @@ export default function App() {
     const id = window.setInterval(() => {
       const nowTick = Date.now();
       if (nowTick < syncBackoffUntilRef.current) return;
-      if (typeof document !== 'undefined' && document.hidden) {
-        if (nowTick - lastHiddenRadarAtRef.current < 30_000) return;
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      if (isHidden) {
+        const bgRadarMs = getBackgroundRadarIntervalMs({ isHidden: true, isWaitingForSetup });
+        if (nowTick - lastHiddenRadarAtRef.current < bgRadarMs) return;
         lastHiddenRadarAtRef.current = nowTick;
       }
       void runRadar();
     }, pollMs);
+    const onResumeRadar = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void runRadar();
+    };
+    document.addEventListener('visibilitychange', onResumeRadar);
     return () => {
       cancelled = true;
       window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onResumeRadar);
     };
   }, [
     autoScan,
@@ -2868,6 +3097,41 @@ export default function App() {
         if (!announcedSettledIdsRef.current.has(id)) {
           announcedSettledIdsRef.current.add(id);
           playCycleSettledAlert(info.outcome, soundAlerts, info.asset, lang, voiceAlerts, voiceMarketMode);
+          const settledTrade = tradesRef.current.find((t) => t.id === id);
+          if (settledTrade && isOtcSymbol(settledTrade.symbol) && info.outcome !== 'TIE') {
+            setOtcSelfCorrectState((prev) => {
+              const next =
+                info.outcome === 'LOSS'
+                  ? recordOtcOutcome(
+                      prev,
+                      'LOSS',
+                      diagnoseOtcLoss({
+                        trade: { ...settledTrade, exitPrice: liveExitPrice },
+                        candles: candlesRef.current,
+                        technical: computeTechnicalSummary(candlesRef.current),
+                        nowMs: Date.now(),
+                      })
+                    )
+                  : recordOtcOutcome(prev, 'PROFIT', {
+                      symbol: settledTrade.symbol,
+                      patternName: settledTrade.patternName || 'Price Action Setup',
+                      nowMs: Date.now(),
+                    });
+              saveOtcSelfCorrectionState(next);
+              return next;
+            });
+          }
+          if (typeof document !== 'undefined' && document.hidden) {
+            const sign = info.profitLoss >= 0 ? '+' : '';
+            void sendLockScreenTradeNotification({
+              title: `${info.outcome} · ${info.asset}`,
+              body: `${sign}$${info.profitLoss.toFixed(2)} — ${
+                lang === 'ur' ? 'ٹریڈ مکمل ہو گئی، اگلا سگنل سکین ہو رہا ہے۔' : 'Trade settled — scanning next signal.'
+              }`,
+              tag: `ab-bot-settled-${id}`,
+              urgent: true,
+            });
+          }
         }
       }
     }
@@ -4286,6 +4550,11 @@ export default function App() {
                 effectiveCurrentPrice
               )}
               feedTelemetry={feedTelemetry}
+              otcLesson={
+                isStrictOtcActive
+                  ? getLatestOtcLessonForSymbol(otcSelfCorrectState, selectedSymbol)
+                  : null
+              }
               onOpenNewsAlerts={() => setNewsPanelOpen(true)}
               onOpenQuotexScan={() => setActiveView('quotex')}
             />

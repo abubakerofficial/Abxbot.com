@@ -29,6 +29,7 @@ import { formatPrice, formatSignedCurrency } from '../utils/indicators';
 import { computeSmartForexPipPlan } from '../utils/forexRiskEngine';
 import { computeDynamicForexLotSize } from '../utils/institutionalEngine';
 import { assessFeedAndPairQuality, isRemovedPairSymbol } from '../utils/otcQualityGuard';
+import type { OtcLessonEntry } from '../utils/otcSelfCorrect';
 import {
   filterRadarItemsByMode,
   isForexSymbol,
@@ -87,6 +88,7 @@ interface LiveScannerViewProps {
   lang: Language;
   multiHorizon?: MultiHorizonReport | null;
   feedTelemetry?: ChartFeedTelemetry | null;
+  otcLesson?: OtcLessonEntry | null;
   onOpenNewsAlerts?: () => void;
   onOpenQuotexScan?: () => void;
 }
@@ -176,6 +178,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   lang,
   multiHorizon,
   feedTelemetry,
+  otcLesson,
   onOpenNewsAlerts,
 }) => {
   const [showEMA, setShowEMA] = useState(true);
@@ -952,6 +955,26 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
               </button>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* OTC Self-Correction Learning Banner — explains WHY the last losing OTC trade failed & how the bot adjusted */}
+      {!isForexMode && otcLesson && (
+        <div
+          data-testid="otc-self-correct-banner"
+          dir={lang === 'ur' ? 'rtl' : 'ltr'}
+          className={`px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-lg border border-cyan-500/40 bg-cyan-950/25 flex flex-wrap items-center gap-1.5 sm:gap-2 text-[10px] sm:text-[11px] text-cyan-100 ${
+            lang === 'ur' ? 'urdu-text' : ''
+          }`}
+        >
+          <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 font-mono font-bold uppercase shrink-0">
+            {lang === 'ur'
+              ? `سیلف کریکشن (+${otcLesson.penaltyPct}%)`
+              : `SELF-FIX +${otcLesson.penaltyPct}%`}
+          </span>
+          <span className="font-medium text-cyan-100/95">
+            {lang === 'ur' ? otcLesson.lessonUr : otcLesson.lessonEn}
+          </span>
         </div>
       )}
 
