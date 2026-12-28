@@ -5,6 +5,8 @@ import { fetchMarketCandlesData, getUpstreamQuoteAgeMs } from './marketFeed.ts';
 import { getMarketSessionStatus } from './marketHours.ts';
 import { evaluateLivePattern, timeframeToSeconds } from './patternEngine.ts';
 import { assessFeedAndPairQuality, isRemovedPairSymbol } from './otcQualityGuard.ts';
+import { evaluateOtcLearningGuard } from './otcSelfCorrect.ts';
+import { getSharedOtcLearningState } from './sharedOtcMemory.ts';
 
 export type MarketFilterMode = 'all' | 'otc' | 'forex';
 
@@ -556,7 +558,21 @@ export async function scanQuotexWatchlist(
         candles,
         confidence: verified.confidence,
       });
-      const allowVerified = finalCheck.tradable;
+      const sharedOtcCheck = otc
+        ? evaluateOtcLearningGuard(
+            getSharedOtcLearningState(),
+            asset.symbol,
+            verified.patternName,
+            verified.confidence,
+            Date.now()
+          )
+        : null;
+      const allowVerified = finalCheck.tradable && (!sharedOtcCheck || sharedOtcCheck.allowed);
+      const effectiveConfidence = !finalCheck.tradable
+        ? Math.min(verified.confidence, 55)
+        : sharedOtcCheck
+          ? sharedOtcCheck.effectiveConfidence
+          : verified.confidence;
 
       return {
         symbol: asset.symbol,
@@ -567,7 +583,7 @@ export async function scanQuotexWatchlist(
         isCryptoOtc: cryptoOtc,
         direction: allowVerified ? verified.direction : 'SKIP',
         confirmed: allowVerified ? verified.confirmed : false,
-        confidence: allowVerified ? verified.confidence : Math.min(verified.confidence, 55),
+        confidence: effectiveConfidence,
         checksPassed: verified.checksPassed,
         totalChecks: verified.totalChecks,
         htfTrend,

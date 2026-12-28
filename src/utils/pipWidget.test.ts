@@ -595,3 +595,23 @@ test('resolveStaticMaleClipUrl maps Voice ON and trade start phrases to permanen
   assert.equal(resolveStaticMaleClipUrl('Well, start trade now! Take UP on EUR/USD for 1 minute.'), '/audio/start-trade-now.mp3');
   assert.equal(resolveStaticMaleClipUrl('Random dynamic readout'), null);
 });
+
+test('selectNaturalMaleVoice rejects Android female voice codes and selects Android male voices only', async () => {
+  const { isFemaleVoiceName, isVerifiedMaleVoiceName, selectNaturalMaleVoice } = await import('./pipWidget');
+  assert.equal(isFemaleVoiceName('en-us-x-sfg-local'), true);
+  assert.equal(isFemaleVoiceName('en-gb-x-sfb-local'), true);
+  assert.equal(isFemaleVoiceName('Google US English'), true);
+  assert.equal(isVerifiedMaleVoiceName('Google US English'), false);
+  assert.equal(isVerifiedMaleVoiceName('en-us-x-tpd-local'), true);
+  assert.equal(isVerifiedMaleVoiceName('en-gb-x-rjs-local'), true);
+  assert.equal(isVerifiedMaleVoiceName('Kathleen'), false); // must NOT match 'lee' substring!
+
+  const androidVoices = [
+    { name: 'Google US English', lang: 'en-US' },
+    { name: 'en-us-x-sfg-local', lang: 'en-US' },
+    { name: 'en-gb-x-sfb-local', lang: 'en-GB' },
+    { name: 'en-us-x-tpd-local', lang: 'en-US' },
+  ];
+  const chosen = selectNaturalMaleVoice(androidVoices, 'en');
+  assert.equal(chosen?.name, 'en-us-x-tpd-local');
+});

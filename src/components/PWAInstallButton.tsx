@@ -39,7 +39,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ lang, compac
           isInstalled
             ? 'cyber-btn-green'
             : 'cyber-btn-cyan'
-        } ${compact ? 'px-2.5 py-1.5 text-[11px]' : 'px-3 py-1.5 text-xs'}`}
+        } ${compact ? 'px-2 sm:px-2.5 py-1.5 text-[10.5px] sm:text-[11px]' : 'px-3 py-1.5 text-xs'}`}
         title={
           lang === 'ur'
             ? 'iPhone اور Android موبائل پر ایپ انسٹال کریں'

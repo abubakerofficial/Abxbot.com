@@ -855,3 +855,66 @@ test('Quotex OTC 5s/10s/30s confirms and locks cleanly after 350ms anti-flicker 
     assert.ok(r2.newlyLocked);
   }
 });
+
+test('expired 1m trade settles cleanly and NEVER jumps back to ~19s from stale server LOCKED frame', async () => {
+  const { reconcileActiveTradeCycle } = await import('./tradeCycle');
+  const t0 = 1_700_000_000_000;
+  let state = createInitialTradeCycle('EUR/USD (OTC)', 60, t0, 'binary');
+  const pat = makeConfirmedPattern('UP', 60);
+
+  state = advanceTradeCycle({
+    state,
+    asset: 'EUR/USD (OTC)',
+    expirySeconds: 60,
+    mode: 'binary',
+    currentPrice: 1.084,
+    latestCandleTime: 1000,
+    livePattern: pat,
+    nowMs: t0 + 500,
+  }).nextState;
+  state = advanceTradeCycle({
+    state,
+    asset: 'EUR/USD (OTC)',
+    expirySeconds: 60,
+    mode: 'binary',
+    currentPrice: 1.0841,
+    latestCandleTime: 1000,
+    livePattern: pat,
+    nowMs: t0 + 2000,
+  }).nextState;
+  assert.equal(state.phase, 'LOCKED');
+  const expiresAt = state.locked!.expiresAt;
+
+  // Stale server LOCKED snapshot still showing ~19s left right as local 1m trade expires
+  const staleServer = {
+    ...state,
+    locked: {
+      ...state.locked!,
+      id: 'cyc-stale-delayed',
+      lockedAt: expiresAt - 41_000,
+      expiresAt: expiresAt + 19_000,
+    },
+  };
+  const afterExpire = reconcileActiveTradeCycle(state, staleServer, expiresAt + 100, false);
+  assert.equal(afterExpire.phase, 'NEXT_READY');
+  assert.equal(afterExpire.locked, null);
+
+  // Even 2s later during NEXT_READY, stale server frame with ~17s left must be rejected
+  const stillStale = reconcileActiveTradeCycle(afterExpire, staleServer, expiresAt + 2000, false);
+  assert.equal(stillStale.phase, 'NEXT_READY');
+  assert.equal(stillStale.locked, null);
+
+  // Same-candle immediate re-lock after settlement must be blocked in advanceTradeCycle
+  const afterCooldown = advanceTradeCycle({
+    state: { ...afterExpire, phase: 'WAITING', waitStartedAt: expiresAt + 4000 },
+    asset: 'EUR/USD (OTC)',
+    expirySeconds: 60,
+    mode: 'binary',
+    currentPrice: 1.0845,
+    latestCandleTime: 1000,
+    livePattern: pat,
+    nowMs: expiresAt + 4500,
+  });
+  assert.notEqual(afterCooldown.nextState.phase, 'GET_READY');
+  assert.notEqual(afterCooldown.nextState.phase, 'LOCKED');
+});

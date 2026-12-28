@@ -512,10 +512,10 @@ export interface MinimalVoiceInfo {
 export const PERMANENT_VOICE_PROFILE = {
   gender: 'male' as const,
   serverVoice: 'Charon' as const,
-  browserPitch: 0.78,
-  browserRate: 0.94,
-  countdownPitch: 0.78,
-  countdownRate: 1.04,
+  browserPitch: 0.81,
+  browserRate: 0.98,
+  countdownPitch: 0.81,
+  countdownRate: 1.05,
 };
 
 const FEMALE_NEURAL_NAMES = [
@@ -646,22 +646,93 @@ const MALE_VOICE_NAMES = [
   'man',
 ];
 
+// Android Google/Samsung TTS female voice code tokens (must NEVER be used!)
+const ANDROID_FEMALE_VOICE_CODES = [
+  'sfg',
+  'tpc',
+  'sfb',
+  'gba',
+  'gbb',
+  'gbc',
+  'rja',
+  'rjb',
+  'rjc',
+  'ahp',
+  'end',
+  'ene',
+  'enf',
+  'enm',
+  'iob',
+  'iol',
+  'iog',
+  'fis',
+  'iow',
+  'fia',
+  'gaf',
+  'vaf',
+  'taf',
+  'saf',
+];
+
+// Known Android Google TTS male voice codes
+const ANDROID_MALE_VOICE_CODES = [
+  'tpd',
+  'tpf',
+  'iom',
+  'rjs',
+  'gbd',
+  'ahc',
+  'enc',
+  'eng',
+  'iod',
+];
+
+function hasWordToken(text: string, token: string): boolean {
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(text);
+}
+
+export function isFemaleVoiceName(name: string): boolean {
+  const n = (name || '').toLowerCase();
+  if (!n) return false;
+  if (n.includes('female') || hasWordToken(n, 'woman') || hasWordToken(n, 'girl')) return true;
+  if (ANDROID_FEMALE_VOICE_CODES.some((code) => hasWordToken(n, code))) return true;
+  // Unqualified Android default English/Urdu Google voices are female by default
+  if (
+    /^google\s+(us\s+english|uk\s+english|urdu|हिन्दी|hindi)$/i.test(n.trim()) ||
+    /^english\s*\((united states|united kingdom|india)\)$/i.test(n.trim())
+  ) {
+    return true;
+  }
+  return FEMALE_NEURAL_NAMES.some(
+    (f) => f !== 'female' && f !== 'woman' && (f.includes(' ') ? n.includes(f) : hasWordToken(n, f))
+  );
+}
+
+export function isVerifiedMaleVoiceName(name: string): boolean {
+  const n = (name || '').toLowerCase();
+  if (!n || isFemaleVoiceName(n)) return false;
+  if (n.includes('male') && !n.includes('female')) return true;
+  if (ANDROID_MALE_VOICE_CODES.some((code) => hasWordToken(n, code))) return true;
+  return MALE_VOICE_NAMES.some(
+    (k) =>
+      k !== 'male' &&
+      k !== 'man' &&
+      (k.includes(' ') ? n.includes(k) : hasWordToken(n, k))
+  );
+}
+
 export function selectNaturalMaleVoice<T extends MinimalVoiceInfo>(
   voices: T[],
   lang: Language = 'en'
 ): T | null {
   if (!Array.isArray(voices) || voices.length === 0) return null;
 
-  const isFemaleVoice = (v: T): boolean => {
-    const n = (v.name || '').toLowerCase();
-    // Avoid matching 'female' inside 'male'
-    if (n.includes('female') || n.includes('woman')) return true;
-    return FEMALE_NEURAL_NAMES.some((f) => f !== 'female' && n.includes(f));
-  };
-
-  // Hard filter: prefer ANY non-female voice over a female voice so iPhone never defaults to Samantha/Lekha
-  const nonFemalePool = voices.filter((v) => !isFemaleVoice(v));
-  const pool = nonFemalePool.length > 0 ? nonFemalePool : voices;
+  // Hard filter: strictly prefer verified male voices, never female Android/iOS defaults
+  const verifiedMalePool = voices.filter((v) => isVerifiedMaleVoiceName(v.name || ''));
+  const nonFemalePool = voices.filter((v) => !isFemaleVoiceName(v.name || ''));
+  const pool = verifiedMalePool.length > 0 ? verifiedMalePool : nonFemalePool;
+  if (pool.length === 0) return null;
 
   let best: T | null = null;
   let bestScore = -Infinity;
@@ -671,30 +742,32 @@ export function selectNaturalMaleVoice<T extends MinimalVoiceInfo>(
     const lowerLang = (voice.lang || '').toLowerCase();
     let score = 0;
 
-    const explicitlyMale =
-      (lowerName.includes('male') && !lowerName.includes('female')) ||
-      MALE_VOICE_NAMES.some((k) => k !== 'male' && k !== 'man' && lowerName.includes(k));
-    if (explicitlyMale) score += 75;
+    const explicitlyMale = isVerifiedMaleVoiceName(lowerName);
+    if (explicitlyMale) score += 90;
     if (lowerName.includes('natural') || lowerName.includes('online')) score += 32;
     if (
       lowerName.includes('google uk english male') ||
-      lowerName.includes('daniel') ||
-      lowerName.includes('andrew') ||
-      lowerName.includes('brian') ||
-      lowerName.includes('ryan') ||
-      lowerName.includes('rishi') ||
-      lowerName.includes('aaron') ||
-      lowerName.includes('arthur')
+      lowerName.includes('google us english male') ||
+      hasWordToken(lowerName, 'daniel') ||
+      hasWordToken(lowerName, 'andrew') ||
+      hasWordToken(lowerName, 'brian') ||
+      hasWordToken(lowerName, 'ryan') ||
+      hasWordToken(lowerName, 'rishi') ||
+      hasWordToken(lowerName, 'aaron') ||
+      hasWordToken(lowerName, 'arthur') ||
+      hasWordToken(lowerName, 'prabhat') ||
+      hasWordToken(lowerName, 'asad') ||
+      hasWordToken(lowerName, 'salman')
     ) {
       score += 24;
     }
     if (lowerName.includes('google')) score += 14;
     if (lowerName.includes('apple') || lowerName.includes('enhanced') || lowerName.includes('premium')) score += 16;
-    if (isFemaleVoice(voice)) score -= 200;
-    if (lowerName.includes('espeak') || lowerName.includes('compact') || lowerName.includes('robot')) score -= 45;
+    if (isFemaleVoiceName(lowerName)) score -= 250;
+    if (lowerName.includes('espeak') || lowerName.includes('compact') || lowerName.includes('robot')) score -= 60;
 
     if (lang === 'ur' && (lowerLang.startsWith('ur') || lowerLang.startsWith('hi') || lowerLang.includes('en-in'))) {
-      score += explicitlyMale ? 22 : 8;
+      score += explicitlyMale ? 22 : 4;
     } else if (lowerLang.startsWith('en-gb') || lowerLang.startsWith('en-us') || lowerLang.startsWith('en')) {
       score += 14;
     }
@@ -706,19 +779,6 @@ export function selectNaturalMaleVoice<T extends MinimalVoiceInfo>(
   }
 
   return best;
-}
-
-export function isFemaleVoiceName(name: string): boolean {
-  const n = (name || '').toLowerCase();
-  if (n.includes('female') || n.includes('woman')) return true;
-  return FEMALE_NEURAL_NAMES.some((f) => f !== 'female' && n.includes(f));
-}
-
-export function isVerifiedMaleVoiceName(name: string): boolean {
-  const n = (name || '').toLowerCase();
-  if (!n || isFemaleVoiceName(n)) return false;
-  if (n.includes('male') && !n.includes('female')) return true;
-  return MALE_VOICE_NAMES.some((k) => k !== 'male' && k !== 'man' && n.includes(k));
 }
 
 export function selectNaturalFemaleVoice<T extends MinimalVoiceInfo>(
@@ -1256,8 +1316,71 @@ function playAudioUrl(url: string, _forceCancel = false, finishQueue = true): Pr
   });
 }
 
+function wrapPcm16ToWav(pcmBytes: Uint8Array, sampleRate = 24000): Uint8Array {
+  const header = new ArrayBuffer(44);
+  const view = new DataView(header);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + pcmBytes.byteLength, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, pcmBytes.byteLength, true);
+  const out = new Uint8Array(44 + pcmBytes.byteLength);
+  out.set(new Uint8Array(header), 0);
+  out.set(pcmBytes, 44);
+  return out;
+}
+
 function playWavBase64(base64: string, forceCancel = false): Promise<boolean> {
-  return playAudioUrl(`data:audio/wav;base64,${base64}`, forceCancel, true);
+  try {
+    const clean = base64.includes(',') ? base64.split(',')[1] ?? base64 : base64;
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
+    let mime = 'audio/wav';
+    let payload: Uint8Array = bytes;
+    if (bytes.length >= 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) {
+      mime = 'audio/wav';
+    } else if (
+      (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) ||
+      (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)
+    ) {
+      mime = 'audio/mpeg';
+    } else if (bytes.length >= 4 && bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53) {
+      mime = 'audio/ogg';
+    } else {
+      // Raw PCM16 from Gemini TTS -> wrap into valid RIFF/WAV header for Android Chrome compatibility
+      payload = wrapPcm16ToWav(bytes, 24000);
+      mime = 'audio/wav';
+    }
+
+    const blobCopy = new Uint8Array(payload.byteLength);
+    blobCopy.set(payload);
+    const blob = new Blob([blobCopy.buffer], { type: mime });
+    const objectUrl = URL.createObjectURL(blob);
+    return playAudioUrl(objectUrl, forceCancel, true).finally(() => {
+      window.setTimeout(() => {
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch {
+          // ignore
+        }
+      }, 25_000);
+    });
+  } catch {
+    return playAudioUrl(`data:audio/wav;base64,${base64}`, forceCancel, true);
+  }
 }
 
 function dispatchVoicePlayback(text: string, lang: Language, forceCancel: boolean): void {

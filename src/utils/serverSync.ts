@@ -24,6 +24,11 @@ import { fetchLiveMarketIntelligence } from './marketIntelligence.ts';
 import { getGlobalMarketSession, type GlobalSessionContext } from './marketSessions.ts';
 import { assessFeedAndPairQuality } from './otcQualityGuard.ts';
 import {
+  evaluateOtcLearningGuard,
+  type OtcSelfCorrectionState,
+} from './otcSelfCorrect.ts';
+import { getSharedOtcLearningState } from './serverOtcLearning.ts';
+import {
   getBackendOtcRadarSnapshot,
   isOtcSymbol,
   type MarketFilterMode,
@@ -62,6 +67,7 @@ export interface CanonicalSyncSnapshot {
   radarUpdatedAt: number;
   radarOtcCount: number;
   radarForexCount: number;
+  otcLearning?: OtcSelfCorrectionState;
 }
 
 interface CycleEntry {
@@ -331,6 +337,18 @@ async function refreshCanonicalSyncSnapshot(
         confidence: rawLivePattern?.confidence,
       });
 
+      const sharedOtcLearning = isOtcIsolated ? getSharedOtcLearningState() : null;
+      const otcGuard =
+        isOtcIsolated && rawLivePattern && rawLivePattern.confirmed && rawLivePattern.direction !== 'SKIP'
+          ? evaluateOtcLearningGuard(
+              sharedOtcLearning,
+              symbol,
+              rawLivePattern.patternName,
+              rawLivePattern.confidence,
+              serverNowMs
+            )
+          : null;
+
       const livePattern =
         rawLivePattern && !feedQuality.tradable
           ? {
@@ -348,7 +366,20 @@ async function refreshCanonicalSyncSnapshot(
               explanationEn: feedQuality.reasonEn,
               explanationUr: feedQuality.reasonUr,
             }
-          : rawLivePattern;
+          : rawLivePattern && otcGuard && !otcGuard.allowed
+            ? {
+                ...rawLivePattern,
+                direction: 'SKIP' as const,
+                confirmed: false,
+                tradeVerdictStatus: 'WRONG_TRADE' as const,
+                confidence: otcGuard.effectiveConfidence,
+                preAlert: undefined,
+                reasonEn: otcGuard.reasonEn,
+                reasonUr: otcGuard.reasonUr,
+                explanationEn: otcGuard.reasonEn,
+                explanationUr: otcGuard.reasonUr,
+              }
+            : rawLivePattern;
 
       const latestCandleTime = analysisCandles[analysisCandles.length - 1]?.time ?? candles[candles.length - 1]?.time ?? 0;
       const cycleKey = `${symbol}:${timeframe}:${effectiveHorizonSec}:${cycleMode}`;
@@ -388,6 +419,7 @@ async function refreshCanonicalSyncSnapshot(
         radarUpdatedAt: radarSnapshot.updatedAt,
         radarOtcCount: radarSnapshot.otcCount,
         radarForexCount: radarSnapshot.forexCount,
+        otcLearning: sharedOtcLearning ?? undefined,
       };
 
       if (syncCache.size >= 160) {

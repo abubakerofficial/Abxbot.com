@@ -21,6 +21,10 @@ import {
 } from './src/utils/marketFeed.ts';
 import { fetchLiveMarketIntelligence } from './src/utils/marketIntelligence.ts';
 import { getBackendOtcRadarSnapshot, startBackgroundOtcRadarWorker } from './src/utils/pairRadar.ts';
+import {
+  getSharedOtcLearningSnapshot,
+  recordSharedOtcOutcome,
+} from './src/utils/serverOtcLearning.ts';
 import { getCanonicalSyncSnapshot } from './src/utils/serverSync.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -47,8 +51,48 @@ async function startServer() {
   app.use(express.json({ limit: '15mb' }));
   startBackgroundOtcRadarWorker();
 
+  const SERVER_APP_VERSION = 'v0.5.1';
+  const SERVER_BOOT_BUILD_ID = `v051-${new Date().toISOString()}`;
+
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', app: 'AB Bot by Abubakar' });
+    res.json({ status: 'ok', app: 'AB Bot by Abubakar', version: SERVER_APP_VERSION });
+  });
+
+  app.get('/api/version', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.json({ version: SERVER_APP_VERSION, buildId: SERVER_BOOT_BUILD_ID });
+  });
+
+  app.get('/api/otc/self-correct', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+    res.json(getSharedOtcLearningSnapshot());
+  });
+
+  app.post('/api/otc/self-correct/outcome', (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const outcome = String(body.outcome ?? '').toUpperCase();
+    const symbol = String(body.symbol ?? '').trim().toUpperCase();
+    if ((outcome !== 'PROFIT' && outcome !== 'LOSS' && outcome !== 'TIE') || !ALLOWED_SYMBOLS.has(symbol)) {
+      res.status(400).json({ error: 'Invalid OTC learning payload.' });
+      return;
+    }
+    const result = recordSharedOtcOutcome({
+      outcome: outcome as 'PROFIT' | 'LOSS' | 'TIE',
+      tradeId: typeof body.tradeId === 'string' ? body.tradeId : undefined,
+      symbol,
+      asset: typeof body.asset === 'string' ? body.asset : undefined,
+      patternName: typeof body.patternName === 'string' ? body.patternName : undefined,
+      direction: body.direction === 'DOWN' ? 'DOWN' : body.direction === 'UP' ? 'UP' : undefined,
+      entryPrice: typeof body.entryPrice === 'number' ? body.entryPrice : undefined,
+      exitPrice: typeof body.exitPrice === 'number' ? body.exitPrice : undefined,
+      reasonCode: typeof body.reasonCode === 'string' ? body.reasonCode : undefined,
+      lessonEn: typeof body.lessonEn === 'string' ? body.lessonEn : undefined,
+      lessonUr: typeof body.lessonUr === 'string' ? body.lessonUr : undefined,
+      recordedAt: typeof body.recordedAt === 'number' ? body.recordedAt : undefined,
+    });
+    res.json({ ok: true, ...result });
   });
 
   app.get('/api/market/sync', async (req, res) => {
@@ -304,7 +348,7 @@ async function startServer() {
                 {
                   type: 'speech_metadata',
                   style:
-                    'Deep, rich, warm, authoritative senior male technical trading analyst — smooth confident baritone voice, calm commanding studio broadcast clarity, relaxed precision, never high-pitched or robotic',
+                    'Confident, crisp, clear young adult man (age 24-28) male trading analyst — natural warm energetic young male voice, smooth studio broadcast clarity, sharp precision, never female, never elderly, never robotic',
                 },
               ],
             },

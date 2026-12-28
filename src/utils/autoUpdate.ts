@@ -303,14 +303,29 @@ export async function applyPendingUpdateNow(
     }
     if ('serviceWorker' in navigator) {
       const registrations = await navigator.serviceWorker.getRegistrations();
+      let sentSkipWaiting = false;
       await Promise.all(
         registrations.map(async (reg) => {
           if (reg.waiting) {
+            sentSkipWaiting = true;
             reg.waiting.postMessage({ type: 'SKIP_WAITING' });
           }
           await reg.update().catch(() => undefined);
         })
       );
+      if (sentSkipWaiting) {
+        await new Promise<void>((resolve) => {
+          const timer = window.setTimeout(resolve, 1200);
+          navigator.serviceWorker.addEventListener(
+            'controllerchange',
+            () => {
+              window.clearTimeout(timer);
+              resolve();
+            },
+            { once: true }
+          );
+        });
+      }
     }
   } catch {
     // proceed to cache-busted navigation even if cache/SW cleanup throws

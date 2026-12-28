@@ -118,3 +118,58 @@ test('recordOtcOutcome tightens conviction penalty on LOSS and relaxes gradually
   state = recordOtcOutcome(state, 'PROFIT', { symbol: 'EURUSD_OTC', patternName: 'Hammer', nowMs: 3000 });
   assert.equal(getOtcSelfCorrectionPenalty(state, 'EURUSD_OTC', 'Hammer'), 8);
 });
+
+test('escalates to Level 3 cooldown after 3 consecutive losses and merges cross-device states', async () => {
+  const {
+    evaluateOtcLearningGuard,
+    getOtcLearningSummary,
+    mergeOtcSelfCorrectionStates,
+  } = await import('./otcSelfCorrect');
+  let state = createEmptyOtcSelfCorrectionState();
+  const baseLesson = diagnoseOtcLoss({
+    trade: {
+      id: 'loss-1',
+      symbol: 'CADJPY_OTC',
+      asset: 'CAD/JPY (OTC)',
+      patternName: 'Momentum Break',
+      direction: 'DOWN',
+      entryPrice: 110.2,
+      exitPrice: 110.4,
+    },
+    candles: [bar(1, 110.3, 110.2)],
+    technical: { rsi14: 28 },
+    nowMs: 10_000,
+  });
+
+  // 1st loss -> Level 1
+  state = recordOtcOutcome(state, 'LOSS', { ...baseLesson, tradeId: 'loss-1', recordedAt: 10_000 });
+  // Duplicate tradeId must NOT double count
+  state = recordOtcOutcome(state, 'LOSS', { ...baseLesson, tradeId: 'loss-1', recordedAt: 10_500 });
+  assert.equal(getOtcLearningSummary(state, 11_000).totalLosses, 1);
+
+  // 2nd consecutive loss -> Level 2
+  state = recordOtcOutcome(state, 'LOSS', { ...baseLesson, tradeId: 'loss-2', recordedAt: 20_000 });
+  const lvl2 = evaluateOtcLearningGuard(state, 'CADJPY_OTC', 'Momentum Break', 80, 21_000);
+  assert.equal(lvl2.strengthenLevel, 2);
+  assert.equal(lvl2.allowed, false);
+
+  // 3rd consecutive loss -> Level 3 + active 20m pattern cooldown
+  state = recordOtcOutcome(state, 'LOSS', { ...baseLesson, tradeId: 'loss-3', recordedAt: 30_000 });
+  const lvl3 = evaluateOtcLearningGuard(state, 'CADJPY_OTC', 'Momentum Break', 95, 31_000);
+  assert.equal(lvl3.strengthenLevel, 3);
+  assert.equal(lvl3.allowed, false);
+  assert.ok(lvl3.cooldownRemainingSec >= 1100);
+
+  // Cross-device merge preserves cooldown & highest totals
+  const otherPhone = recordOtcOutcome(createEmptyOtcSelfCorrectionState(), 'PROFIT', {
+    symbol: 'EURUSD_OTC',
+    patternName: 'Bull Flag',
+    tradeId: 'win-9',
+    nowMs: 40_000,
+  });
+  const merged = mergeOtcSelfCorrectionStates(otherPhone, state);
+  const summary = getOtcLearningSummary(merged, 41_000);
+  assert.equal(summary.totalLosses, 3);
+  assert.equal(summary.totalWins, 1);
+  assert.ok(summary.activeCooldowns >= 1);
+});

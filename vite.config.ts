@@ -6,12 +6,14 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const appVersion = 'v0.5.1';
   const commitSha = (process.env.VERCEL_GIT_COMMIT_SHA || '').trim().slice(0, 7);
   const builtAt = new Date().toISOString();
-  const buildId = commitSha ? `${commitSha}-${builtAt}` : builtAt;
+  const buildId = commitSha ? `${appVersion}-${commitSha}-${builtAt}` : `${appVersion}-${builtAt}`;
   return {
     define: {
       __APP_BUILD_ID__: JSON.stringify(buildId),
+      __APP_VERSION__: JSON.stringify(appVersion),
     },
     plugins: [
       react(),
@@ -59,7 +61,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          cacheId: 'ab-bot',
+          cacheId: 'ab-bot-v051',
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
@@ -126,7 +128,7 @@ export default defineConfig(() => {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
             res.setHeader('Pragma', 'no-cache');
             res.setHeader('Expires', '0');
-            res.end(JSON.stringify({ buildId, builtAt, commit: commitSha || undefined }));
+            res.end(JSON.stringify({ version: appVersion, buildId, builtAt, commit: commitSha || undefined }));
           });
         },
         closeBundle(error?: Error): void {
@@ -135,7 +137,7 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir)) {
             fs.writeFileSync(
               path.join(distDir, 'version.json'),
-              JSON.stringify({ buildId, builtAt, commit: commitSha || undefined }, null, 2),
+              JSON.stringify({ version: appVersion, buildId, builtAt, commit: commitSha || undefined }, null, 2),
               'utf8'
             );
           }

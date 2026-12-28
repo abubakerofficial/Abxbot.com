@@ -89,6 +89,14 @@ interface LiveScannerViewProps {
   multiHorizon?: MultiHorizonReport | null;
   feedTelemetry?: ChartFeedTelemetry | null;
   otcLesson?: OtcLessonEntry | null;
+  otcLearningSummary?: {
+    totalWins: number;
+    totalLosses: number;
+    activeGuards: number;
+    activeCooldowns: number;
+    maxLevel: 0 | 1 | 2 | 3;
+    updatedAt: number;
+  } | null;
   onOpenNewsAlerts?: () => void;
   onOpenQuotexScan?: () => void;
 }
@@ -179,6 +187,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   multiHorizon,
   feedTelemetry,
   otcLesson,
+  otcLearningSummary,
   onOpenNewsAlerts,
 }) => {
   const [showEMA, setShowEMA] = useState(true);
@@ -958,8 +967,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         </div>
       )}
 
-      {/* OTC Self-Correction Learning Banner — explains WHY the last losing OTC trade failed & how the bot adjusted */}
-      {!isForexMode && otcLesson && (
+      {/* Shared Cross-Device OTC Self-Learning Banner — explains WHY losing OTC trades failed & how all phones strengthened */}
+      {!isForexMode && (otcLesson || (otcLearningSummary && (otcLearningSummary.totalLosses > 0 || otcLearningSummary.activeGuards > 0))) && (
         <div
           data-testid="otc-self-correct-banner"
           dir={lang === 'ur' ? 'rtl' : 'ltr'}
@@ -968,12 +977,28 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           }`}
         >
           <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 font-mono font-bold uppercase shrink-0">
-            {lang === 'ur'
-              ? `سیلف کریکشن (+${otcLesson.penaltyPct}%)`
-              : `SELF-FIX +${otcLesson.penaltyPct}%`}
+            {otcLesson
+              ? lang === 'ur'
+                ? `شیئرڈ سیلف فکس L${otcLesson.strengthenLevel ?? 1} (+${otcLesson.penaltyPct}%)`
+                : `SHARED FIX L${otcLesson.strengthenLevel ?? 1} +${otcLesson.penaltyPct}%`
+              : lang === 'ur'
+                ? `شیئرڈ برین L${otcLearningSummary?.maxLevel ?? 0}`
+                : `SHARED BRAIN L${otcLearningSummary?.maxLevel ?? 0}`}
           </span>
+          {otcLearningSummary && (otcLearningSummary.totalWins > 0 || otcLearningSummary.totalLosses > 0) && (
+            <span className="px-1.5 py-0.5 rounded bg-slate-900/70 border border-slate-700/70 text-[9.5px] font-mono text-emerald-300 shrink-0">
+              {otcLearningSummary.totalWins}W/{otcLearningSummary.totalLosses}L
+              {otcLearningSummary.activeCooldowns > 0 ? ` · ${otcLearningSummary.activeCooldowns} PAUSED` : ''}
+            </span>
+          )}
           <span className="font-medium text-cyan-100/95">
-            {lang === 'ur' ? otcLesson.lessonUr : otcLesson.lessonEn}
+            {otcLesson
+              ? lang === 'ur'
+                ? otcLesson.lessonUr
+                : otcLesson.lessonEn
+              : lang === 'ur'
+                ? `${otcLearningSummary?.activeGuards ?? 0} OTC پیٹرن گارڈ تمام موبائلز پر فعال ہیں۔`
+                : `${otcLearningSummary?.activeGuards ?? 0} shared OTC guards synced across all connected devices.`}
           </span>
         </div>
       )}

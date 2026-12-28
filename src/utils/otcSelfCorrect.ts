@@ -1,6 +1,8 @@
 import type { Candle, TechnicalSummary, TradeDirection, TradeRecord } from '../types/trading.ts';
 
-export const OTC_SELF_CORRECT_STORAGE_KEY = 'ab_bot_otc_self_correct_v1';
+export const OTC_SELF_CORRECT_STORAGE_KEY = 'ab_bot_otc_self_correct_v2';
+export const OTC_PATTERN_COOLDOWN_MS = 20 * 60_000; // 20 min cooldown after 3+ consecutive losses on same pattern
+export const OTC_PAIR_COOLDOWN_MS = 10 * 60_000; // 10 min cooldown after 3+ consecutive losses on same pair
 
 export type OtcLossReasonCode =
   | 'COUNTER_TREND'
@@ -19,32 +21,86 @@ export interface OtcLessonEntry {
   exitPrice: number;
   reasonCode: OtcLossReasonCode;
   penaltyPct: number;
+  strengthenLevel?: 1 | 2 | 3;
   lessonEn: string;
   lessonUr: string;
   recordedAt: number;
+  deviceCount?: number;
 }
 
 export interface OtcPatternPenalty {
   losses: number;
   wins: number;
+  consecutiveLosses?: number;
   penaltyPct: number;
+  cooldownUntilMs?: number;
   lastReason: OtcLossReasonCode;
+  updatedAt: number;
+}
+
+export interface OtcPairPenalty {
+  losses: number;
+  wins: number;
+  consecutiveLosses: number;
+  penaltyPct: number;
+  cooldownUntilMs: number;
   updatedAt: number;
 }
 
 export interface OtcSelfCorrectionState {
   penalties: Record<string, OtcPatternPenalty>;
+  pairStats?: Record<string, OtcPairPenalty>;
   lessons: OtcLessonEntry[];
+  recordedTradeIds?: string[];
+  totalWins?: number;
+  totalLosses?: number;
+  updatedAt?: number;
+}
+
+export interface OtcLearningGuardDecision {
+  allowed: boolean;
+  penaltyPct: number;
+  effectiveConfidence: number;
+  consecutiveLosses: number;
+  cooldownRemainingSec: number;
+  strengthenLevel: 0 | 1 | 2 | 3;
+  minRequiredConfidence: number;
+  reasonEn: string;
+  reasonUr: string;
+}
+
+export interface OtcLearningSummary {
+  totalWins: number;
+  totalLosses: number;
+  activeGuards: number;
+  activeCooldowns: number;
+  maxLevel: 0 | 1 | 2 | 3;
+  updatedAt: number;
 }
 
 export function createEmptyOtcSelfCorrectionState(): OtcSelfCorrectionState {
-  return { penalties: {}, lessons: [] };
+  return {
+    penalties: {},
+    pairStats: {},
+    lessons: [],
+    recordedTradeIds: [],
+    totalWins: 0,
+    totalLosses: 0,
+    updatedAt: 0,
+  };
 }
 
 function penaltyKey(symbol: string, patternName: string): string {
   const sym = (symbol || 'UNKNOWN').toUpperCase();
   const pat = (patternName || 'Price Action Setup').trim().toLowerCase();
   return `${sym}::${pat}`;
+}
+
+function computeStrengthenLevel(consecutiveLosses: number): 0 | 1 | 2 | 3 {
+  if (consecutiveLosses >= 3) return 3;
+  if (consecutiveLosses === 2) return 2;
+  if (consecutiveLosses === 1) return 1;
+  return 0;
 }
 
 /**
@@ -142,64 +198,183 @@ export function diagnoseOtcLoss(params: {
     exitPrice,
     reasonCode,
     penaltyPct: 6,
+    strengthenLevel: 1,
     lessonEn,
     lessonUr,
     recordedAt: nowMs,
   };
 }
 
+/**
+ * Escalating shared OTC learning update:
+ * - 1st consecutive loss: +6% pattern penalty (+3% pair) — Level 1
+ * - 2nd consecutive loss: +12% pattern penalty (+8% pair) — Level 2
+ * - 3rd+ consecutive loss: +20% pattern penalty (cap 25%) + 20m pattern cooldown & 10m pair cooldown — Level 3
+ * - PROFIT resets consecutive losses and gradually relaxes penalty (-4% pattern / -3% pair).
+ */
 export function recordOtcOutcome(
   state: OtcSelfCorrectionState,
   outcome: 'PROFIT' | 'LOSS' | 'TIE',
   lessonOrMeta:
     | OtcLessonEntry
-    | { symbol: string; patternName: string; nowMs?: number }
+    | { symbol: string; patternName: string; tradeId?: string; nowMs?: number }
 ): OtcSelfCorrectionState {
   if (outcome === 'TIE') return state;
-  const key = penaltyKey(lessonOrMeta.symbol, lessonOrMeta.patternName);
-  const existing = state.penalties[key] ?? {
+
+  const tradeId = 'tradeId' in lessonOrMeta ? lessonOrMeta.tradeId : undefined;
+  const recordedIds = state.recordedTradeIds ?? [];
+  if (tradeId && recordedIds.includes(tradeId)) {
+    return state;
+  }
+
+  const symbolUpper = (lessonOrMeta.symbol || 'UNKNOWN').toUpperCase();
+  const key = penaltyKey(symbolUpper, lessonOrMeta.patternName);
+  const nowMs =
+    'recordedAt' in lessonOrMeta
+      ? lessonOrMeta.recordedAt
+      : lessonOrMeta.nowMs ?? Date.now();
+
+  const existing: OtcPatternPenalty = state.penalties[key] ?? {
     losses: 0,
     wins: 0,
+    consecutiveLosses: 0,
     penaltyPct: 0,
-    lastReason: 'MOMENTUM_REVERSAL' as OtcLossReasonCode,
+    cooldownUntilMs: 0,
+    lastReason: 'MOMENTUM_REVERSAL',
     updatedAt: 0,
   };
 
+  const pairStatsMap = state.pairStats ?? {};
+  const existingPair: OtcPairPenalty = pairStatsMap[symbolUpper] ?? {
+    losses: 0,
+    wins: 0,
+    consecutiveLosses: 0,
+    penaltyPct: 0,
+    cooldownUntilMs: 0,
+    updatedAt: 0,
+  };
+
+  const nextRecordedIds = tradeId
+    ? [tradeId, ...recordedIds.filter((id) => id !== tradeId)].slice(0, 120)
+    : recordedIds;
+
   if (outcome === 'LOSS' && 'reasonCode' in lessonOrMeta) {
-    const nextPenalty = Math.min(18, existing.penaltyPct + 6);
-    const updatedLesson: OtcLessonEntry = { ...lessonOrMeta, penaltyPct: nextPenalty };
+    const nextConsec = (existing.consecutiveLosses ?? 0) + 1;
+    const level = computeStrengthenLevel(nextConsec);
+    const nextPenalty =
+      nextConsec === 1
+        ? Math.min(25, Math.max(6, existing.penaltyPct + 6))
+        : nextConsec === 2
+          ? Math.min(25, Math.max(12, existing.penaltyPct + 6))
+          : Math.min(25, Math.max(20, existing.penaltyPct + 8));
+
+    const nextCooldown =
+      nextConsec >= 3 ? Math.max(existing.cooldownUntilMs ?? 0, nowMs + OTC_PATTERN_COOLDOWN_MS) : existing.cooldownUntilMs ?? 0;
+
+    const nextPairConsec = existingPair.consecutiveLosses + 1;
+    const nextPairPenalty =
+      nextPairConsec === 1
+        ? Math.min(18, Math.max(3, existingPair.penaltyPct + 3))
+        : nextPairConsec === 2
+          ? Math.min(18, Math.max(8, existingPair.penaltyPct + 5))
+          : Math.min(18, Math.max(14, existingPair.penaltyPct + 6));
+    const nextPairCooldown =
+      nextPairConsec >= 3
+        ? Math.max(existingPair.cooldownUntilMs, nowMs + OTC_PAIR_COOLDOWN_MS)
+        : existingPair.cooldownUntilMs;
+
+    const levelTagEn =
+      level === 3
+        ? ' [LVL 3: 20m pattern cooldown active]'
+        : level === 2
+          ? ' [LVL 2: stricter A+ consensus required]'
+          : ' [LVL 1: guard tightened]';
+    const levelTagUr =
+      level === 3
+        ? ' [لیول 3: اس پیٹرن پر 20 منٹ کول ڈاؤن]'
+        : level === 2
+          ? ' [لیول 2: سخت A+ کنفرمیشن لازمی]'
+          : ' [لیول 1: گارڈ سخت کر دیا گیا]';
+
+    const baseEn = lessonOrMeta.lessonEn.replace(/\s*\[LVL \d:[^\]]*\]$/, '');
+    const baseUr = lessonOrMeta.lessonUr.replace(/\s*\[لیول \d:[^\]]*\]$/, '');
+
+    const updatedLesson: OtcLessonEntry = {
+      ...lessonOrMeta,
+      penaltyPct: nextPenalty,
+      strengthenLevel: level === 0 ? 1 : level,
+      lessonEn: `${baseEn}${levelTagEn}`,
+      lessonUr: `${baseUr}${levelTagUr}`,
+      recordedAt: nowMs,
+    };
+
     return {
       penalties: {
         ...state.penalties,
         [key]: {
           losses: existing.losses + 1,
           wins: existing.wins,
+          consecutiveLosses: nextConsec,
           penaltyPct: nextPenalty,
+          cooldownUntilMs: nextCooldown,
           lastReason: lessonOrMeta.reasonCode,
-          updatedAt: lessonOrMeta.recordedAt,
+          updatedAt: nowMs,
+        },
+      },
+      pairStats: {
+        ...pairStatsMap,
+        [symbolUpper]: {
+          losses: existingPair.losses + 1,
+          wins: existingPair.wins,
+          consecutiveLosses: nextPairConsec,
+          penaltyPct: nextPairPenalty,
+          cooldownUntilMs: nextPairCooldown,
+          updatedAt: nowMs,
         },
       },
       lessons: [
         updatedLesson,
         ...state.lessons.filter((l) => l.tradeId !== updatedLesson.tradeId),
-      ].slice(0, 20),
+      ].slice(0, 25),
+      recordedTradeIds: nextRecordedIds,
+      totalWins: state.totalWins ?? 0,
+      totalLosses: (state.totalLosses ?? 0) + 1,
+      updatedAt: nowMs,
     };
   }
 
-  // PROFIT relaxes penalty gradually back toward baseline so good setups resume
+  // PROFIT relaxes penalty gradually back toward baseline & resets consecutive loss streak
   if (outcome === 'PROFIT') {
     const nextPenalty = Math.max(0, existing.penaltyPct - 4);
+    const nextPairPenalty = Math.max(0, existingPair.penaltyPct - 3);
     return {
       penalties: {
         ...state.penalties,
         [key]: {
           ...existing,
           wins: existing.wins + 1,
+          consecutiveLosses: 0,
           penaltyPct: nextPenalty,
-          updatedAt: 'recordedAt' in lessonOrMeta ? lessonOrMeta.recordedAt : lessonOrMeta.nowMs ?? Date.now(),
+          cooldownUntilMs: 0,
+          updatedAt: nowMs,
+        },
+      },
+      pairStats: {
+        ...pairStatsMap,
+        [symbolUpper]: {
+          ...existingPair,
+          wins: existingPair.wins + 1,
+          consecutiveLosses: 0,
+          penaltyPct: nextPairPenalty,
+          cooldownUntilMs: 0,
+          updatedAt: nowMs,
         },
       },
       lessons: state.lessons,
+      recordedTradeIds: nextRecordedIds,
+      totalWins: (state.totalWins ?? 0) + 1,
+      totalLosses: state.totalLosses ?? 0,
+      updatedAt: nowMs,
     };
   }
 
@@ -215,6 +390,213 @@ export function getOtcSelfCorrectionPenalty(
   return state.penalties[key]?.penaltyPct ?? 0;
 }
 
+/**
+ * Full shared OTC guard evaluator used across client chart, server sync, and pair radar
+ * so 1/2/3+ consecutive losses automatically raise required conviction or temporarily cool down.
+ */
+export function evaluateOtcLearningGuard(
+  state: OtcSelfCorrectionState | null | undefined,
+  symbol: string,
+  patternName: string,
+  rawConfidence: number,
+  nowMs = Date.now()
+): OtcLearningGuardDecision {
+  if (!state) {
+    return {
+      allowed: true,
+      penaltyPct: 0,
+      effectiveConfidence: rawConfidence,
+      consecutiveLosses: 0,
+      cooldownRemainingSec: 0,
+      strengthenLevel: 0,
+      minRequiredConfidence: 70,
+      reasonEn: '',
+      reasonUr: '',
+    };
+  }
+
+  const sym = (symbol || 'UNKNOWN').toUpperCase();
+  const pat = state.penalties[penaltyKey(sym, patternName)];
+  const pair = state.pairStats?.[sym];
+
+  const patPenalty = pat?.penaltyPct ?? 0;
+  const pairPenalty = pair?.penaltyPct ?? 0;
+  const combinedPenalty = Math.min(28, Math.max(patPenalty, pairPenalty + Math.round(patPenalty * 0.6)));
+  const consecutiveLosses = Math.max(pat?.consecutiveLosses ?? 0, pair?.consecutiveLosses ?? 0);
+  const strengthenLevel = computeStrengthenLevel(consecutiveLosses);
+
+  const patCooldownRem = pat?.cooldownUntilMs && pat.cooldownUntilMs > nowMs
+    ? Math.ceil((pat.cooldownUntilMs - nowMs) / 1000)
+    : 0;
+  const pairCooldownRem = pair?.cooldownUntilMs && pair.cooldownUntilMs > nowMs
+    ? Math.ceil((pair.cooldownUntilMs - nowMs) / 1000)
+    : 0;
+  const cooldownRemainingSec = Math.max(patCooldownRem, pairCooldownRem);
+
+  // Higher consecutive loss level raises minimum required confidence bar
+  const minRequiredConfidence =
+    strengthenLevel >= 3 ? 82 : strengthenLevel === 2 ? 78 : strengthenLevel === 1 ? 72 : 70;
+  const effectiveConfidence = Math.max(35, rawConfidence - combinedPenalty);
+
+  if (cooldownRemainingSec > 0) {
+    const mins = Math.max(1, Math.ceil(cooldownRemainingSec / 60));
+    const scopeEn = patCooldownRem >= pairCooldownRem ? `"${patternName}"` : sym;
+    const scopeUr = patCooldownRem >= pairCooldownRem ? `"${patternName}"` : sym;
+    return {
+      allowed: false,
+      penaltyPct: combinedPenalty,
+      effectiveConfidence,
+      consecutiveLosses,
+      cooldownRemainingSec,
+      strengthenLevel: 3,
+      minRequiredConfidence,
+      reasonEn: `Shared Auto-Learn Shield (LVL 3): ${scopeEn} lost ${consecutiveLosses}x in a row — paused for ~${mins}m so bot avoids repeating losses.`,
+      reasonUr: `شیئرڈ آٹو لرن شیلڈ (لیول 3): ${scopeUr} لگاتار ${consecutiveLosses} بار لاس دے چکا ہے — بوٹ نے ~${mins} منٹ کے لیے اسے روک دیا تاکہ دوبارہ غلطی نہ ہو۔`,
+    };
+  }
+
+  if (combinedPenalty > 0 && effectiveConfidence < minRequiredConfidence) {
+    return {
+      allowed: false,
+      penaltyPct: combinedPenalty,
+      effectiveConfidence,
+      consecutiveLosses,
+      cooldownRemainingSec: 0,
+      strengthenLevel,
+      minRequiredConfidence,
+      reasonEn: `Shared Self-Fix (LVL ${strengthenLevel}, -${combinedPenalty}%): "${patternName}" needs stronger A+ confirmation (${effectiveConfidence}% < ${minRequiredConfidence}%) on ${sym}.`,
+      reasonUr: `شیئرڈ سیلف فکس (لیول ${strengthenLevel}، -${combinedPenalty}%): "${patternName}" پر مضبوط A+ کنفرمیشن چاہیے (${effectiveConfidence}% < ${minRequiredConfidence}%)۔`,
+    };
+  }
+
+  return {
+    allowed: true,
+    penaltyPct: combinedPenalty,
+    effectiveConfidence,
+    consecutiveLosses,
+    cooldownRemainingSec: 0,
+    strengthenLevel,
+    minRequiredConfidence,
+    reasonEn: '',
+    reasonUr: '',
+  };
+}
+
+/**
+ * Merges local device learning state with shared server learning state across 100+ phones.
+ * Keeps the strongest learned penalty/cooldown and newest timestamp without dropping lessons.
+ */
+export function mergeOtcSelfCorrectionStates(
+  local: OtcSelfCorrectionState,
+  remote: OtcSelfCorrectionState
+): OtcSelfCorrectionState {
+  const penalties: Record<string, OtcPatternPenalty> = { ...local.penalties };
+  for (const [k, r] of Object.entries(remote.penalties || {})) {
+    const l = penalties[k];
+    if (!l) {
+      penalties[k] = r;
+    } else if ((r.updatedAt ?? 0) > (l.updatedAt ?? 0)) {
+      penalties[k] = {
+        losses: Math.max(l.losses, r.losses),
+        wins: Math.max(l.wins, r.wins),
+        consecutiveLosses: r.consecutiveLosses ?? l.consecutiveLosses ?? 0,
+        penaltyPct: Math.max(l.penaltyPct, r.penaltyPct) === r.penaltyPct ? r.penaltyPct : r.updatedAt - l.updatedAt > 60_000 ? r.penaltyPct : l.penaltyPct,
+        cooldownUntilMs: Math.max(l.cooldownUntilMs ?? 0, r.cooldownUntilMs ?? 0),
+        lastReason: r.lastReason ?? l.lastReason,
+        updatedAt: Math.max(l.updatedAt ?? 0, r.updatedAt ?? 0),
+      };
+    } else {
+      penalties[k] = {
+        ...l,
+        losses: Math.max(l.losses, r.losses),
+        wins: Math.max(l.wins, r.wins),
+        cooldownUntilMs: Math.max(l.cooldownUntilMs ?? 0, r.cooldownUntilMs ?? 0),
+      };
+    }
+  }
+
+  const pairStats: Record<string, OtcPairPenalty> = { ...(local.pairStats ?? {}) };
+  for (const [sym, r] of Object.entries(remote.pairStats ?? {})) {
+    const l = pairStats[sym];
+    if (!l) {
+      pairStats[sym] = r;
+    } else if (r.updatedAt >= l.updatedAt) {
+      pairStats[sym] = {
+        losses: Math.max(l.losses, r.losses),
+        wins: Math.max(l.wins, r.wins),
+        consecutiveLosses: r.consecutiveLosses,
+        penaltyPct: r.updatedAt - l.updatedAt > 60_000 ? r.penaltyPct : Math.max(l.penaltyPct, r.penaltyPct),
+        cooldownUntilMs: Math.max(l.cooldownUntilMs, r.cooldownUntilMs),
+        updatedAt: Math.max(l.updatedAt, r.updatedAt),
+      };
+    } else {
+      pairStats[sym] = {
+        ...l,
+        losses: Math.max(l.losses, r.losses),
+        wins: Math.max(l.wins, r.wins),
+        cooldownUntilMs: Math.max(l.cooldownUntilMs, r.cooldownUntilMs),
+      };
+    }
+  }
+
+  const lessonMap = new Map<string, OtcLessonEntry>();
+  for (const entry of [...(remote.lessons ?? []), ...(local.lessons ?? [])]) {
+    if (!entry?.tradeId) continue;
+    const prev = lessonMap.get(entry.tradeId);
+    if (!prev || entry.recordedAt >= prev.recordedAt) {
+      lessonMap.set(entry.tradeId, entry);
+    }
+  }
+  const lessons = Array.from(lessonMap.values())
+    .sort((a, b) => b.recordedAt - a.recordedAt)
+    .slice(0, 25);
+
+  const recordedSet = new Set<string>([
+    ...(remote.recordedTradeIds ?? []),
+    ...(local.recordedTradeIds ?? []),
+  ]);
+
+  return {
+    penalties,
+    pairStats,
+    lessons,
+    recordedTradeIds: Array.from(recordedSet).slice(0, 120),
+    totalWins: Math.max(local.totalWins ?? 0, remote.totalWins ?? 0),
+    totalLosses: Math.max(local.totalLosses ?? 0, remote.totalLosses ?? 0),
+    updatedAt: Math.max(local.updatedAt ?? 0, remote.updatedAt ?? 0),
+  };
+}
+
+export function getOtcLearningSummary(
+  state: OtcSelfCorrectionState,
+  nowMs = Date.now()
+): OtcLearningSummary {
+  let activeGuards = 0;
+  let activeCooldowns = 0;
+  let maxLevel: 0 | 1 | 2 | 3 = 0;
+
+  for (const entry of Object.values(state.penalties ?? {})) {
+    if ((entry.penaltyPct ?? 0) > 0) activeGuards++;
+    if ((entry.cooldownUntilMs ?? 0) > nowMs) activeCooldowns++;
+    const lvl = computeStrengthenLevel(entry.consecutiveLosses ?? 0);
+    if (lvl > maxLevel) maxLevel = lvl;
+  }
+  for (const pair of Object.values(state.pairStats ?? {})) {
+    if ((pair.cooldownUntilMs ?? 0) > nowMs) activeCooldowns++;
+    const lvl = computeStrengthenLevel(pair.consecutiveLosses ?? 0);
+    if (lvl > maxLevel) maxLevel = lvl;
+  }
+
+  return {
+    totalWins: state.totalWins ?? 0,
+    totalLosses: state.totalLosses ?? 0,
+    activeGuards,
+    activeCooldowns,
+    maxLevel,
+    updatedAt: state.updatedAt ?? 0,
+  };
+}
+
 export function getLatestOtcLessonForSymbol(
   state: OtcSelfCorrectionState,
   symbol: string
@@ -227,13 +609,20 @@ export function getLatestOtcLessonForSymbol(
 export function loadOtcSelfCorrectionState(): OtcSelfCorrectionState {
   if (typeof window === 'undefined') return createEmptyOtcSelfCorrectionState();
   try {
-    const raw = localStorage.getItem(OTC_SELF_CORRECT_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(OTC_SELF_CORRECT_STORAGE_KEY) ??
+      localStorage.getItem('ab_bot_otc_self_correct_v1');
     if (!raw) return createEmptyOtcSelfCorrectionState();
     const parsed = JSON.parse(raw) as Partial<OtcSelfCorrectionState>;
     if (!parsed || typeof parsed !== 'object') return createEmptyOtcSelfCorrectionState();
     return {
       penalties: parsed.penalties && typeof parsed.penalties === 'object' ? parsed.penalties : {},
-      lessons: Array.isArray(parsed.lessons) ? parsed.lessons.slice(0, 20) : [],
+      pairStats: parsed.pairStats && typeof parsed.pairStats === 'object' ? parsed.pairStats : {},
+      lessons: Array.isArray(parsed.lessons) ? parsed.lessons.slice(0, 25) : [],
+      recordedTradeIds: Array.isArray(parsed.recordedTradeIds) ? parsed.recordedTradeIds.slice(0, 120) : [],
+      totalWins: typeof parsed.totalWins === 'number' ? parsed.totalWins : 0,
+      totalLosses: typeof parsed.totalLosses === 'number' ? parsed.totalLosses : 0,
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
     };
   } catch {
     return createEmptyOtcSelfCorrectionState();

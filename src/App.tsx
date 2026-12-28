@@ -80,9 +80,11 @@ import {
 } from './utils/backgroundSyncPolicy';
 import {
   diagnoseOtcLoss,
+  evaluateOtcLearningGuard,
   getLatestOtcLessonForSymbol,
-  getOtcSelfCorrectionPenalty,
+  getOtcLearningSummary,
   loadOtcSelfCorrectionState,
+  mergeOtcSelfCorrectionStates,
   recordOtcOutcome,
   saveOtcSelfCorrectionState,
   type OtcSelfCorrectionState,
@@ -472,6 +474,7 @@ export default function App() {
   const lastNewsNotifiedKeyRef = useRef<string>('');
   const lastStartTickKeyRef = useRef<string>('');
   const lastSettledCycleIdRef = useRef<string>('');
+  const settledCycleIdsRef = useRef<Set<string>>(new Set());
   const lastClosedAnnouncedKeyRef = useRef<string>('');
   const lastBriefedPairRef = useRef<string>('');
   const serverOffsetMsRef = useRef<number>(0);
@@ -511,6 +514,36 @@ export default function App() {
   useEffect(() => {
     activeViewRef.current = activeView;
   }, [activeView]);
+
+  // Continuously sync shared cross-device OTC self-learning state across all 100+ connected devices
+  useEffect(() => {
+    let active = true;
+    const fetchSharedLearning = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetch('/api/otc/self-correct', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json: { state?: OtcSelfCorrectionState } | null) => {
+          if (!active || !json?.state) return;
+          setOtcSelfCorrectState((prev) => {
+            const merged = mergeOtcSelfCorrectionStates(prev, json.state!);
+            saveOtcSelfCorrectionState(merged);
+            return merged;
+          });
+        })
+        .catch(() => undefined);
+    };
+    fetchSharedLearning();
+    const id = window.setInterval(fetchSharedLearning, 20_000);
+    const onVisible = () => {
+      if (!document.hidden) fetchSharedLearning();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
 
   // First 6 seconds after a trade LOCKS on the board: emit rhythmic audible/spoken back-countdown (6 → 5 → 4 → 3 → 2 → 1)
   useEffect(() => {
@@ -754,25 +787,25 @@ export default function App() {
       };
     }
     if (isStrictOtcActive && base.confirmed && base.direction !== 'SKIP') {
-      const penaltyPct = getOtcSelfCorrectionPenalty(
+      const otcGuard = evaluateOtcLearningGuard(
         otcSelfCorrectState,
         selectedSymbol,
-        base.patternName
+        base.patternName,
+        base.confidence,
+        Date.now()
       );
-      if (penaltyPct > 0 && base.confidence - penaltyPct < 70) {
-        const msgEn = `Self-Correction Guard: "${base.patternName}" lost previously on ${asset.displayName} (-${penaltyPct}% penalty) — waiting for stronger A+ confirmation.`;
-        const msgUr = `سیلف کریکشن گارڈ: "${base.patternName}" پہلے ${asset.displayName} پر لاس دے چکا ہے (-${penaltyPct}%) — مضبوط کنفرمیشن کا انتظار ہے۔`;
+      if (!otcGuard.allowed) {
         return {
           ...base,
           direction: 'SKIP',
           confirmed: false,
           tradeVerdictStatus: 'WRONG_TRADE',
-          confidence: Math.max(40, base.confidence - penaltyPct),
+          confidence: otcGuard.effectiveConfidence,
           preAlert: undefined,
-          reasonEn: msgEn,
-          reasonUr: msgUr,
-          explanationEn: msgEn,
-          explanationUr: msgUr,
+          reasonEn: otcGuard.reasonEn,
+          reasonUr: otcGuard.reasonUr,
+          explanationEn: otcGuard.reasonEn,
+          explanationUr: otcGuard.reasonUr,
         };
       }
     }
@@ -1762,6 +1795,14 @@ export default function App() {
           setRadarItems(filterRadarItemsByMode(sorted, marketFilter));
         }
 
+        if (snap.otcLearning) {
+          setOtcSelfCorrectState((prev) => {
+            const merged = mergeOtcSelfCorrectionStates(prev, snap.otcLearning!);
+            saveOtcSelfCorrectionState(merged);
+            return merged;
+          });
+        }
+
         // Do NOT let stale tickless server cycle frames overwrite fast live-tick Quotex OTC (5s/10s/30s/1m) cycles,
         // and NEVER fire background reference-chart locks/alerts while the user is in Connect Quotex screen scan mode.
         const snapFeedQuality = assessFeedAndPairQuality({
@@ -1774,12 +1815,19 @@ export default function App() {
           const prevCycle = tradeCycleRef.current;
           const hasAnyExternalTrade = Boolean(tradesRef.current.find((tr) => tr.outcome === 'ACTIVE'));
           const serverSyncedNow = Date.now() + serverOffsetMsRef.current;
-          const nextCycle = reconcileActiveTradeCycle(
-            prevCycle,
-            snap.tradeCycle,
-            serverSyncedNow,
-            hasAnyExternalTrade
-          );
+          const incomingRejected =
+            snap.tradeCycle.phase === 'LOCKED' &&
+            snap.tradeCycle.locked &&
+            (settledCycleIdsRef.current.has(snap.tradeCycle.locked.id) ||
+              snap.tradeCycle.locked.expiresAt <= serverSyncedNow);
+          const nextCycle = incomingRejected
+            ? prevCycle
+            : reconcileActiveTradeCycle(
+                prevCycle,
+                snap.tradeCycle,
+                serverSyncedNow,
+                hasAnyExternalTrade
+              );
           setTradeCycle(nextCycle);
 
           if (!snapIsOpen || !snapFeedQuality.tradable) {
@@ -1823,7 +1871,9 @@ export default function App() {
           if (
             nextCycle.phase === 'LOCKED' &&
             nextCycle.locked &&
-            lastLockedCycleIdRef.current !== nextCycle.locked.id
+            lastLockedCycleIdRef.current !== nextCycle.locked.id &&
+            !settledCycleIdsRef.current.has(nextCycle.locked.id) &&
+            nextCycle.locked.expiresAt > serverSyncedNow
           ) {
             lastLockedCycleIdRef.current = nextCycle.locked.id;
             const lockedItem = nextCycle.locked;
@@ -3094,32 +3144,102 @@ export default function App() {
       );
 
       for (const [id, info] of settledMap.entries()) {
+        if (id.startsWith('auto-')) {
+          settledCycleIdsRef.current.add(id.slice(5));
+        }
+        if (
+          tradeCycleRef.current.phase === 'LOCKED' &&
+          tradeCycleRef.current.locked &&
+          (id === `auto-${tradeCycleRef.current.locked.id}` ||
+            nowMs >= tradeCycleRef.current.locked.expiresAt)
+        ) {
+          const doneLock = tradeCycleRef.current.locked;
+          settledCycleIdsRef.current.add(doneLock.id);
+          lastSettledCycleIdRef.current = doneLock.id;
+          const cooldownMs = doneLock.expirySeconds <= 15 ? 550 : doneLock.expirySeconds <= 30 ? 900 : 3500;
+          setTradeCycle((prev) =>
+            prev.phase === 'LOCKED' && prev.locked?.id === doneLock.id
+              ? {
+                  ...prev,
+                  phase: 'NEXT_READY',
+                  preAlert: null,
+                  pending: null,
+                  locked: null,
+                  lastOutcome: {
+                    id: doneLock.id,
+                    asset: doneLock.asset,
+                    direction: doneLock.direction,
+                    entryPrice: doneLock.entryPrice,
+                    exitPrice,
+                    expirySeconds: doneLock.expirySeconds,
+                    outcome: info.outcome,
+                    patternName: doneLock.patternName,
+                    patternNameUr: doneLock.patternNameUr,
+                    confidence: doneLock.confidence,
+                    settledAt: nowMs,
+                    settledCandleTime: doneLock.candleTime,
+                  },
+                  nextReadyUntil: nowMs + cooldownMs,
+                }
+              : prev
+          );
+        }
         if (!announcedSettledIdsRef.current.has(id)) {
           announcedSettledIdsRef.current.add(id);
           playCycleSettledAlert(info.outcome, soundAlerts, info.asset, lang, voiceAlerts, voiceMarketMode);
           const settledTrade = tradesRef.current.find((t) => t.id === id);
           if (settledTrade && isOtcSymbol(settledTrade.symbol) && info.outcome !== 'TIE') {
+            const lesson =
+              info.outcome === 'LOSS'
+                ? diagnoseOtcLoss({
+                    trade: { ...settledTrade, exitPrice: liveExitPrice },
+                    candles: candlesRef.current,
+                    technical: computeTechnicalSummary(candlesRef.current),
+                    nowMs: Date.now(),
+                  })
+                : null;
             setOtcSelfCorrectState((prev) => {
-              const next =
-                info.outcome === 'LOSS'
-                  ? recordOtcOutcome(
-                      prev,
-                      'LOSS',
-                      diagnoseOtcLoss({
-                        trade: { ...settledTrade, exitPrice: liveExitPrice },
-                        candles: candlesRef.current,
-                        technical: computeTechnicalSummary(candlesRef.current),
-                        nowMs: Date.now(),
-                      })
-                    )
-                  : recordOtcOutcome(prev, 'PROFIT', {
-                      symbol: settledTrade.symbol,
-                      patternName: settledTrade.patternName || 'Price Action Setup',
-                      nowMs: Date.now(),
-                    });
+              const next = lesson
+                ? recordOtcOutcome(prev, 'LOSS', lesson)
+                : recordOtcOutcome(prev, 'PROFIT', {
+                    symbol: settledTrade.symbol,
+                    patternName: settledTrade.patternName || 'Price Action Setup',
+                    tradeId: settledTrade.id,
+                    nowMs: Date.now(),
+                  });
               saveOtcSelfCorrectionState(next);
               return next;
             });
+            void fetch('/api/otc/self-correct/outcome', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(
+                lesson
+                  ? { outcome: 'LOSS', ...lesson }
+                  : {
+                      outcome: 'PROFIT',
+                      tradeId: settledTrade.id,
+                      symbol: settledTrade.symbol,
+                      asset: settledTrade.asset,
+                      patternName: settledTrade.patternName || 'Price Action Setup',
+                      direction: settledTrade.direction,
+                      entryPrice: settledTrade.entryPrice,
+                      exitPrice: liveExitPrice,
+                      recordedAt: Date.now(),
+                    }
+              ),
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((json: { state?: OtcSelfCorrectionState } | null) => {
+                if (json?.state) {
+                  setOtcSelfCorrectState((prev) => {
+                    const merged = mergeOtcSelfCorrectionStates(prev, json.state!);
+                    saveOtcSelfCorrectionState(merged);
+                    return merged;
+                  });
+                }
+              })
+              .catch(() => undefined);
           }
           if (typeof document !== 'undefined' && document.hidden) {
             const sign = info.profitLoss >= 0 ? '+' : '';
@@ -3171,8 +3291,62 @@ export default function App() {
             );
             if (!announcedSettledIdsRef.current.has(tr.id)) {
               announcedSettledIdsRef.current.add(tr.id);
+              if (tr.id.startsWith('auto-')) settledCycleIdsRef.current.add(tr.id.slice(5));
               const trMode: 'forex' | 'otc' = isOtcSymbol(tr.symbol) ? 'otc' : 'forex';
               playCycleSettledAlert(settled.outcome, soundAlerts, tr.asset, lang, voiceAlerts, trMode);
+              if (trMode === 'otc' && settled.outcome !== 'TIE') {
+                const otherLesson =
+                  settled.outcome === 'LOSS'
+                    ? diagnoseOtcLoss({
+                        trade: { ...tr, exitPrice: fetchedExit },
+                        candles: res.candles,
+                        technical: computeTechnicalSummary(res.candles),
+                        nowMs: Date.now(),
+                      })
+                    : null;
+                setOtcSelfCorrectState((prev) => {
+                  const next = otherLesson
+                    ? recordOtcOutcome(prev, 'LOSS', otherLesson)
+                    : recordOtcOutcome(prev, 'PROFIT', {
+                        symbol: tr.symbol,
+                        patternName: tr.patternName || 'Price Action Setup',
+                        tradeId: tr.id,
+                        nowMs: Date.now(),
+                      });
+                  saveOtcSelfCorrectionState(next);
+                  return next;
+                });
+                void fetch('/api/otc/self-correct/outcome', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(
+                    otherLesson
+                      ? { outcome: 'LOSS', ...otherLesson }
+                      : {
+                          outcome: 'PROFIT',
+                          tradeId: tr.id,
+                          symbol: tr.symbol,
+                          asset: tr.asset,
+                          patternName: tr.patternName || 'Price Action Setup',
+                          direction: tr.direction,
+                          entryPrice: tr.entryPrice,
+                          exitPrice: fetchedExit,
+                          recordedAt: Date.now(),
+                        }
+                  ),
+                })
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((json: { state?: OtcSelfCorrectionState } | null) => {
+                    if (json?.state) {
+                      setOtcSelfCorrectState((prev) => {
+                        const merged = mergeOtcSelfCorrectionStates(prev, json.state!);
+                        saveOtcSelfCorrectionState(merged);
+                        return merged;
+                      });
+                    }
+                  })
+                  .catch(() => undefined);
+              }
             }
           })
           .catch(() => {
@@ -3257,7 +3431,12 @@ export default function App() {
       );
     }
 
-    if (result.newlyLocked && lastLockedCycleIdRef.current !== result.newlyLocked.id) {
+    if (
+      result.newlyLocked &&
+      lastLockedCycleIdRef.current !== result.newlyLocked.id &&
+      !settledCycleIdsRef.current.has(result.newlyLocked.id) &&
+      result.newlyLocked.expiresAt > nowMs
+    ) {
       lastLockedCycleIdRef.current = result.newlyLocked.id;
       const lockedItem = result.newlyLocked;
       const autoId = `auto-${lockedItem.id}`;
@@ -3346,6 +3525,7 @@ export default function App() {
 
     if (result.newlySettled && lastSettledCycleIdRef.current !== result.newlySettled.id) {
       lastSettledCycleIdRef.current = result.newlySettled.id;
+      settledCycleIdsRef.current.add(result.newlySettled.id);
       setLiveSignal(null);
       if (result.newlySettled.outcome !== 'TIE') {
         const rec: TradeRecord = {
@@ -3566,7 +3746,9 @@ export default function App() {
       const triggeredNewLock =
         lockedState.phase === 'LOCKED' &&
         lockedState.locked &&
-        lastLockedCycleIdRef.current !== lockedState.locked.id;
+        lastLockedCycleIdRef.current !== lockedState.locked.id &&
+        !settledCycleIdsRef.current.has(lockedState.locked.id) &&
+        lockedState.locked.expiresAt > Date.now() + serverOffsetMsRef.current;
       if (triggeredNewLock && lockedState.locked) {
         lastLockedCycleIdRef.current = lockedState.locked.id;
         const lockedItem = lockedState.locked;
@@ -3876,6 +4058,9 @@ export default function App() {
       const targetAsset = target?.asset ?? asset.displayName;
       const liveExit = getLatestLivePrice();
       announcedSettledIdsRef.current.add(tradeId);
+      if (tradeId.startsWith('auto-')) {
+        settledCycleIdsRef.current.add(tradeId.slice(5));
+      }
       setTrades((prev) =>
         prev.map((tr) => {
           if (tr.id !== tradeId) return tr;
@@ -3891,6 +4076,59 @@ export default function App() {
           };
         })
       );
+      if (target && isOtcSymbol(target.symbol)) {
+        const manualLesson =
+          outcome === 'LOSS'
+            ? diagnoseOtcLoss({
+                trade: { ...target, exitPrice: target.exitPrice ?? liveExit },
+                candles: candlesRef.current,
+                technical: computeTechnicalSummary(candlesRef.current),
+                nowMs: Date.now(),
+              })
+            : null;
+        setOtcSelfCorrectState((prev) => {
+          const next = manualLesson
+            ? recordOtcOutcome(prev, 'LOSS', manualLesson)
+            : recordOtcOutcome(prev, 'PROFIT', {
+                symbol: target.symbol,
+                patternName: target.patternName || 'Price Action Setup',
+                tradeId: target.id,
+                nowMs: Date.now(),
+              });
+          saveOtcSelfCorrectionState(next);
+          return next;
+        });
+        void fetch('/api/otc/self-correct/outcome', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            manualLesson
+              ? { outcome: 'LOSS', ...manualLesson }
+              : {
+                  outcome: 'PROFIT',
+                  tradeId: target.id,
+                  symbol: target.symbol,
+                  asset: target.asset,
+                  patternName: target.patternName || 'Price Action Setup',
+                  direction: target.direction,
+                  entryPrice: target.entryPrice,
+                  exitPrice: target.exitPrice ?? liveExit,
+                  recordedAt: Date.now(),
+                }
+          ),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((json: { state?: OtcSelfCorrectionState } | null) => {
+            if (json?.state) {
+              setOtcSelfCorrectState((prev) => {
+                const merged = mergeOtcSelfCorrectionStates(prev, json.state!);
+                saveOtcSelfCorrectionState(merged);
+                return merged;
+              });
+            }
+          })
+          .catch(() => undefined);
+      }
       playCycleSettledAlert(outcome, soundAlerts, targetAsset, lang, voiceAlerts, voiceMarketMode);
     },
     [getLatestLivePrice, asset.displayName, soundAlerts, lang, voiceAlerts, voiceMarketMode]
@@ -4296,7 +4534,7 @@ export default function App() {
                   {t(lang, 'brandName')}
                 </span>
                 <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[9px] font-mono font-extrabold leading-none">
-                  v0.5
+                  v0.5.1
                 </span>
               </div>
               <div className="text-[10.5px] text-emerald-300/80 leading-none mt-0.5 font-mono truncate">
@@ -4372,20 +4610,20 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean Single-Row Top Header */}
-        <header className="h-12 sm:h-14 sticky top-0 z-30 flex items-center justify-between gap-2 px-2.5 sm:px-6 border-b border-emerald-500/20 bg-[#04070b]/95 backdrop-blur-sm overflow-hidden">
-          <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0 shrink">
+        <header className="h-12 sm:h-14 sticky top-0 z-30 flex items-center justify-between gap-2 px-2 sm:px-6 border-b border-emerald-500/20 bg-[#04070b]/95 backdrop-blur-sm overflow-hidden">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0 shrink-0">
             <span className="ab-hacker-dp w-7 h-7 sm:w-8 sm:h-8 shrink-0 inline-block lg:hidden">
               <img
                 src={abHackerDp}
-                alt="AB Bot v0.5"
+                alt="AB Bot v0.5.1"
                 className="w-full h-full object-cover"
               />
             </span>
             <span className="hidden sm:inline font-bold font-display text-slate-100 whitespace-nowrap shrink-0">
               AB Bot by Abubakar
             </span>
-            <span className="ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[9px] sm:text-[10px] font-mono font-extrabold whitespace-nowrap shrink-0">
-              v0.5
+            <span className="hidden sm:inline ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[10px] font-mono font-extrabold whitespace-nowrap shrink-0">
+              v0.5.1
             </span>
             <span className="text-slate-600 hidden md:inline" aria-hidden="true">
               /
@@ -4553,6 +4791,11 @@ export default function App() {
               otcLesson={
                 isStrictOtcActive
                   ? getLatestOtcLessonForSymbol(otcSelfCorrectState, selectedSymbol)
+                  : null
+              }
+              otcLearningSummary={
+                isStrictOtcActive
+                  ? getOtcLearningSummary(otcSelfCorrectState, nowMs)
                   : null
               }
               onOpenNewsAlerts={() => setNewsPanelOpen(true)}

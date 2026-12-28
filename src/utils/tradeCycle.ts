@@ -405,7 +405,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       settledCandleTime: latestCandleTime,
     };
 
-    const cooldownMs = expirySeconds <= 15 ? 550 : expirySeconds <= 30 ? 900 : 1600;
+    const cooldownMs = expirySeconds <= 15 ? 550 : expirySeconds <= 30 ? 900 : 3500;
     return {
       nextState: {
         ...state,
@@ -431,7 +431,7 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
       latestCandleTime > 0 && settledCandleTime > 0 && latestCandleTime > settledCandleTime;
     const cooldownDone = nowMs >= state.nextReadyUntil;
 
-    if (cooldownDone && (newCandleOpened || expirySeconds <= 60 || nowMs >= state.nextReadyUntil + 1500)) {
+    if (cooldownDone && (newCandleOpened || expirySeconds < 60 || nowMs >= state.nextReadyUntil + 1500)) {
       return {
         nextState: {
           ...state,
@@ -623,9 +623,18 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     livePattern.checksPassed >= thresholds.minChecks &&
     livePattern.confidence >= thresholds.minConfidence
   ) {
+    const recentlySettledSameCandle = Boolean(
+      state.lastOutcome &&
+        state.lastOutcome.asset === asset &&
+        state.lastOutcome.expirySeconds === expirySeconds &&
+        state.lastOutcome.direction === livePattern.direction &&
+        ((latestCandleTime > 0 && state.lastOutcome.settledCandleTime === latestCandleTime) ||
+          nowMs - state.lastOutcome.settledAt < Math.max(8_000, Math.min(20_000, expirySeconds * 250)))
+    );
     const waitedEnough =
-      state.phase === 'PRE_ALERT' ||
-      nowMs - state.waitStartedAt >= (expirySeconds <= 30 ? 80 : 120);
+      !recentlySettledSameCandle &&
+      (state.phase === 'PRE_ALERT' ||
+        nowMs - state.waitStartedAt >= (expirySeconds <= 30 ? 80 : 120));
     if (waitedEnough) {
       const pendingSetup: PendingTradeSetup = {
         direction: livePattern.direction,
@@ -850,21 +859,79 @@ export function reconcileActiveTradeCycle(
 
   // Preserve running LOCKED trade on the same asset even if a cold lambda / sync snapshot
   // carries a transient mode/expiry mismatch or stale WAITING phase!
-  if (sameAsset && prev.phase === 'LOCKED' && prev.locked && nowMs < prev.locked.expiresAt) {
-    if (
-      incoming.phase === 'NEXT_READY' &&
-      (incoming.lastOutcome?.id === prev.locked.id ||
-        (incoming.lastOutcome?.asset === prev.locked.asset &&
-          incoming.lastOutcome?.direction === prev.locked.direction &&
-          incoming.lastOutcome?.settledAt >= prev.locked.lockedAt + 1500))
-    ) {
-      return incoming;
+  if (sameAsset && prev.phase === 'LOCKED' && prev.locked) {
+    if (nowMs < prev.locked.expiresAt) {
+      if (
+        incoming.phase === 'NEXT_READY' &&
+        (incoming.lastOutcome?.id === prev.locked.id ||
+          (incoming.lastOutcome?.asset === prev.locked.asset &&
+            incoming.lastOutcome?.direction === prev.locked.direction &&
+            incoming.lastOutcome?.settledAt >= prev.locked.lockedAt + 1500))
+      ) {
+        return incoming;
+      }
+      if (incoming.phase === 'LOCKED' && incoming.locked?.id === prev.locked.id) {
+        // Never allow incoming snapshot to push expiresAt forward beyond local locked expiry + 1s
+        if (incoming.locked.expiresAt > prev.locked.expiresAt + 1000) {
+          return prev;
+        }
+        return incoming;
+      }
+      // Preserve the running LOCKED trade until expiry/TP/SL actually finishes (never let cold lambda stop it!)
+      return prev;
     }
-    if (incoming.phase === 'LOCKED' && incoming.locked?.id === prev.locked.id) {
-      return incoming;
+
+    // prev.locked HAS EXPIRED (nowMs >= prev.locked.expiresAt)!
+    // NEVER allow a stale incoming LOCKED frame (e.g. ~19s remaining from delayed server clock)
+    // to resurrect the same expired trade or jump straight back into another running timer!
+    if (incoming.phase === 'LOCKED' && incoming.locked) {
+      const isSameOrStaleLock =
+        incoming.locked.id === prev.locked.id ||
+        incoming.locked.expiresAt <= nowMs ||
+        incoming.locked.lockedAt <= prev.locked.expiresAt + 1500;
+      if (isSameOrStaleLock) {
+        const cooldownMs = prev.expirySeconds <= 15 ? 550 : prev.expirySeconds <= 30 ? 900 : 3500;
+        return {
+          ...prev,
+          phase: 'NEXT_READY',
+          preAlert: null,
+          pending: null,
+          locked: null,
+          lastOutcome: prev.lastOutcome ?? {
+            id: prev.locked.id,
+            asset: prev.locked.asset,
+            direction: prev.locked.direction,
+            entryPrice: prev.locked.entryPrice,
+            exitPrice: prev.locked.entryPrice,
+            expirySeconds: prev.locked.expirySeconds,
+            outcome: 'TIE',
+            patternName: prev.locked.patternName,
+            patternNameUr: prev.locked.patternNameUr,
+            confidence: prev.locked.confidence,
+            settledAt: nowMs,
+            settledCandleTime: prev.locked.candleTime,
+          },
+          nextReadyUntil: nowMs + cooldownMs,
+        };
+      }
     }
-    // Preserve the running LOCKED trade until expiry/TP/SL actually finishes (never let cold lambda stop it!)
-    return prev;
+  }
+
+  // Reject ANY incoming LOCKED frame that is already expired or resurrects a recently settled trade
+  if (sameAsset && incoming.phase === 'LOCKED' && incoming.locked) {
+    if (incoming.locked.expiresAt <= nowMs) {
+      return prev.phase === 'LOCKED' ? { ...prev, phase: 'WAITING', locked: null } : prev;
+    }
+    if (prev.lastOutcome && prev.lastOutcome.asset === incoming.locked.asset) {
+      const isSameSettled = incoming.locked.id === prev.lastOutcome.id;
+      const lockedTooSoonAfterSettle =
+        incoming.locked.lockedAt <= prev.lastOutcome.settledAt + 4000;
+      const stalePreSettleLock =
+        prev.phase === 'NEXT_READY' && nowMs < prev.nextReadyUntil + 8000;
+      if (isSameSettled || lockedTooSoonAfterSettle || stalePreSettleLock) {
+        return prev;
+      }
+    }
   }
 
   // Protect active GET_READY confirmation check from transient WAITING flicker on serverless cold starts
@@ -889,12 +956,12 @@ export function reconcileActiveTradeCycle(
     return prev;
   }
 
-  // Ignore incoming WAITING overwriting a fresh local NEXT_READY banner still in cooldown
+  // Ignore incoming WAITING/PRE_ALERT overwriting a fresh local NEXT_READY banner still in cooldown
   if (
     sameContext &&
     prev.phase === 'NEXT_READY' &&
     nowMs < prev.nextReadyUntil &&
-    incoming.phase === 'WAITING'
+    (incoming.phase === 'WAITING' || incoming.phase === 'PRE_ALERT')
   ) {
     return prev;
   }
