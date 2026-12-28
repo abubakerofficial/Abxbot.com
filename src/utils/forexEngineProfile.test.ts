@@ -134,10 +134,11 @@ test('evaluateSmartNewsPhase keeps filter OFF outside -5m..+15m, pauses at 6..15
   assert.equal(setupPause.allowNewsLogicTrade, false);
   assert.equal(setupPause.suggestedDirection, 'UP');
 
-  // 3) 1 minute BEFORE release -> active news logic trade UP!
+  // 3) 1 minute BEFORE release -> active news logic trade UP + no fixed SL/TP!
   const oneMinBefore = evaluateSmartNewsPhase(makeIntel(baseNow + 1 * 60_000), baseNow, tech, candles);
   assert.equal(oneMinBefore.phase, 'NEWS_TRADE_ACTIVE');
   assert.equal(oneMinBefore.isWindowActive, true);
+  assert.equal(oneMinBefore.newsSpikeNoSlTp, true);
   assert.equal(oneMinBefore.pauseNormalTrades, false);
   assert.equal(oneMinBefore.allowNewsLogicTrade, true);
   assert.equal(oneMinBefore.suggestedDirection, 'UP');
@@ -146,14 +147,33 @@ test('evaluateSmartNewsPhase keeps filter OFF outside -5m..+15m, pauses at 6..15
   const active = evaluateSmartNewsPhase(makeIntel(baseNow - 3 * 60_000), baseNow, tech, candles);
   assert.equal(active.phase, 'NEWS_TRADE_ACTIVE');
   assert.equal(active.isWindowActive, true);
+  assert.equal(active.newsSpikeNoSlTp, true);
   assert.equal(active.pauseNormalTrades, false);
   assert.equal(active.allowNewsLogicTrade, true);
   assert.equal(active.suggestedDirection, 'UP');
+
+  // 4b) Symmetric DOWN news event -> fires DOWN!
+  const downIntel = makeIntel(baseNow - 2 * 60_000);
+  downIntel.upcomingCalendar![0].eventBias = 'DOWN';
+  downIntel.newsBias = 'DOWN';
+  const downActive = evaluateSmartNewsPhase(downIntel, baseNow, tech, candles, 'DOWN');
+  assert.equal(downActive.phase, 'NEWS_TRADE_ACTIVE');
+  assert.equal(downActive.suggestedDirection, 'DOWN');
+  assert.equal(downActive.newsSpikeNoSlTp, true);
+
+  // 4c) Neutral forecast event -> follows live Brain/psychology direction (UP if Brain UP)
+  const neutralIntel = makeIntel(baseNow - 1 * 60_000);
+  neutralIntel.upcomingCalendar![0].eventBias = 'NEUTRAL';
+  neutralIntel.newsBias = 'NEUTRAL';
+  const brainUp = evaluateSmartNewsPhase(neutralIntel, baseNow, tech, candles, 'UP');
+  assert.equal(brainUp.phase, 'NEWS_TRADE_ACTIVE');
+  assert.equal(brainUp.suggestedDirection, 'UP');
 
   // 5) 8 minutes AFTER release -> auto-resume normal market routine!
   const resumed = evaluateSmartNewsPhase(makeIntel(baseNow - 8 * 60_000), baseNow, tech, candles);
   assert.equal(resumed.phase, 'POST_NEWS_RESUME');
   assert.equal(resumed.isWindowActive, false);
+  assert.equal(resumed.newsSpikeNoSlTp, false);
   assert.equal(resumed.pauseNormalTrades, false);
   assert.equal(resumed.allowNewsLogicTrade, false);
 });

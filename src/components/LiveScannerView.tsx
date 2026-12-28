@@ -2775,7 +2775,38 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                         </span>
                       </div>
 
-                      {/* Exact Margin & Pip Value Row for New Traders */}
+                      {/* Exact Margin & Pip Value Row (or News Spike Mode when inside active news window) */}
+                      {livePattern?.newsPhase?.phase === 'NEWS_TRADE_ACTIVE' ? (
+                        <div
+                          data-testid="news-no-sltp-card"
+                          className="px-2.5 py-2 rounded bg-amber-950/35 border border-amber-500/50 text-[10px] space-y-1 font-sans"
+                        >
+                          <div className="flex items-center justify-between gap-1.5 font-bold text-amber-200">
+                            <span>
+                              {lang === 'ur'
+                                ? 'نیوز سپائک موڈ (فکسڈ مارجن / SL / TP بند)'
+                                : 'News Spike Mode (No Fixed Margin / SL / TP)'}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-mono text-[9px] ${
+                                livePattern.newsPhase.suggestedDirection === 'UP'
+                                  ? 'bg-emerald-500/25 text-emerald-200'
+                                  : livePattern.newsPhase.suggestedDirection === 'DOWN'
+                                    ? 'bg-rose-500/25 text-rose-200'
+                                    : 'bg-slate-700/60 text-slate-200'
+                              }`}
+                            >
+                              {livePattern.newsPhase.suggestedDirection}
+                            </span>
+                          </div>
+                          <div className="text-[9.5px] text-amber-100/90 leading-snug">
+                            {lang === 'ur'
+                              ? 'نیوز کے وقت تیز جھٹکے اور اسپریڈ کی وجہ سے سخت SL/TP فورا ہٹ ہو جاتا ہے، اس لیے فکسڈ مارجن، SL اور TP نہیں لگایا گیا۔ چھوٹا لاٹ استعمال کریں اور سمت پوری ہونے پر مینوئل کلوز کریں۔'
+                              : 'During a news spike, spreads widen fast and tight SL/TP gets hit immediately — fixed Margin, SL & TP are skipped. Use a small lot & close manually when momentum slows.'}
+                          </div>
+                        </div>
+                      ) : (
+                        <>
                       <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 rounded bg-slate-900/90 border border-slate-700/70 text-[10px]">
                         <span className="text-amber-300 font-bold">
                           {lang === 'ur' ? 'مارجن (1:500):' : 'Margin (1:500):'}{' '}
@@ -2899,6 +2930,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                       >
                         {lang === 'ur' ? previewPlan.breakEvenRuleUr : previewPlan.breakEvenRuleEn}
                       </div>
+                        </>
+                      )}
 
                       {livePattern?.projectedMoveEn && (
                         <div

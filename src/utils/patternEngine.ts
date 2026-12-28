@@ -1102,8 +1102,18 @@ export function evaluateLivePattern(
         })
       : undefined;
   // v0.4 Full 16-Concept ICT/SMC Suite + Per-TF Structure (HH/HL/LH/LL) + SLR + Strict Bias Lock
+  const newsBrainDir: 'UP' | 'DOWN' | 'NEUTRAL' =
+    technical.trend === 'UPTREND'
+      ? 'UP'
+      : technical.trend === 'DOWNTREND'
+        ? 'DOWN'
+        : bullScore > bearScore + 4
+          ? 'UP'
+          : bearScore > bullScore + 4
+            ? 'DOWN'
+            : 'NEUTRAL';
   const newsPhase: SmartNewsPhaseReport | undefined = !isOtcMode
-    ? evaluateSmartNewsPhase(effectiveIntel, nowMs, technical, recentCandles)
+    ? evaluateSmartNewsPhase(effectiveIntel, nowMs, technical, recentCandles, newsBrainDir)
     : undefined;
   const inActiveNewsWindow = Boolean(!isOtcMode && newsPhase?.isWindowActive);
   const newsTradeActiveDir =
@@ -2468,16 +2478,28 @@ export function evaluateLivePattern(
     endTimePkt: projectedPktWindow,
   };
   const barWindow = expirySeconds >= 3600 ? '1–2 bars' : '1–3 bars';
-  const targetWindowEn = isUp
-    ? `Target ↑ ${tp1Str} (TP1 ${moveDeltaStr} · ${barWindow} · ${durationWordsEn} · by ${projectedPktWindow})`
-    : `Target ↓ ${tp1Str} (TP1 ${moveDeltaStr} · ${barWindow} · ${durationWordsEn} · by ${projectedPktWindow})`;
-  const targetWindowUr = isUp
-    ? `ٹارگٹ (TP1) اوپر ${tp1Str} (${moveDeltaStr} · ${expiryLabelUr} میں، ${projectedPktWindow} تک)`
-    : `ٹارگٹ (TP1) نیچے ${tp1Str} (${moveDeltaStr} · ${expiryLabelUr} میں، ${projectedPktWindow} تک)`;
-  const projectedMoveEn = `${isUp ? 'Realistic UP TP1' : 'Realistic DOWN TP1'}: ${moveDeltaStr} in ${durationWordsEn} (${projectedPktWindow})`;
-  const projectedMoveUr = `${isUp ? 'متوقع اوپر TP1' : 'متوقع نیچے TP1'}: ${moveDeltaStr} · ${expiryLabelUr} میں (${projectedPktWindow})`;
-  const exitRuleEn = `TAKE ${isUp ? 'UP' : 'DOWN'} · Realistic TP1 ${moveDeltaStr} in ${durationWordsEn} (TP2/TP3 extended runners) — END trade by ${projectedPktWindow}`;
-  const exitRuleUr = `${isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ لیں · محفوظ ٹارگٹ TP1 ${moveDeltaStr} (${expiryLabelUr} / ${projectedPktWindow}) پر بند کریں (TP2/TP3 اضافی ٹارگٹ)`;
+  const targetWindowEn = newsDriven
+    ? `NEWS ${isUp ? 'UP' : 'DOWN'} SPIKE · No fixed tight SL/TP — follow live move (${projectedPktWindow})`
+    : isUp
+      ? `Target ↑ ${tp1Str} (TP1 ${moveDeltaStr} · ${barWindow} · ${durationWordsEn} · by ${projectedPktWindow})`
+      : `Target ↓ ${tp1Str} (TP1 ${moveDeltaStr} · ${barWindow} · ${durationWordsEn} · by ${projectedPktWindow})`;
+  const targetWindowUr = newsDriven
+    ? `نیوز ${isUp ? 'اوپر (UP)' : 'نیچے (DOWN)'} سپائک · فکسڈ SL/TP بند — لائیو موو دیکھ کر مینوئل بند کریں`
+    : isUp
+      ? `ٹارگٹ (TP1) اوپر ${tp1Str} (${moveDeltaStr} · ${expiryLabelUr} میں، ${projectedPktWindow} تک)`
+      : `ٹارگٹ (TP1) نیچے ${tp1Str} (${moveDeltaStr} · ${expiryLabelUr} میں، ${projectedPktWindow} تک)`;
+  const projectedMoveEn = newsDriven
+    ? `NEWS ${isUp ? 'UP' : 'DOWN'} (No Fixed Margin/SL/TP during spike)`
+    : `${isUp ? 'Realistic UP TP1' : 'Realistic DOWN TP1'}: ${moveDeltaStr} in ${durationWordsEn} (${projectedPktWindow})`;
+  const projectedMoveUr = newsDriven
+    ? `نیوز ${isUp ? 'اوپر (UP)' : 'نیچے (DOWN)'} (سپائک میں فکسڈ مارجن/SL/TP نہیں)`
+    : `${isUp ? 'متوقع اوپر TP1' : 'متوقع نیچے TP1'}: ${moveDeltaStr} · ${expiryLabelUr} میں (${projectedPktWindow})`;
+  const exitRuleEn = newsDriven
+    ? `NEWS ${isUp ? 'UP' : 'DOWN'} · No fixed Margin/SL/TP during spike — use small lot & close manually when momentum cools`
+    : `TAKE ${isUp ? 'UP' : 'DOWN'} · Realistic TP1 ${moveDeltaStr} in ${durationWordsEn} (TP2/TP3 extended runners) — END trade by ${projectedPktWindow}`;
+  const exitRuleUr = newsDriven
+    ? `نیوز ${isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ · فکسڈ مارجن، SL اور TP نہیں لگایا گیا — چھوٹا لاٹ رکھیں اور موو پوری ہونے پر مینوئل بند کریں`
+    : `${isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ لیں · محفوظ ٹارگٹ TP1 ${moveDeltaStr} (${expiryLabelUr} / ${projectedPktWindow}) پر بند کریں (TP2/TP3 اضافی ٹارگٹ)`;
 
   const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 10 : 15;
   const dirLabelUr = isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)';
