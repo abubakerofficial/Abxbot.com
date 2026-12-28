@@ -5,8 +5,8 @@ import {
   ClipboardList,
   FileDown,
   Globe,
-  MonitorUp,
   Newspaper,
+  ScanLine,
   X,
 } from 'lucide-react';
 import { FloatingOverlayHUD } from './components/FloatingOverlayHUD';
@@ -128,6 +128,16 @@ import {
   type MarketFilterMode,
   type PairRadarItem,
 } from './utils/pairRadar';
+import {
+  filterRadarItemsForRegion,
+  filterSymbolsForRegion,
+  inferCountryFromTimezone,
+  isSymbolAllowedInRegion,
+  normalizeCountryToRegionCode,
+  pickSafeRegionFallbackSymbol,
+  resolveRegionProfile,
+  type RegionCode,
+} from './utils/regionFilter';
 import {
   buildPickupAlertCopy,
   getNotificationPermissionState,
@@ -344,6 +354,115 @@ export default function App() {
   );
   const otcOnlyMode = marketFilter === 'otc';
   const forexOnlyMode = marketFilter === 'forex';
+  const [regionOverride, setRegionOverride] = useState<'AUTO' | RegionCode>(() => {
+    try {
+      const saved = localStorage.getItem('ab_bot_region_override')?.trim().toUpperCase();
+      if (saved && saved !== 'AUTO') {
+        return normalizeCountryToRegionCode(saved);
+      }
+      return 'AUTO';
+    } catch {
+      return 'AUTO';
+    }
+  });
+  const [detectedGeo, setDetectedGeo] = useState<{
+    countryCode: string | null;
+    city: string | null;
+    source: 'header' | 'ip_api' | 'timezone' | 'private' | 'unknown';
+  }>(() => {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const inferred = inferCountryFromTimezone(tz);
+      if (inferred) return { countryCode: inferred, city: null, source: 'timezone' };
+    } catch {
+      // ignore Intl errors
+    }
+    return { countryCode: null, city: null, source: 'unknown' };
+  });
+
+  const effectiveRegionCode: RegionCode = useMemo(
+    () =>
+      regionOverride !== 'AUTO'
+        ? regionOverride
+        : normalizeCountryToRegionCode(detectedGeo.countryCode),
+    [regionOverride, detectedGeo.countryCode]
+  );
+  const activeRegionProfile = useMemo(
+    () => resolveRegionProfile(effectiveRegionCode),
+    [effectiveRegionCode]
+  );
+
+  const handleChangeRegion = useCallback((next: 'AUTO' | RegionCode) => {
+    setRegionOverride(next);
+    try {
+      if (next === 'AUTO') {
+        localStorage.removeItem('ab_bot_region_override');
+      } else {
+        localStorage.setItem('ab_bot_region_override', next);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const refreshGeoLocation = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/geo', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        countryCode?: string | null;
+        city?: string | null;
+        source?: 'header' | 'ip_api' | 'private' | 'unknown';
+      };
+      if (data.countryCode && (data.source === 'header' || data.source === 'ip_api')) {
+        setDetectedGeo({
+          countryCode: data.countryCode,
+          city: data.city ?? null,
+          source: data.source,
+        });
+        return;
+      }
+      // Preview/local container has a private IP with no proxy geo header — fall back to browser timezone
+      try {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const inferred = inferCountryFromTimezone(tz);
+        if (inferred) {
+          setDetectedGeo({ countryCode: inferred, city: null, source: 'timezone' });
+          return;
+        }
+      } catch {
+        // ignore Intl errors
+      }
+      setDetectedGeo({
+        countryCode: null,
+        city: null,
+        source: data.source ?? 'unknown',
+      });
+    } catch {
+      // keep existing geo state on offline hiccup
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshGeoLocation();
+    const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void refreshGeoLocation();
+    }, 60_000);
+    const onVisible = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void refreshGeoLocation();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [refreshGeoLocation]);
   const [pcWindowMode, setPcWindowMode] = useState<boolean>(loadSavedPcWindow);
   const [selectedSymbol, setSelectedSymbol] = useState<string>(() => {
     const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
@@ -924,10 +1043,28 @@ export default function App() {
     return trades.find((tr) => tr.outcome === 'PROFIT' || tr.outcome === 'LOSS') ?? null;
   }, [trades, selectedSymbol]);
 
-  const effectiveRadarItems = useMemo(
-    () => filterRadarItemsByMode(radarItems, marketFilter),
-    [radarItems, marketFilter]
-  );
+  const effectiveRadarItems = useMemo(() => {
+    const byMode = filterRadarItemsByMode(radarItems, marketFilter);
+    return marketFilter === 'forex'
+      ? filterRadarItemsForRegion(byMode, effectiveRegionCode)
+      : byMode;
+  }, [radarItems, marketFilter, effectiveRegionCode]);
+
+  // Auto-switch off any Forex pair that is locked in the user's detected IP / selected region (e.g. BTC/JPY in Pakistan)
+  useEffect(() => {
+    if (marketFilter !== 'forex') return;
+    if (isSymbolAllowedInRegion(selectedSymbol, effectiveRegionCode)) return;
+    const fallbackSym = pickSafeRegionFallbackSymbol(selectedSymbol, effectiveRegionCode);
+    if (fallbackSym === selectedSymbol) return;
+    const oldName = getAssetBySymbol(selectedSymbol).displayName;
+    const newName = getAssetBySymbol(fallbackSym).displayName;
+    setSelectedSymbol(fallbackSym);
+    setPipNotice(
+      lang === 'ur'
+        ? `${oldName} ${activeRegionProfile.nameUr} میں بند/لاک ہے — خودکار طور پر ${newName} پر شفٹ کر دیا گیا ہے۔`
+        : `${oldName} is locked in ${activeRegionProfile.nameEn} (${activeRegionProfile.code}) — switched to ${newName}.`
+    );
+  }, [marketFilter, selectedSymbol, effectiveRegionCode, activeRegionProfile, lang]);
 
   const singleFocusTradeLocked = Boolean(
     anyActiveUserTrade || tradeCycle.phase === 'LOCKED' || tradeCycle.phase === 'GET_READY'
@@ -1702,7 +1839,7 @@ export default function App() {
       try {
         const reqStartedAt = Date.now();
         const resp = await fetch(
-          `/api/market/sync?symbol=${encodeURIComponent(selectedSymbol)}&timeframe=${encodeURIComponent(timeframe)}&expiry=${effectiveExpirySeconds}&marketFilter=${marketFilter}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
+          `/api/market/sync?symbol=${encodeURIComponent(selectedSymbol)}&timeframe=${encodeURIComponent(timeframe)}&expiry=${effectiveExpirySeconds}&marketFilter=${marketFilter}&otcOnly=${otcOnlyMode ? '1' : '0'}&region=${encodeURIComponent(effectiveRegionCode)}`,
           { credentials: 'same-origin' }
         );
         if (resp.status === 429) {
@@ -1792,7 +1929,12 @@ export default function App() {
         }
         if (Array.isArray(snap.radarItems) && snap.radarItems.length > 0) {
           const sorted = sortRadarItemsOtcFirst(snap.radarItems);
-          setRadarItems(filterRadarItemsByMode(sorted, marketFilter));
+          const filtered = filterRadarItemsByMode(sorted, marketFilter);
+          setRadarItems(
+            marketFilter === 'forex'
+              ? filterRadarItemsForRegion(filtered, effectiveRegionCode)
+              : filtered
+          );
         }
 
         if (snap.otcLearning) {
@@ -2091,6 +2233,7 @@ export default function App() {
     isFastOtcMode,
     marketFilter,
     otcOnlyMode,
+    effectiveRegionCode,
     autoScan,
     hasOpenPositionOnPair,
     activeView,
@@ -2914,7 +3057,7 @@ export default function App() {
       if (Date.now() < syncBackoffUntilRef.current) return;
       try {
         const resp = await fetch(
-          `/api/market/otc-radar?timeframe=${encodeURIComponent(timeframe)}&expiry=${effectiveExpirySeconds}&marketFilter=${marketFilter}&otcOnly=${otcOnlyMode ? '1' : '0'}`,
+          `/api/market/otc-radar?timeframe=${encodeURIComponent(timeframe)}&expiry=${effectiveExpirySeconds}&marketFilter=${marketFilter}&otcOnly=${otcOnlyMode ? '1' : '0'}&region=${encodeURIComponent(effectiveRegionCode)}`,
           { credentials: 'same-origin' }
         );
         if (resp.status === 429) {
@@ -2929,7 +3072,12 @@ export default function App() {
           if (parsed.ok && Array.isArray(parsed.data.items) && parsed.data.items.length > 0) {
             if (!cancelled) {
               const sorted = sortRadarItemsOtcFirst(parsed.data.items);
-              setRadarItems(filterRadarItemsByMode(sorted, marketFilter));
+              const filtered = filterRadarItemsByMode(sorted, marketFilter);
+              setRadarItems(
+                marketFilter === 'forex'
+                  ? filterRadarItemsForRegion(filtered, effectiveRegionCode)
+                  : filtered
+              );
             }
             return;
           }
@@ -2945,12 +3093,17 @@ export default function App() {
         marketFilter === 'otc'
           ? ALL_OTC_SYMBOLS
           : marketFilter === 'forex'
-            ? ALL_FOREX_SYMBOLS
+            ? filterSymbolsForRegion(ALL_FOREX_SYMBOLS, effectiveRegionCode)
             : undefined
       );
       if (!cancelled && items.length > 0) {
         const sorted = sortRadarItemsOtcFirst(items);
-        setRadarItems(filterRadarItemsByMode(sorted, marketFilter));
+        const filtered = filterRadarItemsByMode(sorted, marketFilter);
+        setRadarItems(
+          marketFilter === 'forex'
+            ? filterRadarItemsForRegion(filtered, effectiveRegionCode)
+            : filtered
+        );
       }
     };
     const pollMs = isWaitingForSetup ? 12_000 : 18_000;
@@ -2984,6 +3137,7 @@ export default function App() {
     isWaitingForSetup,
     marketFilter,
     otcOnlyMode,
+    effectiveRegionCode,
   ]);
 
   // Auto-settle active binary trades on expiry OR Forex BUY/SELL trades with TP1 Break-Even Profit-Lock + TP2 Runner
@@ -4496,7 +4650,7 @@ export default function App() {
       id: 'quotex',
       label: t(lang, 'navQuotex'),
       mobileLabel: t(lang, 'mobileNavQuotex'),
-      icon: <MonitorUp className="w-4 h-4" />,
+      icon: <ScanLine className="w-4 h-4" />,
     },
     {
       id: 'journal',
@@ -4800,6 +4954,13 @@ export default function App() {
               }
               onOpenNewsAlerts={() => setNewsPanelOpen(true)}
               onOpenQuotexScan={() => setActiveView('quotex')}
+              regionCode={effectiveRegionCode}
+              regionProfile={activeRegionProfile}
+              regionOverride={regionOverride}
+              geoSource={detectedGeo.source}
+              geoCity={detectedGeo.city}
+              onChangeRegion={handleChangeRegion}
+              onRefreshGeo={() => void refreshGeoLocation()}
             />
           )}
 

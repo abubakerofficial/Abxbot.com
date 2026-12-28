@@ -25,6 +25,12 @@ import {
   getSharedOtcLearningSnapshot,
   recordSharedOtcOutcome,
 } from './src/utils/serverOtcLearning.ts';
+import {
+  filterRadarItemsForRegion,
+  isValidRegionParam,
+  normalizeCountryToRegionCode,
+} from './src/utils/regionFilter.ts';
+import { detectRequestGeo, getHeaderCountryCode } from './src/utils/serverGeo.ts';
 import { getCanonicalSyncSnapshot } from './src/utils/serverSync.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -63,6 +69,13 @@ async function startServer() {
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
     res.json({ version: SERVER_APP_VERSION, buildId: SERVER_BOOT_BUILD_ID });
+  });
+
+  app.get('/api/geo', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    const result = await detectRequestGeo(req);
+    res.json(result);
   });
 
   app.get('/api/otc/self-correct', (_req, res) => {
@@ -115,8 +128,24 @@ async function startServer() {
     const tf: Timeframe = ALLOWED_INTERVALS.has(rawTf) ? (rawTf as Timeframe) : '1m';
     const expiry = Number.isFinite(rawExpiry) ? Math.min(86400, Math.max(5, Math.floor(rawExpiry))) : 60;
 
+    const rawRegion = String(req.query.region ?? '').trim().toUpperCase();
+    const regionCode =
+      isValidRegionParam(rawRegion)
+        ? normalizeCountryToRegionCode(rawRegion)
+        : normalizeCountryToRegionCode(getHeaderCountryCode(req));
+
     const snapshot = await getCanonicalSyncSnapshot(rawSymbol, tf, expiry, marketFilter);
-    res.json(snapshot);
+    if (marketFilter === 'forex' && regionCode !== 'GLOBAL') {
+      const filteredRadar = filterRadarItemsForRegion(snapshot.radarItems, regionCode);
+      res.json({
+        ...snapshot,
+        radarItems: filteredRadar,
+        radarForexCount: filteredRadar.length,
+        regionCode,
+      });
+      return;
+    }
+    res.json({ ...snapshot, regionCode });
   });
 
   app.get('/api/market/candles', async (req, res) => {
@@ -289,8 +318,24 @@ async function startServer() {
           ? 'otc'
           : 'all';
 
+    const rawRegion = String(req.query.region ?? '').trim().toUpperCase();
+    const regionCode =
+      isValidRegionParam(rawRegion)
+        ? normalizeCountryToRegionCode(rawRegion)
+        : normalizeCountryToRegionCode(getHeaderCountryCode(req));
+
     const snapshot = await getBackendOtcRadarSnapshot(tf, expiry, marketFilter);
-    res.json(snapshot);
+    if (marketFilter === 'forex' && regionCode !== 'GLOBAL') {
+      const filteredItems = filterRadarItemsForRegion(snapshot.items, regionCode);
+      res.json({
+        ...snapshot,
+        items: filteredItems,
+        forexCount: filteredItems.length,
+        regionCode,
+      });
+      return;
+    }
+    res.json({ ...snapshot, regionCode });
   });
 
   app.get('/api/market/mtf', async (req, res) => {

@@ -4,6 +4,8 @@ import {
   ArrowUpRight,
   CheckCircle2,
   ExternalLink,
+  Globe,
+  RefreshCw,
   Search,
   TrendingDown,
   TrendingUp,
@@ -39,6 +41,14 @@ import {
 } from '../utils/pairRadar';
 import type { LivePatternReadout } from '../utils/patternEngine';
 import { timeframeToSeconds } from '../utils/patternEngine';
+import {
+  REGION_SELECTOR_OPTIONS,
+  filterRadarItemsForRegion,
+  isSymbolAllowedInRegion,
+  resolveRegionProfile,
+  type RegionCode,
+  type RegionProfile,
+} from '../utils/regionFilter';
 import { buildChartBlueprint } from '../utils/chartBlueprint';
 import { evaluateNewsReactionStatus } from '../utils/goldNewsEngine';
 import { getGlobalMarketSession } from '../utils/marketSessions';
@@ -99,6 +109,13 @@ interface LiveScannerViewProps {
   } | null;
   onOpenNewsAlerts?: () => void;
   onOpenQuotexScan?: () => void;
+  regionCode?: RegionCode;
+  regionProfile?: RegionProfile;
+  regionOverride?: 'AUTO' | RegionCode;
+  geoSource?: 'header' | 'ip_api' | 'timezone' | 'private' | 'unknown';
+  geoCity?: string | null;
+  onChangeRegion?: (region: 'AUTO' | RegionCode) => void;
+  onRefreshGeo?: () => void;
 }
 
 const BINARY_TIMEFRAMES: Timeframe[] = ['1m', '2m', '5m'];
@@ -189,6 +206,13 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   otcLesson,
   otcLearningSummary,
   onOpenNewsAlerts,
+  regionCode = 'GLOBAL',
+  regionProfile,
+  regionOverride = 'AUTO',
+  geoSource = 'unknown',
+  geoCity = null,
+  onChangeRegion,
+  onRefreshGeo,
 }) => {
   const [showEMA, setShowEMA] = useState(true);
   const [showBollinger, setShowBollinger] = useState(true);
@@ -300,6 +324,22 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
     [asset.symbol, feedSource, candles, livePattern?.confidence]
   );
 
+  const activeRegionProfile = useMemo(
+    () => regionProfile ?? resolveRegionProfile(regionCode),
+    [regionProfile, regionCode]
+  );
+
+  const lockedForexCount = useMemo(() => {
+    if (effectiveFilter !== 'forex') return 0;
+    return QUOTEX_ASSETS.filter(
+      (item) =>
+        item.symbol !== 'BTCXAU' &&
+        !isRemovedPairSymbol(item.symbol) &&
+        isForexSymbol(item.symbol) &&
+        !isSymbolAllowedInRegion(item.symbol, regionCode)
+    ).length;
+  }, [effectiveFilter, regionCode]);
+
   const baseAssets = useMemo(() => {
     const clean = QUOTEX_ASSETS.filter(
       (item) => item.symbol !== 'BTCXAU' && item.symbol !== 'BTCXAU_OTC' && !isRemovedPairSymbol(item.symbol)
@@ -308,15 +348,19 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
       return clean.filter((item) => isOtcSymbol(item.symbol));
     }
     if (effectiveFilter === 'forex') {
-      return clean.filter((item) => isForexSymbol(item.symbol));
+      return clean.filter(
+        (item) => isForexSymbol(item.symbol) && isSymbolAllowedInRegion(item.symbol, regionCode)
+      );
     }
     return clean;
-  }, [effectiveFilter]);
+  }, [effectiveFilter, regionCode]);
 
-  const poolRadar = useMemo(
-    () => filterRadarItemsByMode(radarItems, effectiveFilter),
-    [radarItems, effectiveFilter]
-  );
+  const poolRadar = useMemo(() => {
+    const byMode = filterRadarItemsByMode(radarItems, effectiveFilter);
+    return effectiveFilter === 'forex'
+      ? filterRadarItemsForRegion(byMode, regionCode)
+      : byMode;
+  }, [radarItems, effectiveFilter, regionCode]);
 
   const visibleRadarItems = useMemo(() => {
     const filtered =
@@ -667,32 +711,121 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
 
       {/* Always-available Quick Gold, BTC/USD & Major Forex/OTC Strip */}
       {isForexMode ? (
-        <div
-          data-testid="forex-featured-strip"
-          aria-label="Featured Live Gold BTC and Forex Markets"
-          className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto pb-0.5"
-        >
-          <span className="text-[9.5px] sm:text-[11px] font-mono font-semibold text-amber-300 uppercase tracking-wider shrink-0">
-            {lang === 'ur' ? 'مارکیٹس:' : 'Markets:'}
-          </span>
-          {FOREX_FEATURED_QUICK_MARKETS.map((mkt) => {
-            const isActive = asset.symbol === mkt.symbol;
-            return (
-              <button
-                key={mkt.symbol}
-                type="button"
-                data-testid={`quick-market-${mkt.symbol}`}
-                onClick={() => onSelectAsset(mkt.symbol)}
-                className={`px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded sm:rounded-lg border text-[10px] sm:text-xs font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 leading-tight ${
-                  isActive
-                    ? 'bg-amber-500/20 border-amber-400/75 text-amber-200'
-                    : 'bg-[#101726] border-slate-700/80 text-slate-200 hover:bg-slate-800'
-                }`}
-              >
-                {mkt.label}
-              </button>
-            );
-          })}
+        <div className="space-y-1.5">
+          <div
+            data-testid="forex-region-strip"
+            className="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 rounded-md border border-cyan-500/30 bg-cyan-950/20 text-[10px] sm:text-[11px] font-mono"
+          >
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <Globe className="w-3 h-3 text-cyan-300 shrink-0" />
+              <span className="font-bold text-cyan-200 whitespace-nowrap">
+                {activeRegionProfile.flag} ·{' '}
+                {lang === 'ur' ? activeRegionProfile.nameUr : activeRegionProfile.nameEn}
+                {geoCity ? ` (${geoCity})` : ''}
+              </span>
+              <span className="text-slate-500" aria-hidden="true">·</span>
+              <span className="text-emerald-300 whitespace-nowrap">
+                {baseAssets.length} {lang === 'ur' ? 'اوپن' : 'open'}
+              </span>
+              {lockedForexCount > 0 && (
+                <>
+                  <span className="text-slate-500" aria-hidden="true">·</span>
+                  <span className="text-amber-300 whitespace-nowrap">
+                    {lockedForexCount} {lang === 'ur' ? 'لاک/بند' : 'locked'}
+                  </span>
+                </>
+              )}
+              <span className="hidden sm:inline text-slate-400 truncate max-w-[320px]">
+                ·{' '}
+                {regionOverride === 'AUTO'
+                  ? geoSource === 'header' || geoSource === 'ip_api'
+                    ? lang === 'ur'
+                      ? 'آٹو IP ڈیٹیکٹ'
+                      : 'Auto IP'
+                    : geoSource === 'timezone'
+                      ? lang === 'ur'
+                        ? 'ٹائم زون فال بیک'
+                        : 'Timezone est.'
+                      : lang === 'ur'
+                        ? 'آٹو'
+                        : 'Auto'
+                  : lang === 'ur'
+                    ? 'مینول'
+                    : 'Manual'}
+                {' — '}
+                {lang === 'ur' ? activeRegionProfile.noteUr : activeRegionProfile.noteEn}
+              </span>
+            </div>
+            {onChangeRegion && (
+              <div className="flex items-center gap-1 shrink-0">
+                <label className="sr-only" htmlFor="forex-region-select">
+                  {lang === 'ur' ? 'ملک / IP ریجن منتخب کریں' : 'Select Country or Auto IP Region'}
+                </label>
+                <select
+                  id="forex-region-select"
+                  data-testid="forex-region-select"
+                  value={regionOverride}
+                  onChange={(e) => onChangeRegion(e.target.value as 'AUTO' | RegionCode)}
+                  className="h-6 px-1.5 bg-[#0b131e] border border-cyan-500/40 rounded text-[10px] font-mono font-semibold text-cyan-100 focus:outline-none focus:ring-1 focus:ring-cyan-400 cursor-pointer"
+                >
+                  {REGION_SELECTOR_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value} className="bg-[#0b131e] text-slate-100">
+                      {lang === 'ur' ? opt.labelUr : opt.labelEn}
+                    </option>
+                  ))}
+                </select>
+                {onRefreshGeo && (
+                  <button
+                    type="button"
+                    data-testid="forex-region-refresh-btn"
+                    onClick={onRefreshGeo}
+                    title={lang === 'ur' ? 'IP لوکیشن دوبارہ چیک کریں' : 'Re-detect IP location'}
+                    aria-label="Re-detect IP location"
+                    className="h-6 w-6 inline-flex items-center justify-center rounded border border-cyan-500/40 bg-[#0b131e] hover:bg-cyan-950/60 text-cyan-200 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          <div
+            data-testid="forex-featured-strip"
+            aria-label="Featured Live Gold BTC and Forex Markets"
+            className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto pb-0.5"
+          >
+            <span className="text-[9.5px] sm:text-[11px] font-mono font-semibold text-amber-300 uppercase tracking-wider shrink-0">
+              {lang === 'ur' ? 'مارکیٹس:' : 'Markets:'}
+            </span>
+            {(() => {
+              const list =
+                regionCode === 'JP'
+                  ? [{ symbol: 'BTCJPY', label: 'BTC/JPY' }, { symbol: 'JP225', label: 'JP225' }, ...FOREX_FEATURED_QUICK_MARKETS]
+                  : regionCode === 'GB'
+                    ? [{ symbol: 'UK100', label: 'UK100' }, ...FOREX_FEATURED_QUICK_MARKETS]
+                    : FOREX_FEATURED_QUICK_MARKETS;
+              return list
+                .filter((mkt) => isSymbolAllowedInRegion(mkt.symbol, regionCode))
+                .map((mkt) => {
+                  const isActive = asset.symbol === mkt.symbol;
+                  return (
+                    <button
+                      key={mkt.symbol}
+                      type="button"
+                      data-testid={`quick-market-${mkt.symbol}`}
+                      onClick={() => onSelectAsset(mkt.symbol)}
+                      className={`px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded sm:rounded-lg border text-[10px] sm:text-xs font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 leading-tight ${
+                        isActive
+                          ? 'bg-amber-500/20 border-amber-400/75 text-amber-200'
+                          : 'bg-[#101726] border-slate-700/80 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      {mkt.label}
+                    </button>
+                  );
+                });
+            })()}
+          </div>
         </div>
       ) : (
         <div
