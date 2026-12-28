@@ -1256,8 +1256,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                             ? 'نیا نقشہ'
                             : 'NEW PLAN'
                           : lang === 'ur'
-                            ? `لاک · ${timeframe.toUpperCase()}`
-                            : `LOCKED · ${timeframe.toUpperCase()}`}
+                            ? `نقشہ سیٹ · AI آن (${timeframe.toUpperCase()})`
+                            : `PLAN FIXED · AI LIVE (${timeframe.toUpperCase()})`}
                       </span>
                     </span>
                   )}
@@ -1292,6 +1292,75 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                   </span>
                 </div>
               </div>
+              {/* Always-Live AI Follow-Along Strip (NEVER freezes even when the trade plan is locked!) */}
+              {isForexMode && (() => {
+                const liveDir: 'UP' | 'DOWN' | 'WAIT' =
+                  livePattern?.confirmed && (livePattern.direction === 'UP' || livePattern.direction === 'DOWN')
+                    ? livePattern.direction
+                    : livePattern?.corePillars?.direction === 'UP' || livePattern?.corePillars?.direction === 'DOWN'
+                      ? livePattern.corePillars.direction
+                      : technical.trend === 'UPTREND'
+                        ? 'UP'
+                        : technical.trend === 'DOWNTREND'
+                          ? 'DOWN'
+                          : 'WAIT';
+                const planDir = chartBlueprint.plan.direction;
+                const liveOpposesPlan =
+                  (planDir === 'UP' && liveDir === 'DOWN') ||
+                  (planDir === 'DOWN' && liveDir === 'UP');
+                const liveDelta = livePrice - chartBlueprint.plan.entryPrice;
+                const deltaSign = liveDelta >= 0 ? '+' : '';
+                const livePillars = livePattern?.corePillars;
+                const liveTextEn = liveOpposesPlan
+                  ? `ALERT: Live AI turned ${liveDir} opposite to your ${planDir} plan — watch carefully`
+                  : livePattern?.reasonEn || livePillars?.summaryEn || `Live trend ${technical.trend}`;
+                const liveTextUr = liveOpposesPlan
+                  ? `الرٹ: لائیو AI اب ${liveDir === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'} بتا رہا ہے (آپ کی ${planDir === 'UP' ? 'BUY' : 'SELL'} کے مخالف) — دھیان رکھیں`
+                  : livePattern?.reasonUr || livePillars?.summaryUr || `لائیو ٹرینڈ: ${technical.trend}`;
+                return (
+                  <div
+                    data-testid="live-ai-pulse-strip"
+                    className={`flex flex-wrap items-center justify-between gap-2 px-2 py-1 rounded-[4px] border text-[10px] ${
+                      liveOpposesPlan
+                        ? 'bg-rose-950/45 border-rose-500/60 text-rose-100'
+                        : liveDir === 'UP'
+                          ? 'bg-emerald-950/35 border-emerald-500/45 text-emerald-100'
+                          : liveDir === 'DOWN'
+                            ? 'bg-rose-950/30 border-rose-500/40 text-rose-100'
+                            : 'bg-slate-900/70 border-slate-700/70 text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                      <span className="inline-block w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse shrink-0" />
+                      <span className="font-mono font-extrabold text-cyan-200 shrink-0">
+                        {lang === 'ur' ? 'لائیو AI:' : 'LIVE AI:'}
+                      </span>
+                      <span
+                        className={`px-1 py-0.2 rounded font-mono font-extrabold text-[9.5px] shrink-0 ${
+                          liveDir === 'UP'
+                            ? 'bg-emerald-500/25 text-emerald-200'
+                            : liveDir === 'DOWN'
+                              ? 'bg-rose-500/25 text-rose-200'
+                              : 'bg-slate-700/60 text-slate-200'
+                        }`}
+                      >
+                        {liveDir === 'UP' ? '▲ UP' : liveDir === 'DOWN' ? '▼ DOWN' : '• SCAN'}
+                        {livePattern?.confidence ? ` ${livePattern.confidence}%` : ''}
+                      </span>
+                      <span className={`truncate opacity-95 ${lang === 'ur' ? 'urdu-text' : ''}`}>
+                        {lang === 'ur' ? liveTextUr : liveTextEn}
+                      </span>
+                    </div>
+                    <span className="font-mono tabular-nums text-[9.5px] shrink-0 text-slate-300">
+                      {lang === 'ur' ? 'اب:' : 'Now:'}{' '}
+                      <b className="text-white">{formatPrice(livePrice, asset.decimals)}</b>{' '}
+                      <span className={liveDelta >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                        ({deltaSign}{liveDelta.toFixed(Math.min(asset.decimals, 3))})
+                      </span>
+                    </span>
+                  </div>
+                );
+              })()}
               <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 min-w-0">
                   <span className={`text-slate-300 ${lang === 'ur' ? 'urdu-text' : ''}`}>

@@ -2465,6 +2465,34 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                             ? livePattern?.reasonUr
                             : livePattern?.reasonEn}
                 </p>
+                {forexOnlyMode && tradeCycle.phase === 'LOCKED' && tradeCycle.locked && livePattern && (
+                  <p
+                    data-testid="top-live-ai-follow"
+                    dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                    className={`text-[11px] font-medium flex flex-wrap items-center gap-1.5 ${
+                      livePattern.direction !== 'SKIP' && livePattern.direction !== tradeCycle.locked.direction
+                        ? 'text-rose-300'
+                        : 'text-cyan-300'
+                    } ${lang === 'ur' ? 'urdu-text' : ''}`}
+                  >
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse shrink-0" />
+                    <strong className="font-mono">
+                      {lang === 'ur' ? 'لائیو مارکیٹ AI:' : 'LIVE AI:'}{' '}
+                      {livePattern.direction === 'UP'
+                        ? '▲ UP'
+                        : livePattern.direction === 'DOWN'
+                          ? '▼ DOWN'
+                          : livePattern.corePillars?.direction === 'UP'
+                            ? '▲ UP (LEAN)'
+                            : livePattern.corePillars?.direction === 'DOWN'
+                              ? '▼ DOWN (LEAN)'
+                              : '• SCAN'}
+                    </strong>
+                    <span>
+                      {lang === 'ur' ? livePattern.reasonUr : livePattern.reasonEn}
+                    </span>
+                  </p>
+                )}
                 {(activeNextCandleUr || activeNextCandleEn) && tradeCycle.phase !== 'NEXT_READY' && (
                   <p
                     data-testid="candlestick-book-forecast"
