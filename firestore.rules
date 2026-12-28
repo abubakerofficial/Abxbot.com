@@ -1,0 +1,295 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidKeyHash(id) {
+      return id is string
+        && id.size() == 64
+        && id.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidDeviceId(id) {
+      return id is string
+        && id.size() >= 8
+        && id.size() <= 64
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDeviceList(arr, maxDevices) {
+      return arr is list
+        && arr.size() <= maxDevices
+        && arr.size() <= 5
+        && (arr.size() == 0 || isValidDeviceId(arr[0]))
+        && (arr.size() < 2 || isValidDeviceId(arr[1]))
+        && (arr.size() < 3 || isValidDeviceId(arr[2]))
+        && (arr.size() < 4 || isValidDeviceId(arr[3]))
+        && (arr.size() < 5 || isValidDeviceId(arr[4]));
+    }
+
+    function isBootstrapAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'abubakericloud777@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (
+          isSignedIn()
+          && request.auth.token.email_verified == true
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidLicenseKey(data, keyHash) {
+      return data.keys().hasAll([
+          'keyHash',
+          'durationMs',
+          'durationLabel',
+          'status',
+          'maxDevices',
+          'deviceIds',
+          'ownerUid',
+          'createdAt',
+          'activatedAt',
+          'expiresAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'keyHash',
+          'durationMs',
+          'durationLabel',
+          'status',
+          'maxDevices',
+          'deviceIds',
+          'ownerUid',
+          'createdAt',
+          'activatedAt',
+          'expiresAt',
+          'updatedAt'
+        ])
+        && data.keyHash is string
+        && data.keyHash == keyHash
+        && isValidKeyHash(data.keyHash)
+        && data.durationMs is int
+        && data.durationMs >= 60000
+        && data.durationMs <= 31536000000
+        && data.durationLabel is string
+        && data.durationLabel.size() >= 1
+        && data.durationLabel.size() <= 32
+        && data.durationLabel.matches('^[a-zA-Z0-9 _\\-]+$')
+        && data.status in ['UNUSED', 'ACTIVE', 'REVOKED', 'EXPIRED']
+        && data.maxDevices is int
+        && data.maxDevices >= 1
+        && data.maxDevices <= 5
+        && isValidDeviceList(data.deviceIds, data.maxDevices)
+        && data.ownerUid is string
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && (data.activatedAt == null || data.activatedAt is timestamp)
+        && (data.expiresAt == null || data.expiresAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isFirstActivation() {
+      return existing().status == 'UNUSED'
+        && incoming().status == 'ACTIVE'
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'activatedAt',
+          'expiresAt',
+          'deviceIds',
+          'updatedAt'
+        ])
+        && incoming().activatedAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().expiresAt is timestamp
+        && incoming().expiresAt > request.time
+        && incoming().expiresAt <= request.time + duration.value(existing().durationMs + 60000, 'ms')
+        && existing().deviceIds.size() == 0
+        && incoming().deviceIds.size() == 1
+        && incoming().keyHash == existing().keyHash
+        && incoming().durationMs == existing().durationMs
+        && incoming().durationLabel == existing().durationLabel
+        && incoming().maxDevices == existing().maxDevices
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt;
+    }
+
+    function isBindAdditionalDevice() {
+      return existing().status == 'ACTIVE'
+        && incoming().status == 'ACTIVE'
+        && existing().expiresAt is timestamp
+        && request.time < existing().expiresAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['deviceIds', 'updatedAt'])
+        && incoming().updatedAt == request.time
+        && incoming().deviceIds.size() == existing().deviceIds.size() + 1
+        && incoming().deviceIds.size() <= existing().maxDevices
+        && incoming().deviceIds.hasAll(existing().deviceIds);
+    }
+
+    function isValidAdminLicenseRecord(data, keyHash) {
+      return data.keys().hasAll([
+          'keyHash',
+          'keyCode',
+          'label',
+          'durationMs',
+          'durationLabel',
+          'maxDevices',
+          'status',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'keyHash',
+          'keyCode',
+          'label',
+          'durationMs',
+          'durationLabel',
+          'maxDevices',
+          'status',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keyHash is string
+        && data.keyHash == keyHash
+        && isValidKeyHash(data.keyHash)
+        && data.keyCode is string
+        && data.keyCode.size() >= 8
+        && data.keyCode.size() <= 40
+        && data.keyCode.matches('^AB-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$')
+        && data.label is string
+        && data.label.size() <= 80
+        && data.durationMs is int
+        && data.durationMs >= 60000
+        && data.durationMs <= 31536000000
+        && data.durationLabel is string
+        && data.durationLabel.size() >= 1
+        && data.durationLabel.size() <= 32
+        && data.durationLabel.matches('^[a-zA-Z0-9 _\\-]+$')
+        && data.maxDevices is int
+        && data.maxDevices >= 1
+        && data.maxDevices <= 5
+        && data.status in ['UNUSED', 'ACTIVE', 'REVOKED', 'EXPIRED']
+        && data.ownerUid is string
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data, adminUid) {
+      return data.keys().hasAll(['uid', 'note', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'note', 'createdAt'])
+        && data.uid is string
+        && data.uid == adminUid
+        && isValidId(data.uid)
+        && data.note is string
+        && data.note.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    // Enforcement docs: exact SHA-256 hash ID single-doc get only; NO public list enumeration
+    match /licenseKeys/{keyHash} {
+      allow get: if isValidKeyHash(keyHash);
+      allow list: if isAdmin();
+
+      allow create: if isValidKeyHash(keyHash)
+        && isValidLicenseKey(incoming(), keyHash)
+        && isAdmin()
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'UNUSED'
+        && incoming().activatedAt == null
+        && incoming().expiresAt == null
+        && incoming().deviceIds.size() == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidKeyHash(keyHash)
+        && isValidLicenseKey(incoming(), keyHash)
+        && (
+          (
+            isAdmin()
+            && incoming().keyHash == existing().keyHash
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+          )
+          || isFirstActivation()
+          || isBindAdditionalDevice()
+        );
+
+      allow delete: if isValidKeyHash(keyHash) && isAdmin();
+    }
+
+    // Admin-only readable key codes and customer labels (Split Collection PII/Secret isolation)
+    match /adminLicenseRecords/{keyHash} {
+      allow get: if isValidKeyHash(keyHash) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidKeyHash(keyHash)
+        && isValidAdminLicenseRecord(incoming(), keyHash)
+        && isAdmin()
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/licenseKeys/$(keyHash));
+
+      allow update: if isValidKeyHash(keyHash)
+        && isValidAdminLicenseRecord(incoming(), keyHash)
+        && isAdmin()
+        && incoming().keyHash == existing().keyHash
+        && incoming().keyCode == existing().keyCode
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'label',
+          'status',
+          'maxDevices',
+          'durationMs',
+          'durationLabel',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidKeyHash(keyHash) && isAdmin();
+    }
+
+    // Admin allowlist managed strictly by the verified bootstrap admin
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isBootstrapAdmin() || (isSignedIn() && request.auth.uid == adminUid));
+      allow list: if isBootstrapAdmin();
+      allow create: if isValidId(adminUid)
+        && isValidAdminUser(incoming(), adminUid)
+        && isBootstrapAdmin()
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(adminUid) && isBootstrapAdmin();
+    }
+  }
+}

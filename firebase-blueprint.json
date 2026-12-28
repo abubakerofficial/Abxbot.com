@@ -1,0 +1,198 @@
+{
+  "entities": {
+    "LicenseKey": {
+      "title": "LicenseKey",
+      "description": "Publicly-addressable (by SHA-256 hash ID only, never listable) license activation document with zero PII. Enforces server-verified activation timestamp, expiry ceiling, status, and bounded device binding.",
+      "type": "object",
+      "properties": {
+        "keyHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 hex digest of the normalized license key; must match document ID."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Allowed access duration in milliseconds once activated (60000 to 31536000000)."
+        },
+        "durationLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9 _\\-]+$",
+          "description": "Human-readable duration badge (e.g., 1h, 12h, 24h, 7d, 15d, 30d)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["UNUSED", "ACTIVE", "REVOKED", "EXPIRED"],
+          "description": "Lifecycle state of the license key."
+        },
+        "maxDevices": {
+          "type": "integer",
+          "description": "Maximum number of concurrent device IDs allowed to bind to this key (1 to 5)."
+        },
+        "deviceIds": {
+          "type": "array",
+          "description": "Bounded list of anonymous random device IDs (max 5 items) bound to this key."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who generated this key."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the key was created."
+        },
+        "activatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on first activation (null while UNUSED)."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp locked on first activation (null while UNUSED)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "keyHash",
+        "durationMs",
+        "durationLabel",
+        "status",
+        "maxDevices",
+        "deviceIds",
+        "ownerUid",
+        "createdAt",
+        "activatedAt",
+        "expiresAt",
+        "updatedAt"
+      ]
+    },
+    "AdminLicenseRecord": {
+      "title": "AdminLicenseRecord",
+      "description": "Admin-only private metadata record mirroring a LicenseKey, holding the readable key code and customer label/notes. Strictly restricted to verified Admin users.",
+      "type": "object",
+      "properties": {
+        "keyHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 hex digest matching the linked licenseKeys document."
+        },
+        "keyCode": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 40,
+          "pattern": "^AB-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$",
+          "description": "Human-readable license key given to the customer."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Optional customer name or note for the admin."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Duration in milliseconds matching the linked licenseKeys doc."
+        },
+        "durationLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9 _\\-]+$",
+          "description": "Human-readable duration badge."
+        },
+        "maxDevices": {
+          "type": "integer",
+          "description": "Maximum allowed devices (1 to 5)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["UNUSED", "ACTIVE", "REVOKED", "EXPIRED"],
+          "description": "Cached admin status mirror."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who generated this key."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "keyHash",
+        "keyCode",
+        "label",
+        "durationMs",
+        "durationLabel",
+        "maxDevices",
+        "status",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Allowlisted admin UID record for optional additional admins beyond the verified bootstrap admin email.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the admin."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Short label for this admin account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when added."
+        }
+      },
+      "required": ["uid", "note", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/licenseKeys/{keyHash}": {
+      "schema": { "$ref": "#/entities/LicenseKey" },
+      "description": "Activation & enforcement documents keyed by SHA-256 hash of the license key. Zero PII; no public list access; single-doc get & strictly bounded first-activation / device-bind updates."
+    },
+    "/adminLicenseRecords/{keyHash}": {
+      "schema": { "$ref": "#/entities/AdminLicenseRecord" },
+      "description": "Admin-only private records storing readable key codes and customer notes. Strictly isolated from regular clients."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin UID allowlist managed strictly by the verified bootstrap admin."
+    }
+  }
+}

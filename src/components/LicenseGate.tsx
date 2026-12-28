@@ -1,0 +1,471 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { Clock, KeyRound, Lock, LogOut, ShieldCheck, X } from 'lucide-react';
+import { auth } from '../firebase';
+import {
+  activateOrVerifyLicenseKey,
+  checkIsAdminUser,
+  clearActiveLicenseKey,
+  getOrCreateDeviceId,
+  getServerNowMs,
+  loadSavedLicenseKey,
+  subscribeToLicenseKey,
+  type LiveLicenseDoc,
+} from '../services/licenseService';
+import {
+  formatRemainingDuration,
+  normalizeLicenseKey,
+  readLicenseKeyFromUrl,
+  resolveEffectiveStatus,
+} from '../utils/licenseKey';
+import { AdminKeyPanel } from './AdminKeyPanel';
+
+interface LicenseGateProps {
+  children: React.ReactNode;
+}
+
+const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
+
+function readInitialLang(): 'en' | 'ur' {
+  try {
+    return localStorage.getItem(STORAGE_LANG_KEY) === 'ur' ? 'ur' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
+  const [lang, setLang] = useState<'en' | 'ur'>(readInitialLang);
+  const [checking, setChecking] = useState(true);
+  const [unlockedKey, setUnlockedKey] = useState<string | null>(null);
+  const [licenseDoc, setLicenseDoc] = useState<LiveLicenseDoc | null>(null);
+  const [adminBypassActive, setAdminBypassActive] = useState(false);
+  const [isAdminSignedIn, setIsAdminSignedIn] = useState(false);
+
+  const [inputKey, setInputKey] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const sp = new URLSearchParams(window.location.search);
+    const path = window.location.pathname.replace(/\/+$/, '');
+    return path === '/admin' || window.location.hash === '#admin' || sp.get('admin') === '1';
+  });
+
+  const [badgeExpanded, setBadgeExpanded] = useState(false);
+  const [nowMs, setNowMs] = useState(() => getServerNowMs());
+  const deviceIdRef = useRef<string>('');
+
+  useEffect(() => {
+    deviceIdRef.current = getOrCreateDeviceId();
+  }, []);
+
+  const toggleLang = useCallback(() => {
+    setLang((prev) => {
+      const next = prev === 'ur' ? 'en' : 'ur';
+      try {
+        localStorage.setItem(STORAGE_LANG_KEY, next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  // Watch Firebase auth so Admin knows they have instant access
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (u) => {
+      if (u) {
+        const ok = await checkIsAdminUser(u);
+        setIsAdminSignedIn(ok);
+        if (!ok) setAdminBypassActive(false);
+      } else {
+        setIsAdminSignedIn(false);
+        setAdminBypassActive(false);
+      }
+    });
+    return unsub;
+  }, []);
+
+  const forceLockout = useCallback((reasonEn: string, reasonUr: string) => {
+    clearActiveLicenseKey();
+    setUnlockedKey(null);
+    setLicenseDoc(null);
+    setBadgeExpanded(false);
+    setErrorMsg(lang === 'ur' ? reasonUr : reasonEn);
+  }, [lang]);
+
+  const verifyAndUnlock = useCallback(
+    async (rawKey: string, silentIfInvalid = false) => {
+      const devId = deviceIdRef.current || getOrCreateDeviceId();
+      deviceIdRef.current = devId;
+      const result = await activateOrVerifyLicenseKey(rawKey, devId);
+      if (result.ok) {
+        setUnlockedKey(result.keyCode);
+        setLicenseDoc(result.doc);
+        setAdminBypassActive(false);
+        setErrorMsg(null);
+        setNowMs(getServerNowMs());
+        return true;
+      }
+      if (!silentIfInvalid) {
+        setErrorMsg(lang === 'ur' ? result.messageUr : result.messageEn);
+      } else {
+        clearActiveLicenseKey();
+        setErrorMsg(lang === 'ur' ? result.messageUr : result.messageEn);
+      }
+      return false;
+    },
+    [lang]
+  );
+
+  // Initial check: URL ?key=... takes priority, otherwise saved localStorage key
+  useEffect(() => {
+    let active = true;
+    const boot = async () => {
+      const urlKey = typeof window !== 'undefined' ? readLicenseKeyFromUrl(window.location.search) : null;
+      const savedKey = loadSavedLicenseKey();
+      const candidate = urlKey ?? savedKey;
+
+      if (urlKey) {
+        setInputKey(urlKey);
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('key');
+          window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (candidate) {
+        try {
+          await verifyAndUnlock(candidate, true);
+        } catch {
+          if (active) {
+            setErrorMsg(
+              lang === 'ur'
+                ? 'سرور سے رابطہ نہیں ہو سکا۔ دوبارہ کوشش کریں۔'
+                : 'Could not verify license key. Please retry.'
+            );
+          }
+        }
+      }
+      if (active) setChecking(false);
+    };
+    void boot();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Real-time Firestore watcher: immediately kicks user out if Admin revokes or deletes key
+  const activeKeyHash = licenseDoc?.keyHash ?? null;
+  useEffect(() => {
+    if (!activeKeyHash || adminBypassActive) return;
+    const unsub = subscribeToLicenseKey(
+      activeKeyHash,
+      (nextDoc) => {
+        if (!nextDoc) {
+          forceLockout(
+            'Your key was removed by Admin. Please enter a valid key.',
+            'آپ کی کی ایڈمن نے ڈیلیٹ کر دی ہے۔ نئی کی درج کریں۔'
+          );
+          return;
+        }
+        const eff = resolveEffectiveStatus(nextDoc.status, nextDoc.expiresAtMs, getServerNowMs());
+        if (eff === 'REVOKED') {
+          forceLockout(
+            'Your key has been revoked by Admin.',
+            'آپ کی کی ایڈمن نے بند کر دی ہے۔'
+          );
+          return;
+        }
+        if (eff === 'EXPIRED') {
+          forceLockout(
+            'Your key time has expired. Enter a new key to continue.',
+            'آپ کی کی کا ٹائم ختم ہو گیا ہے۔ دوبارہ چلانے کے لیے نئی کی لگائیں۔'
+          );
+          return;
+        }
+        const devId = deviceIdRef.current;
+        if (devId && nextDoc.deviceIds.length > 0 && !nextDoc.deviceIds.includes(devId)) {
+          forceLockout(
+            'Your session was reset by Admin. Please re-enter your key.',
+            'آپ کا سیشن ایڈمن نے ریسیٹ کیا ہے۔ دوبارہ کی درج کریں۔'
+          );
+          return;
+        }
+        setLicenseDoc(nextDoc);
+      },
+      () => {
+        // Keep current state briefly on transient error; timer still enforces hard expiry
+      }
+    );
+    return unsub;
+  }, [activeKeyHash, adminBypassActive, forceLockout]);
+
+  // 1-second hard expiration ticker using server-adjusted clock
+  useEffect(() => {
+    if (!licenseDoc || adminBypassActive) return;
+    const id = window.setInterval(() => {
+      const serverNow = getServerNowMs();
+      setNowMs(serverNow);
+      if (licenseDoc.expiresAtMs && serverNow >= licenseDoc.expiresAtMs) {
+        forceLockout(
+          'Your key time has expired. Enter a new key to continue.',
+          'آپ کی کی کا ٹائم ختم ہو گیا ہے۔ جاری رکھنے کے لیے نئی کی لگائیں۔'
+        );
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [licenseDoc, adminBypassActive, forceLockout]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    setErrorMsg(null);
+    try {
+      await verifyAndUnlock(inputKey, false);
+    } catch {
+      setErrorMsg(
+        lang === 'ur'
+          ? 'کی چیک کرنے میں مسئلہ آیا۔ انٹرنیٹ چیک کریں۔'
+          : 'Network error while verifying key. Please try again.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleLogoutKey = () => {
+    clearActiveLicenseKey();
+    setUnlockedKey(null);
+    setLicenseDoc(null);
+    setAdminBypassActive(false);
+    setBadgeExpanded(false);
+    setInputKey('');
+    setErrorMsg(null);
+  };
+
+  const isUnlocked = Boolean(adminBypassActive || (unlockedKey && licenseDoc));
+  const remainingMs =
+    licenseDoc?.expiresAtMs ? Math.max(0, licenseDoc.expiresAtMs - nowMs) : 0;
+
+  if (checking) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#06090e] px-4 text-slate-300">
+        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
+          <KeyRound className="h-6 w-6 animate-pulse" />
+        </div>
+        <div className="text-sm font-semibold tracking-wide text-slate-200">
+          AB Bot v0.5.1
+        </div>
+        <div className="mt-1 text-xs text-slate-500">
+          {lang === 'ur' ? 'لائسنس کی چیک ہو رہی ہے...' : 'Checking license access...'}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {isUnlocked ? (
+        <>
+          {children}
+
+          {/* Non-intrusive license countdown chip (bottom-left above mobile edge, expandable on tap) */}
+          <div className="fixed bottom-16 left-2 z-[80] sm:bottom-3 sm:left-3">
+            {badgeExpanded ? (
+              <div className="flex items-center gap-2 rounded-xl border border-slate-700/90 bg-[#0b1019]/95 px-2.5 py-1.5 text-[11px] shadow-xl backdrop-blur-md">
+                <div className="flex items-center gap-1.5 font-mono font-bold text-emerald-300">
+                  {adminBypassActive ? (
+                    <>
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      <span>ADMIN</span>
+                    </>
+                  ) : (
+                    <>
+                      <Clock className="h-3.5 w-3.5" />
+                      <span>{formatRemainingDuration(remainingMs, lang)}</span>
+                    </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminOpen(true);
+                    setBadgeExpanded(false);
+                  }}
+                  className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 font-semibold text-slate-200 hover:border-emerald-400"
+                >
+                  {lang === 'ur' ? 'ایڈمن' : 'Admin'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogoutKey}
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 font-semibold text-rose-300 hover:bg-rose-500/20"
+                  title={lang === 'ur' ? 'لاگ آؤٹ' : 'Logout Key'}
+                >
+                  <LogOut className="h-3 w-3" />
+                  <span>{lang === 'ur' ? 'لاک' : 'Lock'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBadgeExpanded(false)}
+                  className="text-slate-400 hover:text-white"
+                  aria-label="Collapse timer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setBadgeExpanded(true)}
+                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[10px] font-bold shadow-lg backdrop-blur-md transition ${
+                  adminBypassActive
+                    ? 'border-emerald-500/40 bg-[#0b1019]/90 text-emerald-300'
+                    : remainingMs < 10 * 60 * 1000
+                      ? 'border-rose-500/50 bg-rose-950/90 text-rose-200'
+                      : 'border-slate-700/80 bg-[#0b1019]/85 text-emerald-300 hover:border-emerald-400/60'
+                }`}
+                title={lang === 'ur' ? 'لائسنس ٹائم دیکھیں' : 'License Timer & Controls'}
+              >
+                {adminBypassActive ? (
+                  <>
+                    <ShieldCheck className="h-3 w-3" />
+                    <span>ADMIN</span>
+                  </>
+                ) : (
+                  <>
+                    <Clock className="h-3 w-3" />
+                    <span>{formatRemainingDuration(remainingMs, lang)}</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-[#06090e] px-4 py-8 text-slate-100">
+          {/* Subtle ambient glow */}
+          <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_20%,rgba(16,185,129,0.12),transparent_55%)]" />
+
+          {/* Top-right controls */}
+          <div className="fixed right-3 top-3 z-10 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleLang}
+              className="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:border-slate-500"
+            >
+              {lang === 'ur' ? 'EN' : 'اردو'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:border-emerald-500/60"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {lang === 'ur' ? 'ایڈمن پینل' : 'Admin Panel'}
+            </button>
+          </div>
+
+          <div
+            dir={lang === 'ur' ? 'rtl' : 'ltr'}
+            className="relative z-10 w-full max-w-md rounded-2xl border border-slate-800/90 bg-[#0b1019]/95 p-6 shadow-2xl backdrop-blur-md"
+          >
+            <div className="mb-5 flex flex-col items-center text-center">
+              <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 shadow-lg shadow-emerald-500/10">
+                <Lock className="h-7 w-7" />
+              </div>
+              <h1 className="text-lg font-extrabold tracking-wide text-slate-100">
+                AB Bot v0.5.1
+              </h1>
+              <p className="mt-1 text-xs text-slate-400">
+                {lang === 'ur'
+                  ? 'بوٹ آن کرنے کے لیے ایڈمن سے ملی ہوئی لائسنس کی درج کریں'
+                  : 'Enter your Admin-issued license key to unlock the trading desk'}
+              </p>
+            </div>
+
+            {errorMsg && (
+              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-center text-xs font-medium text-rose-200">
+                {errorMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+              <div>
+                <label
+                  htmlFor="ab-license-key-input"
+                  className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                >
+                  {lang === 'ur' ? 'لائسنس کی' : 'License Key'}
+                </label>
+                <input
+                  id="ab-license-key-input"
+                  type="text"
+                  dir="ltr"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  value={inputKey}
+                  onChange={(e) => setInputKey(normalizeLicenseKey(e.target.value))}
+                  placeholder="AB-XXXX-XXXX-XXXX-XXXX"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-3 text-center font-mono text-sm font-bold tracking-wider text-emerald-200 placeholder:text-slate-600 outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-500/20"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting || !inputKey.trim()}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-extrabold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <KeyRound className="h-4 w-4" />
+                {isSubmitting
+                  ? lang === 'ur'
+                    ? 'چیک ہو رہا ہے...'
+                    : 'Verifying Key...'
+                  : lang === 'ur'
+                    ? 'بوٹ ان لاک کریں'
+                    : 'Unlock Bot'}
+              </button>
+            </form>
+
+            {isAdminSignedIn && (
+              <button
+                type="button"
+                onClick={() => setAdminBypassActive(true)}
+                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20"
+              >
+                <ShieldCheck className="h-4 w-4" />
+                {lang === 'ur' ? 'ایڈمن کے طور پر بوٹ کھولیں' : 'Enter as Verified Admin'}
+              </button>
+            )}
+
+            <div className="mt-5 border-t border-slate-800 pt-3 text-center text-[11px] text-slate-500">
+              {lang === 'ur'
+                ? 'ٹائم ختم ہوتے ہی بوٹ خودکار لاک ہو جائے گا۔ کی لینے کے لیے ایڈمن سے رابطہ کریں۔'
+                : 'Access automatically locks when your key timer reaches zero.'}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {adminOpen && (
+        <AdminKeyPanel
+          lang={lang}
+          onToggleLang={toggleLang}
+          onClose={() => setAdminOpen(false)}
+          onEnterAsAdmin={() => {
+            setAdminBypassActive(true);
+            setAdminOpen(false);
+          }}
+        />
+      )}
+    </>
+  );
+};

@@ -62,6 +62,7 @@ export default defineConfig(() => {
         },
         workbox: {
           cacheId: 'ab-bot-v051',
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
