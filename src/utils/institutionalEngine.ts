@@ -225,6 +225,7 @@ export function computeDynamicBookConsensus(params: {
   csmSmt?: CurrencyStrengthSnapshot | null;
   hasVeto: boolean;
   adjustedEdge: number;
+  corePillarsAligned?: boolean;
 }): WeightedConsensusResult {
   const {
     technical,
@@ -237,6 +238,7 @@ export function computeDynamicBookConsensus(params: {
     csmSmt,
     hasVeto,
     adjustedEdge,
+    corePillarsAligned,
   } = params;
 
   const adx = bookBrain?.adx ?? (technical.trend === 'SIDEWAYS' ? 18 : 26);
@@ -340,7 +342,7 @@ export function computeDynamicBookConsensus(params: {
     edgeBoost * 0.45;
 
   const mtfScoreVal = mtfMatrix?.alignmentScore ?? 100;
-  const mtfWeak = Boolean(mtfMatrix && mtfScoreVal < 55);
+  const mtfWeak = Boolean(mtfMatrix && mtfScoreVal < (corePillarsAligned ? 42 : 55));
   const mtfNotStrong = Boolean(mtfMatrix && mtfScoreVal < 65);
   const macro1mOpposes = Boolean(
     mtfMatrix?.macro1mBias &&
@@ -348,10 +350,10 @@ export function computeDynamicBookConsensus(params: {
         (!isCandidateUp && mtfMatrix.macro1mBias === 'UPTREND'))
   );
 
-  let score = Math.round(Math.max(25, Math.min(98, rawWeighted)));
+  let score = Math.round(Math.max(25, Math.min(98, rawWeighted + (corePillarsAligned ? 10 : 0))));
   if (primaryOpposes) score = Math.min(58, score - 20);
   if (mtfWeak) score = Math.min(64, score - 16);
-  if (macro1mOpposes) score = Math.min(76, score - 12);
+  if (macro1mOpposes && !corePillarsAligned) score = Math.min(76, score - 12);
   if (hasVeto) {
     score = Math.min(64, score);
   }

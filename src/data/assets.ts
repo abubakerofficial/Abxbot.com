@@ -38,9 +38,8 @@ export const QUOTEX_ASSETS: AssetPair[] = [
   { id: 'usd-pkr', symbol: 'USDPKR', displayName: 'USD/PKR', category: 'Forex', payout: 0.85, decimals: 2, basePrice: 278.5, fxBase: 'USD', fxQuote: 'PKR', yahooSymbol: 'PKR=X' },
 
 
-  // ─── QUOTEX OTC CURRENCIES (EXACT 40-PAIR USER SCREENSHOT LIST) ────────────
+  // ─── QUOTEX OTC CURRENCIES (39-PAIR LIST — USD/BRL REMOVED) ────────────
   { id: 'usd-idr-otc', symbol: 'USDIDR_OTC', displayName: 'USD/IDR (OTC)', category: 'Forex OTC', payout: 0.93, decimals: 2, basePrice: 15850.0, fxBase: 'USD', fxQuote: 'IDR', yahooSymbol: 'IDR=X' },
-  { id: 'usd-brl-otc', symbol: 'USDBRL_OTC', displayName: 'USD/BRL (OTC)', category: 'Forex OTC', payout: 0.92, decimals: 4, basePrice: 5.785, fxBase: 'USD', fxQuote: 'BRL', yahooSymbol: 'BRL=X' },
   { id: 'cad-jpy-otc', symbol: 'CADJPY_OTC', displayName: 'CAD/JPY (OTC)', category: 'Forex OTC', payout: 0.92, decimals: 3, basePrice: 110.05, fxBase: 'CAD', fxQuote: 'JPY', yahooSymbol: 'CADJPY=X' },
   { id: 'usd-cad-otc', symbol: 'USDCAD_OTC', displayName: 'USD/CAD (OTC)', category: 'Forex OTC', payout: 0.92, decimals: 5, basePrice: 1.3925, fxBase: 'USD', fxQuote: 'CAD', swissquotePair: 'USD/CAD', yahooSymbol: 'USDCAD=X' },
   { id: 'usd-chf-otc', symbol: 'USDCHF_OTC', displayName: 'USD/CHF (OTC)', category: 'Forex OTC', payout: 0.92, decimals: 5, basePrice: 0.8815, fxBase: 'USD', fxQuote: 'CHF', swissquotePair: 'USD/CHF', yahooSymbol: 'USDCHF=X' },

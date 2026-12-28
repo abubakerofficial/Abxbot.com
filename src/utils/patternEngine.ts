@@ -1261,11 +1261,13 @@ export function evaluateLivePattern(
     technical.rsi14 >= 65 ||
     bookBrain?.srFlip !== 'NONE' ||
     bookBrain?.divergence !== 'NONE';
+  const edgeForGuards = isProCoreForex ? effectiveRawEdge : rawEdge;
   const counterHtfConflict =
     !isOtcMode &&
     !isOtcFastScan &&
-    ((isCandidateUp && htfTrend === 'DOWNTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)) ||
-      (!isCandidateUp && htfTrend === 'UPTREND' && rawEdge < (atKeyReversalZone ? 20 : 25)));
+    !(coreRelax && isIntradayForexOrBtc) &&
+    ((isCandidateUp && htfTrend === 'DOWNTREND' && edgeForGuards < (atKeyReversalZone ? 20 : 25)) ||
+      (!isCandidateUp && htfTrend === 'UPTREND' && edgeForGuards < (atKeyReversalZone ? 20 : 25)));
 
   // Candle-by-Candle Confirmation Guard (prevents entering when candle explicitly opposes unless a verified breakout/snapback OR playbook reversal confirms!)
   const candleScan = bookBrain?.candleScan;
@@ -1308,13 +1310,14 @@ export function evaluateLivePattern(
   );
   const atrVal = technical.atr14 ?? 0;
   const distFromEma21 = atrVal > 0 ? (technical.currentPrice - technical.ema21) / atrVal : 0;
+  const emaStretchLimit = coreRelax ? 1.65 : 1.2;
   const blockedByEma21Stretch = Boolean(
     recentCandles.length >= 25 &&
       !playbookReversalOverride &&
       !hasAlignedHighImpactNews &&
       atrVal > 0 &&
-      ((isCandidateUp && distFromEma21 >= 1.2) ||
-        (!isCandidateUp && distFromEma21 <= -1.2))
+      ((isCandidateUp && distFromEma21 >= emaStretchLimit) ||
+        (!isCandidateUp && distFromEma21 <= -emaStretchLimit))
   );
 
   // Value-Zone Discipline for Forex/BTC intraday candles (cuts 35% WR random non-playbook entries)
@@ -1580,15 +1583,15 @@ export function evaluateLivePattern(
     !hasVerifiedReversal &&
       !playbookReversalOverride &&
       !(isOtcMode && hasSnapbackInCandidateDir) &&
-      ((isCandidateUp && technical.trend === 'DOWNTREND' && rawEdge < (isOtcMode ? 18 : 24)) ||
-        (!isCandidateUp && technical.trend === 'UPTREND' && rawEdge < (isOtcMode ? 18 : 24)))
+      ((isCandidateUp && technical.trend === 'DOWNTREND' && edgeForGuards < (isOtcMode ? 18 : 24)) ||
+        (!isCandidateUp && technical.trend === 'UPTREND' && edgeForGuards < (isOtcMode ? 18 : 24)))
   );
   const counter1mMacroGuard = Boolean(
     !isOtcMode &&
       mtfMatrix?.macro1mBias &&
       !hasVerifiedReversal &&
-      ((isCandidateUp && mtfMatrix.macro1mBias === 'DOWNTREND' && rawEdge < 24) ||
-        (!isCandidateUp && mtfMatrix.macro1mBias === 'UPTREND' && rawEdge < 24))
+      ((isCandidateUp && mtfMatrix.macro1mBias === 'DOWNTREND' && edgeForGuards < 24) ||
+        (!isCandidateUp && mtfMatrix.macro1mBias === 'UPTREND' && edgeForGuards < 24))
   );
 
   const { cooldown: cooldownStatus, pairMemory } = evaluateKillSwitchAndPairMemory({
@@ -1605,11 +1608,23 @@ export function evaluateLivePattern(
   const blockedByCooldown = false;
   const blockedByPairMemory = Boolean(pairMemory?.blocked);
   const blockedByEndingPoint = Boolean(!isOtcMode && forexHoldPlan?.endingPointTrap);
-  const blockedBySmartMoneyTrap = Boolean(!isOtcMode && smartMoneyTrap?.opposesCandidate);
-  // v0.4 Hard Anti-Counter-Trend Bias Lock (stops wrong 1D/4H/1H trades against HTF trend & structure!)
+  // On Gold/Forex PRO CORE, ignore noisy secondary wick traps when 3+/4 core pillars (EMA/RSI/ICT/VWAP)
+  // AND live orderflow clearly confirm the move, unless the trap strength is extreme (>= 88%).
+  const orderflowSupportsCandidate = Boolean(
+    orderflow &&
+      ((isCandidateUp && orderflow.buyPressurePct >= 58) ||
+        (!isCandidateUp && orderflow.buyPressurePct <= 42))
+  );
+  const blockedBySmartMoneyTrap = Boolean(
+    !isOtcMode &&
+      smartMoneyTrap?.opposesCandidate &&
+      !(coreRelax && orderflowSupportsCandidate && (smartMoneyTrap.activeTrap?.strengthPct ?? 0) < 88)
+  );
+  // v0.4 Hard Anti-Counter-Trend Bias Lock: strict on 1H/4H/1D swings, relaxed on intraday (<1H) when 3+/4 core pillars align
   const blockedByV04BiasLock = Boolean(
     !isOtcMode &&
       ictSuite &&
+      !(coreRelax && isIntradayForexOrBtc) &&
       ((isCandidateUp && ictSuite.blocksCounterTrendUp) ||
         (!isCandidateUp && ictSuite.blocksCounterTrendDown) ||
         (expirySeconds >= 14400 &&
@@ -1624,7 +1639,7 @@ export function evaluateLivePattern(
   const blockedByAutoAccumulation = Boolean(
     !isOtcMode &&
       ictSuite?.autoPlaybook?.vetoesEntry &&
-      !(isIntradayForexOrBtc && rawEdge >= 18)
+      !(isIntradayForexOrBtc && edgeForGuards >= 18)
   );
 
   const blockedByTrap =
@@ -1672,6 +1687,7 @@ export function evaluateLivePattern(
     csmSmt,
     hasVeto: blockedByTrap || blockedByIndecision || blockedByLossShield,
     adjustedEdge,
+    corePillarsAligned: coreRelax,
   });
   const chainScoreRelief = strongChainAlign ? 2 : 0;
   const coreScoreRelief = coreRelax ? 5 : isProCoreForex && corePillars && corePillars.alignedCount >= 2 ? 2 : 0;
@@ -1810,22 +1826,22 @@ export function evaluateLivePattern(
       status:
         sellingIntoOversoldTrap ||
         buyingIntoOverboughtTrap ||
-        blockedByPlaybookChase ||
+        (!coreRelax && blockedByPlaybookChase) ||
         blockedByEma21Stretch ||
-        blockedByNoValueZoneEdge ||
+        (!coreRelax && blockedByNoValueZoneEdge) ||
         blockedByEndingPoint ||
         blockedBySmartMoneyTrap ||
-        blockedByDeadRange ||
+        (!coreRelax && blockedByDeadRange) ||
         blockedByOtcAntiTrap ||
         lowerTfReversal.blocked ||
         bookVetoTriggered
           ? 'BLOCK'
           : 'PASS',
-      detailEn: blockedByPlaybookChase
+      detailEn: !coreRelax && blockedByPlaybookChase
         ? `Anti-Chase Guard: stretched ${timeframePlaybook.chaseBlockDirection} candle blocked`
         : blockedByEma21Stretch
         ? `EMA21 Stretch Guard (${distFromEma21.toFixed(1)}x ATR) — wait for pullback`
-        : blockedByNoValueZoneEdge
+        : !coreRelax && blockedByNoValueZoneEdge
         ? `Waiting for ${timeframePlaybook.timeframeBucket.toUpperCase()} playbook or S&D / FVG value zone`
         : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
         ? `${smartMoneyTrap.activeTrap.titleEn} (${smartMoneyTrap.activeTrap.strengthPct}%)`
@@ -1833,7 +1849,7 @@ export function evaluateLivePattern(
         ? forexHoldPlan.endingPointReasonEn.slice(0, 62)
         : blockedByOtcAntiTrap && qPack?.antiTrapNoteEn
         ? qPack.antiTrapNoteEn
-        : blockedByDeadRange
+        : !coreRelax && blockedByDeadRange
           ? `Flat chop ADX ${bookBrain?.adx ?? 0}`
           : sellingIntoOversoldTrap
             ? `Oversold RSI ${technical.rsi14.toFixed(0)}`
@@ -1844,11 +1860,11 @@ export function evaluateLivePattern(
                 : bookVetoTriggered && bookBrain
                   ? bookBrain.vetoReasonEn.slice(0, 44)
                   : `Clear · RSI ${technical.rsi14.toFixed(0)} · ADX ${(bookBrain?.adx ?? 0).toFixed(1)}`,
-      detailUr: blockedByPlaybookChase
+      detailUr: !coreRelax && blockedByPlaybookChase
         ? `اینٹی چیز گارڈ: کھنچی ہوئی ${timeframePlaybook.chaseBlockDirection === 'UP' ? 'سبز' : 'سرخ'} کینڈل کا پیچھا روک دیا گیا`
         : blockedByEma21Stretch
         ? `EMA21 سٹریچ گارڈ (${distFromEma21.toFixed(1)}x ATR) — پل بیک کا انتظار`
-        : blockedByNoValueZoneEdge
+        : !coreRelax && blockedByNoValueZoneEdge
         ? `${timeframePlaybook.timeframeBucket.toUpperCase()} پلے بک یا S&D/FVG ویلیو زون کا انتظار`
         : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
         ? smartMoneyTrap.activeTrap.titleUr
@@ -1856,7 +1872,7 @@ export function evaluateLivePattern(
         ? forexHoldPlan.endingPointReasonUr.slice(0, 58)
         : blockedByOtcAntiTrap && qPack?.antiTrapNoteUr
         ? qPack.antiTrapNoteUr
-        : blockedByDeadRange
+        : !coreRelax && blockedByDeadRange
           ? `سائیڈ ویز ADX ${bookBrain?.adx ?? 0}`
           : sellingIntoOversoldTrap
             ? `اوور سولڈ RSI ${technical.rsi14.toFixed(0)}`
