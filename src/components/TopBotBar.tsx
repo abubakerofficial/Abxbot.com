@@ -153,6 +153,8 @@ interface TopBotBarProps {
   wakeLockActive?: boolean;
   onEnableLockScreenAlerts?: () => void;
   reversalAlert?: ReversalAlertResult | null;
+  forexEngineProfile?: import('../utils/forexEngineProfile').ForexEngineProfile;
+  onChangeForexEngineProfile?: (profile: import('../utils/forexEngineProfile').ForexEngineProfile) => void;
   lang: Language;
 }
 
@@ -207,6 +209,8 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   wakeLockActive = false,
   onEnableLockScreenAlerts,
   reversalAlert = null,
+  forexEngineProfile = 'PRO_CORE',
+  onChangeForexEngineProfile,
   lang,
 }) => {
   const [mobileDetailsOpen, setMobileDetailsOpen] = React.useState(false);
@@ -2718,6 +2722,8 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           otcOnlyMode={otcOnlyMode}
           lang={lang}
           defaultOpen={false}
+          forexEngineProfile={forexEngineProfile}
+          onChangeForexEngineProfile={onChangeForexEngineProfile}
         />
       )}
     </section>

@@ -34,6 +34,13 @@ import {
   type TradingPsychologyReport,
 } from './tradingPsychologyEngine.ts';
 import {
+  evaluateCoreFourPillars,
+  evaluateSmartNewsPhase,
+  type CoreFourPillarsReport,
+  type ForexEngineProfile,
+  type SmartNewsPhaseReport,
+} from './forexEngineProfile.ts';
+import {
   evaluateTimeframePlaybook,
 } from './timeframePlaybook.ts';
 import { formatPrice } from './indicators.ts';
@@ -158,6 +165,9 @@ export interface LivePatternReadout {
   ictSuite?: IctSmcSuiteReport;
   samSeiden?: SamSeidenReport;
   psychologyBrain?: TradingPsychologyReport;
+  corePillars?: CoreFourPillarsReport;
+  newsPhase?: SmartNewsPhaseReport;
+  forexEngineProfile?: ForexEngineProfile;
 }
 
 export interface FilterAuditItem {
@@ -177,6 +187,7 @@ export interface EvaluateLivePatternOptions {
   dailyBaselineUsd?: number;
   cooldownUnlockedAt?: number;
   lowerTfCandles?: Candle[];
+  forexEngineProfile?: ForexEngineProfile;
 }
 
 /**
@@ -412,6 +423,8 @@ export function evaluateLivePattern(
       ? 'otc'
       : 'forex';
   const isOtcMode = operatingMode === 'otc';
+  const forexEngineProfile: ForexEngineProfile = options?.forexEngineProfile ?? 'PRO_CORE';
+  const isProCoreForex = !isOtcMode && forexEngineProfile === 'PRO_CORE';
   // STRICT MODE 2 ISOLATION: Quotex OTC MUST ignore real-world News Brain & external exchange orderbooks!
   const effectiveIntel: MarketIntelligenceReport | null = isOtcMode ? null : marketIntelligence;
   const spreadGuard: SpreadGuardStatus | null = isOtcMode ? null : options?.spreadGuard ?? null;
@@ -1133,10 +1146,43 @@ export function evaluateLivePattern(
           isOtcMode,
         })
       : undefined;
+  // PRO_CORE 4-Pillar Boost (EMA + RSI + ICT + VWAP) & Smart 3-Phase News Window Controller (Forex/Gold/BTC only!)
+  const corePillars: CoreFourPillarsReport | undefined = !isOtcMode
+    ? evaluateCoreFourPillars({
+        profile: forexEngineProfile,
+        technical,
+        candles: recentCandles,
+        htfTrend,
+        bookBrain,
+        ictSuite,
+      })
+    : undefined;
+  const newsPhase: SmartNewsPhaseReport | undefined = !isOtcMode
+    ? evaluateSmartNewsPhase(effectiveIntel, nowMs, technical, recentCandles)
+    : undefined;
+  const coreBoostApplied = isProCoreForex && corePillars ? corePillars.scoreBoost : 0;
+  const effectiveBullScore =
+    coreBoostApplied > 0 && corePillars?.direction === 'UP'
+      ? bullScore + coreBoostApplied
+      : bullScore;
+  const effectiveBearScore =
+    coreBoostApplied > 0 && corePillars?.direction === 'DOWN'
+      ? bearScore + coreBoostApplied
+      : bearScore;
+  const effectiveRawEdge = isProCoreForex
+    ? Math.abs(effectiveBullScore - effectiveBearScore)
+    : rawEdge;
+  const coreRelax = Boolean(isProCoreForex && corePillars?.relaxSecondaryFilters);
+  if (isProCoreForex && corePillars && corePillars.direction === 'UP' && corePillars.alignedCount >= 3) {
+    bullReasons.unshift(corePillars.summaryEn);
+  } else if (isProCoreForex && corePillars && corePillars.direction === 'DOWN' && corePillars.alignedCount >= 3) {
+    bearReasons.unshift(corePillars.summaryEn);
+  }
+
   const sniperBoost = forexHoldPlan ? forexHoldPlan.oneMinuteConfirm.scoreBoost : 0;
   const trapBoost = !isOtcMode && smartMoneyTrap ? smartMoneyTrap.scoreBoost : 0;
   const autoPlaybookBoost = !isOtcMode && ictSuite ? ictSuite.autoPlaybook.edgeAdjustment : 0;
-  const adjustedEdge = Math.max(0, rawEdge + experienceBoost + sniperBoost + trapBoost + autoPlaybookBoost);
+  const adjustedEdge = Math.max(0, effectiveRawEdge + experienceBoost + sniperBoost + trapBoost + autoPlaybookBoost);
   const candidateChecks = Math.min(totalChecks, isCandidateUp ? bullChecks : bearChecks);
   const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < (isOtcMode ? 22 : 26);
   const blockedByLossShield = consecutiveLosses >= 4 && candidateChecks < 3;
@@ -1472,7 +1518,9 @@ export function evaluateLivePattern(
     effectiveIntel?.newsEvents?.some((ev) => ev.impact === 'HIGH')
   );
   const blockedByForexFactoryFreeze = Boolean(
-    !isOtcMode && effectiveIntel?.newsFreezeActive && effectiveIntel?.nextHighImpactEvent
+    !isOtcMode &&
+      ((newsPhase && newsPhase.pauseNormalTrades) ||
+        (effectiveIntel?.newsFreezeActive && effectiveIntel?.nextHighImpactEvent))
   );
   const liveNewsTarget = !isOtcMode ? effectiveIntel?.newsTarget : undefined;
   const blockedByNewsShock = Boolean(
@@ -1573,43 +1621,43 @@ export function evaluateLivePattern(
   const blockedByTrap =
     microTrapBlocked ||
     blockedByPatternReversal ||
-    blockedByPlaybookChase ||
+    (!coreRelax && blockedByPlaybookChase) ||
     blockedByEma21Stretch ||
-    blockedByNoValueZoneEdge ||
+    (!coreRelax && blockedByNoValueZoneEdge) ||
     sellingIntoOversoldTrap ||
     buyingIntoOverboughtTrap ||
     blockedByEndingPoint ||
     blockedBySmartMoneyTrap ||
     blockedByV04BiasLock ||
-    blockedByAutoAccumulation ||
+    (!coreRelax && blockedByAutoAccumulation) ||
     lowerTfReversal.blocked ||
     counterHtfConflict ||
-    counterPrimaryTrendGuard ||
-    counter1mMacroGuard ||
-    closedBarOpposesCandidate ||
-    twoClosedBarsOpposeCandidate ||
-    blockedByMtfConflict ||
-    blockedByDeadRange ||
-    blockedByOrderflowOpposition ||
-    blockedByStrategyOpposition ||
+    (!coreRelax && counterPrimaryTrendGuard) ||
+    (!coreRelax && counter1mMacroGuard) ||
+    (!coreRelax && closedBarOpposesCandidate) ||
+    (!coreRelax && twoClosedBarsOpposeCandidate) ||
+    (!coreRelax && blockedByMtfConflict) ||
+    (!coreRelax && blockedByDeadRange) ||
+    (!coreRelax && blockedByOrderflowOpposition) ||
+    (!coreRelax && blockedByStrategyOpposition) ||
     blockedByOtcAntiTrap ||
-    blockedByIntelligenceConflict ||
+    (!coreRelax && blockedByIntelligenceConflict) ||
     blockedByForexFactoryFreeze ||
     blockedByNewsShock ||
     blockedBySpread ||
     blockedByCooldown ||
     blockedByPairMemory ||
     candleOpposes ||
-    candleNeutralUnconfirmed ||
+    (!coreRelax && candleNeutralUnconfirmed) ||
     bookVetoTriggered ||
-    bookStrongOpposition;
+    (!coreRelax && bookStrongOpposition);
 
   const weightedConsensus = computeDynamicBookConsensus({
     technical,
     bookBrain,
     mtfMatrix,
-    bullScore,
-    bearScore,
+    bullScore: effectiveBullScore,
+    bearScore: effectiveBearScore,
     isCandidateUp,
     operatingMode,
     csmSmt,
@@ -1617,9 +1665,15 @@ export function evaluateLivePattern(
     adjustedEdge,
   });
   const chainScoreRelief = strongChainAlign ? 2 : 0;
+  const coreScoreRelief = coreRelax ? 5 : isProCoreForex && corePillars && corePillars.alignedCount >= 2 ? 2 : 0;
   const minWeightedScore = isOtcMode
     ? Math.max(54, (expirySeconds <= 30 ? 56 : expirySeconds <= 60 ? 58 : 60) - chainScoreRelief)
-    : (isSwingHorizon ? 63 : isIntradayForexOrBtc ? 58 : expirySeconds >= 300 ? 63 : 62) - chainScoreRelief;
+    : Math.max(
+        52,
+        (isSwingHorizon ? 63 : isIntradayForexOrBtc ? 58 : expirySeconds >= 300 ? 63 : 62) -
+          chainScoreRelief -
+          coreScoreRelief
+      );
   const blockedByWeightedThreshold = Boolean(
     recentCandles.length >= 16 && weightedConsensus.score < minWeightedScore
   );
@@ -1628,12 +1682,28 @@ export function evaluateLivePattern(
   const filterAudit: FilterAuditItem[] = [
     {
       id: 'mode',
-      labelEn: isOtcMode ? 'Mode: Quotex OTC (Core 6 Streamlined)' : 'Mode: Forex Real (16 Institutional)',
-      labelUr: isOtcMode ? 'موڈ: کوٹیکس OTC (کور 6 سٹریٹجیز آن)' : 'موڈ: فوریکس ریل مارکیٹ (16 ادارہ جاتی سٹریٹجیز)',
+      labelEn: isOtcMode
+        ? 'Mode: Quotex OTC (Core 6 Streamlined)'
+        : isProCoreForex
+          ? 'Mode: Forex PRO CORE (EMA·RSI·ICT·VWAP)'
+          : 'Mode: Forex Legacy Backup (Old Setup)',
+      labelUr: isOtcMode
+        ? 'موڈ: کوٹیکس OTC (کور 6 سٹریٹجیز آن)'
+        : isProCoreForex
+          ? 'موڈ: فوریکس PRO CORE (EMA·RSI·ICT·VWAP)'
+          : 'موڈ: فوریکس بیک اپ (پرانا سیٹ اپ)',
       status: 'PASS',
-      detailEn: isOtcMode ? 'Core 6 Vote · Conflicting Vetoes OFF' : 'News, OB, CSM & SMT ACTIVE',
-      detailUr: isOtcMode ? 'کور 6 ووٹ · متضاد رکاوٹیں بند' : 'نیوز، آرڈر بک اور SMT آن',
-      sourceNote: 'Dual-Mode Isolation',
+      detailEn: isOtcMode
+        ? 'Core 6 Vote · Conflicting Vetoes OFF'
+        : isProCoreForex && corePillars
+          ? `${corePillars.summaryEn}${coreRelax ? ' · Soft Filters Eased' : ''}`
+          : 'Backup conservative filters active',
+      detailUr: isOtcMode
+        ? 'کور 6 ووٹ · متضاد رکاوٹیں بند'
+        : isProCoreForex && corePillars
+          ? `${corePillars.summaryUr}${coreRelax ? ' · بیک فلٹرز نرم' : ''}`
+          : 'پرانا سخت فلٹر بیک اپ فعال ہے',
+      sourceNote: isProCoreForex ? 'PRO CORE v2 · Instant Backup Available' : 'Dual-Mode Isolation',
     },
     {
       id: 'weighted',
@@ -2233,6 +2303,9 @@ export function evaluateLivePattern(
       smartMoneyTrap,
       ictSuite,
       samSeiden,
+      corePillars,
+      newsPhase,
+      forexEngineProfile,
       psychologyBrain: evaluateTradingPsychology({
         recentTrades,
         consecutiveLosses,
@@ -2498,6 +2571,9 @@ export function evaluateLivePattern(
       smartMoneyTrap,
       ictSuite,
       samSeiden,
+      corePillars,
+      newsPhase,
+      forexEngineProfile,
       psychologyBrain: evaluateTradingPsychology({
         recentTrades,
         consecutiveLosses,
@@ -2580,6 +2656,9 @@ export function evaluateLivePattern(
     smartMoneyTrap,
     ictSuite,
     samSeiden,
+    corePillars,
+    newsPhase,
+    forexEngineProfile,
     psychologyBrain: evaluateTradingPsychology({
       recentTrades,
       consecutiveLosses,

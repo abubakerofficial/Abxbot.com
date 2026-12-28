@@ -452,6 +452,27 @@ export default function App() {
   const [marketIntelligence, setMarketIntelligence] = useState<MarketIntelligenceReport | null>(null);
   const [syncSpreadGuard, setSyncSpreadGuard] = useState<SpreadGuardStatus | null>(null);
   const [syncCsmSmt, setSyncCsmSmt] = useState<CurrencyStrengthSnapshot | null>(null);
+  const [forexEngineProfile, setForexEngineProfile] = useState<
+    import('./utils/forexEngineProfile').ForexEngineProfile
+  >(() => {
+    try {
+      const saved = localStorage.getItem('ab_bot_fx_engine_profile_v1');
+      return saved === 'LEGACY_BACKUP' ? 'LEGACY_BACKUP' : 'PRO_CORE';
+    } catch {
+      return 'PRO_CORE';
+    }
+  });
+  const handleChangeForexEngineProfile = useCallback(
+    (next: import('./utils/forexEngineProfile').ForexEngineProfile) => {
+      setForexEngineProfile(next);
+      try {
+        localStorage.setItem('ab_bot_fx_engine_profile_v1', next);
+      } catch {
+        // ignore storage errors
+      }
+    },
+    []
+  );
   const [cooldownUnlockedAt, setCooldownUnlockedAt] = useState<number>(() => {
     try {
       localStorage.removeItem(STORAGE_COOLDOWN_UNLOCK_KEY);
@@ -795,6 +816,7 @@ export default function App() {
               csmSmt: effectiveCsmSmt,
               cooldownUnlockedAt,
               lowerTfCandles,
+              forexEngineProfile,
             }
           )
         : null,
@@ -818,6 +840,7 @@ export default function App() {
       effectiveCsmSmt,
       cooldownUnlockedAt,
       lowerTfCandles,
+      forexEngineProfile,
     ]
   );
 
@@ -830,6 +853,7 @@ export default function App() {
       ? localLivePattern
       : syncLivePatternState &&
           syncLivePatternState.key === syncPatternKey &&
+          syncLivePatternState.pattern.forexEngineProfile === forexEngineProfile &&
           Date.now() - syncLivePatternState.updatedAt < 4500 &&
           !localLivePattern?.cooldownStatus?.active
         ? syncLivePatternState.pattern
@@ -5040,6 +5064,8 @@ export default function App() {
               wakeLockActive={wakeLockActive}
               onEnableLockScreenAlerts={handleEnableLockScreenAlerts}
               reversalAlert={liveReversalAlert}
+              forexEngineProfile={forexEngineProfile}
+              onChangeForexEngineProfile={handleChangeForexEngineProfile}
               lang={lang}
             />
           )}

@@ -14,11 +14,15 @@ import type { Language } from '../types/trading';
 import type { LivePatternReadout } from '../utils/patternEngine';
 import { TRADING_BOOKS } from '../data/tradingBooks';
 
+import type { ForexEngineProfile } from '../utils/forexEngineProfile';
+
 interface FilterTransparencyPanelProps {
   livePattern: LivePatternReadout | null;
   otcOnlyMode: boolean;
   lang: Language;
   defaultOpen?: boolean;
+  forexEngineProfile?: ForexEngineProfile;
+  onChangeForexEngineProfile?: (profile: ForexEngineProfile) => void;
 }
 
 export const FilterTransparencyPanel: React.FC<FilterTransparencyPanelProps> = ({
@@ -26,6 +30,8 @@ export const FilterTransparencyPanel: React.FC<FilterTransparencyPanelProps> = (
   otcOnlyMode,
   lang,
   defaultOpen = false,
+  forexEngineProfile = 'PRO_CORE',
+  onChangeForexEngineProfile,
 }) => {
   const [open, setOpen] = React.useState(defaultOpen);
 
@@ -106,6 +112,106 @@ export const FilterTransparencyPanel: React.FC<FilterTransparencyPanelProps> = (
 
       {open && (
         <div className="px-2 sm:px-4 pb-3 pt-2 border-t border-slate-800/70 space-y-3">
+          {/* Forex Engine Profile Backup Switcher + EMA/RSI/ICT/VWAP Core 4 Strip + Smart News Phase */}
+          {!isOtc && (
+            <div className="space-y-2">
+              {onChangeForexEngineProfile && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-cyan-500/30 bg-[#08131a]/90 px-2.5 py-2">
+                  <div className="min-w-0">
+                    <div className="font-mono text-[10.5px] font-bold text-cyan-200">
+                      {lang === 'ur' ? 'فوریکس انجن سیٹ اپ (بیک اپ کے ساتھ)' : 'Forex Engine Profile (with Backup)'}
+                    </div>
+                    <div className="text-[9.5px] text-slate-400">
+                      {forexEngineProfile === 'PRO_CORE'
+                        ? lang === 'ur'
+                          ? 'EMA · RSI · ICT · VWAP مضبوط ہیں · بیک فلٹرز نرم کر دیے گئے ہیں'
+                          : 'EMA · RSI · ICT · VWAP boosted · secondary filters eased'
+                        : lang === 'ur'
+                          ? 'پرانا سخت فلٹر بیک اپ سیٹ اپ فعال ہے'
+                          : 'Original conservative backup setup active'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      data-testid="engine-profile-pro"
+                      onClick={() => onChangeForexEngineProfile('PRO_CORE')}
+                      className={`px-2 py-1 rounded-[3px] font-mono text-[10px] font-bold border transition cursor-pointer ${
+                        forexEngineProfile === 'PRO_CORE'
+                          ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-200'
+                          : 'bg-slate-900/60 border-slate-700 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {lang === 'ur' ? 'PRO CORE آن' : 'PRO CORE'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="engine-profile-backup"
+                      onClick={() => onChangeForexEngineProfile('LEGACY_BACKUP')}
+                      className={`px-2 py-1 rounded-[3px] font-mono text-[10px] font-bold border transition cursor-pointer ${
+                        forexEngineProfile === 'LEGACY_BACKUP'
+                          ? 'bg-amber-500/20 border-amber-400/70 text-amber-200'
+                          : 'bg-slate-900/60 border-slate-700 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {lang === 'ur' ? 'بیک اپ (پرانا)' : 'Backup (Old)'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {livePattern.corePillars && (
+                <div
+                  data-testid="core-four-pillars-strip"
+                  className="grid grid-cols-2 sm:grid-cols-4 gap-1.5"
+                >
+                  {livePattern.corePillars.pillars.map((p) => {
+                    const cls =
+                      p.bias === 'UP'
+                        ? 'border-emerald-500/45 bg-emerald-950/30 text-emerald-200'
+                        : p.bias === 'DOWN'
+                          ? 'border-rose-500/45 bg-rose-950/30 text-rose-200'
+                          : 'border-slate-700/70 bg-slate-900/45 text-slate-300';
+                    const arrow = p.bias === 'UP' ? '▲ UP' : p.bias === 'DOWN' ? '▼ DN' : '— FLAT';
+                    return (
+                      <div key={p.id} className={`rounded-[4px] border px-2 py-1.5 ${cls}`}>
+                        <div className="flex items-center justify-between gap-1 font-mono text-[10px] font-bold">
+                          <span>{p.id}</span>
+                          <span>{arrow}</span>
+                        </div>
+                        <div className="text-[9.5px] opacity-85 truncate">
+                          {lang === 'ur' ? p.detailUr : p.detailEn}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {livePattern.newsPhase && (
+                <div
+                  data-testid="smart-news-phase-card"
+                  className={`rounded-[4px] border px-2.5 py-1.5 flex flex-col gap-0.5 ${
+                    livePattern.newsPhase.phase === 'PRE_NEWS_FREEZE'
+                      ? 'border-rose-500/50 bg-rose-950/30 text-rose-200'
+                      : livePattern.newsPhase.phase === 'NEWS_TRADE_ACTIVE'
+                        ? 'border-amber-500/50 bg-amber-950/30 text-amber-200'
+                        : 'border-emerald-500/35 bg-emerald-950/20 text-emerald-200'
+                  }`}
+                >
+                  <div className="font-mono text-[10px] font-bold">
+                    {lang === 'ur' ? livePattern.newsPhase.labelUr : livePattern.newsPhase.labelEn}
+                  </div>
+                  <div className="text-[9.5px] opacity-90">
+                    {lang === 'ur'
+                      ? livePattern.newsPhase.psychologyNoteUr
+                      : livePattern.newsPhase.psychologyNoteEn}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Active 12-Filter Live Audit Matrix */}
           {filters.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
