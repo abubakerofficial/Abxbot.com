@@ -19,7 +19,10 @@ import {
   fetchMarketCandlesData,
   fetchServerMultiTimeframeBundle,
 } from './src/utils/marketFeed.ts';
-import { fetchLiveMarketIntelligence } from './src/utils/marketIntelligence.ts';
+import {
+  analyzeNewsTradeWithGoogleSearch,
+  fetchLiveMarketIntelligence,
+} from './src/utils/marketIntelligence.ts';
 import { getBackendOtcRadarSnapshot, startBackgroundOtcRadarWorker } from './src/utils/pairRadar.ts';
 import {
   getSharedOtcLearningSnapshot,
@@ -356,6 +359,36 @@ async function startServer() {
     }
     const report = await fetchLiveMarketIntelligence(rawSymbol);
     res.json(report);
+  });
+
+  app.post('/api/news/analyze-trade', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const rawSymbol = String(body.symbol ?? 'EURUSDT').toUpperCase();
+      if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
+        res.status(400).json({ error: 'Unsupported market symbol.' });
+        return;
+      }
+      const timeframe = String(body.timeframe ?? '15m').slice(0, 8);
+      const currentPrice = Number(body.currentPrice);
+      const stopLoss = body.stopLoss !== undefined && body.stopLoss !== null ? Number(body.stopLoss) : null;
+      const takeProfit1 = body.takeProfit1 !== undefined && body.takeProfit1 !== null ? Number(body.takeProfit1) : null;
+      const takeProfit2 = body.takeProfit2 !== undefined && body.takeProfit2 !== null ? Number(body.takeProfit2) : null;
+      const technicalSummary = typeof body.technicalSummary === 'string' ? body.technicalSummary.slice(0, 260) : undefined;
+
+      const result = await analyzeNewsTradeWithGoogleSearch({
+        symbol: rawSymbol,
+        timeframe,
+        currentPrice: Number.isFinite(currentPrice) && currentPrice > 0 ? currentPrice : getAssetBySymbol(rawSymbol).basePrice,
+        stopLoss: stopLoss !== null && Number.isFinite(stopLoss) && stopLoss > 0 ? stopLoss : null,
+        takeProfit1: takeProfit1 !== null && Number.isFinite(takeProfit1) && takeProfit1 > 0 ? takeProfit1 : null,
+        takeProfit2: takeProfit2 !== null && Number.isFinite(takeProfit2) && takeProfit2 > 0 ? takeProfit2 : null,
+        technicalSummary,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'News trade analysis failed.' });
+    }
   });
 
   const maleTtsModels = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'] as const;

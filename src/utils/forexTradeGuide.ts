@@ -10,6 +10,7 @@ export interface ForexTradeGuideInput {
   takeProfit2?: number | null;
   takeProfit3?: number | null;
   lotSize?: number;
+  leverage?: number;
 }
 
 export interface ForexTradeGuideSummary {
@@ -17,6 +18,9 @@ export interface ForexTradeGuideSummary {
   direction: 'UP' | 'DOWN';
   pipSize: number;
   lotSize: number;
+  leverage: number;
+  contractUnits: number;
+  marginRequiredUsd: number;
   pipValueUsd: number;
   entryPrice: number;
   currentPrice: number;
@@ -51,9 +55,45 @@ function round2(v: number): number {
   return Math.round(v * 100) / 100;
 }
 
+export function getContractUnitsForSymbol(symbol: string): number {
+  const sym = symbol.toUpperCase();
+  if (sym.includes('PAXG') || sym.includes('XAU')) return 100;
+  if (sym.includes('XAG')) return 5_000;
+  if (sym.includes('CRUDE') || sym.includes('BRENT') || sym.includes('OIL')) return 1_000;
+  if (sym.includes('BTC') || sym.includes('ETH') || sym.includes('SOL') || sym.includes('BNB') || sym.includes('XRP')) return 1;
+  if (sym.includes('US30') || sym.includes('NAS') || sym.includes('USTEC') || sym.includes('SPX') || sym.includes('UK100')) return 1;
+  return 100_000;
+}
+
+export function estimateMarginRequiredUsd(
+  symbol: string,
+  entryPrice: number,
+  lotSize: number,
+  leverage = 500
+): { contractUnits: number; marginRequiredUsd: number } {
+  const contractUnits = getContractUnitsForSymbol(symbol);
+  const safeLev = Number.isFinite(leverage) && leverage >= 1 ? leverage : 500;
+  const sym = symbol.toUpperCase();
+  // USD-quoted (EURUSD, GBPUSD, AUDUSD, NZDUSD, XAUUSD, BTCUSD): notional = units * lot * price
+  // USD-base (USDJPY, USDCAD, USDCHF, USDPKR...): notional in USD = units * lot
+  const isUsdBase =
+    sym.startsWith('USD') && !sym.startsWith('USDT') && !sym.includes('US30');
+  const isJpyCrossNonUsd =
+    !isUsdBase && sym.endsWith('JPY') && !sym.startsWith('BTC') && !sym.startsWith('XAU');
+  let notionalUsd = contractUnits * lotSize * entryPrice;
+  if (isUsdBase) {
+    notionalUsd = contractUnits * lotSize;
+  } else if (isJpyCrossNonUsd) {
+    // Convert JPY-quoted cross roughly via ~150 JPY/USD approximation when live FX rate isn't passed
+    notionalUsd = (contractUnits * lotSize * entryPrice) / 150;
+  }
+  const marginRequiredUsd = round2(Math.max(0.01, notionalUsd / safeLev));
+  return { contractUnits, marginRequiredUsd };
+}
+
 /**
- * Computes beginner-friendly live Stop Loss, Take Profit, Pips covered, and estimated USD P/L
- * reusing the canonical instrument pip specs from forexRiskEngine.ts.
+ * Computes beginner-friendly live Stop Loss, Take Profit, Pips covered, Margin required,
+ * and estimated USD P/L reusing the canonical instrument pip specs from forexRiskEngine.ts.
  */
 export function computeForexTradeGuide(input: ForexTradeGuideInput): ForexTradeGuideSummary | null {
   const { symbol, direction, entryPrice } = input;
@@ -67,6 +107,16 @@ export function computeForexTradeGuide(input: ForexTradeGuideInput): ForexTradeG
     typeof input.lotSize === 'number' && Number.isFinite(input.lotSize) && input.lotSize > 0
       ? input.lotSize
       : 0.01;
+  const leverage =
+    typeof input.leverage === 'number' && Number.isFinite(input.leverage) && input.leverage >= 1
+      ? input.leverage
+      : 500;
+  const { contractUnits, marginRequiredUsd } = estimateMarginRequiredUsd(
+    symbol,
+    entryPrice,
+    lotSize,
+    leverage
+  );
   const pipValueUsd = spec.pipValuePerStdLot * lotSize;
   const isUp = direction === 'UP';
 
@@ -140,6 +190,9 @@ export function computeForexTradeGuide(input: ForexTradeGuideInput): ForexTradeG
     direction,
     pipSize,
     lotSize,
+    leverage,
+    contractUnits,
+    marginRequiredUsd,
     pipValueUsd,
     entryPrice,
     currentPrice,

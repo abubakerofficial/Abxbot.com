@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
   CheckCircle2,
   ExternalLink,
   Globe,
+  Lock,
   RefreshCw,
   Search,
   TrendingDown,
@@ -50,6 +51,8 @@ import {
   type RegionProfile,
 } from '../utils/regionFilter';
 import { buildChartBlueprint } from '../utils/chartBlueprint';
+import { updateLockedBlueprint, type LockedBlueprintState } from '../utils/chartBlueprintLock';
+import { estimateMarginRequiredUsd } from '../utils/forexTradeGuide';
 import { evaluateNewsReactionStatus } from '../utils/goldNewsEngine';
 import { getGlobalMarketSession } from '../utils/marketSessions';
 import { CandlestickChart, type ChartFeedTelemetry, type LiveQuoteSnapshot } from './CandlestickChart';
@@ -59,6 +62,7 @@ export interface PlaceTradeOrderOptions {
   stopLoss?: number;
   takeProfit?: number;
   lotSize?: number;
+  patternName?: string;
 }
 
 interface LiveScannerViewProps {
@@ -429,7 +433,10 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
     [livePattern?.sessionContext, nowMs, asset.symbol]
   );
 
-  const chartBlueprint = useMemo(
+  const lockedBlueprintRef = useRef<LockedBlueprintState | null>(null);
+  const [blueprintRefreshNonce, setBlueprintRefreshNonce] = useState(0);
+
+  const rawChartBlueprint = useMemo(
     () =>
       candles.length >= 6
         ? buildChartBlueprint({
@@ -469,6 +476,27 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
       livePattern?.ictSuite?.biasVerdict,
     ]
   );
+
+  const lastRefreshNonceRef = useRef(0);
+  const lockedBlueprintState = useMemo(() => {
+    const forceRefresh = blueprintRefreshNonce !== lastRefreshNonceRef.current;
+    if (forceRefresh) lastRefreshNonceRef.current = blueprintRefreshNonce;
+    const next = updateLockedBlueprint({
+      previous: lockedBlueprintRef.current,
+      candidate: rawChartBlueprint,
+      symbol: asset.symbol,
+      timeframe,
+      modeKey: isForexMode ? 'forex' : 'otc',
+      currentPrice: livePrice,
+      hasActiveTrade: Boolean(activeTrade),
+      forceRefresh,
+      nowMs,
+    });
+    lockedBlueprintRef.current = next;
+    return next;
+  }, [rawChartBlueprint, asset.symbol, timeframe, isForexMode, livePrice, activeTrade, blueprintRefreshNonce, nowMs]);
+
+  const chartBlueprint = lockedBlueprintState?.blueprint ?? null;
 
   const newsReaction = useMemo(
     () =>
@@ -1211,6 +1239,37 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                         ? 'RANGE MAP · WAIT'
                         : `PLAN ${chartBlueprint.plan.direction === 'UP' ? 'BUY' : 'SELL'}`}
                   </span>
+                  {lockedBlueprintState && (
+                    <span
+                      data-testid="blueprint-lock-badge"
+                      title={lang === 'ur' ? lockedBlueprintState.reasonUr : lockedBlueprintState.reasonEn}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] font-mono text-[9px] font-bold shrink-0 border ${
+                        lockedBlueprintState.status === 'REBUILT_BREAKOUT'
+                          ? 'bg-amber-950/70 border-amber-400/60 text-amber-200'
+                          : 'bg-emerald-950/60 border-emerald-500/45 text-emerald-200'
+                      }`}
+                    >
+                      <Lock className="w-2.5 h-2.5" />
+                      <span>
+                        {lockedBlueprintState.status === 'REBUILT_BREAKOUT'
+                          ? lang === 'ur'
+                            ? 'نیا نقشہ'
+                            : 'NEW PLAN'
+                          : lang === 'ur'
+                            ? `لاک · ${timeframe.toUpperCase()}`
+                            : `LOCKED · ${timeframe.toUpperCase()}`}
+                      </span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="refresh-blueprint-btn"
+                    onClick={() => setBlueprintRefreshNonce((n) => n + 1)}
+                    title={lang === 'ur' ? 'نیا گراف نقشہ بنائیں' : 'Rebuild fresh chart plan'}
+                    className="p-0.5 rounded border border-slate-700 hover:border-cyan-400/60 hover:bg-slate-800 text-slate-300 cursor-pointer shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                  </button>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] tabular-nums text-slate-300">
                   <span className="text-slate-400">
@@ -2712,7 +2771,25 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                             : previewPlan.runnerTierLabelEn}
                         </span>
                         <span className="text-sky-300 font-semibold whitespace-nowrap">
-                          {isUpSignal ? 'BUY' : 'SELL'} · R:R {previewPlan.riskRewardTp3}
+                          {isUpSignal ? 'BUY' : 'SELL'} · {timeframe.toUpperCase()} · R:R {previewPlan.riskRewardTp3}
+                        </span>
+                      </div>
+
+                      {/* Exact Margin & Pip Value Row for New Traders */}
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 rounded bg-slate-900/90 border border-slate-700/70 text-[10px]">
+                        <span className="text-amber-300 font-bold">
+                          {lang === 'ur' ? 'مارجن (1:500):' : 'Margin (1:500):'}{' '}
+                          <b className="text-white">
+                            ~${estimateMarginRequiredUsd(asset.symbol, previewPlan.entryPrice, lotSize, 500).marginRequiredUsd.toFixed(2)}
+                          </b>
+                        </span>
+                        <span className="text-slate-300">
+                          {lang === 'ur' ? '1 پیپ =' : '1 pip ='}{' '}
+                          <b className="text-cyan-200">${(previewPlan.pipValuePerStdLot * lotSize).toFixed(2)}</b>
+                        </span>
+                        <span className="text-slate-400">
+                          {lang === 'ur' ? 'انٹری:' : 'Entry:'}{' '}
+                          <b className="text-slate-100">{formatPrice(previewPlan.entryPrice, asset.decimals)}</b>
                         </span>
                       </div>
 

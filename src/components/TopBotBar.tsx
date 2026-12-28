@@ -1520,6 +1520,11 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                     takeProfit1={src.takeProfit1}
                     takeProfit2={src.takeProfit2}
                     takeProfit3={src.takeProfit3}
+                    timeframeLabel={
+                      forexOnlyMode
+                        ? timeframe
+                        : formatExpiryLabel(lockedCall?.expirySeconds ?? activeTrade?.expirySeconds ?? expirySeconds)
+                    }
                     isLiveTrade={true}
                     lang={lang}
                   />
@@ -1547,6 +1552,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                     takeProfit1={setupPreview.takeProfit1}
                     takeProfit2={setupPreview.takeProfit2}
                     takeProfit3={livePattern?.tradePlan?.tp3Price}
+                    timeframeLabel={timeframe}
                     isLiveTrade={false}
                     lang={lang}
                   />

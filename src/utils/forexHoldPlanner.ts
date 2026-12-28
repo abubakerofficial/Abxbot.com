@@ -70,7 +70,7 @@ export function formatHoldMinutesEn(mins: number): string {
     const rem = mins % 60;
     return rem >= 15 ? `~${hrs}h ${rem}m` : `~${hrs}h`;
   }
-  return `~${Math.max(5, Math.round(mins))}m`;
+  return `~${Math.max(1, Math.round(mins))}m`;
 }
 
 export function formatHoldMinutesUr(mins: number): string {
@@ -83,7 +83,7 @@ export function formatHoldMinutesUr(mins: number): string {
     const rem = mins % 60;
     return rem >= 15 ? `تقریباً ${hrs} گھنٹے ${rem} منٹ` : `تقریباً ${hrs} گھنٹے`;
   }
-  return `تقریباً ${Math.max(5, Math.round(mins))} منٹ`;
+  return `تقریباً ${Math.max(1, Math.round(mins))} منٹ`;
 }
 
 /**
@@ -350,8 +350,8 @@ export function evaluateForexHoldPlan(input: ForexHoldPlannerInput): ForexHoldPl
   // Evaluate 1m top-down sniper confirmation
   const oneMinuteConfirm = evaluateOneMinuteSniperEntry(lowerTfCandles, isCandidateUp);
 
-  // Determine Long-Hold Duration & Class from active TF + MTF trend alignment + ADX
-  const tfMins = Math.max(5, Math.round(expirySeconds / 60));
+  // Determine Hold Duration & Class strictly aligned with user's selected Forex timeframe
+  const tfMins = Math.max(1, Math.round(expirySeconds / 60));
   const mtfAligned =
     mtfMatrix &&
     ((isCandidateUp && mtfMatrix.alignedDirection === 'UP') ||
@@ -361,22 +361,28 @@ export function evaluateForexHoldPlan(input: ForexHoldPlannerInput): ForexHoldPl
     ((isCandidateUp && mtfMatrix.macroBias === 'UPTREND') ||
       (!isCandidateUp && mtfMatrix.macroBias === 'DOWNTREND'));
   const strongTrend = Boolean(adx >= 25 && (mtfAligned || macroAligned));
-  const trendMult = strongTrend ? 2.4 : mtfAligned ? 1.8 : 1.2;
+  const trendMult = strongTrend ? 1.5 : mtfAligned ? 1.25 : 1.0;
 
-  let estimatedHoldMinutes = Math.round(tfMins * trendMult);
+  let estimatedHoldMinutes = Math.max(1, Math.round(tfMins * trendMult));
   let holdClass: ForexHoldClass = 'INTRADAY';
-  if (tfMins >= 1440 || (tfMins >= 240 && strongTrend)) {
+  if (tfMins >= 240) {
     holdClass = 'POSITION_1D';
-    estimatedHoldMinutes = Math.max(720, Math.min(2880, estimatedHoldMinutes));
-  } else if (tfMins >= 60 || (tfMins >= 30 && strongTrend)) {
+    const swingMult = strongTrend ? 2.0 : mtfAligned ? 1.5 : 1.0;
+    estimatedHoldMinutes = Math.max(tfMins, Math.min(2880, Math.round(tfMins * swingMult)));
+  } else if (tfMins >= 60) {
     holdClass = 'SWING';
-    estimatedHoldMinutes = Math.max(120, Math.min(720, estimatedHoldMinutes));
-  } else if (tfMins >= 15 || strongTrend) {
+    const swingMult = strongTrend ? 2.0 : mtfAligned ? 1.5 : 1.0;
+    estimatedHoldMinutes = Math.max(tfMins, Math.min(180, Math.round(tfMins * swingMult)));
+  } else if (tfMins >= 15) {
     holdClass = 'INTRADAY';
-    estimatedHoldMinutes = Math.max(30, Math.min(180, estimatedHoldMinutes));
+    // Keep 15m/30m strictly inside intraday bounds (15m -> 15..25m, 30m -> 30..45m — NEVER jump to 1h!)
+    estimatedHoldMinutes = Math.max(tfMins, Math.min(tfMins <= 15 ? 25 : 45, estimatedHoldMinutes));
+  } else if (tfMins >= 5) {
+    holdClass = 'SCALP';
+    estimatedHoldMinutes = Math.max(tfMins, Math.min(tfMins <= 5 ? 10 : 18, estimatedHoldMinutes));
   } else {
     holdClass = 'SCALP';
-    estimatedHoldMinutes = Math.max(15, Math.min(45, estimatedHoldMinutes));
+    estimatedHoldMinutes = Math.max(1, Math.min(3, estimatedHoldMinutes));
   }
 
   const durEn = formatHoldMinutesEn(estimatedHoldMinutes);
@@ -386,18 +392,18 @@ export function evaluateForexHoldPlan(input: ForexHoldPlannerInput): ForexHoldPl
 
   const holdLabelEn =
     holdClass === 'POSITION_1D'
-      ? `LONG HOLD · ${durEn} (${dirWordEn})`
+      ? `POSITION · ${durEn} (${dirWordEn})`
       : holdClass === 'SWING'
         ? `SWING HOLD · ${durEn}`
         : holdClass === 'INTRADAY'
-          ? `LONG HOLD · ${durEn}`
-          : `HOLD ${durEn}`;
+          ? `DURATION · ${tfMins}m (${durEn})`
+          : `SCALP · ${tfMins}m (${durEn})`;
   const holdLabelUr =
     holdClass === 'POSITION_1D'
       ? `لانگ ہولڈ · ${durUr} (${dirWordUr})`
       : holdClass === 'SWING'
         ? `سونگ ہولڈ · ${durUr}`
-        : `ہولڈ ٹائم · ${durUr}`;
+        : `ٹریڈ دورانیہ · ${tfMins} منٹ (${durUr})`;
 
   const recommendedLot: 0.01 | 0.05 | 0.1 =
     endingPointTrap

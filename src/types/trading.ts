@@ -155,6 +155,7 @@ export interface ForexFactoryEvent {
   previous: string;
   actual?: string;
   eventBias: 'UP' | 'DOWN' | 'NEUTRAL';
+  isScheduleEstimate?: boolean;
 }
 
 export interface NewsTargetPlan {
@@ -229,6 +230,9 @@ export interface MarketIntelligenceReport {
   newsBias: 'UP' | 'DOWN' | 'NEUTRAL';
   newsEvents?: NewsCatalystEvent[];
   economicCalendar?: ForexFactoryEvent[];
+  upcomingCalendar?: ForexFactoryEvent[];
+  recentCalendar?: ForexFactoryEvent[];
+  monthlyCalendar?: ForexFactoryEvent[];
   nextHighImpactEvent?: ForexFactoryEvent | null;
   newsFreezeActive?: boolean;
   newsTarget?: NewsTargetPlan;
@@ -236,6 +240,35 @@ export interface MarketIntelligenceReport {
   analystVerdictUr?: string;
   summaryEn: string;
   summaryUr: string;
+  citations: Array<{ title: string; url: string }>;
+}
+
+export interface NewsTradeAnalysisResult {
+  symbol: string;
+  assetName: string;
+  timeframe: string;
+  analyzedAt: number;
+  usedGoogleSearch: boolean;
+  verdict: 'BUY' | 'SELL' | 'WAIT';
+  confidence: number;
+  entryPrice: number;
+  stopLoss: number | null;
+  takeProfit1: number | null;
+  takeProfit2: number | null;
+  headlineEn: string;
+  headlineUr: string;
+  psychologyNoteEn: string;
+  psychologyNoteUr: string;
+  bookBasisEn: string;
+  bookBasisUr: string;
+  newsSummaryEn: string;
+  newsSummaryUr: string;
+  upcomingCatalysts: Array<{
+    title: string;
+    dateLabel: string;
+    impact: 'HIGH' | 'MEDIUM' | 'LOW';
+    expectedBias: 'UP' | 'DOWN' | 'NEUTRAL';
+  }>;
   citations: Array<{ title: string; url: string }>;
 }
 

@@ -1306,7 +1306,7 @@ export default function App() {
         const targetAsset = getAssetBySymbol(targetSymbol);
         const now = Date.now() + serverOffsetMsRef.current;
         const entryPx = hit.price > 0 ? hit.price : targetAsset.basePrice;
-        const expirySec = marketFilter === 'forex' ? Math.max(900, effectiveExpirySeconds) : effectiveExpirySeconds;
+        const expirySec = effectiveExpirySeconds;
         const lockId = `radar-${hit.symbol}-${Math.floor(now / 60_000)}-${hit.direction}`;
         const lockedState: TradeCycleState = {
           phase: 'LOCKED',
@@ -4269,6 +4269,7 @@ export default function App() {
       if (liveEntry <= 0) return;
       const now = Date.now();
       const pattern =
+        options?.patternName ??
         liveSignal?.patternDetected ??
         livePattern?.patternName ??
         technical.patterns[0]?.name ??
@@ -5199,19 +5200,36 @@ export default function App() {
         onClose={() => setNewsPanelOpen(false)}
         assetName={asset.displayName}
         symbol={selectedSymbol}
+        timeframe={timeframe}
+        currentPrice={getLatestLivePrice()}
+        stopLoss={livePattern?.tradeSetup?.stopLoss ?? null}
+        takeProfit1={livePattern?.tradeSetup?.takeProfit1 ?? null}
+        takeProfit2={livePattern?.tradeSetup?.takeProfit2 ?? null}
+        technicalSummary={`trend=${technical.trend}, rsi=${technical.rsi14.toFixed(1)}, support=${technical.supportLevel}, resist=${technical.resistanceLevel}`}
         marketIntelligence={effectiveMarketIntelligence}
         lang={lang}
         onSpeakNews={() => {
           const mi = effectiveMarketIntelligence;
-          const nextEv = mi?.nextHighImpactEvent;
+          const nextEv = mi?.upcomingCalendar?.[0] ?? mi?.nextHighImpactEvent;
           const headline = mi?.newsEvents?.[0];
           const textEn = nextEv
-            ? `${asset.displayName} news alert. ${nextEv.country} ${nextEv.title} on ${nextEv.pktFullDateTimeLabel || nextEv.pktTimeLabel}. Expected bias ${nextEv.eventBias}.`
+            ? `${asset.displayName} upcoming news alert. ${nextEv.country} ${nextEv.title} on ${nextEv.pktFullDateTimeLabel || nextEv.pktTimeLabel}. Expected bias ${nextEv.eventBias}.`
             : headline
               ? `${asset.displayName} latest news: ${headline.title}.`
               : `${asset.displayName} has no high-impact news scheduled right now.`;
           speakTradeVoice(textEn, lang, 'MARKET_UPDATE', `news:${selectedSymbol}`, {
             bypassTradeLock: true,
+          });
+        }}
+        onApplyNewsTrade={(result) => {
+          if (result.verdict === 'WAIT') return;
+          const dir: TradeDirection = result.verdict === 'BUY' ? 'UP' : 'DOWN';
+          const stakeAmt = activeTrade?.stake ?? 50;
+          handlePlaceTrade(dir, stakeAmt, effectiveExpirySeconds, {
+            tradeMode: forexOnlyMode ? 'forex' : 'binary',
+            stopLoss: result.stopLoss ?? undefined,
+            takeProfit: result.takeProfit1 ?? undefined,
+            patternName: `News Trade (${result.usedGoogleSearch ? 'Google Search' : 'Calendar'})`,
           });
         }}
       />

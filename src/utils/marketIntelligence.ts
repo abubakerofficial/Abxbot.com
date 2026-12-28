@@ -6,6 +6,7 @@ import type {
   MarketIntelligenceSource,
   NewsCatalystEvent,
   NewsTargetPlan,
+  NewsTradeAnalysisResult,
 } from '../types/trading.ts';
 import { fetchSwissquoteQuote } from './marketFeed.ts';
 
@@ -125,6 +126,8 @@ export function parseForexFactoryCalendar(
   nowMs = Date.now()
 ): {
   events: ForexFactoryEvent[];
+  upcomingEvents: ForexFactoryEvent[];
+  recentEvents: ForexFactoryEvent[];
   nextHighImpactEvent: ForexFactoryEvent | null;
   newsFreezeActive: boolean;
   calendarBias: 'UP' | 'DOWN' | 'NEUTRAL';
@@ -133,6 +136,8 @@ export function parseForexFactoryCalendar(
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
     return {
       events: [],
+      upcomingEvents: [],
+      recentEvents: [],
       nextHighImpactEvent: null,
       newsFreezeActive: false,
       calendarBias: 'NEUTRAL',
@@ -164,8 +169,8 @@ export function parseForexFactoryCalendar(
     const eventMs = Date.parse(dateIso);
     if (!Number.isFinite(eventMs)) continue;
     const minutesUntil = Math.round((eventMs - nowMs) / 60_000);
-    // Keep: just-released LIVE momentum window (-20m..0m), pre-release guard (0..+10m), and upcoming/tomorrow (+10m..+36h)
-    if (minutesUntil < -20 || minutesUntil > 2160) continue;
+    // Keep: recent (-24h..0m) separately, and ALL upcoming events up to 31 days ahead (+0m..+44640m)
+    if (minutesUntil < -1440 || minutesUntil > 44640) continue;
 
     const status: ForexFactoryEvent['status'] =
       minutesUntil < 0
@@ -227,20 +232,21 @@ export function parseForexFactoryCalendar(
     });
   }
 
-  // Sort LIVE_WINDOW & JUST-RELEASED (RECENT) first, then nearest UPCOMING
-  parsed.sort((a, b) => {
-    const rank = (e: ForexFactoryEvent) =>
-      e.status === 'LIVE_WINDOW' ? 0 : e.status === 'RECENT' ? 1 : 2;
-    const ra = rank(a);
-    const rb = rank(b);
-    if (ra !== rb) return ra - rb;
-    return Math.abs(a.minutesUntil) - Math.abs(b.minutesUntil);
-  });
+  const upcomingEvents = parsed
+    .filter((e) => e.status === 'LIVE_WINDOW' || e.status === 'UPCOMING')
+    .sort((a, b) => a.minutesUntil - b.minutesUntil)
+    .slice(0, 14);
+  const recentEvents = parsed
+    .filter((e) => e.status === 'RECENT')
+    .sort((a, b) => b.minutesUntil - a.minutesUntil)
+    .slice(0, 6);
 
-  const events = parsed.slice(0, 6);
+  // Upcoming & LIVE first (NEVER bury upcoming news behind old releases!)
+  const events = [...upcomingEvents, ...recentEvents.filter((e) => e.minutesUntil >= -60)].slice(0, 12);
   const nextHighImpactEvent =
-    events.find((e) => e.impact === 'HIGH' && (e.status === 'LIVE_WINDOW' || e.status === 'UPCOMING')) ??
-    events.find((e) => e.impact === 'HIGH' && e.status === 'RECENT') ??
+    upcomingEvents.find((e) => e.impact === 'HIGH') ??
+    upcomingEvents[0] ??
+    recentEvents.find((e) => e.impact === 'HIGH' && e.minutesUntil >= -20) ??
     null;
 
   // Strict pre-release whipsaw guard (0..+12m before HIGH impact drop).
@@ -357,7 +363,93 @@ export function parseForexFactoryCalendar(
     }
   }
 
-  return { events, nextHighImpactEvent, newsFreezeActive, calendarBias, newsTarget };
+  return {
+    events,
+    upcomingEvents,
+    recentEvents,
+    nextHighImpactEvent,
+    newsFreezeActive,
+    calendarBias,
+    newsTarget,
+  };
+}
+
+/**
+ * Generates standard recurring monthly high-impact macro watch dates (USD NFP, CPI, FOMC,
+ * Core PCE, Jobless Claims, Retail Sales, EUR ECB, GBP BoE, JPY BoJ) for the next ~31 days
+ * so traders always see what major monthly events are coming up even beyond Forex Factory's
+ * 2-week JSON horizon. Clearly tagged with isScheduleEstimate: true.
+ */
+export function buildMonthlyMacroWatchEvents(
+  symbol: string,
+  displayName: string,
+  nowMs = Date.now(),
+  existingUpcoming: ForexFactoryEvent[] = []
+): ForexFactoryEvent[] {
+  const relevant = getRelevantCurrencies(symbol, displayName);
+  const existingTitles = new Set(existingUpcoming.map((e) => e.title.toLowerCase()));
+
+  const findNthWeekdayUtc = (year: number, month: number, weekday: number, nth: number, hourUtc: number, minuteUtc = 30) => {
+    let count = 0;
+    for (let day = 1; day <= 31; day++) {
+      const d = new Date(Date.UTC(year, month, day, hourUtc, minuteUtc, 0));
+      if (d.getUTCMonth() !== month) break;
+      if (d.getUTCDay() === weekday) {
+        count++;
+        if (count === nth) return d.getTime();
+      }
+    }
+    return null;
+  };
+
+  const templates: Array<{ country: string; title: string; weekday: number; nth: number; hourUtc: number; minuteUtc?: number }> = [
+    { country: 'USD', title: 'ISM Manufacturing PMI', weekday: 1, nth: 1, hourUtc: 15, minuteUtc: 0 },
+    { country: 'USD', title: 'Non-Farm Employment Change (NFP)', weekday: 5, nth: 1, hourUtc: 13, minuteUtc: 30 },
+    { country: 'USD', title: 'CPI Inflation Rate (MoM / YoY)', weekday: 3, nth: 2, hourUtc: 13, minuteUtc: 30 },
+    { country: 'USD', title: 'Retail Sales (MoM)', weekday: 2, nth: 3, hourUtc: 13, minuteUtc: 30 },
+    { country: 'USD', title: 'FOMC Rate Decision & Statement', weekday: 3, nth: 3, hourUtc: 19, minuteUtc: 0 },
+    { country: 'USD', title: 'Core PCE Price Index (MoM)', weekday: 5, nth: 4, hourUtc: 13, minuteUtc: 30 },
+    { country: 'EUR', title: 'ECB Monetary Policy Rate Decision', weekday: 4, nth: 2, hourUtc: 13, minuteUtc: 15 },
+    { country: 'GBP', title: 'BOE Official Bank Rate & MPC', weekday: 4, nth: 1, hourUtc: 12, minuteUtc: 0 },
+    { country: 'GBP', title: 'UK CPI Inflation (YoY)', weekday: 3, nth: 3, hourUtc: 7, minuteUtc: 0 },
+    { country: 'JPY', title: 'BOJ Policy Rate & Outlook', weekday: 5, nth: 3, hourUtc: 3, minuteUtc: 0 },
+    { country: 'CAD', title: 'CAD Employment Change', weekday: 5, nth: 1, hourUtc: 13, minuteUtc: 30 },
+    { country: 'AUD', title: 'RBA Cash Rate Decision', weekday: 2, nth: 1, hourUtc: 3, minuteUtc: 30 },
+  ];
+
+  const baseDate = new Date(nowMs);
+  const results: ForexFactoryEvent[] = [];
+
+  for (let monthOffset = 0; monthOffset <= 1; monthOffset++) {
+    const ref = new Date(Date.UTC(baseDate.getUTCFullYear(), baseDate.getUTCMonth() + monthOffset, 1));
+    const y = ref.getUTCFullYear();
+    const m = ref.getUTCMonth();
+
+    for (const tpl of templates) {
+      if (!relevant.has(tpl.country)) continue;
+      const ms = findNthWeekdayUtc(y, m, tpl.weekday, tpl.nth, tpl.hourUtc, tpl.minuteUtc ?? 30);
+      if (!ms || ms < nowMs + 60 * 60_000 || ms > nowMs + 35 * 24 * 60 * 60_000) continue;
+      const key = tpl.title.toLowerCase();
+      if (Array.from(existingTitles).some((t) => t.includes(key.slice(0, 10)))) continue;
+      results.push({
+        title: tpl.title,
+        country: tpl.country,
+        impact: 'HIGH',
+        dateIso: new Date(ms).toISOString(),
+        pktTimeLabel: formatPktCalendarTime(ms),
+        pktDateLabel: formatPktDateLabel(ms),
+        pktFullDateTimeLabel: formatPktFullDateTimeLabel(ms),
+        minutesUntil: Math.round((ms - nowMs) / 60_000),
+        status: 'UPCOMING',
+        forecast: '',
+        previous: '',
+        eventBias: 'NEUTRAL',
+        isScheduleEstimate: true,
+      });
+    }
+  }
+
+  return results.sort((a, b) => a.minutesUntil - b.minutesUntil).slice(0, 8);
 }
 
 async function fetchForexFactoryCalendar(): Promise<RawForexFactoryItem[]> {
@@ -366,14 +458,30 @@ async function fetchForexFactoryCalendar(): Promise<RawForexFactoryItem[]> {
     return ffCalendarCache.items;
   }
   if (!ffCalendarInFlight) {
-    ffCalendarInFlight = fetchJsonWithTimeout<RawForexFactoryItem[]>(
-      'https://nfs.faireconomy.media/ff_calendar_thisweek.json',
-      2500
-    )
-      .then((res) => {
-        const items = Array.isArray(res) ? res : [];
-        if (items.length > 0) {
-          ffCalendarCache = { fetchedAt: Date.now(), items };
+    ffCalendarInFlight = Promise.all([
+      fetchJsonWithTimeout<RawForexFactoryItem[]>(
+        'https://nfs.faireconomy.media/ff_calendar_thisweek.json',
+        2500
+      ),
+      fetchJsonWithTimeout<RawForexFactoryItem[]>(
+        'https://nfs.faireconomy.media/ff_calendar_nextweek.json',
+        2500
+      ),
+    ])
+      .then(([thisWeek, nextWeek]) => {
+        const combined: RawForexFactoryItem[] = [];
+        const seen = new Set<string>();
+        for (const list of [thisWeek, nextWeek]) {
+          if (!Array.isArray(list)) continue;
+          for (const item of list) {
+            const k = `${item.country ?? ''}:${item.date ?? ''}:${item.title ?? ''}`;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            combined.push(item);
+          }
+        }
+        if (combined.length > 0) {
+          ffCalendarCache = { fetchedAt: Date.now(), items: combined };
         } else {
           // Back off for TTL window on 429/empty so we keep existing cached items without hammering Cloudflare
           ffCalendarCache = {
@@ -1390,24 +1498,224 @@ export async function fetchLiveMarketIntelligence(
       ? ` ${resolvedNewsTarget.headlineUr}`
       : '';
 
-  const report = computeMultiSourceConsensus({
-    symbol: asset.symbol,
-    displayName: asset.displayName,
-    sources,
-    orderbookBuyPct: binanceData.orderbookBuyPct,
-    sentimentValue: fngData.value,
-    sentimentLabel: fngData.label,
-    newsBias,
-    newsEvents: catalystReport.events,
-    economicCalendar: ffParsed.events,
-    nextHighImpactEvent: ffParsed.nextHighImpactEvent,
-    newsFreezeActive: ffParsed.newsFreezeActive,
-    newsTarget: resolvedNewsTarget,
-    analystVerdictEn: `${catalystReport.analystVerdictEn}${ffWarningEn}`.trim(),
-    analystVerdictUr: `${catalystReport.analystVerdictUr}${ffWarningUr}`.trim(),
-    citations: citations.slice(0, 4),
-  });
+  const monthlyCalendar = buildMonthlyMacroWatchEvents(
+    asset.symbol,
+    asset.displayName,
+    Date.now(),
+    ffParsed.upcomingEvents
+  );
+
+  const report: MarketIntelligenceReport = {
+    ...computeMultiSourceConsensus({
+      symbol: asset.symbol,
+      displayName: asset.displayName,
+      sources,
+      orderbookBuyPct: binanceData.orderbookBuyPct,
+      sentimentValue: fngData.value,
+      sentimentLabel: fngData.label,
+      newsBias,
+      newsEvents: catalystReport.events,
+      economicCalendar: ffParsed.events,
+      nextHighImpactEvent: ffParsed.nextHighImpactEvent,
+      newsFreezeActive: ffParsed.newsFreezeActive,
+      newsTarget: resolvedNewsTarget,
+      analystVerdictEn: `${catalystReport.analystVerdictEn}${ffWarningEn}`.trim(),
+      analystVerdictUr: `${catalystReport.analystVerdictUr}${ffWarningUr}`.trim(),
+      citations: citations.slice(0, 4),
+    }),
+    upcomingCalendar: ffParsed.upcomingEvents,
+    recentCalendar: ffParsed.recentEvents,
+    monthlyCalendar,
+  };
 
   intelligenceCache.set(symbol, { fetchedAt: Date.now(), report });
   return report;
+}
+
+/**
+ * On-demand Google Search grounded News Trade Analyzer.
+ * Searches live Google web news, upcoming monthly macro events, central bank tone,
+ * and combines them with the bot's 41-book technical snapshot & trader psychology.
+ */
+export async function analyzeNewsTradeWithGoogleSearch(params: {
+  symbol: string;
+  timeframe: string;
+  currentPrice: number;
+  stopLoss?: number | null;
+  takeProfit1?: number | null;
+  takeProfit2?: number | null;
+  technicalSummary?: string;
+}): Promise<NewsTradeAnalysisResult> {
+  const asset = getAssetBySymbol(params.symbol);
+  const cleanName = asset.displayName.replace(/\s*\(OTC\)\s*/i, '').trim();
+  const intel = await fetchLiveMarketIntelligence(asset.symbol);
+  const upcoming = intel.upcomingCalendar ?? [];
+  const monthly = intel.monthlyCalendar ?? [];
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
+
+  const defaultUpcomingList = [...upcoming.slice(0, 4), ...monthly.slice(0, 3)]
+    .slice(0, 6)
+    .map((ev) => ({
+      title: `${ev.country} ${ev.title}`,
+      dateLabel: ev.pktFullDateTimeLabel || ev.pktTimeLabel,
+      impact: ev.impact,
+      expectedBias: ev.eventBias,
+    }));
+
+  // Honest structured fallback built from real Forex Factory + RSS feed when Gemini key unavailable
+  const buildFallback = (reasonEn: string, reasonUr: string): NewsTradeAnalysisResult => {
+    const dir =
+      intel.newsTarget?.direction === 'UP' || intel.newsTarget?.direction === 'DOWN'
+        ? intel.newsTarget.direction === 'UP'
+          ? 'BUY'
+          : 'SELL'
+        : intel.newsBias === 'UP'
+          ? 'BUY'
+          : intel.newsBias === 'DOWN'
+            ? 'SELL'
+            : 'WAIT';
+    return {
+      symbol: asset.symbol,
+      assetName: asset.displayName,
+      timeframe: params.timeframe,
+      analyzedAt: Date.now(),
+      usedGoogleSearch: false,
+      verdict: dir,
+      confidence: dir === 'WAIT' ? 45 : 68,
+      entryPrice: params.currentPrice,
+      stopLoss: params.stopLoss ?? null,
+      takeProfit1: params.takeProfit1 ?? null,
+      takeProfit2: params.takeProfit2 ?? null,
+      headlineEn:
+        dir === 'WAIT'
+          ? `${cleanName} News Scan: WAIT for cleaner catalyst confirmation`
+          : `${cleanName} News Bias: ${dir} (${params.timeframe.toUpperCase()})`,
+      headlineUr:
+        dir === 'WAIT'
+          ? `${cleanName} نیوز سکین: واضح خبر اور چارٹ کنفرمیشن تک انتظار کریں`
+          : `${cleanName} نیوز رجحان: ${dir === 'BUY' ? 'بائے (UP)' : 'سیل (DOWN)'} (${params.timeframe.toUpperCase()})`,
+      psychologyNoteEn:
+        'Never chase the first news spike wick. Wait for a closed candle confirming direction and keep SL strictly locked.',
+      psychologyNoteUr:
+        'نیوز کے پہلے تیز اسپائک پر جلد بازی نہ کریں۔ بند کینڈل کی کنفرمیشن کے بعد SL کے ساتھ انٹری لیں۔',
+      bookBasisEn: '41-Book News & Liquidity Protocol: Trade post-release displacement + FVG/S&R alignment.',
+      bookBasisUr: '41 کتابوں کا نیوز اصول: ریلیز کے بعد واضح کینڈل اور سپورٹ/ریزسٹنس کنفرمیشن پر ٹریڈ کریں۔',
+      newsSummaryEn: reasonEn,
+      newsSummaryUr: reasonUr,
+      upcomingCatalysts: defaultUpcomingList,
+      citations: intel.citations.slice(0, 5),
+    };
+  };
+
+  if (!apiKey) {
+    return buildFallback(
+      intel.analystVerdictEn || 'Live RSS & Forex Factory calendar analyzed.',
+      intel.analystVerdictUr || 'لائیو آر ایس ایس اور فوریکس فیکٹری کیلنڈر کا تجزیہ مکمل۔'
+    );
+  }
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const prompt = [
+      `Today is ${todayStr}. Use Google Search right now to find the latest breaking news, central bank outlook, trader psychology, AND upcoming high-impact economic calendar events this week/month affecting ${cleanName}.`,
+      `Active chart context: timeframe=${params.timeframe}, currentPrice=${params.currentPrice}, SL=${params.stopLoss ?? 'auto'}, TP1=${params.takeProfit1 ?? 'auto'}, TP2=${params.takeProfit2 ?? 'auto'}, technical=${params.technicalSummary ?? 'neutral'}.`,
+      `Combine live Google Search news + crowd psychology + trading books (Elder Triple Screen, Murphy, ICT Liquidity/FVG, Mark Douglas Trading in the Zone discipline).`,
+      `Return ONLY valid minified JSON with these exact keys (no markdown fences):`,
+      `{"verdict":"BUY|SELL|WAIT","confidence":0-95,"headlineEn":"short","headlineUr":"short urdu","newsSummaryEn":"2 short sentences from live search","newsSummaryUr":"2 short urdu sentences","psychologyNoteEn":"1 discipline sentence","psychologyNoteUr":"1 urdu discipline sentence","bookBasisEn":"1 book/structure sentence","bookBasisUr":"1 urdu book sentence","upcomingCatalysts":[{"title":"event","dateLabel":"date pkt/utc","impact":"HIGH|MEDIUM","expectedBias":"UP|DOWN|NEUTRAL"}]}`,
+    ].join('\n');
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-4-hydrogen',
+      input: prompt,
+      tools: [{ type: 'google_search' }],
+      store: false,
+    });
+
+    const rawText = (interaction.output_text ?? '').trim();
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    const parsedJson = jsonMatch ? (JSON.parse(jsonMatch[0]) as Record<string, unknown>) : null;
+
+    const citations: Array<{ title: string; url: string }> = [];
+    for (const step of interaction.steps ?? []) {
+      if (step.type === 'model_output') {
+        for (const block of step.content ?? []) {
+          if (block.type === 'text') {
+            for (const ann of block.annotations ?? []) {
+              if (ann.type === 'url_citation' && ann.url && !citations.some((c) => c.url === ann.url)) {
+                citations.push({ url: ann.url, title: ann.title || ann.url });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (!parsedJson) {
+      return {
+        ...buildFallback(rawText.slice(0, 260) || 'Google Search scan finished.', intel.analystVerdictUr || 'گوگل سرچ مکمل ہو گئی۔'),
+        usedGoogleSearch: true,
+        citations: citations.length > 0 ? citations.slice(0, 5) : intel.citations.slice(0, 5),
+      };
+    }
+
+    const rawVerdict = String(parsedJson.verdict ?? 'WAIT').toUpperCase();
+    const verdict: 'BUY' | 'SELL' | 'WAIT' =
+      rawVerdict === 'BUY' ? 'BUY' : rawVerdict === 'SELL' ? 'SELL' : 'WAIT';
+    const rawConf = Number(parsedJson.confidence);
+    const confidence = Number.isFinite(rawConf) ? Math.max(30, Math.min(95, Math.round(rawConf))) : 60;
+    const rawUpcoming = Array.isArray(parsedJson.upcomingCatalysts) ? parsedJson.upcomingCatalysts : [];
+    const upcomingCatalysts = rawUpcoming
+      .slice(0, 6)
+      .map((item) => {
+        const obj = (item ?? {}) as Record<string, unknown>;
+        const imp = String(obj.impact ?? 'HIGH').toUpperCase();
+        const b = String(obj.expectedBias ?? 'NEUTRAL').toUpperCase();
+        return {
+          title: String(obj.title ?? '').trim(),
+          dateLabel: String(obj.dateLabel ?? '').trim(),
+          impact: (imp === 'HIGH' ? 'HIGH' : imp === 'LOW' ? 'LOW' : 'MEDIUM') as 'HIGH' | 'MEDIUM' | 'LOW',
+          expectedBias: (b === 'UP' ? 'UP' : b === 'DOWN' ? 'DOWN' : 'NEUTRAL') as 'UP' | 'DOWN' | 'NEUTRAL',
+        };
+      })
+      .filter((x) => x.title.length > 0);
+
+    return {
+      symbol: asset.symbol,
+      assetName: asset.displayName,
+      timeframe: params.timeframe,
+      analyzedAt: Date.now(),
+      usedGoogleSearch: true,
+      verdict,
+      confidence,
+      entryPrice: params.currentPrice,
+      stopLoss: params.stopLoss ?? null,
+      takeProfit1: params.takeProfit1 ?? null,
+      takeProfit2: params.takeProfit2 ?? null,
+      headlineEn: String(parsedJson.headlineEn ?? `${cleanName}: ${verdict}`).slice(0, 120),
+      headlineUr: String(parsedJson.headlineUr ?? `${cleanName}: ${verdict}`).slice(0, 140),
+      newsSummaryEn: String(parsedJson.newsSummaryEn ?? intel.analystVerdictEn ?? '').slice(0, 340),
+      newsSummaryUr: String(parsedJson.newsSummaryUr ?? intel.analystVerdictUr ?? '').slice(0, 360),
+      psychologyNoteEn: String(parsedJson.psychologyNoteEn ?? '').slice(0, 220),
+      psychologyNoteUr: String(parsedJson.psychologyNoteUr ?? '').slice(0, 240),
+      bookBasisEn: String(parsedJson.bookBasisEn ?? '').slice(0, 220),
+      bookBasisUr: String(parsedJson.bookBasisUr ?? '').slice(0, 240),
+      upcomingCatalysts: upcomingCatalysts.length > 0 ? upcomingCatalysts : defaultUpcomingList,
+      citations: citations.length > 0 ? citations.slice(0, 6) : intel.citations.slice(0, 5),
+    };
+  } catch {
+    return buildFallback(
+      intel.analystVerdictEn || 'Live Google search timed out — using Forex Factory & RSS headlines.',
+      intel.analystVerdictUr || 'گوگل سرچ مصروف تھی — فوریکس فیکٹری اور تازہ آر ایس ایس نیوز سے تجزیہ دیا گیا۔'
+    );
+  }
 }
