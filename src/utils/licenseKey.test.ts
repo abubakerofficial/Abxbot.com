@@ -7,8 +7,10 @@ import {
   generateDeviceId,
   generateLicenseKeyCode,
   hashLicenseKey,
+  isAdminPanelAllowedHost,
   isValidLicenseKeyFormat,
   LICENSE_DURATION_PRESETS,
+  normalizeAccessScope,
   normalizeLicenseKey,
   readLicenseKeyFromUrl,
   resolveEffectiveStatus,
@@ -84,4 +86,27 @@ test('generateDeviceId produces valid unique device identifier', () => {
   const d2 = generateDeviceId();
   assert.match(d1, /^[a-zA-Z0-9_-]{8,64}$/);
   assert.notEqual(d1, d2);
+});
+
+test('isAdminPanelAllowedHost restricts Admin UI strictly to Google Preview / local dev', () => {
+  assert.equal(isAdminPanelAllowedHost('localhost'), true);
+  assert.equal(isAdminPanelAllowedHost('127.0.0.1'), true);
+  assert.equal(
+    isAdminPanelAllowedHost('ais-dev-5vgagz3qowq5rbjttu5q7u-351990971577.asia-east1.run.app'),
+    true
+  );
+  assert.equal(
+    isAdminPanelAllowedHost('ais-pre-5vgagz3qowq5rbjttu5q7u-351990971577.asia-east1.run.app'),
+    false
+  );
+  assert.equal(isAdminPanelAllowedHost('abxbot-com.vercel.app'), false);
+  assert.equal(isAdminPanelAllowedHost('evil.example.com'), false);
+});
+
+test('normalizeAccessScope preserves ALL/OTC/FOREX and defaults legacy keys to ALL', () => {
+  assert.equal(normalizeAccessScope('OTC'), 'OTC');
+  assert.equal(normalizeAccessScope('FOREX'), 'FOREX');
+  assert.equal(normalizeAccessScope('ALL'), 'ALL');
+  assert.equal(normalizeAccessScope(undefined), 'ALL');
+  assert.equal(normalizeAccessScope('INVALID'), 'ALL');
 });

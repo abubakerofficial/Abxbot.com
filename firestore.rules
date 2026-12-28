@@ -84,6 +84,7 @@ service cloud.firestore {
           'durationMs',
           'durationLabel',
           'status',
+          'accessScope',
           'maxDevices',
           'deviceIds',
           'ownerUid',
@@ -103,6 +104,7 @@ service cloud.firestore {
         && data.durationLabel.size() <= 32
         && data.durationLabel.matches('^[a-zA-Z0-9 _\\-]+$')
         && data.status in ['UNUSED', 'ACTIVE', 'REVOKED', 'EXPIRED']
+        && (!('accessScope' in data) || data.accessScope in ['ALL', 'OTC', 'FOREX'])
         && data.maxDevices is int
         && data.maxDevices >= 1
         && data.maxDevices <= 5
@@ -173,6 +175,7 @@ service cloud.firestore {
           'durationLabel',
           'maxDevices',
           'status',
+          'accessScope',
           'ownerUid',
           'createdAt',
           'updatedAt'
@@ -197,6 +200,7 @@ service cloud.firestore {
         && data.maxDevices >= 1
         && data.maxDevices <= 5
         && data.status in ['UNUSED', 'ACTIVE', 'REVOKED', 'EXPIRED']
+        && (!('accessScope' in data) || data.accessScope in ['ALL', 'OTC', 'FOREX'])
         && data.ownerUid is string
         && isValidId(data.ownerUid)
         && data.createdAt is timestamp
@@ -271,6 +275,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'label',
           'status',
+          'accessScope',
           'maxDevices',
           'durationMs',
           'durationLabel',

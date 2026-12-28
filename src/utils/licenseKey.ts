@@ -2,6 +2,21 @@ export type LicenseDurationId = '1h' | '12h' | '24h' | '7d' | '15d' | '30d' | 'c
 
 export type LicenseStatus = 'UNUSED' | 'ACTIVE' | 'REVOKED' | 'EXPIRED';
 
+export type LicenseAccessScope = 'ALL' | 'OTC' | 'FOREX';
+
+export interface AccessScopePreset {
+  id: LicenseAccessScope;
+  labelEn: string;
+  labelUr: string;
+  shortLabel: string;
+}
+
+export const LICENSE_ACCESS_SCOPES: readonly AccessScopePreset[] = [
+  { id: 'ALL', labelEn: 'All Markets', labelUr: 'آل (سب مارکیٹس)', shortLabel: 'ALL' },
+  { id: 'OTC', labelEn: 'Quotex OTC Only', labelUr: 'صرف کوٹیکس OTC', shortLabel: 'OTC' },
+  { id: 'FOREX', labelEn: 'Forex Only', labelUr: 'صرف فوریکس', shortLabel: 'FOREX' },
+] as const;
+
 export interface DurationPreset {
   id: Exclude<LicenseDurationId, 'custom'>;
   labelEn: string;
@@ -68,6 +83,29 @@ export const LABEL_MAX_LENGTH = 80;
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export const ADMIN_BOOTSTRAP_EMAIL = 'abubakericloud777@gmail.com';
+
+/**
+ * Only show the Admin Panel inside AI Studio Google Preview (`ais-dev-*.run.app`) or local dev.
+ * Public / Vercel / shared links (`abxbot-com.vercel.app`, `ais-pre-*.run.app`, etc.) NEVER show it.
+ */
+export function isAdminPanelAllowedHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase();
+  return (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    /^ais-dev-[a-z0-9-]+\.[a-z0-9.-]*run\.app$/.test(h)
+  );
+}
+
+export function normalizeAccessScope(raw: unknown): LicenseAccessScope {
+  if (raw === 'OTC' || raw === 'FOREX' || raw === 'ALL') return raw;
+  return 'ALL';
+}
+
+export function formatAccessScopeLabel(scope: LicenseAccessScope, lang: 'en' | 'ur' = 'en'): string {
+  const found = LICENSE_ACCESS_SCOPES.find((s) => s.id === scope) ?? LICENSE_ACCESS_SCOPES[0];
+  return lang === 'ur' ? found.labelUr : found.labelEn;
+}
 
 export function normalizeLicenseKey(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, '');

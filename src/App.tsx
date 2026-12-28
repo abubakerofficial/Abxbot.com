@@ -22,6 +22,7 @@ import { setAutoUpdateTradeActive } from './utils/autoUpdate';
 import { QuotexOverlayView } from './components/QuotexOverlayView';
 import { TopBotBar } from './components/TopBotBar';
 import { TradeJournalView } from './components/TradeJournalView';
+import { useLicensedAccessScope } from './components/LicenseGate';
 import abHackerDp from './assets/images/ab_hacker_dp_1798327731729.jpg';
 import { ALLOWED_SYMBOLS, getAssetBySymbol } from './data/assets';
 import type {
@@ -299,11 +300,14 @@ export default function App() {
   const sharedUrlInit = useMemo(() => readInitialSharedUrlState(), []);
   const [activeView, setActiveView] = useState<ActiveView>('desk');
   const [lang, setLang] = useState<Language>(loadSavedLang);
-  const [marketFilter, setMarketFilter] = useState<MarketFilterMode>(
-    () => sharedUrlInit.marketFilter ?? loadSavedMarketFilter()
-  );
-  const otcOnlyMode = marketFilter === 'otc';
-  const forexOnlyMode = marketFilter === 'forex';
+  const licensedScope = useLicensedAccessScope();
+  const [marketFilter, setMarketFilter] = useState<MarketFilterMode>(() => {
+    if (licensedScope === 'OTC') return 'otc';
+    if (licensedScope === 'FOREX') return 'forex';
+    return sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
+  });
+  const otcOnlyMode = licensedScope === 'OTC' || marketFilter === 'otc';
+  const forexOnlyMode = licensedScope === 'FOREX' || marketFilter === 'forex';
   const [regionOverride, setRegionOverride] = useState<'AUTO' | RegionCode>(() => {
     try {
       const saved = localStorage.getItem('ab_bot_region_override')?.trim().toUpperCase();
@@ -1312,9 +1316,9 @@ export default function App() {
   const handleSelectAsset = useCallback(
     (nextSymbol: string) => {
       const targetSymbol =
-        marketFilter === 'otc'
+        licensedScope === 'OTC' || marketFilter === 'otc'
           ? resolveOtcPairSymbol(nextSymbol)
-          : marketFilter === 'forex'
+          : licensedScope === 'FOREX' || marketFilter === 'forex'
             ? resolveForexPairSymbol(nextSymbol)
             : nextSymbol;
       setSelectedSymbol(targetSymbol);
@@ -1435,7 +1439,23 @@ export default function App() {
     }
   }, [activeTrade, tradeCycle.phase, tradeCycle.locked, tradeCycle.pending, asset.displayName, nowMs]);
 
+  // Enforce key accessScope live whenever Admin changes a key's scope or user unlocks with OTC/FOREX-only key
+  useEffect(() => {
+    if (licensedScope === 'OTC') {
+      if (marketFilter !== 'otc') setMarketFilter('otc');
+      if (!isOtcSymbol(selectedSymbol)) setSelectedSymbol(resolveOtcPairSymbol(selectedSymbol));
+      if (!['1m', '2m', '5m'].includes(timeframe)) setTimeframe('1m');
+      if (![5, 10, 30, 60, 120, 300].includes(expirySeconds)) setExpirySeconds(60);
+    } else if (licensedScope === 'FOREX') {
+      if (marketFilter !== 'forex') setMarketFilter('forex');
+      if (isOtcSymbol(selectedSymbol)) setSelectedSymbol(resolveForexPairSymbol(selectedSymbol, Date.now()));
+      if (timeframe === '2m') setTimeframe('15m');
+      if (expirySeconds < 60) setExpirySeconds(900);
+    }
+  }, [licensedScope, marketFilter, selectedSymbol, timeframe, expirySeconds]);
+
   const handleToggleOtcOnly = useCallback(() => {
+    if (licensedScope === 'FOREX' || licensedScope === 'OTC') return;
     setMarketFilter((prev) => {
       const next: MarketFilterMode = prev === 'otc' ? 'all' : 'otc';
       if (next === 'otc') {
@@ -1445,9 +1465,10 @@ export default function App() {
       }
       return next;
     });
-  }, []);
+  }, [licensedScope]);
 
   const handleToggleForexOnly = useCallback(() => {
+    if (licensedScope === 'OTC' || licensedScope === 'FOREX') return;
     setMarketFilter((prev) => {
       const next: MarketFilterMode = prev === 'forex' ? 'all' : 'forex';
       if (next === 'forex') {
@@ -1459,7 +1480,7 @@ export default function App() {
       }
       return next;
     });
-  }, []);
+  }, [licensedScope]);
 
   useEffect(() => {
     try {
@@ -5045,6 +5066,7 @@ export default function App() {
               onToggleOtcOnly={handleToggleOtcOnly}
               forexOnlyMode={forexOnlyMode}
               onToggleForexOnly={handleToggleForexOnly}
+              licensedScope={licensedScope}
               pcWindowMode={pcWindowMode}
               onTogglePcWindow={() => setPcWindowMode((v) => !v)}
               marketStatus={marketStatus}

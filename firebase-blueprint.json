@@ -28,6 +28,11 @@
           "enum": ["UNUSED", "ACTIVE", "REVOKED", "EXPIRED"],
           "description": "Lifecycle state of the license key."
         },
+        "accessScope": {
+          "type": "string",
+          "enum": ["ALL", "OTC", "FOREX"],
+          "description": "Allowed market access scope for this key (defaults to ALL for legacy keys)."
+        },
         "maxDevices": {
           "type": "integer",
           "description": "Maximum number of concurrent device IDs allowed to bind to this key (1 to 5)."
@@ -122,6 +127,11 @@
           "type": "string",
           "enum": ["UNUSED", "ACTIVE", "REVOKED", "EXPIRED"],
           "description": "Cached admin status mirror."
+        },
+        "accessScope": {
+          "type": "string",
+          "enum": ["ALL", "OTC", "FOREX"],
+          "description": "Allowed market access scope for this key (defaults to ALL for legacy keys)."
         },
         "ownerUid": {
           "type": "string",

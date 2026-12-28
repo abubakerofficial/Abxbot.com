@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import {
   Ban,
   Check,
@@ -23,6 +30,7 @@ import {
   adminListLicenseKeys,
   adminResetLicenseDevices,
   adminRevokeLicenseKey,
+  adminUpdateLicenseScope,
   checkIsAdminUser,
   getServerNowMs,
   type AdminMergedLicenseItem,
@@ -32,7 +40,9 @@ import {
   buildCustomDuration,
   buildShareableKeyLink,
   formatRemainingDuration,
+  LICENSE_ACCESS_SCOPES,
   LICENSE_DURATION_PRESETS,
+  type LicenseAccessScope,
   type LicenseDurationId,
   type LicenseStatus,
 } from '../utils/licenseKey';
@@ -66,6 +76,7 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
   const [tickNow, setTickNow] = useState(() => getServerNowMs());
 
   const [selectedDuration, setSelectedDuration] = useState<LicenseDurationId>('24h');
+  const [selectedScope, setSelectedScope] = useState<LicenseAccessScope>('ALL');
   const [customValue, setCustomValue] = useState('6');
   const [customUnit, setCustomUnit] = useState<'minutes' | 'hours' | 'days'>('hours');
   const [label, setLabel] = useState('');
@@ -80,6 +91,16 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
   const [busyHash, setBusyHash] = useState<string | null>(null);
 
   useEffect(() => {
+    void getRedirectResult(auth).catch((err) => {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          lang === 'ur'
+            ? `یہ ڈومین (${window.location.hostname}) Firebase میں Authorized نہیں ہے۔ Google Preview سے ایڈمن پینل کھولیں۔`
+            : `Domain (${window.location.hostname}) is not authorized in Firebase Auth. Open Admin Panel from AI Studio Google Preview.`
+        );
+      }
+    });
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setAuthError(null);
@@ -136,12 +157,38 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
       const msg = err instanceof Error ? err.message : '';
-      if (!msg.includes('popup-closed-by-user')) {
+      if (code === 'auth/popup-blocked') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch {
+          setAuthError(
+            lang === 'ur'
+              ? 'براؤزر نے پاپ اپ بلاک کیا ہے۔ براؤزر سیٹنگ میں Pop-ups آن کریں اور دوبارہ کوشش کریں۔'
+              : 'Browser blocked the sign-in popup. Please allow popups and try again.'
+          );
+        }
+      } else if (code === 'auth/unauthorized-domain') {
         setAuthError(
           lang === 'ur'
-            ? 'گوگل لاگ ان مکمل نہیں ہو سکا۔ دوبارہ کوشش کریں۔'
-            : 'Google sign-in failed. Please allow popups and try again.'
+            ? `یہ ڈومین (${window.location.hostname}) Firebase Auth میں شامل نہیں ہے۔ براہ کرم AI Studio Google Preview میں لاگ ان کریں۔`
+            : `This domain (${window.location.hostname}) is not in Firebase Authorized Domains. Open Admin Panel from AI Studio Google Preview.`
+        );
+      } else if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
+        // user closed popup intentionally
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError(
+          lang === 'ur'
+            ? 'انٹرنیٹ کنکشن میں مسئلہ ہے۔ دوبارہ کوشش کریں۔'
+            : 'Network error during Google sign-in. Please retry.'
+        );
+      } else {
+        setAuthError(
+          lang === 'ur'
+            ? `گوگل لاگ ان مکمل نہیں ہو سکا (${code || 'error'})۔ دوبارہ کوشش کریں۔`
+            : `Google sign-in failed (${code || 'error'}). Please allow popups and try again.`
         );
       }
     } finally {
@@ -200,6 +247,7 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
         durationLabel,
         label,
         maxDevices,
+        accessScope: selectedScope,
       });
       setLastCreated(created);
       setLabel('');
@@ -245,6 +293,19 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
       await adminResetLicenseDevices(item.keyHash);
       setKeys((prev) =>
         prev.map((k) => (k.keyHash === item.keyHash ? { ...k, deviceIds: [] } : k))
+      );
+    } finally {
+      setBusyHash(null);
+    }
+  };
+
+  const handleChangeScope = async (item: AdminMergedLicenseItem, nextScope: LicenseAccessScope) => {
+    if (item.accessScope === nextScope) return;
+    setBusyHash(item.keyHash);
+    try {
+      await adminUpdateLicenseScope(item.keyHash, nextScope);
+      setKeys((prev) =>
+        prev.map((k) => (k.keyHash === item.keyHash ? { ...k, accessScope: nextScope } : k))
       );
     } finally {
       setBusyHash(null);
@@ -477,6 +538,40 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
                 </span>
               </div>
 
+              {/* Access Scope Selector: ALL / Quotex OTC / Forex */}
+              <div className="mb-3">
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  {lang === 'ur' ? 'کس مارکیٹ کی کی ہے؟' : 'Market Access Scope'}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {LICENSE_ACCESS_SCOPES.map((sc) => {
+                    const active = selectedScope === sc.id;
+                    const colorClass =
+                      sc.id === 'OTC'
+                        ? active
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                          : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-amber-500/50'
+                        : sc.id === 'FOREX'
+                          ? active
+                            ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                            : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/50'
+                          : active
+                            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                            : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-emerald-500/50';
+                    return (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        onClick={() => setSelectedScope(sc.id)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${colorClass}`}
+                      >
+                        {lang === 'ur' ? sc.labelUr : sc.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="mb-3 flex flex-wrap gap-1.5">
                 {LICENSE_DURATION_PRESETS.map((preset) => {
                   const active = selectedDuration === preset.id;
@@ -694,6 +789,27 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
                             <span className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-300">
                               {item.durationLabel}
                             </span>
+                            <span
+                              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                                item.accessScope === 'OTC'
+                                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                                  : item.accessScope === 'FOREX'
+                                    ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300'
+                                    : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                              }`}
+                            >
+                              {item.accessScope === 'OTC'
+                                ? lang === 'ur'
+                                  ? 'کوٹیکس OTC'
+                                  : 'OTC'
+                                : item.accessScope === 'FOREX'
+                                  ? lang === 'ur'
+                                    ? 'فوریکس'
+                                    : 'FOREX'
+                                  : lang === 'ur'
+                                    ? 'آل'
+                                    : 'ALL'}
+                            </span>
                           </div>
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
                             {item.label && (
@@ -713,6 +829,23 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
                                     : 'Starts on first login'
                                   : item.status}
                             </span>
+                            <div className="inline-flex items-center gap-1">
+                              {(['ALL', 'OTC', 'FOREX'] as LicenseAccessScope[]).map((sc) => (
+                                <button
+                                  key={sc}
+                                  type="button"
+                                  disabled={isBusy || item.accessScope === sc}
+                                  onClick={() => handleChangeScope(item, sc)}
+                                  className={`rounded border px-1.5 py-0.5 text-[9px] font-bold transition ${
+                                    item.accessScope === sc
+                                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                                      : 'border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500 hover:text-slate-200'
+                                  }`}
+                                >
+                                  {sc}
+                                </button>
+                              ))}
+                            </div>
                           </div>
                         </div>
 

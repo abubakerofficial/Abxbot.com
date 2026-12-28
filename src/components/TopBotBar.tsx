@@ -138,6 +138,7 @@ interface TopBotBarProps {
   onToggleOtcOnly: () => void;
   forexOnlyMode?: boolean;
   onToggleForexOnly?: () => void;
+  licensedScope?: 'ALL' | 'OTC' | 'FOREX';
   pcWindowMode?: boolean;
   onTogglePcWindow?: () => void;
   marketStatus?: MarketSessionStatus;
@@ -194,6 +195,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   onToggleOtcOnly,
   forexOnlyMode = false,
   onToggleForexOnly,
+  licensedScope = 'ALL',
   pcWindowMode = true,
   onTogglePcWindow,
   marketStatus,
@@ -1860,15 +1862,30 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               type="button"
               data-testid="otc-only-mode-btn"
               onClick={onToggleOtcOnly}
+              disabled={licensedScope === 'FOREX' || licensedScope === 'OTC'}
               aria-pressed={otcOnlyMode}
-              title="Scan and display strictly Quotex OTC markets only"
-              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap ${
-                otcOnlyMode
-                  ? 'cyber-btn-amber'
-                  : 'cyber-btn-metal'
+              title={
+                licensedScope === 'FOREX'
+                  ? 'Locked — Forex-only license key'
+                  : licensedScope === 'OTC'
+                    ? 'Active — Quotex OTC-only license key'
+                    : 'Scan and display strictly Quotex OTC markets only'
+              }
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all whitespace-nowrap ${
+                licensedScope === 'FOREX'
+                  ? 'cyber-btn-metal opacity-45 cursor-not-allowed'
+                  : licensedScope === 'OTC'
+                    ? 'cyber-btn-amber cursor-default'
+                    : otcOnlyMode
+                      ? 'cyber-btn-amber cursor-pointer'
+                      : 'cyber-btn-metal cursor-pointer'
               }`}
             >
-              <Layers className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              {licensedScope === 'FOREX' ? (
+                <Lock className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              ) : (
+                <Layers className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              )}
               <span className={lang === 'ur' ? 'urdu-text leading-none' : ''}>
                 {otcOnlyMode ? t(lang, 'otcOnlyOn') : t(lang, 'otcOnlyOff')}
               </span>
@@ -1879,15 +1896,30 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 type="button"
                 data-testid="forex-only-mode-btn"
                 onClick={onToggleForexOnly}
+                disabled={licensedScope === 'OTC' || licensedScope === 'FOREX'}
                 aria-pressed={forexOnlyMode}
-                title="Scan and display complete live Forex markets only"
-                className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap ${
-                  forexOnlyMode
-                    ? 'cyber-btn-green'
-                    : 'cyber-btn-metal'
+                title={
+                  licensedScope === 'OTC'
+                    ? 'Locked — Quotex OTC-only license key'
+                    : licensedScope === 'FOREX'
+                      ? 'Active — Forex-only license key'
+                      : 'Scan and display complete live Forex markets only'
+                }
+                className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all whitespace-nowrap ${
+                  licensedScope === 'OTC'
+                    ? 'cyber-btn-metal opacity-45 cursor-not-allowed'
+                    : licensedScope === 'FOREX'
+                      ? 'cyber-btn-green cursor-default'
+                      : forexOnlyMode
+                        ? 'cyber-btn-green cursor-pointer'
+                        : 'cyber-btn-metal cursor-pointer'
                 }`}
               >
-                <TrendingUp className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                {licensedScope === 'OTC' ? (
+                  <Lock className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                ) : (
+                  <TrendingUp className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                )}
                 <span className={lang === 'ur' ? 'urdu-text leading-none' : ''}>
                   {forexOnlyMode ? t(lang, 'forexOnlyOn') : t(lang, 'forexOnlyOff')}
                 </span>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { Clock, KeyRound, Lock, LogOut, ShieldCheck, X } from 'lucide-react';
 import { auth } from '../firebase';
@@ -13,12 +13,29 @@ import {
   type LiveLicenseDoc,
 } from '../services/licenseService';
 import {
+  formatAccessScopeLabel,
   formatRemainingDuration,
+  isAdminPanelAllowedHost,
   normalizeLicenseKey,
   readLicenseKeyFromUrl,
   resolveEffectiveStatus,
+  type LicenseAccessScope,
 } from '../utils/licenseKey';
 import { AdminKeyPanel } from './AdminKeyPanel';
+
+interface LicenseAccessContextValue {
+  accessScope: LicenseAccessScope;
+  isAdminSession: boolean;
+}
+
+const LicenseAccessContext = createContext<LicenseAccessContextValue>({
+  accessScope: 'ALL',
+  isAdminSession: false,
+});
+
+export function useLicensedAccessScope(): LicenseAccessScope {
+  return useContext(LicenseAccessContext).accessScope;
+}
 
 interface LicenseGateProps {
   children: React.ReactNode;
@@ -35,6 +52,12 @@ function readInitialLang(): 'en' | 'ur' {
 }
 
 export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
+  // Admin Panel UI is strictly hidden on Vercel, shared links, and every public host — only visible in AI Studio Google Preview / local dev
+  const allowAdminUi = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return isAdminPanelAllowedHost(window.location.hostname);
+  }, []);
+
   const [lang, setLang] = useState<'en' | 'ur'>(readInitialLang);
   const [checking, setChecking] = useState(true);
   const [unlockedKey, setUnlockedKey] = useState<string | null>(null);
@@ -47,6 +70,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [adminOpen, setAdminOpen] = useState(() => {
     if (typeof window === 'undefined') return false;
+    if (!isAdminPanelAllowedHost(window.location.hostname)) return false;
     const sp = new URLSearchParams(window.location.search);
     const path = window.location.pathname.replace(/\/+$/, '');
     return path === '/admin' || window.location.hash === '#admin' || sp.get('admin') === '1';
@@ -72,8 +96,9 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
     });
   }, []);
 
-  // Watch Firebase auth so Admin knows they have instant access
+  // Watch Firebase auth only when inside Google Preview host
   useEffect(() => {
+    if (!allowAdminUi) return;
     const unsub = onAuthStateChanged(auth, async (u) => {
       if (u) {
         const ok = await checkIsAdminUser(u);
@@ -85,15 +110,18 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
       }
     });
     return unsub;
-  }, []);
+  }, [allowAdminUi]);
 
-  const forceLockout = useCallback((reasonEn: string, reasonUr: string) => {
-    clearActiveLicenseKey();
-    setUnlockedKey(null);
-    setLicenseDoc(null);
-    setBadgeExpanded(false);
-    setErrorMsg(lang === 'ur' ? reasonUr : reasonEn);
-  }, [lang]);
+  const forceLockout = useCallback(
+    (reasonEn: string, reasonUr: string) => {
+      clearActiveLicenseKey();
+      setUnlockedKey(null);
+      setLicenseDoc(null);
+      setBadgeExpanded(false);
+      setErrorMsg(lang === 'ur' ? reasonUr : reasonEn);
+    },
+    [lang]
+  );
 
   const verifyAndUnlock = useCallback(
     async (rawKey: string, silentIfInvalid = false) => {
@@ -123,7 +151,8 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
   useEffect(() => {
     let active = true;
     const boot = async () => {
-      const urlKey = typeof window !== 'undefined' ? readLicenseKeyFromUrl(window.location.search) : null;
+      const urlKey =
+        typeof window !== 'undefined' ? readLicenseKeyFromUrl(window.location.search) : null;
       const savedKey = loadSavedLicenseKey();
       const candidate = urlKey ?? savedKey;
 
@@ -160,7 +189,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Real-time Firestore watcher: immediately kicks user out if Admin revokes or deletes key
+  // Real-time Firestore watcher: immediately locks user out if Admin revokes, deletes, or expires key (and syncs scope changes live!)
   const activeKeyHash = licenseDoc?.keyHash ?? null;
   useEffect(() => {
     if (!activeKeyHash || adminBypassActive) return;
@@ -251,8 +280,18 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
   };
 
   const isUnlocked = Boolean(adminBypassActive || (unlockedKey && licenseDoc));
-  const remainingMs =
-    licenseDoc?.expiresAtMs ? Math.max(0, licenseDoc.expiresAtMs - nowMs) : 0;
+  const activeScope: LicenseAccessScope = adminBypassActive
+    ? 'ALL'
+    : licenseDoc?.accessScope ?? 'ALL';
+  const remainingMs = licenseDoc?.expiresAtMs ? Math.max(0, licenseDoc.expiresAtMs - nowMs) : 0;
+
+  const contextValue = useMemo<LicenseAccessContextValue>(
+    () => ({
+      accessScope: activeScope,
+      isAdminSession: adminBypassActive,
+    }),
+    [activeScope, adminBypassActive]
+  );
 
   if (checking) {
     return (
@@ -260,9 +299,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
         <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
           <KeyRound className="h-6 w-6 animate-pulse" />
         </div>
-        <div className="text-sm font-semibold tracking-wide text-slate-200">
-          AB Bot v0.5.1
-        </div>
+        <div className="text-sm font-semibold tracking-wide text-slate-200">AB Bot v0.5.1</div>
         <div className="mt-1 text-xs text-slate-500">
           {lang === 'ur' ? 'لائسنس کی چیک ہو رہی ہے...' : 'Checking license access...'}
         </div>
@@ -270,13 +307,16 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
     );
   }
 
+  const scopeBadgeText =
+    activeScope === 'OTC' ? 'OTC' : activeScope === 'FOREX' ? 'FX' : 'ALL';
+
   return (
-    <>
+    <LicenseAccessContext.Provider value={contextValue}>
       {isUnlocked ? (
         <>
           {children}
 
-          {/* Non-intrusive license countdown chip (bottom-left above mobile edge, expandable on tap) */}
+          {/* Non-intrusive license countdown chip */}
           <div className="fixed bottom-16 left-2 z-[80] sm:bottom-3 sm:left-3">
             {badgeExpanded ? (
               <div className="flex items-center gap-2 rounded-xl border border-slate-700/90 bg-[#0b1019]/95 px-2.5 py-1.5 text-[11px] shadow-xl backdrop-blur-md">
@@ -289,20 +329,33 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
                   ) : (
                     <>
                       <Clock className="h-3.5 w-3.5" />
+                      <span
+                        className={
+                          activeScope === 'OTC'
+                            ? 'text-amber-300'
+                            : activeScope === 'FOREX'
+                              ? 'text-cyan-300'
+                              : 'text-emerald-300'
+                        }
+                      >
+                        {scopeBadgeText}
+                      </span>
                       <span>{formatRemainingDuration(remainingMs, lang)}</span>
                     </>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAdminOpen(true);
-                    setBadgeExpanded(false);
-                  }}
-                  className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 font-semibold text-slate-200 hover:border-emerald-400"
-                >
-                  {lang === 'ur' ? 'ایڈمن' : 'Admin'}
-                </button>
+                {allowAdminUi && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminOpen(true);
+                      setBadgeExpanded(false);
+                    }}
+                    className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 font-semibold text-slate-200 hover:border-emerald-400"
+                  >
+                    {lang === 'ur' ? 'ایڈمن' : 'Admin'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleLogoutKey}
@@ -332,7 +385,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
                       ? 'border-rose-500/50 bg-rose-950/90 text-rose-200'
                       : 'border-slate-700/80 bg-[#0b1019]/85 text-emerald-300 hover:border-emerald-400/60'
                 }`}
-                title={lang === 'ur' ? 'لائسنس ٹائم دیکھیں' : 'License Timer & Controls'}
+                title={formatAccessScopeLabel(activeScope, lang)}
               >
                 {adminBypassActive ? (
                   <>
@@ -342,6 +395,18 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
                 ) : (
                   <>
                     <Clock className="h-3 w-3" />
+                    <span
+                      className={
+                        activeScope === 'OTC'
+                          ? 'text-amber-300'
+                          : activeScope === 'FOREX'
+                            ? 'text-cyan-300'
+                            : 'text-emerald-300'
+                      }
+                    >
+                      {scopeBadgeText}
+                    </span>
+                    <span>·</span>
                     <span>{formatRemainingDuration(remainingMs, lang)}</span>
                   </>
                 )}
@@ -351,10 +416,9 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
         </>
       ) : (
         <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-[#06090e] px-4 py-8 text-slate-100">
-          {/* Subtle ambient glow */}
           <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_20%,rgba(16,185,129,0.12),transparent_55%)]" />
 
-          {/* Top-right controls */}
+          {/* Top-right controls — Admin Panel button ONLY shown inside AI Studio Google Preview / local dev */}
           <div className="fixed right-3 top-3 z-10 flex items-center gap-2">
             <button
               type="button"
@@ -363,14 +427,16 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
             >
               {lang === 'ur' ? 'EN' : 'اردو'}
             </button>
-            <button
-              type="button"
-              onClick={() => setAdminOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:border-emerald-500/60"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {lang === 'ur' ? 'ایڈمن پینل' : 'Admin Panel'}
-            </button>
+            {allowAdminUi && (
+              <button
+                type="button"
+                onClick={() => setAdminOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:border-emerald-500/60"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {lang === 'ur' ? 'ایڈمن پینل' : 'Admin Panel'}
+              </button>
+            )}
           </div>
 
           <div
@@ -381,9 +447,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
               <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 shadow-lg shadow-emerald-500/10">
                 <Lock className="h-7 w-7" />
               </div>
-              <h1 className="text-lg font-extrabold tracking-wide text-slate-100">
-                AB Bot v0.5.1
-              </h1>
+              <h1 className="text-lg font-extrabold tracking-wide text-slate-100">AB Bot v0.5.1</h1>
               <p className="mt-1 text-xs text-slate-400">
                 {lang === 'ur'
                   ? 'بوٹ آن کرنے کے لیے ایڈمن سے ملی ہوئی لائسنس کی درج کریں'
@@ -435,7 +499,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
               </button>
             </form>
 
-            {isAdminSignedIn && (
+            {allowAdminUi && isAdminSignedIn && (
               <button
                 type="button"
                 onClick={() => setAdminBypassActive(true)}
@@ -455,7 +519,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
         </div>
       )}
 
-      {adminOpen && (
+      {allowAdminUi && adminOpen && (
         <AdminKeyPanel
           lang={lang}
           onToggleLang={toggleLang}
@@ -466,6 +530,6 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
           }}
         />
       )}
-    </>
+    </LicenseAccessContext.Provider>
   );
 };

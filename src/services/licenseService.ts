@@ -23,9 +23,11 @@ import {
   hashLicenseKey,
   isValidLicenseKeyFormat,
   KEY_HASH_REGEX,
+  normalizeAccessScope,
   normalizeLicenseKey,
   resolveEffectiveStatus,
   sanitizeAdminLabel,
+  type LicenseAccessScope,
   type LicenseStatus,
 } from '../utils/licenseKey';
 
@@ -37,6 +39,7 @@ export interface LiveLicenseDoc {
   durationMs: number;
   durationLabel: string;
   status: LicenseStatus;
+  accessScope: LicenseAccessScope;
   maxDevices: number;
   deviceIds: string[];
   ownerUid: string;
@@ -55,6 +58,7 @@ export interface AdminMergedLicenseItem {
   maxDevices: number;
   status: LicenseStatus;
   rawStatus: LicenseStatus;
+  accessScope: LicenseAccessScope;
   deviceIds: string[];
   createdAtMs: number;
   activatedAtMs: number | null;
@@ -170,6 +174,7 @@ function mapLicenseDoc(data: Record<string, unknown>, fallbackHash: string): Liv
     durationMs: typeof data.durationMs === 'number' ? data.durationMs : 3_600_000,
     durationLabel: typeof data.durationLabel === 'string' ? data.durationLabel : '1h',
     status,
+    accessScope: normalizeAccessScope(data.accessScope),
     maxDevices: typeof data.maxDevices === 'number' ? data.maxDevices : 1,
     deviceIds: Array.isArray(data.deviceIds)
       ? data.deviceIds.filter((item): item is string => typeof item === 'string')
@@ -380,6 +385,7 @@ export async function adminCreateLicenseKey(params: {
   durationLabel: string;
   label: string;
   maxDevices: number;
+  accessScope: LicenseAccessScope;
 }): Promise<AdminMergedLicenseItem> {
   const keyCode = generateLicenseKeyCode();
   const keyHash = await hashLicenseKey(keyCode);
@@ -387,6 +393,7 @@ export async function adminCreateLicenseKey(params: {
   const safeMaxDevices = Math.min(5, Math.max(1, Math.floor(params.maxDevices)));
   const safeDurationMs = Math.min(365 * 86_400_000, Math.max(60_000, Math.floor(params.durationMs)));
   const safeDurationLabel = params.durationLabel.replace(/[^a-zA-Z0-9 _-]/g, '').slice(0, 32) || '1h';
+  const safeScope = normalizeAccessScope(params.accessScope);
 
   const batch = writeBatch(db);
   const keyRef = doc(db, 'licenseKeys', keyHash);
@@ -397,6 +404,7 @@ export async function adminCreateLicenseKey(params: {
     durationMs: safeDurationMs,
     durationLabel: safeDurationLabel,
     status: 'UNUSED',
+    accessScope: safeScope,
     maxDevices: safeMaxDevices,
     deviceIds: [],
     ownerUid: params.ownerUid,
@@ -414,6 +422,7 @@ export async function adminCreateLicenseKey(params: {
     durationLabel: safeDurationLabel,
     maxDevices: safeMaxDevices,
     status: 'UNUSED',
+    accessScope: safeScope,
     ownerUid: params.ownerUid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -435,6 +444,7 @@ export async function adminCreateLicenseKey(params: {
     maxDevices: safeMaxDevices,
     status: 'UNUSED',
     rawStatus: 'UNUSED',
+    accessScope: safeScope,
     deviceIds: [],
     createdAtMs: now,
     activatedAtMs: null,
@@ -484,6 +494,7 @@ export async function adminListLicenseKeys(): Promise<AdminMergedLicenseItem[]> 
       maxDevices: live?.maxDevices ?? (typeof rec.maxDevices === 'number' ? rec.maxDevices : 1),
       rawStatus,
       status: resolveEffectiveStatus(rawStatus, expiresAtMs, serverNow),
+      accessScope: live?.accessScope ?? normalizeAccessScope(rec.accessScope),
       deviceIds: live?.deviceIds ?? [],
       createdAtMs: live?.createdAtMs ?? toMillisOrNull(rec.createdAt) ?? serverNow,
       activatedAtMs: live?.activatedAtMs ?? null,
@@ -562,6 +573,27 @@ export async function adminResetLicenseDevices(keyHash: string): Promise<void> {
       deviceIds: [],
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `licenseKeys/${keyHash}`);
+  }
+}
+
+export async function adminUpdateLicenseScope(
+  keyHash: string,
+  nextScope: LicenseAccessScope
+): Promise<void> {
+  const safeScope = normalizeAccessScope(nextScope);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'licenseKeys', keyHash), {
+    accessScope: safeScope,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'adminLicenseRecords', keyHash), {
+    accessScope: safeScope,
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `licenseKeys/${keyHash}`);
   }
