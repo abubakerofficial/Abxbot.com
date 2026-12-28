@@ -790,7 +790,14 @@ export function evaluateLivePattern(
     }
 
     const nt = effectiveIntel.newsTarget;
-    if (nt && nt.mode === 'LIVE_TARGET' && nt.direction !== 'NEUTRAL') {
+    const ntInActiveWindow =
+      Boolean(nt) &&
+      nt?.mode === 'LIVE_TARGET' &&
+      nt.direction !== 'NEUTRAL' &&
+      typeof nt.minutesUntil === 'number' &&
+      nt.minutesUntil >= -5 &&
+      nt.minutesUntil <= 5;
+    if (ntInActiveWindow && nt) {
       const boost = Math.max(14, nt.confidenceBoost || 18);
       if (nt.direction === 'UP') {
         bullScore += boost;
@@ -801,24 +808,6 @@ export function evaluateLivePattern(
         if (effectiveIntel.consensusDirection !== 'DOWN') bearChecks++;
         bearReasons.unshift(`LIVE News Target DOWN${nt.eventTitle ? `: ${nt.eventTitle.slice(0, 32)}` : ''}`);
       }
-    } else if (nt && nt.mode === 'UPCOMING_TARGET' && nt.direction !== 'NEUTRAL' && nt.confidenceBoost > 0) {
-      if (nt.direction === 'UP') {
-        bullScore += nt.confidenceBoost;
-        if (effectiveIntel.consensusDirection !== 'UP') bullChecks++;
-        bullReasons.unshift(`News Forecast UP (Wait Confirm)${nt.eventTitle ? `: ${nt.eventTitle.slice(0, 26)}` : ''}`);
-      } else {
-        bearScore += nt.confidenceBoost;
-        if (effectiveIntel.consensusDirection !== 'DOWN') bearChecks++;
-        bearReasons.unshift(`News Forecast DOWN (Wait Confirm)${nt.eventTitle ? `: ${nt.eventTitle.slice(0, 26)}` : ''}`);
-      }
-    } else if (effectiveIntel.newsBias === 'UP') {
-      bullScore += highImpactCount > 0 ? 18 : 11;
-      if (effectiveIntel.consensusDirection !== 'UP') bullChecks++;
-      bullReasons.unshift(`News Brain UP${highImpactCount > 0 ? ' (High-Impact Catalyst)' : ''}`);
-    } else if (effectiveIntel.newsBias === 'DOWN') {
-      bearScore += highImpactCount > 0 ? 18 : 11;
-      if (effectiveIntel.consensusDirection !== 'DOWN') bearChecks++;
-      bearReasons.unshift(`News Brain DOWN${highImpactCount > 0 ? ' (High-Impact Catalyst)' : ''}`);
     }
   }
 
@@ -1113,6 +1102,17 @@ export function evaluateLivePattern(
         })
       : undefined;
   // v0.4 Full 16-Concept ICT/SMC Suite + Per-TF Structure (HH/HL/LH/LL) + SLR + Strict Bias Lock
+  const newsPhase: SmartNewsPhaseReport | undefined = !isOtcMode
+    ? evaluateSmartNewsPhase(effectiveIntel, nowMs, technical, recentCandles)
+    : undefined;
+  const inActiveNewsWindow = Boolean(!isOtcMode && newsPhase?.isWindowActive);
+  const newsTradeActiveDir =
+    inActiveNewsWindow &&
+    newsPhase?.phase === 'NEWS_TRADE_ACTIVE' &&
+    (newsPhase.suggestedDirection === 'UP' || newsPhase.suggestedDirection === 'DOWN')
+      ? newsPhase.suggestedDirection
+      : null;
+
   const ictSuite: IctSmcSuiteReport | undefined =
     recentCandles.length >= 12
       ? evaluateIctSmcSuite({
@@ -1125,8 +1125,8 @@ export function evaluateLivePattern(
           supportLevel: technical.supportLevel,
           resistanceLevel: technical.resistanceLevel,
           mtfMatrix,
-          newsHeadline: effectiveIntel?.newsEvents?.[0]?.title ?? effectiveIntel?.summaryEn ?? null,
-          newsBias: effectiveIntel?.newsBias ?? null,
+          newsHeadline: inActiveNewsWindow ? (newsPhase?.eventTitle ?? null) : null,
+          newsBias: newsTradeActiveDir,
         })
       : undefined;
   // Smart-Money Buyer/Seller Footprint & Liquidity Trap Detection (strictly guarded against HTF counter-trend flips!)
@@ -1157,22 +1157,28 @@ export function evaluateLivePattern(
         ictSuite,
       })
     : undefined;
-  const newsPhase: SmartNewsPhaseReport | undefined = !isOtcMode
-    ? evaluateSmartNewsPhase(effectiveIntel, nowMs, technical, recentCandles)
-    : undefined;
+  const newsTradeBoost = newsTradeActiveDir ? 28 : 0;
   const coreBoostApplied = isProCoreForex && corePillars ? corePillars.scoreBoost : 0;
   const effectiveBullScore =
-    coreBoostApplied > 0 && corePillars?.direction === 'UP'
-      ? bullScore + coreBoostApplied
-      : bullScore;
+    bullScore +
+    (coreBoostApplied > 0 && corePillars?.direction === 'UP' ? coreBoostApplied : 0) +
+    (newsTradeActiveDir === 'UP' ? newsTradeBoost : 0);
   const effectiveBearScore =
-    coreBoostApplied > 0 && corePillars?.direction === 'DOWN'
-      ? bearScore + coreBoostApplied
-      : bearScore;
-  const effectiveRawEdge = isProCoreForex
-    ? Math.abs(effectiveBullScore - effectiveBearScore)
-    : rawEdge;
-  const coreRelax = Boolean(isProCoreForex && corePillars?.relaxSecondaryFilters);
+    bearScore +
+    (coreBoostApplied > 0 && corePillars?.direction === 'DOWN' ? coreBoostApplied : 0) +
+    (newsTradeActiveDir === 'DOWN' ? newsTradeBoost : 0);
+  const effectiveRawEdge =
+    isProCoreForex || newsTradeBoost > 0
+      ? Math.abs(effectiveBullScore - effectiveBearScore)
+      : rawEdge;
+  const coreRelax = Boolean(
+    (isProCoreForex && corePillars?.relaxSecondaryFilters) || newsTradeActiveDir
+  );
+  if (newsTradeActiveDir === 'UP') {
+    bullReasons.unshift(`News Psychology UP (${newsPhase?.country ?? 'MACRO'} ${newsPhase?.eventTitle?.slice(0, 22) ?? 'Release'})`);
+  } else if (newsTradeActiveDir === 'DOWN') {
+    bearReasons.unshift(`News Psychology DOWN (${newsPhase?.country ?? 'MACRO'} ${newsPhase?.eventTitle?.slice(0, 22) ?? 'Release'})`);
+  }
   if (isProCoreForex && corePillars && corePillars.direction === 'UP' && corePillars.alignedCount >= 3) {
     bullReasons.unshift(corePillars.summaryEn);
   } else if (isProCoreForex && corePillars && corePillars.direction === 'DOWN' && corePillars.alignedCount >= 3) {
@@ -1283,12 +1289,12 @@ export function evaluateLivePattern(
         (!isCandidateUp && timeframePlaybook.chaseBlockDirection === 'DOWN'))
   );
 
-  // EMA21 Stretch Guard (empirically calibrated: entering >1.2x ATR from EMA21 in the stretch direction won only 21.7% on 5m!)
+  // EMA21 Stretch Guard (only exempt news spike inside active -5m..+5m news trade window!)
   const hasAlignedHighImpactNews = Boolean(
     !isOtcMode &&
-      effectiveIntel?.newsEvents?.some((ev) => ev.impact === 'HIGH') &&
-      ((isCandidateUp && effectiveIntel?.newsBias === 'UP') ||
-        (!isCandidateUp && effectiveIntel?.newsBias === 'DOWN'))
+      newsTradeActiveDir &&
+      ((isCandidateUp && newsTradeActiveDir === 'UP') ||
+        (!isCandidateUp && newsTradeActiveDir === 'DOWN'))
   );
   const atrVal = technical.atr14 ?? 0;
   const distFromEma21 = atrVal > 0 ? (technical.currentPrice - technical.ema21) / atrVal : 0;
@@ -1514,25 +1520,18 @@ export function evaluateLivePattern(
   );
   const blockedByIntelligenceConflict = intelOpposesUp || intelOpposesDown || intelHasDivergence;
 
-  const hasHighImpactNews = Boolean(
-    effectiveIntel?.newsEvents?.some((ev) => ev.impact === 'HIGH')
-  );
+  // Strict time-bounded news filter: ONLY active from 15m BEFORE high-impact release through 5m AFTER.
+  // Outside this window, normal Gold/Forex/BTC trading runs 100% unblocked (news is schedule display only)!
   const blockedByForexFactoryFreeze = Boolean(
-    !isOtcMode &&
-      ((newsPhase && newsPhase.pauseNormalTrades) ||
-        (effectiveIntel?.newsFreezeActive && effectiveIntel?.nextHighImpactEvent))
+    !isOtcMode && inActiveNewsWindow && newsPhase?.pauseNormalTrades
   );
   const liveNewsTarget = !isOtcMode ? effectiveIntel?.newsTarget : undefined;
   const blockedByNewsShock = Boolean(
-    !isOtcFastScan &&
-      effectiveIntel &&
-      ((liveNewsTarget?.mode === 'LIVE_TARGET' &&
-        liveNewsTarget.direction !== 'NEUTRAL' &&
-        ((isCandidateUp && liveNewsTarget.direction === 'DOWN') ||
-          (!isCandidateUp && liveNewsTarget.direction === 'UP'))) ||
-        (hasHighImpactNews &&
-          ((isCandidateUp && effectiveIntel.newsBias === 'DOWN') ||
-            (!isCandidateUp && effectiveIntel.newsBias === 'UP'))))
+    !isOtcMode &&
+      inActiveNewsWindow &&
+      newsTradeActiveDir &&
+      ((isCandidateUp && newsTradeActiveDir === 'DOWN') ||
+        (!isCandidateUp && newsTradeActiveDir === 'UP'))
   );
 
   const hasSnapbackInCandidateDir =
@@ -1862,8 +1861,12 @@ export function evaluateLivePattern(
     },
     {
       id: 'news',
-      labelEn: 'News Brain Target (Live & Tomorrow)',
-      labelUr: 'نیوز برین ٹارگٹ (ابھی اور کل کی نیوز)',
+      labelEn: inActiveNewsWindow
+        ? 'News Window ACTIVE (15m→+5m)'
+        : 'News Filter OFF (Schedule Only)',
+      labelUr: inActiveNewsWindow
+        ? 'نیوز ونڈو آن ہے (15m تا +5m)'
+        : 'نیوز فلٹر بند (صرف ٹائم شو)',
       status: isOtcMode
         ? 'OFF'
         : blockedByForexFactoryFreeze || blockedByNewsShock
@@ -1871,27 +1874,23 @@ export function evaluateLivePattern(
           : 'PASS',
       detailEn: isOtcMode
         ? 'AUTO-OFF in OTC'
-        : liveNewsTarget && liveNewsTarget.mode === 'LIVE_TARGET' && liveNewsTarget.direction !== 'NEUTRAL'
-          ? `LIVE TARGET ${liveNewsTarget.direction}: ${(liveNewsTarget.eventTitle ?? 'News').slice(0, 28)}`
-          : liveNewsTarget && liveNewsTarget.mode === 'PRE_RELEASE_FREEZE'
-            ? `PRE-RELEASE WAIT (${liveNewsTarget.minutesUntil ?? 0}m) · Target ${liveNewsTarget.direction}`
-            : liveNewsTarget && liveNewsTarget.mode === 'UPCOMING_TARGET'
-              ? `${liveNewsTarget.direction !== 'NEUTRAL' ? `TARGET ${liveNewsTarget.direction}` : 'WATCH'}: ${(liveNewsTarget.eventTitle ?? '').slice(0, 24)} (${liveNewsTarget.pktTimeLabel ?? ''})`
-              : upcomingHighNews
-                ? `${upcomingHighNews.country} ${upcomingHighNews.title.slice(0, 28)} (${upcomingHighNews.minutesUntil}m)`
-                : 'No upcoming or live news target',
+        : newsPhase?.isWindowActive
+          ? newsPhase.labelEn
+          : liveNewsTarget && liveNewsTarget.mode === 'UPCOMING_TARGET'
+            ? `Next: ${(liveNewsTarget.eventTitle ?? '').slice(0, 22)} (${liveNewsTarget.pktTimeLabel ?? ''}) · Normal Trade ON`
+            : upcomingHighNews
+              ? `Next: ${upcomingHighNews.country} ${upcomingHighNews.title.slice(0, 20)} (${upcomingHighNews.pktTimeLabel ?? `${upcomingHighNews.minutesUntil}m`})`
+              : 'No news in 15m · Normal Trade ON',
       detailUr: isOtcMode
         ? 'OTC میں خودکار بند'
-        : liveNewsTarget && liveNewsTarget.mode === 'LIVE_TARGET' && liveNewsTarget.direction !== 'NEUTRAL'
-          ? `لائیو ٹارگٹ ${liveNewsTarget.direction === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'}: ${(liveNewsTarget.eventTitle ?? 'نیوز').slice(0, 24)}`
-          : liveNewsTarget && liveNewsTarget.mode === 'PRE_RELEASE_FREEZE'
-            ? `ریلیز سے پہلے احتیاط (${liveNewsTarget.minutesUntil ?? 0}m) · ٹارگٹ ${liveNewsTarget.direction}`
-            : liveNewsTarget && liveNewsTarget.mode === 'UPCOMING_TARGET'
-              ? `${liveNewsTarget.direction === 'UP' ? 'کل/آنے والا ٹارگٹ UP' : liveNewsTarget.direction === 'DOWN' ? 'کل/آنے والا ٹارگٹ DOWN' : 'نیوز الرٹ'}: ${(liveNewsTarget.eventTitle ?? '').slice(0, 20)}`
-              : upcomingHighNews
-                ? `${upcomingHighNews.country} ${upcomingHighNews.title.slice(0, 24)} (${upcomingHighNews.minutesUntil}m)`
-                : 'کوئی ابھی یا کل کی بڑی نیوز نہیں',
-      sourceNote: 'Donnelly Alpha Trader / Forex Factory',
+        : newsPhase?.isWindowActive
+          ? newsPhase.labelUr
+          : liveNewsTarget && liveNewsTarget.mode === 'UPCOMING_TARGET'
+            ? `اگلی: ${(liveNewsTarget.eventTitle ?? '').slice(0, 20)} (${liveNewsTarget.pktTimeLabel ?? ''}) · نارمل ٹریڈ آن`
+            : upcomingHighNews
+              ? `اگلی: ${upcomingHighNews.country} ${upcomingHighNews.title.slice(0, 18)} (${upcomingHighNews.pktTimeLabel ?? `${upcomingHighNews.minutesUntil}m`})`
+              : '15 منٹ میں کوئی نیوز نہیں · نارمل ٹریڈ آن',
+      sourceNote: 'Active strictly 15m before → 5m after release',
     },
     {
       id: 'multisource',
@@ -2446,10 +2445,7 @@ export function evaluateLivePattern(
     riskRewardRatio: smartPlan.riskRewardTp3,
   };
   const newsDriven = Boolean(
-    !isOtcMode &&
-      effectiveIntel &&
-      effectiveIntel.newsBias === (isUp ? 'UP' : 'DOWN') &&
-      hasHighImpactNews
+    !isOtcMode && inActiveNewsWindow && newsTradeActiveDir === (isUp ? 'UP' : 'DOWN')
   );
   const tp1Str = formatPrice(takeProfit1, priceDec);
   const tpDelta = Math.abs(takeProfit1 - entryPrice);

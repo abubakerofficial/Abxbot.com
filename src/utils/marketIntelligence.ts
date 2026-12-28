@@ -173,9 +173,9 @@ export function parseForexFactoryCalendar(
     if (minutesUntil < -1440 || minutesUntil > 44640) continue;
 
     const status: ForexFactoryEvent['status'] =
-      minutesUntil < 0
+      minutesUntil < -5
         ? 'RECENT'
-        : minutesUntil <= 12
+        : minutesUntil <= 15
           ? 'LIVE_WINDOW'
           : 'UPCOMING';
 
@@ -246,27 +246,29 @@ export function parseForexFactoryCalendar(
   const nextHighImpactEvent =
     upcomingEvents.find((e) => e.impact === 'HIGH') ??
     upcomingEvents[0] ??
-    recentEvents.find((e) => e.impact === 'HIGH' && e.minutesUntil >= -20) ??
+    recentEvents.find((e) => e.impact === 'HIGH' && e.minutesUntil >= -5) ??
     null;
 
-  // Strict pre-release whipsaw guard (0..+12m before HIGH impact drop).
-  // Once news has ACTUALLY released (minutesUntil < 0), we switch to LIVE_TARGET momentum mode instead of blindly freezing!
+  // Strict time-bounded news filter:
+  // - 5m..15m BEFORE high-impact release: pause ordinary trades & prepare news setup (PRE_RELEASE_FREEZE)
+  // - -5m..+5m AROUND release (even 1m before!): active news logic trade window (LIVE_TARGET)
+  // - Outside (-5m..+15m): filter is COMPLETELY OFF — normal market runs uninterrupted!
   const preReleaseHigh = events.find(
-    (e) => e.impact === 'HIGH' && e.minutesUntil > 0 && e.minutesUntil <= 12
+    (e) => e.impact === 'HIGH' && e.minutesUntil > 5 && e.minutesUntil <= 15
   );
   const justReleasedDirectional = events.find(
     (e) =>
-      e.minutesUntil <= 0 &&
-      e.minutesUntil >= -20 &&
-      (e.impact === 'HIGH' || e.impact === 'MEDIUM') &&
+      e.minutesUntil >= -5 &&
+      e.minutesUntil <= 5 &&
+      e.impact === 'HIGH' &&
       e.eventBias !== 'NEUTRAL'
   );
   const newsFreezeActive = Boolean(preReleaseHigh);
 
-  // Near-term bias across just-released (-20..0) and upcoming (0..+120m) events
+  // Only compute directional calendar bias inside the active 15m-before -> 5m-after window
   let biasPts = 0;
   for (const e of events) {
-    if (e.minutesUntil >= -20 && e.minutesUntil <= 120) {
+    if (e.minutesUntil >= -5 && e.minutesUntil <= 15) {
       const w = e.impact === 'HIGH' ? (e.actual ? 3 : 2) : 1;
       if (e.eventBias === 'UP') biasPts += w;
       else if (e.eventBias === 'DOWN') biasPts -= w;
@@ -298,25 +300,25 @@ export function parseForexFactoryCalendar(
       forecast: justReleasedDirectional.forecast,
       previous: justReleasedDirectional.previous,
       confidenceBoost: justReleasedDirectional.impact === 'HIGH' ? (isActualSurprise ? 24 : 20) : 14,
-      headlineEn: `LIVE NEWS TARGET ${dir}: ${justReleasedDirectional.country} ${justReleasedDirectional.title} (${whenText})${nums ? ` · ${nums}` : ''} — follow post-release ${dir} momentum.`,
+      headlineEn: `LIVE NEWS TARGET ${dir}: ${justReleasedDirectional.country} ${justReleasedDirectional.title} (${whenText})${nums ? ` · ${nums}` : ''} — follow ${dir} news psychology momentum.`,
       headlineUr: `لائیو نیوز ٹارگٹ ${dir === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'}: ${justReleasedDirectional.country} ${justReleasedDirectional.title} (${whenText})${nums ? ` · ${nums}` : ''} — نیوز کے مطابق مارکیٹ ${dir === 'UP' ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹارگٹ ہے۔`,
     };
   } else if (preReleaseHigh) {
     const dir = preReleaseHigh.eventBias;
     const whenText = formatNewsCountdown(preReleaseHigh.minutesUntil);
-    const inSetupWindow = preReleaseHigh.minutesUntil >= 5 && preReleaseHigh.minutesUntil <= 10;
+    const inSetupWindow = preReleaseHigh.minutesUntil > 5 && preReleaseHigh.minutesUntil <= 15;
     const planHintEn =
       dir !== 'NEUTRAL'
         ? inSetupWindow
-          ? ` PRE-NEWS ${dir} SETUP (5–10m before release): Forecast ${preReleaseHigh.forecast || '—'} vs Prev ${preReleaseHigh.previous || '—'} — use strict SL (high spike risk on release).`
+          ? ` NEWS SETUP WINDOW (5–15m before release): Expected ${dir} (Forecast ${preReleaseHigh.forecast || '—'} vs Prev ${preReleaseHigh.previous || '—'}) — normal trades paused, preparing news entry.`
           : ` Expected target after drop: ${dir} (Forecast ${preReleaseHigh.forecast || '—'} vs Prev ${preReleaseHigh.previous || '—'}).`
-        : ' Wait for Actual release direction — news spike risk is extreme.';
+        : ' Ordinary trades paused — waiting for news release & psychology direction.';
     const planHintUr =
       dir !== 'NEUTRAL'
         ? inSetupWindow
-          ? ` 5–10 منٹ پہلے نیوز سیٹ اپ (${dir === 'UP' ? 'اوپر UP' : 'نیچے DOWN'}): فورکاسٹ ${preReleaseHigh.forecast || '—'} بمقابلہ پچھلا ${preReleaseHigh.previous || '—'} — سخت SL لازمی رکھیں، ریلیز پر تیز اسپائک ہو سکتی ہے۔`
+          ? ` نیوز سیٹ اپ ونڈو (5–15 منٹ پہلے): متوقع سمت ${dir === 'UP' ? 'اوپر UP' : 'نیچے DOWN'} (فورکاسٹ ${preReleaseHigh.forecast || '—'} بمقابلہ پچھلا ${preReleaseHigh.previous || '—'}) — عام ٹریڈز رک گئی ہیں، نیوز انٹری کی تیاری۔`
           : ` ریلیز کے بعد متوقع ٹارگٹ: ${dir === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'}۔`
-        : ' ایکچوئل ریلیز ڈائریکشن کا انتظار کریں۔';
+        : ' عام ٹریڈز رک گئی ہیں — ریلیز اور سائیکالوجی ڈائریکشن کا انتظار۔';
     newsTarget = {
       mode: 'PRE_RELEASE_FREEZE',
       direction: dir,
@@ -327,15 +329,15 @@ export function parseForexFactoryCalendar(
       pktTimeLabel: preReleaseHigh.pktTimeLabel,
       forecast: preReleaseHigh.forecast,
       previous: preReleaseHigh.previous,
-      confidenceBoost: inSetupWindow && dir !== 'NEUTRAL' ? 10 : 0,
-      headlineEn: `${inSetupWindow ? 'PRE-NEWS SETUP' : 'PRE-RELEASE GUARD'} (${whenText}): ${preReleaseHigh.country} ${preReleaseHigh.title} at ${preReleaseHigh.pktTimeLabel}.${planHintEn}`,
-      headlineUr: `${inSetupWindow ? 'نیوز سے پہلے سیٹ اپ' : 'نیوز ریلیز سے پہلے احتیاط'} (${whenText}): ${preReleaseHigh.country} ${preReleaseHigh.title} (${preReleaseHigh.pktTimeLabel})۔${planHintUr}`,
+      confidenceBoost: 0,
+      headlineEn: `${inSetupWindow ? 'NEWS SETUP WINDOW' : 'PRE-RELEASE GUARD'} (${whenText}): ${preReleaseHigh.country} ${preReleaseHigh.title} at ${preReleaseHigh.pktTimeLabel}.${planHintEn}`,
+      headlineUr: `${inSetupWindow ? 'نیوز سیٹ اپ ونڈو' : 'نیوز ریلیز سے پہلے احتیاط'} (${whenText}): ${preReleaseHigh.country} ${preReleaseHigh.title} (${preReleaseHigh.pktTimeLabel})۔${planHintUr}`,
     };
   } else {
     const upcomingDirectional =
-      events.find((e) => e.minutesUntil > 12 && e.impact === 'HIGH' && e.eventBias !== 'NEUTRAL') ??
-      events.find((e) => e.minutesUntil > 12 && e.minutesUntil <= 180 && e.eventBias !== 'NEUTRAL') ??
-      events.find((e) => e.minutesUntil > 12 && e.impact === 'HIGH') ??
+      events.find((e) => e.minutesUntil > 15 && e.impact === 'HIGH' && e.eventBias !== 'NEUTRAL') ??
+      events.find((e) => e.minutesUntil > 15 && e.minutesUntil <= 180 && e.eventBias !== 'NEUTRAL') ??
+      events.find((e) => e.minutesUntil > 15 && e.impact === 'HIGH') ??
       null;
     if (upcomingDirectional) {
       const dir = upcomingDirectional.eventBias;
@@ -1469,22 +1471,12 @@ export async function fetchLiveMarketIntelligence(
   }
 
   let resolvedNewsTarget: NewsTargetPlan = ffParsed.newsTarget;
-  if (
-    resolvedNewsTarget.mode === 'NONE' &&
-    newsBias !== 'NEUTRAL'
-  ) {
-    const topNews = catalystReport.events[0];
-    resolvedNewsTarget = {
-      mode: 'LIVE_TARGET',
-      direction: newsBias,
-      eventTitle: topNews?.title ?? `Live News Catalyst (${newsBias})`,
-      impact: topNews?.impact ?? 'MEDIUM',
-      headlineEn: `LIVE NEWS TARGET ${newsBias}: ${topNews?.title ?? `Breaking wire favors ${newsBias}`}`,
-      headlineUr: `لائیو نیوز ٹارگٹ ${newsBias === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'}: ${topNews?.title ?? `تازہ خبریں ${newsBias === 'UP' ? 'اوپر' : 'نیچے'} کا اشارہ دے رہی ہیں`}`,
-      confidenceBoost: topNews?.impact === 'HIGH' ? 18 : 11,
-    };
-  } else if (resolvedNewsTarget.mode === 'LIVE_TARGET' && resolvedNewsTarget.direction !== 'NEUTRAL') {
+  if (resolvedNewsTarget.mode === 'LIVE_TARGET' && resolvedNewsTarget.direction !== 'NEUTRAL') {
     newsBias = resolvedNewsTarget.direction;
+  } else if (resolvedNewsTarget.mode !== 'PRE_RELEASE_FREEZE') {
+    // Outside the active 15m-before -> 5m-after Forex Factory window, keep news schedule-only
+    // so distant news or routine RSS headlines never block normal live trading.
+    newsBias = ffParsed.calendarBias;
   }
 
   const ffWarningEn = ffParsed.newsFreezeActive && ffParsed.nextHighImpactEvent

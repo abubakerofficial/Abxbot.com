@@ -79,7 +79,7 @@ test('evaluateCoreFourPillars boosts EMA+RSI+ICT+VWAP in PRO_CORE and keeps LEGA
   assert.equal(backup.relaxSecondaryFilters, false);
 });
 
-test('evaluateSmartNewsPhase switches cleanly between PRE_NEWS_FREEZE, NEWS_TRADE_ACTIVE, and POST_NEWS_RESUME', () => {
+test('evaluateSmartNewsPhase keeps filter OFF outside -5m..+15m, pauses at 6..15m, trades at -5m..+5m (incl. 1m before), and auto-resumes after 5m', () => {
   const candles = makeBullCandles(20, 3580, 0.4);
   const tech = makeTech(candles[candles.length - 1].close);
   const baseNow = Date.parse('2026-12-30T13:30:00Z');
@@ -117,22 +117,43 @@ test('evaluateSmartNewsPhase switches cleanly between PRE_NEWS_FREEZE, NEWS_TRAD
     ],
   } as unknown as MarketIntelligenceReport);
 
-  // 1) 8 minutes BEFORE release -> freeze normal trades
-  const pre = evaluateSmartNewsPhase(makeIntel(baseNow + 8 * 60_000), baseNow, tech, candles);
-  assert.equal(pre.phase, 'PRE_NEWS_FREEZE');
-  assert.equal(pre.pauseNormalTrades, true);
-  assert.equal(pre.allowNewsLogicTrade, false);
+  // 1) News is tomorrow (+180m away) -> filter COMPLETELY OFF, just displays schedule
+  const distant = evaluateSmartNewsPhase(makeIntel(baseNow + 180 * 60_000), baseNow, tech, candles);
+  assert.equal(distant.phase, 'POST_NEWS_RESUME');
+  assert.equal(distant.isWindowActive, false);
+  assert.equal(distant.pauseNormalTrades, false);
+  assert.equal(distant.allowNewsLogicTrade, false);
+  assert.equal(distant.nextEventTimeLabel, '6:30 PM PKT');
+  assert.ok(distant.labelEn.includes('Filter OFF'));
 
-  // 2) 5 minutes AFTER release -> activate news logic & psychology trade
-  const active = evaluateSmartNewsPhase(makeIntel(baseNow - 5 * 60_000), baseNow, tech, candles);
+  // 2) 10 minutes BEFORE release -> pause normal trades, focus on news setup
+  const setupPause = evaluateSmartNewsPhase(makeIntel(baseNow + 10 * 60_000), baseNow, tech, candles);
+  assert.equal(setupPause.phase, 'PRE_NEWS_FREEZE');
+  assert.equal(setupPause.isWindowActive, true);
+  assert.equal(setupPause.pauseNormalTrades, true);
+  assert.equal(setupPause.allowNewsLogicTrade, false);
+  assert.equal(setupPause.suggestedDirection, 'UP');
+
+  // 3) 1 minute BEFORE release -> active news logic trade UP!
+  const oneMinBefore = evaluateSmartNewsPhase(makeIntel(baseNow + 1 * 60_000), baseNow, tech, candles);
+  assert.equal(oneMinBefore.phase, 'NEWS_TRADE_ACTIVE');
+  assert.equal(oneMinBefore.isWindowActive, true);
+  assert.equal(oneMinBefore.pauseNormalTrades, false);
+  assert.equal(oneMinBefore.allowNewsLogicTrade, true);
+  assert.equal(oneMinBefore.suggestedDirection, 'UP');
+
+  // 4) 3 minutes AFTER release -> active news logic trade UP!
+  const active = evaluateSmartNewsPhase(makeIntel(baseNow - 3 * 60_000), baseNow, tech, candles);
   assert.equal(active.phase, 'NEWS_TRADE_ACTIVE');
+  assert.equal(active.isWindowActive, true);
   assert.equal(active.pauseNormalTrades, false);
   assert.equal(active.allowNewsLogicTrade, true);
   assert.equal(active.suggestedDirection, 'UP');
 
-  // 3) 45 minutes AFTER release -> resume full normal system
-  const resumed = evaluateSmartNewsPhase(makeIntel(baseNow - 45 * 60_000), baseNow, tech, candles);
+  // 5) 8 minutes AFTER release -> auto-resume normal market routine!
+  const resumed = evaluateSmartNewsPhase(makeIntel(baseNow - 8 * 60_000), baseNow, tech, candles);
   assert.equal(resumed.phase, 'POST_NEWS_RESUME');
+  assert.equal(resumed.isWindowActive, false);
   assert.equal(resumed.pauseNormalTrades, false);
   assert.equal(resumed.allowNewsLogicTrade, false);
 });

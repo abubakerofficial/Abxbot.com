@@ -36,9 +36,11 @@ export type SmartNewsPhase = 'PRE_NEWS_FREEZE' | 'NEWS_TRADE_ACTIVE' | 'POST_NEW
 
 export interface SmartNewsPhaseReport {
   phase: SmartNewsPhase;
+  isWindowActive: boolean;
   eventTitle: string | null;
   country: string | null;
   minutesDelta: number | null;
+  nextEventTimeLabel?: string | null;
   suggestedDirection: 'UP' | 'DOWN' | 'WAIT';
   labelEn: string;
   labelUr: string;
@@ -293,10 +295,11 @@ export function evaluateCoreFourPillars(input: EvaluateCoreFourInput): CoreFourP
 }
 
 /**
- * Smart 3-Phase News Window Controller:
- * 1) PRE_NEWS_FREEZE (15m before high-impact event until release): Pause normal background trades.
- * 2) NEWS_TRADE_ACTIVE (0m release to +20m post-release): Use news bias + market psychology + closed candle reaction.
- * 3) POST_NEWS_RESUME (> +20m or no high-impact event nearby): Resume full EMA+RSI+ICT+VWAP engine.
+ * Smart Time-Bounded News Window Controller (Forex/Gold/BTC only):
+ * - Outside (-5m..+15m): POST_NEWS_RESUME (NORMAL ROUTINE — News Filter COMPLETELY OFF, just shows next news time!)
+ * - +5m..+15m before high-impact event: PRE_NEWS_FREEZE (News Setup Focus — ordinary trades paused, prepares news UP/DOWN bias)
+ * - -5m..+5m around release (including 1m before!): NEWS_TRADE_ACTIVE (Actively signals news UP/DOWN trade with psychology + candle reaction)
+ * - After +5m post-release: Immediately returns to normal live routine!
  */
 export function evaluateSmartNewsPhase(
   intel: MarketIntelligenceReport | null | undefined,
@@ -323,11 +326,19 @@ export function evaluateSmartNewsPhase(
   let bestAbsMins = Infinity;
   let bestDelta = 0;
 
+  // Track next future high-impact event purely for display when filter is OFF
+  let nextFutureEvent: typeof candidates[number] | null = null;
+  let nextFutureDelta = Infinity;
+
   for (const ev of candidates) {
     const evMs = getEventMs(ev);
     const deltaMins = (evMs - nowMs) / 60_000;
-    // Track window from -20m (just released) to +15m (approaching release)
-    if (deltaMins >= -20 && deltaMins <= 15) {
+    if (deltaMins > 15 && deltaMins < nextFutureDelta) {
+      nextFutureDelta = deltaMins;
+      nextFutureEvent = ev;
+    }
+    // Active filter window strictly from 15m BEFORE release through 5m AFTER release!
+    if (deltaMins >= -5 && deltaMins <= 15) {
       if (Math.abs(deltaMins) < bestAbsMins) {
         bestAbsMins = Math.abs(deltaMins);
         bestDelta = Math.round(deltaMins);
@@ -336,51 +347,50 @@ export function evaluateSmartNewsPhase(
     }
   }
 
-  // Fallback to Forex Factory pre-release flag if event list didn't include it
+  // Fallback only if Forex Factory explicitly flags pre-release inside the 15m window
   if (!activeEvent && intel?.newsFreezeActive && intel.nextHighImpactEvent) {
     const ev = intel.nextHighImpactEvent;
     const evMs = getEventMs(ev);
-    const mins = Number.isFinite(evMs) ? Math.round((evMs - nowMs) / 60_000) : Math.max(0, ev.minutesUntil ?? 0);
-    activeEvent = ev;
-    bestDelta = Math.max(0, mins);
+    const mins = Number.isFinite(evMs)
+      ? Math.round((evMs - nowMs) / 60_000)
+      : Math.max(0, ev.minutesUntil ?? 99);
+    if (mins >= -5 && mins <= 15) {
+      activeEvent = ev;
+      bestDelta = mins;
+    }
   }
 
+  // OUTSIDE ACTIVE WINDOW (>15m before OR >5m after release): News filter is COMPLETELY OFF!
   if (!activeEvent) {
+    const nextLabel = nextFutureEvent
+      ? `${nextFutureEvent.country} ${nextFutureEvent.title.slice(0, 22)}${nextFutureEvent.pktTimeLabel ? ` (${nextFutureEvent.pktTimeLabel})` : ''}`
+      : null;
+    const nextTimeTag = nextFutureEvent?.pktTimeLabel ?? null;
     return {
       phase: 'POST_NEWS_RESUME',
-      eventTitle: null,
-      country: null,
-      minutesDelta: null,
+      isWindowActive: false,
+      eventTitle: nextFutureEvent?.title ?? null,
+      country: nextFutureEvent?.country ?? null,
+      minutesDelta: nextFutureEvent ? Math.round(nextFutureDelta) : null,
+      nextEventTimeLabel: nextTimeTag,
       suggestedDirection: 'WAIT',
-      labelEn: 'FULL SYSTEM ACTIVE (No News Freeze)',
-      labelUr: 'مکمل سسٹم فعال ہے (نیوز کلیئر)',
-      psychologyNoteEn: 'Normal liquidity — EMA, RSI, ICT, VWAP & 41-Book Brain running at full speed.',
-      psychologyNoteUr: 'مارکیٹ نارمل ہے — EMA، RSI، ICT، VWAP اور برین مکمل طور پر فعال ہیں۔',
+      labelEn: nextLabel
+        ? `NORMAL LIVE · Filter OFF · Next: ${nextLabel}`
+        : 'NORMAL LIVE · News Filter OFF',
+      labelUr: nextLabel
+        ? `نارمل لائیو ٹریڈنگ · نیوز فلٹر بند · اگلی نیوز: ${nextLabel}`
+        : 'نارمل لائیو ٹریڈنگ · نیوز فلٹر بند',
+      psychologyNoteEn: nextLabel
+        ? 'Filter only turns on 15m before news & turns off 5m after. EMA, RSI, ICT, VWAP & Brain trading normally.'
+        : 'No high-impact news within 15m. EMA, RSI, ICT, VWAP & 41-Book Brain running normally.',
+      psychologyNoteUr: nextLabel
+        ? 'نیوز فلٹر صرف نیوز سے 15 منٹ پہلے آن ہو گا اور 5 منٹ بعد خود بند ہو جائے گا۔ ابھی نارمل ٹریڈنگ جاری ہے۔'
+        : 'قریب 15 منٹ میں کوئی بڑی نیوز نہیں — EMA، RSI، ICT، VWAP اور برین نارمل ٹریڈ دے رہے ہیں۔',
       pauseNormalTrades: false,
       allowNewsLogicTrade: false,
     };
   }
 
-  // Phase 1: PRE-NEWS FREEZE (1 to 15 min before release)
-  if (bestDelta > 0) {
-    return {
-      phase: 'PRE_NEWS_FREEZE',
-      eventTitle: activeEvent.title,
-      country: activeEvent.country,
-      minutesDelta: bestDelta,
-      suggestedDirection: 'WAIT',
-      labelEn: `PRE-NEWS PAUSE (${bestDelta}m) · ${activeEvent.country} ${activeEvent.title.slice(0, 22)}`,
-      labelUr: `نیوز سے پہلے ٹریڈز بند (${bestDelta}m) · ${activeEvent.country} ${activeEvent.title.slice(0, 20)}`,
-      psychologyNoteEn:
-        'Spread & liquidity whipsaw risk ahead of release. Ordinary technical trades paused until news drops.',
-      psychologyNoteUr:
-        'نیوز سے پہلے اسپریڈ اور جھوٹے جھٹکوں کا خطرہ ہے — عام ٹریڈز روک دی گئی ہیں، ریلیز کے بعد نیوز ٹریڈ کھلے گی۔',
-      pauseNormalTrades: true,
-      allowNewsLogicTrade: false,
-    };
-  }
-
-  // Phase 2: NEWS RELEASE / POST-RELEASE PSYCHOLOGY WINDOW (0 to -20 min)
   const lastBar = candles[candles.length - 1];
   const prevBar = candles.length >= 2 ? candles[candles.length - 2] : lastBar;
   const barDir: 'UP' | 'DOWN' | 'WAIT' = lastBar
@@ -394,37 +404,74 @@ export function evaluateSmartNewsPhase(
   const biasFromEvent: 'UP' | 'DOWN' | 'WAIT' =
     activeEvent.eventBias === 'UP' || activeEvent.eventBias === 'DOWN'
       ? activeEvent.eventBias
-      : intel?.newsBias === 'UP' || intel?.newsBias === 'DOWN'
-        ? intel.newsBias
-        : intel?.newsTarget?.direction === 'UP' || intel?.newsTarget?.direction === 'DOWN'
-          ? intel.newsTarget.direction
+      : intel?.newsTarget?.direction === 'UP' || intel?.newsTarget?.direction === 'DOWN'
+        ? intel.newsTarget.direction
+        : intel?.newsBias === 'UP' || intel?.newsBias === 'DOWN'
+          ? intel.newsBias
           : 'WAIT';
 
-  // Psychology confirmation: align event bias with reaction candle (never chase an opposing spike!)
-  const confirmedNewsDir: 'UP' | 'DOWN' | 'WAIT' =
-    biasFromEvent !== 'WAIT' && (barDir === biasFromEvent || Math.abs(bestDelta) >= 3)
-      ? biasFromEvent
-      : barDir !== 'WAIT' && Math.abs(bestDelta) >= 4 && prevBar && Math.abs(lastBar.close - lastBar.open) > (technical.atr14 || 0) * 0.6
-        ? barDir
-        : 'WAIT';
+  // Phase 1: NEWS SETUP FOCUS (6 to 15 min before release)
+  // Ordinary background trades pause so bot focuses strictly on preparing the news setup.
+  if (bestDelta > 5) {
+    return {
+      phase: 'PRE_NEWS_FREEZE',
+      isWindowActive: true,
+      eventTitle: activeEvent.title,
+      country: activeEvent.country,
+      minutesDelta: bestDelta,
+      nextEventTimeLabel: activeEvent.pktTimeLabel ?? null,
+      suggestedDirection: biasFromEvent,
+      labelEn: `NEWS SETUP MODE (${bestDelta}m) · ${activeEvent.country} ${activeEvent.title.slice(0, 20)}${biasFromEvent !== 'WAIT' ? ` · Prep ${biasFromEvent}` : ''}`,
+      labelUr: `نیوز سیٹ اپ آن (${bestDelta}m) · ${activeEvent.country} ${activeEvent.title.slice(0, 18)}${biasFromEvent !== 'WAIT' ? ` · تیاری ${biasFromEvent === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'}` : ''}`,
+      psychologyNoteEn:
+        biasFromEvent !== 'WAIT'
+          ? `Normal trades paused (15m window). Preparing ${biasFromEvent} news trade using forecast & market psychology.`
+          : 'Normal trades paused (15m window). Reading forecast & live psychology ahead of release.',
+      psychologyNoteUr:
+        biasFromEvent !== 'WAIT'
+          ? `عام ٹریڈز روک کر صرف نیوز پر فوکس ہے — فورکاسٹ اور سائیکالوجی ${biasFromEvent === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'} کا اشارہ دے رہی ہے، آخری 5 منٹ میں ٹریڈ آن ہوگی۔`
+          : 'عام ٹریڈز روک کر صرف نیوز پر فوکس ہے — ریلیز کے قریب سائیکالوجی دیکھ کر سمت واضح کی جائے گی۔',
+      pauseNormalTrades: true,
+      allowNewsLogicTrade: false,
+    };
+  }
 
-  const minsPassed = Math.abs(bestDelta);
+  // Phase 2: ACTIVE NEWS LOGIC TRADE WINDOW (5m BEFORE release through +5m AFTER release!)
+  // Includes 1 minute before release so the bot can take the news trade with psychology + forecast/actual!
+  const confirmedNewsDir: 'UP' | 'DOWN' | 'WAIT' =
+    bestDelta > 0
+      ? // Final 5m–1m before release: confirm forecast bias when psychology/candle agrees OR inside final 2m
+        biasFromEvent !== 'WAIT' && (barDir === biasFromEvent || bestDelta <= 2)
+        ? biasFromEvent
+        : 'WAIT'
+      : // 0m to +5m post-release: Actual/forecast bias + reaction candle psychology
+        biasFromEvent !== 'WAIT' && (barDir === biasFromEvent || Math.abs(bestDelta) >= 2)
+        ? biasFromEvent
+        : barDir !== 'WAIT' &&
+            prevBar &&
+            Math.abs(lastBar.close - lastBar.open) > (technical.atr14 || 0) * 0.55
+          ? barDir
+          : 'WAIT';
+
+  const timeTag = bestDelta > 0 ? `-${bestDelta}m` : bestDelta === 0 ? 'NOW' : `+${Math.abs(bestDelta)}m`;
   return {
     phase: 'NEWS_TRADE_ACTIVE',
+    isWindowActive: true,
     eventTitle: activeEvent.title,
     country: activeEvent.country,
     minutesDelta: bestDelta,
+    nextEventTimeLabel: activeEvent.pktTimeLabel ?? null,
     suggestedDirection: confirmedNewsDir,
-    labelEn: `NEWS LOGIC ACTIVE (+${minsPassed}m) · ${confirmedNewsDir === 'WAIT' ? 'WATCH SPIKE' : `NEWS ${confirmedNewsDir}`}`,
-    labelUr: `نیوز لاجک ٹریڈ آن (+${minsPassed}m) · ${confirmedNewsDir === 'WAIT' ? 'اسپائک دیکھیں' : confirmedNewsDir === 'UP' ? 'نیوز بائے (UP)' : 'نیوز سیل (DOWN)'}`,
+    labelEn: `NEWS TRADE ACTIVE (${timeTag}) · ${confirmedNewsDir === 'WAIT' ? 'WATCH SPIKE' : `NEWS ${confirmedNewsDir}`}`,
+    labelUr: `نیوز ٹریڈ آن (${timeTag}) · ${confirmedNewsDir === 'WAIT' ? 'سمت کنفرم ہو رہی ہے' : confirmedNewsDir === 'UP' ? 'نیوز بائے (UP)' : 'نیوز سیل (DOWN)'}`,
     psychologyNoteEn:
       confirmedNewsDir === 'WAIT'
-        ? 'First spike psychology: let initial whipsaw settle (2–3m), then trade confirmed direction with SL.'
-        : `News reaction aligns ${confirmedNewsDir}. Trade with tight SL & protect profits as volatility cools.`,
+        ? 'Checking live candle psychology right around news release — will auto-resume normal market 5m after.'
+        : `News & psychology align ${confirmedNewsDir} (${timeTag}). Use strict SL — normal market resumes 5m after release.`,
     psychologyNoteUr:
       confirmedNewsDir === 'WAIT'
-        ? 'نیوز کا پہلا جھٹکا دیکھ کر صبر کریں — واضح کینڈل بننے پر SL کے ساتھ انٹری لیں۔'
-        : `نیوز اور مارکیٹ سائیکالوجی ${confirmedNewsDir === 'UP' ? 'بائے (UP)' : 'سیل (DOWN)'} کے حق میں ہے — SL کے ساتھ ٹریڈ لگائیں۔`,
+        ? 'نیوز کے وقت کینڈل سائیکالوجی چیک ہو رہی ہے — 5 منٹ بعد نارمل مارکیٹ خود واپس آن ہو جائے گی۔'
+        : `نیوز اور سائیکالوجی ${confirmedNewsDir === 'UP' ? 'اوپر (UP)' : 'نیچے (DOWN)'} کے حق میں ہیں (${timeTag}) — سخت SL کے ساتھ ٹریڈ لیں، 5 منٹ بعد نارمل روٹین خود آ جائے گی۔`,
     pauseNormalTrades: false,
     allowNewsLogicTrade: true,
   };
