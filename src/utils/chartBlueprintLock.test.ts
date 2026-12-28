@@ -4,6 +4,7 @@ import type { ChartBlueprint } from './chartBlueprint.ts';
 import { updateLockedBlueprint } from './chartBlueprintLock.ts';
 import { evaluateForexHoldPlan } from './forexHoldPlanner.ts';
 import { estimateMarginRequiredUsd } from './forexTradeGuide.ts';
+import { alignCandlesToBrokerSpot } from './marketFeed.ts';
 import { buildMonthlyMacroWatchEvents, parseForexFactoryCalendar } from './marketIntelligence.ts';
 import type { Candle } from '../types/trading.ts';
 
@@ -265,4 +266,41 @@ test('parseForexFactoryCalendar sorts upcoming events FIRST and buildMonthlyMacr
   const monthly = buildMonthlyMacroWatchEvents('EURUSDT', 'EUR/USD', now, parsed.upcomingEvents);
   assert.ok(monthly.length >= 1);
   assert.ok(monthly.every((ev) => ev.isScheduleEstimate === true));
+});
+
+test('alignCandlesToBrokerSpot shifts Gold candles additively without creating a fake crash candle', () => {
+  const fapiBars: Candle[] = [
+    { time: 1798486200, open: 3594.5, high: 3596.2, low: 3593.8, close: 3595.4, volume: 100 },
+    { time: 1798486800, open: 3595.4, high: 3596.0, low: 3594.9, close: 3595.7, volume: 120 },
+  ];
+  const aligned = alignCandlesToBrokerSpot(fapiBars, 3589.55, 3);
+  assert.equal(aligned[1].close, 3589.55);
+  // Candle body/wick height MUST stay identical (no fake $6.15 crash candle!)
+  const origHeight = Number((fapiBars[1].high - fapiBars[1].low).toFixed(3));
+  const alignedHeight = Number((aligned[1].high - aligned[1].low).toFixed(3));
+  assert.equal(alignedHeight, origHeight);
+
+  // Blueprint locked on stale higher basis rebuilds cleanly when candidate entry shifts >1.35x risk
+  const stalePlan = makeBlueprint('UP', 3600, 3595, 3605, 3610, 3615, true);
+  const locked = updateLockedBlueprint({
+    previous: null,
+    candidate: stalePlan,
+    symbol: 'PAXGUSDT',
+    timeframe: '10m',
+    modeKey: 'forex',
+    currentPrice: 3589.55,
+    nowMs: 1000,
+  })!;
+  const cleanPlan = makeBlueprint('DOWN', 3589.55, 3593.55, 3584.55, 3580.55, 3576.55, false);
+  const rebuilt = updateLockedBlueprint({
+    previous: locked,
+    candidate: cleanPlan,
+    symbol: 'PAXGUSDT',
+    timeframe: '10m',
+    modeKey: 'forex',
+    currentPrice: 3589.55,
+    nowMs: 2000,
+  })!;
+  assert.equal(rebuilt.status, 'REBUILT_BREAKOUT');
+  assert.equal(rebuilt.blueprint.plan.entryPrice, 3589.55);
 });

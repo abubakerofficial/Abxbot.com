@@ -145,7 +145,11 @@ export function updateLockedBlueprint(
         ? currentPrice >= targetFar + tpBuffer
         : currentPrice <= targetFar - tpBuffer);
 
-    if (brokenBeyondSl || completedBeyondTp) {
+    const entryDislocated =
+      candPlan.entryPrice > 0 &&
+      Math.abs(candPlan.entryPrice - prevPlan.entryPrice) > riskSpan * 1.35;
+
+    if (brokenBeyondSl || completedBeyondTp || entryDislocated) {
       return {
         key,
         symbol,

@@ -107,6 +107,7 @@ import {
 import { analyzeMultiHorizons } from './utils/multiHorizonBrain';
 import { parseSafeJsonText } from './utils/imagePrep';
 import {
+  alignCandlesToBrokerSpot,
   fetchLiveBinanceFapiSpotPrice,
   fetchLiveBinanceSpotPrice,
   fetchMarketCandlesData,
@@ -1576,19 +1577,36 @@ export default function App() {
     (sym: string, tf: Timeframe, seeded: Candle[], source: 'live' | 'simulated') => {
       const now = Date.now() + serverOffsetMsRef.current;
       const prevLive = liveQuoteRef.current;
+      const symAsset = getAssetBySymbol(sym);
+      const isAnchoredMetal = Boolean(symAsset.binanceFapiSymbol && symAsset.swissquotePair);
+      const latestClose = seeded[seeded.length - 1]?.close ?? 0;
+      const sameBasis =
+        !isAnchoredMetal ||
+        prevLive?.feedSource === 'SWISSQUOTE_BBO' ||
+        prevLive?.feedSource === 'EXNESS_MT5';
+      const withinBasisTolerance =
+        latestClose <= 0 ||
+        !prevLive ||
+        Math.abs(prevLive.price - latestClose) / latestClose <= 0.0022;
       const keepFresherLive =
         prevLive !== null &&
         prevLive.symbol === sym &&
         prevLive.price > 0 &&
-        now - prevLive.timeMs < 1500;
-      const latestClose = seeded[seeded.length - 1]?.close ?? 0;
-      const decimals = getAssetBySymbol(sym).decimals;
+        now - prevLive.timeMs < 1500 &&
+        sameBasis &&
+        withinBasisTolerance;
+      const decimals = symAsset.decimals;
       const merged =
         keepFresherLive && prevLive
           ? applyLiveTickToCandles(seeded, prevLive.price, now, tf, decimals)
           : seeded;
       if (!keepFresherLive && latestClose > 0) {
-        liveQuoteRef.current = { symbol: sym, price: latestClose, timeMs: now };
+        liveQuoteRef.current = {
+          symbol: sym,
+          price: latestClose,
+          timeMs: now,
+          feedSource: isAnchoredMetal ? 'SWISSQUOTE_BBO' : prevLive?.feedSource,
+        };
         setLiveTickQuote({ symbol: sym, price: latestClose });
       }
       candlesRef.current = merged;
@@ -2335,6 +2353,7 @@ export default function App() {
       const streamSym = (asset.binanceFapiSymbol || asset.binanceSymbol)!;
       const lowerSym = streamSym.toLowerCase();
       let lastFlushedPrice = 0;
+      let lastFlushedSec = -1;
       let lastSqMid = 0;
       let lastSqAt = 0;
       let lastSseSqAt = 0;
@@ -2343,6 +2362,7 @@ export default function App() {
       let lastFapiRaw = 0;
       let metalBasis = 0;
       let hasBasis = false;
+      let didInitialRealign = false;
       let pendingRestFallback = false;
       let triggerRestFallback: () => void = () => {
         pendingRestFallback = true;
@@ -2407,10 +2427,21 @@ export default function App() {
                   if (bidVal !== undefined && askVal !== undefined && askVal >= bidVal) {
                     lastHalfSpread = (askVal - bidVal) / 2;
                   }
-                  if (lastFapiRaw > 0 && lastWsTickAt > 0 && lastSqAt - lastWsTickAt < 2500) {
+                  if (lastFapiRaw > 0 && lastWsTickAt > 0 && lastSqAt - lastWsTickAt < 3500) {
                     const freshBasis = sqMid - lastFapiRaw;
                     metalBasis = hasBasis ? metalBasis * 0.65 + freshBasis * 0.35 : freshBasis;
                     hasBasis = true;
+                  }
+                  // If existing candles were loaded from a slightly different basis (e.g. cached/stale bar >0.15% away),
+                  // shift the entire series cleanly instead of stamping one giant fake crash candle!
+                  if (!didInitialRealign && candlesRef.current.length > 0) {
+                    const lastCandleClose = candlesRef.current[candlesRef.current.length - 1]?.close ?? 0;
+                    if (lastCandleClose > 0 && Math.abs(sqMid - lastCandleClose) / lastCandleClose > 0.0015) {
+                      const aligned = alignCandlesToBrokerSpot(candlesRef.current, sqMid, decimals);
+                      candlesRef.current = aligned;
+                      setCandles(aligned);
+                    }
+                    didInitialRealign = true;
                   }
                   liveQuoteRef.current = {
                     symbol: selectedSymbol,
@@ -2555,11 +2586,18 @@ export default function App() {
             }
           }
           if ((!spot || spot <= 0) && !cancelled) {
-            spot = isFapi
-              ? await fetchLiveBinanceFapiSpotPrice(streamSym)
-              : await fetchLiveBinanceSpotPrice(streamSym);
-            if (spot && hasInterbankAnchor && hasBasis && Date.now() - lastSqAt < 12000) {
-              spot = spot + metalBasis;
+            if (hasInterbankAnchor) {
+              // Never emit unanchored raw XAUUSDT (+$6–$13 higher than Exness/Swissquote spot!)
+              if (hasBasis && lastSqAt > 0 && Date.now() - lastSqAt < 120_000) {
+                const rawFapi = await fetchLiveBinanceFapiSpotPrice(streamSym);
+                if (rawFapi && rawFapi > 0) {
+                  spot = rawFapi + metalBasis;
+                }
+              }
+            } else {
+              spot = isFapi
+                ? await fetchLiveBinanceFapiSpotPrice(streamSym)
+                : await fetchLiveBinanceSpotPrice(streamSym);
             }
           }
           if (!cancelled && spot && spot > 0) {
@@ -2651,14 +2689,8 @@ export default function App() {
                         feedSource: 'SWISSQUOTE_BBO',
                       };
                     }
-                  } else if (lastSqMid === 0) {
-                    liveQuoteRef.current = {
-                      symbol: selectedSymbol,
-                      price: Number(rawPrice.toFixed(decimals)),
-                      timeMs: syncedNow,
-                      feedSource: endpoint.source,
-                    };
                   }
+                  // Strictly ignore unanchored raw XAUUSDT frames while lastSqMid === 0 so no fake giant spike candle prints on load
                 } else {
                   liveQuoteRef.current = {
                     symbol: selectedSymbol,
@@ -2705,8 +2737,10 @@ export default function App() {
         const quote = liveQuoteRef.current;
         if (!quote || quote.symbol !== selectedSymbol || quote.price <= 0) return;
         const now = Date.now() + serverOffsetMsRef.current;
-        if (quote.price !== lastFlushedPrice || Math.floor(now / 1000) % 2 === 0) {
+        const nowSec = Math.floor(now / 1000);
+        if (quote.price !== lastFlushedPrice || nowSec !== lastFlushedSec) {
           lastFlushedPrice = quote.price;
+          lastFlushedSec = nowSec;
           setLiveTickQuote({ symbol: selectedSymbol, price: quote.price });
           setCandles((prev) =>
             applyLiveTickToCandles(prev, quote.price, now, timeframe, decimals)

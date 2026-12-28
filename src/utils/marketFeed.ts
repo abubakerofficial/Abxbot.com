@@ -28,6 +28,25 @@ const upstreamAgeCache = new Map<string, { ageMs: number; recordedAt: number }>(
 const swissquoteCache = new Map<string, { fetchedAt: number; quote: SwissquoteBboQuote }>();
 const swissquoteInFlight = new Map<string, Promise<SwissquoteBboQuote | null>>();
 const SWISSQUOTE_TTL_MS = 50;
+// Keeps real metals (XAU/USD, XAG/USD) strictly anchored to Swissquote/Exness spot even during brief timeouts
+const metalBasisCache = new Map<string, { offset: number; updatedAt: number; sqMid: number }>();
+
+function recordMetalBasis(symbol: string, sqMid: number, fapiPrice: number): void {
+  if (!Number.isFinite(sqMid) || !Number.isFinite(fapiPrice) || sqMid <= 0 || fapiPrice <= 0) return;
+  const rawOffset = sqMid - fapiPrice;
+  // Sanity limit: Gold/Silver perp basis stays well within 3% of interbank spot
+  if (Math.abs(rawOffset) / sqMid > 0.03) return;
+  const prev = metalBasisCache.get(symbol);
+  const smoothed =
+    prev && Date.now() - prev.updatedAt < 60_000 ? prev.offset * 0.6 + rawOffset * 0.4 : rawOffset;
+  metalBasisCache.set(symbol, { offset: smoothed, updatedAt: Date.now(), sqMid });
+}
+
+function getMetalBasisOffset(symbol: string, maxAgeMs = 10 * 60_000): number | null {
+  const hit = metalBasisCache.get(symbol);
+  if (!hit || Date.now() - hit.updatedAt > maxAgeMs) return null;
+  return hit.offset;
+}
 
 export function recordUpstreamQuoteAge(symbolOrPair: string, ageMs: number): void {
   if (!Number.isFinite(ageMs) || ageMs < 0) return;
@@ -70,7 +89,7 @@ export async function fetchSwissquoteQuote(pair: string): Promise<SwissquoteBboQ
   if (!pending) {
     pending = (async () => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 1100);
+      const timer = setTimeout(() => controller.abort(), 2200);
       try {
         const resp = await fetch(
           `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${encodeURIComponent(base)}/${encodeURIComponent(quote)}`,
@@ -320,13 +339,16 @@ function foldLiveSpotAndBuffer(
   const working = candles.map((c) => ({ ...c }));
   const ticks = liveTickBuffer.get(symbol) ?? [];
 
+  const currentBucketStartMs = working[working.length - 1].time * 1000;
   for (const tk of ticks) {
+    // Only replay ticks inside the forming/future candle bucket so historical bars stay clean
+    if (tk.timeMs < currentBucketStartMs) continue;
     const rounded = Number(tk.price.toFixed(decimals));
     const bucket = Math.floor(tk.timeMs / 1000 / stepSeconds) * stepSeconds;
     const last = working[working.length - 1];
     if (bucket < last.time) continue;
-    // Ignore stale cross-basis ticks that jump >0.8% in a single tick vs candle close
-    if (last.close > 0 && Math.abs(rounded - last.close) / last.close > 0.008) continue;
+    // Ignore cross-basis outlier ticks that jump >0.22% in a single tick (~$7.90 on Gold, ~23p on EUR/USD)
+    if (last.close > 0 && Math.abs(rounded - last.close) / last.close > 0.0022) continue;
     if (bucket > last.time) {
       if (!allowExtendBucket) continue;
       working.push({
@@ -348,19 +370,21 @@ function foldLiveSpotAndBuffer(
     const rounded = Number(latestSpot.toFixed(decimals));
     const last = working[working.length - 1];
     const nowBucket = Math.floor(Date.now() / 1000 / stepSeconds) * stepSeconds;
-    if (allowExtendBucket && nowBucket > last.time) {
-      working.push({
-        time: nowBucket,
-        open: last.close,
-        high: Number(Math.max(last.close, rounded).toFixed(decimals)),
-        low: Number(Math.min(last.close, rounded).toFixed(decimals)),
-        close: rounded,
-        volume: 12,
-      });
-    } else {
-      last.high = Number(Math.max(last.high, rounded).toFixed(decimals));
-      last.low = Number(Math.min(last.low, rounded).toFixed(decimals));
-      last.close = rounded;
+    if (last.close <= 0 || Math.abs(rounded - last.close) / last.close <= 0.005) {
+      if (allowExtendBucket && nowBucket > last.time) {
+        working.push({
+          time: nowBucket,
+          open: last.close,
+          high: Number(Math.max(last.close, rounded).toFixed(decimals)),
+          low: Number(Math.min(last.close, rounded).toFixed(decimals)),
+          close: rounded,
+          volume: 12,
+        });
+      } else {
+        last.high = Number(Math.max(last.high, rounded).toFixed(decimals));
+        last.low = Number(Math.min(last.low, rounded).toFixed(decimals));
+        last.close = rounded;
+      }
     }
   }
 
@@ -1086,9 +1110,11 @@ async function fetchMarketCandlesDataUncached(
         return { source: 'live', candles: closedBars };
       }
 
-      // Match refreshZeroLagQuote freshness threshold (15s) so candles & SSE ticks stay on ONE unified price basis!
+      // Match refreshZeroLagQuote freshness threshold so candles & SSE ticks stay on ONE unified Exness/Swissquote spot basis!
+      const fapiClose = fapiCandles[fapiCandles.length - 1].close;
       const sqFreshForBasis = Boolean(sq && sq.ageMs <= (is24x7Otc ? 15_000 : 120_000));
       if (sq && sqFreshForBasis) {
+        recordMetalBasis(symbol, sq.mid, fapiClose);
         recordLiveTickForPair(symbol, sq.mid);
         return {
           source: 'live',
@@ -1101,6 +1127,24 @@ async function fetchMarketCandlesDataUncached(
             true
           ).slice(-limit),
         };
+      }
+      // If Swissquote briefly hiccups on real metals, apply cached basis offset (never jump +$6 to raw XAUUSDT!)
+      const cachedOffset = !is24x7Otc ? getMetalBasisOffset(symbol) : null;
+      if (cachedOffset !== null && fapiClose > 0) {
+        return {
+          source: 'live',
+          candles: rescaleCandlesToSpot(fapiCandles, fapiClose + cachedOffset, asset.decimals),
+        };
+      }
+      if (!is24x7Otc && asset.goldApiSymbol) {
+        const spotAnchor = await fetchLiveGoldApiSpot(asset.goldApiSymbol);
+        if (spotAnchor && spotAnchor > 0) {
+          recordMetalBasis(symbol, spotAnchor, fapiClose);
+          return {
+            source: 'live',
+            candles: rescaleCandlesToSpot(fapiCandles, spotAnchor, asset.decimals),
+          };
+        }
       }
       return { source: 'live', candles: fapiCandles };
     }
@@ -1424,12 +1468,32 @@ async function refreshZeroLagQuote(key: string): Promise<LiveZeroLagQuote> {
       if (asset.binanceFapiSymbol && (!price || (is24x7GoldBasis && (ageMs === null || ageMs > 15_000)))) {
         const fapiSpot = await fetchLiveBinanceFapiSpotPrice(asset.binanceFapiSymbol);
         if (fapiSpot && fapiSpot > 0) {
-          price = Number(fapiSpot.toFixed(asset.decimals));
-          bid = null;
-          ask = null;
-          quoteTs = Date.now();
-          usedFapi = true;
-          resolvedFeedSource = 'BINANCE_WS';
+          // For real metals (XAU/USD, XAG/USD), ALWAYS offset-align FAPI fallback to Swissquote/Exness spot!
+          const cachedOffset = !is24x7GoldBasis ? getMetalBasisOffset(key) : null;
+          const alignedSpot = cachedOffset !== null ? fapiSpot + cachedOffset : null;
+          const staleSq = !is24x7GoldBasis ? getLatestSwissquoteQuote(key) : null;
+          if (is24x7GoldBasis) {
+            price = Number(fapiSpot.toFixed(asset.decimals));
+            bid = null;
+            ask = null;
+            quoteTs = Date.now();
+            usedFapi = true;
+            resolvedFeedSource = 'BINANCE_WS';
+          } else if (alignedSpot !== null && alignedSpot > 0) {
+            price = Number(alignedSpot.toFixed(asset.decimals));
+            const halfSpread = staleSq && staleSq.ask >= staleSq.bid ? (staleSq.ask - staleSq.bid) / 2 : 0;
+            bid = halfSpread > 0 ? Number((alignedSpot - halfSpread).toFixed(asset.decimals)) : null;
+            ask = halfSpread > 0 ? Number((alignedSpot + halfSpread).toFixed(asset.decimals)) : null;
+            quoteTs = Date.now();
+            usedFapi = true;
+            resolvedFeedSource = 'SWISSQUOTE_BBO';
+          } else if (staleSq && staleSq.mid > 0) {
+            price = Number(staleSq.mid.toFixed(asset.decimals));
+            bid = Number(staleSq.bid.toFixed(asset.decimals));
+            ask = Number(staleSq.ask.toFixed(asset.decimals));
+            quoteTs = staleSq.ts;
+            resolvedFeedSource = 'SWISSQUOTE_BBO';
+          }
         }
       }
       if (!price && asset.goldApiSymbol) {
