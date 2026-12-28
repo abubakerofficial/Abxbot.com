@@ -109,17 +109,17 @@ test('recordOtcOutcome tightens conviction penalty on LOSS and relaxes gradually
   });
 
   state = recordOtcOutcome(state, 'LOSS', lesson);
-  assert.equal(getOtcSelfCorrectionPenalty(state, 'EURUSD_OTC', 'Hammer'), 6);
+  assert.equal(getOtcSelfCorrectionPenalty(state, 'EURUSD_OTC', 'Hammer'), 8);
   assert.equal(getLatestOtcLessonForSymbol(state, 'EURUSD_OTC')?.tradeId, 't10');
 
   state = recordOtcOutcome(state, 'LOSS', { ...lesson, tradeId: 't11', nowMs: 2000 } as typeof lesson);
-  assert.equal(getOtcSelfCorrectionPenalty(state, 'EURUSD_OTC', 'Hammer'), 12);
+  assert.equal(getOtcSelfCorrectionPenalty(state, 'EURUSD_OTC', 'Hammer'), 15);
 
   state = recordOtcOutcome(state, 'PROFIT', { symbol: 'EURUSD_OTC', patternName: 'Hammer', nowMs: 3000 });
-  assert.equal(getOtcSelfCorrectionPenalty(state, 'EURUSD_OTC', 'Hammer'), 8);
+  assert.equal(getOtcSelfCorrectionPenalty(state, 'EURUSD_OTC', 'Hammer'), 11);
 });
 
-test('escalates to Level 3 cooldown after 3 consecutive losses and merges cross-device states', async () => {
+test('escalates to Level 2 rotation and Level 3 cooldown after 3 consecutive losses and merges cross-device states', async () => {
   const {
     evaluateOtcLearningGuard,
     getOtcLearningSummary,
@@ -147,18 +147,20 @@ test('escalates to Level 3 cooldown after 3 consecutive losses and merges cross-
   state = recordOtcOutcome(state, 'LOSS', { ...baseLesson, tradeId: 'loss-1', recordedAt: 10_500 });
   assert.equal(getOtcLearningSummary(state, 11_000).totalLosses, 1);
 
-  // 2nd consecutive loss -> Level 2
+  // 2nd consecutive loss -> Level 2 + 15m strategy rotation block
   state = recordOtcOutcome(state, 'LOSS', { ...baseLesson, tradeId: 'loss-2', recordedAt: 20_000 });
   const lvl2 = evaluateOtcLearningGuard(state, 'CADJPY_OTC', 'Momentum Break', 80, 21_000);
   assert.equal(lvl2.strengthenLevel, 2);
   assert.equal(lvl2.allowed, false);
+  assert.ok(lvl2.cooldownRemainingSec >= 800);
+  assert.match(lvl2.reasonEn, /Strategy Rotated/i);
 
-  // 3rd consecutive loss -> Level 3 + active 20m pattern cooldown
+  // 3rd consecutive loss -> Level 3 + active 30m pattern cooldown & 15m pair cooldown
   state = recordOtcOutcome(state, 'LOSS', { ...baseLesson, tradeId: 'loss-3', recordedAt: 30_000 });
   const lvl3 = evaluateOtcLearningGuard(state, 'CADJPY_OTC', 'Momentum Break', 95, 31_000);
   assert.equal(lvl3.strengthenLevel, 3);
   assert.equal(lvl3.allowed, false);
-  assert.ok(lvl3.cooldownRemainingSec >= 1100);
+  assert.ok(lvl3.cooldownRemainingSec >= 1700);
 
   // Cross-device merge preserves cooldown & highest totals
   const otherPhone = recordOtcOutcome(createEmptyOtcSelfCorrectionState(), 'PROFIT', {

@@ -269,6 +269,9 @@ test('evaluateTradeOutcome strictly never inverts PROFIT and LOSS even on 1-pipe
   assert.equal(evaluateTradeOutcome('DOWN', 1.38421, 1.38420, 50, 0.89).outcome, 'PROFIT');
   assert.equal(evaluateTradeOutcome('DOWN', 1.38421, 1.38422, 50, 0.89).outcome, 'LOSS');
   assert.equal(evaluateTradeOutcome('DOWN', 1.38421, 1.38421, 50, 0.89).outcome, 'TIE');
+  assert.equal(evaluateTradeOutcome('UP', 1.06664, 1.0666400004, 50, 0.89, 5).outcome, 'TIE');
+  assert.equal(evaluateTradeOutcome('UP', 276.64, 276.64000001, 50, 0.92, 2).outcome, 'TIE');
+  assert.equal(evaluateTradeOutcome('DOWN', 112.881, 112.88099999, 50, 0.92, 3).outcome, 'TIE');
 });
 
 

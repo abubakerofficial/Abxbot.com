@@ -1085,7 +1085,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                   { symbol: 'USDJPY_OTC', label: 'USD/JPY 92%' },
                   { symbol: 'EURUSD_OTC', label: 'EUR/USD 77%' },
                 ]
-            ).map((opt) => (
+            ).filter((opt) => opt.symbol !== asset.symbol).map((opt) => (
               <button
                 key={opt.symbol}
                 type="button"

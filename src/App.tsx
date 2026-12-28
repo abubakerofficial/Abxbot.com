@@ -216,66 +216,7 @@ declare global {
 }
 
 function createInitialSeedTrades(): TradeRecord[] {
-  const now = Date.now();
-  return [
-    {
-      id: 'seed-1',
-      asset: 'EUR/USD',
-      symbol: 'EURUSDT',
-      timeframe: '1m',
-      direction: 'UP',
-      stake: 50,
-      payoutRate: 0.89,
-      entryPrice: 1.0836,
-      exitPrice: 1.0844,
-      entryTime: now - 1000 * 60 * 14,
-      expirySeconds: 60,
-      expiryTime: now - 1000 * 60 * 13,
-      outcome: 'PROFIT',
-      profitLoss: 44.5,
-      patternName: 'Bullish Engulfing',
-      confidence: 86,
-      sourceMode: 'live-chart',
-    },
-    {
-      id: 'seed-2',
-      asset: 'BTC/USD',
-      symbol: 'BTCUSDT',
-      timeframe: '1m',
-      direction: 'DOWN',
-      stake: 50,
-      payoutRate: 0.91,
-      entryPrice: 94380.0,
-      exitPrice: 94290.0,
-      entryTime: now - 1000 * 60 * 9,
-      expirySeconds: 60,
-      expiryTime: now - 1000 * 60 * 8,
-      outcome: 'PROFIT',
-      profitLoss: 45.5,
-      patternName: 'Shooting Star / Bearish Pin Bar',
-      confidence: 82,
-      sourceMode: 'live-chart',
-    },
-    {
-      id: 'seed-3',
-      asset: 'GBP/USD',
-      symbol: 'GBPUSDT',
-      timeframe: '5m',
-      direction: 'UP',
-      stake: 25,
-      payoutRate: 0.87,
-      entryPrice: 1.2722,
-      exitPrice: 1.2714,
-      entryTime: now - 1000 * 60 * 4,
-      expirySeconds: 300,
-      expiryTime: now - 1000 * 60 * 1,
-      outcome: 'LOSS',
-      profitLoss: -25.0,
-      patternName: 'EMA Pullback Continuation',
-      confidence: 71,
-      sourceMode: 'quotex-vision',
-    },
-  ];
+  return [];
 }
 
 function loadSavedTrades(): TradeRecord[] {
@@ -283,7 +224,15 @@ function loadSavedTrades(): TradeRecord[] {
     const raw = localStorage.getItem(STORAGE_TRADES_KEY);
     if (!raw) return createInitialSeedTrades();
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : createInitialSeedTrades();
+    if (!Array.isArray(parsed)) return createInitialSeedTrades();
+    return parsed.filter(
+      (tr: TradeRecord) =>
+        tr &&
+        typeof tr.id === 'string' &&
+        tr.id !== 'seed-1' &&
+        tr.id !== 'seed-2' &&
+        tr.id !== 'seed-3'
+    );
   } catch {
     return createInitialSeedTrades();
   }
@@ -1040,8 +989,22 @@ export default function App() {
       (tr) => tr.symbol === selectedSymbol && (tr.outcome === 'PROFIT' || tr.outcome === 'LOSS')
     );
     if (onSymbol) return onSymbol;
+    if (marketFilter === 'otc') {
+      return (
+        trades.find(
+          (tr) => isOtcSymbol(tr.symbol) && (tr.outcome === 'PROFIT' || tr.outcome === 'LOSS')
+        ) ?? null
+      );
+    }
+    if (marketFilter === 'forex') {
+      return (
+        trades.find(
+          (tr) => !isOtcSymbol(tr.symbol) && (tr.outcome === 'PROFIT' || tr.outcome === 'LOSS')
+        ) ?? null
+      );
+    }
     return trades.find((tr) => tr.outcome === 'PROFIT' || tr.outcome === 'LOSS') ?? null;
-  }, [trades, selectedSymbol]);
+  }, [trades, selectedSymbol, marketFilter]);
 
   const effectiveRadarItems = useMemo(() => {
     const byMode = filterRadarItemsByMode(radarItems, marketFilter);
@@ -1740,6 +1703,7 @@ export default function App() {
       const radarHit = radarItemsRef.current.find((r) => r.symbol === selectedSymbol && r.price > 0);
       candlesRef.current = [];
       setCandles([]);
+      setFeedSource('live');
       setIsLoadingCandles(true);
       if (radarHit && radarHit.price > 0) {
         liveQuoteRef.current = { symbol: selectedSymbol, price: radarHit.price, timeMs: Date.now() };
@@ -2025,7 +1989,8 @@ export default function App() {
               !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol)
             ) {
               autoPlacedCycleIdsRef.current.add(lockedItem.id);
-              const autoEntry = lockedItem.entryPrice > 0 ? lockedItem.entryPrice : getLatestLivePrice();
+              const liveChartEntry = getLatestLivePrice();
+              const autoEntry = liveChartEntry > 0 ? liveChartEntry : lockedItem.entryPrice;
               if (autoEntry > 0) {
                 const { stopLoss: safeSl, takeProfit: safeTp } = sanitizeSlTpForEntry(
                   lockedItem.direction,
@@ -2176,6 +2141,59 @@ export default function App() {
                 sourceMode: 'live-chart',
               };
               setCycleExperience((prev) => [rec, ...prev].slice(0, 20));
+              if (isOtcSymbol(asset.symbol)) {
+                const syncLesson =
+                  settled.outcome === 'LOSS'
+                    ? diagnoseOtcLoss({
+                        trade: rec,
+                        candles: candlesRef.current,
+                        technical: computeTechnicalSummary(candlesRef.current),
+                        nowMs: Date.now(),
+                      })
+                    : null;
+                setOtcSelfCorrectState((prev) => {
+                  const next = syncLesson
+                    ? recordOtcOutcome(prev, 'LOSS', syncLesson)
+                    : recordOtcOutcome(prev, 'PROFIT', {
+                        symbol: asset.symbol,
+                        patternName: settled.patternName || 'Price Action Setup',
+                        tradeId: rec.id,
+                        nowMs: Date.now(),
+                      });
+                  saveOtcSelfCorrectionState(next);
+                  return next;
+                });
+                void fetch('/api/otc/self-correct/outcome', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(
+                    syncLesson
+                      ? { outcome: 'LOSS', ...syncLesson }
+                      : {
+                          outcome: 'PROFIT',
+                          tradeId: rec.id,
+                          symbol: asset.symbol,
+                          asset: settled.asset,
+                          patternName: settled.patternName || 'Price Action Setup',
+                          direction: settled.direction,
+                          entryPrice: settled.entryPrice,
+                          exitPrice: settled.exitPrice,
+                          recordedAt: Date.now(),
+                        }
+                  ),
+                })
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((json: { state?: OtcSelfCorrectionState } | null) => {
+                    if (json?.state) {
+                      setOtcSelfCorrectState((prev) => {
+                        const merged = mergeOtcSelfCorrectionStates(prev, json.state!);
+                        saveOtcSelfCorrectionState(merged);
+                        return merged;
+                      });
+                    }
+                  })
+                  .catch(() => undefined);
+              }
             }
             playCycleSettledAlert(
               nextCycle.lastOutcome.outcome,
@@ -2725,7 +2743,8 @@ export default function App() {
     // Stream authentic sub-second Exness/MT5 & broker SSE quotes first (zero synthetic drift while live).
     // For `_OTC` pairs ONLY, gently fall back to wall-clock micro-ticks if no live quote arrives (e.g. weekend FX close).
     const isCurrentOtc = isOtcSymbol(selectedSymbol);
-    let lastRealTickAt = Date.now();
+    let lastRealTickAt = 0;
+    let lastRealPrice = 0;
     const expectedKey = `${selectedSymbol}:${timeframe}`;
     let lastFallbackTickEmit = 0;
     let lastSeedVersion = -1;
@@ -2770,8 +2789,15 @@ export default function App() {
             typeof parsed.data.price === 'number' &&
             parsed.data.price > 0
           ) {
-            lastRealTickAt = Date.now();
             const price = Number(parsed.data.price.toFixed(decimals));
+            const priceMoved = lastRealPrice > 0 && price !== lastRealPrice;
+            lastRealPrice = price;
+            if (!isCurrentOtc || priceMoved || parsed.data.feedSource === 'EXNESS_MT5') {
+              lastRealTickAt = Date.now();
+            }
+            if (isCurrentOtc && !priceMoved && Date.now() - lastRealTickAt > 2000) {
+              return;
+            }
             const bidVal =
               typeof parsed.data.bid === 'number' && parsed.data.bid > 0
                 ? parsed.data.bid
@@ -2834,6 +2860,7 @@ export default function App() {
               bid?: number | null;
               ask?: number | null;
               timeMs?: number;
+              quoteTs?: number | null;
               feedSource?: FeedSourceType;
               exnessSymbol?: string | null;
               spreadPips?: number | null;
@@ -2855,8 +2882,24 @@ export default function App() {
               typeof payload.price === 'number' &&
               payload.price > 0
             ) {
-              lastRealTickAt = Date.now();
               const price = Number(payload.price.toFixed(decimals));
+              const isTrueRealtimeSource =
+                payload.feedSource === 'SWISSQUOTE_BBO' ||
+                payload.feedSource === 'EXNESS_MT5' ||
+                payload.feedSource === 'BINANCE_WS';
+              const quoteIsFresh =
+                typeof payload.quoteTs === 'number' &&
+                payload.quoteTs > 0 &&
+                Date.now() - payload.quoteTs < 2800;
+              const priceMoved = lastRealPrice > 0 && price !== lastRealPrice;
+              lastRealPrice = price;
+              if (!isCurrentOtc || priceMoved || (isTrueRealtimeSource && quoteIsFresh)) {
+                lastRealTickAt = Date.now();
+              }
+              // For OTC pairs, ignore stale/repeated identical cached SSE quotes so the smooth live tick engine keeps the chart flowing!
+              if (isCurrentOtc && !priceMoved && Date.now() - lastRealTickAt > 1800) {
+                return;
+              }
               const bidVal =
                 typeof payload.bid === 'number' && payload.bid > 0 ? payload.bid : undefined;
               const askVal =
@@ -2917,8 +2960,8 @@ export default function App() {
           if (Date.now() - lastHiddenOtcTickRef.current < 900) return;
           lastHiddenOtcTickRef.current = Date.now();
         }
-        // Stay completely hands-off whenever real Exness/MT5 or live broker quotes are flowing
-        if (Date.now() - lastRealTickAt < 2800) return;
+        // Stay hands-off only while genuinely fresh/moving real quotes are arriving
+        if (Date.now() - lastRealTickAt < 2200) return;
         if (loadedFeedRef.current.key !== expectedKey) return;
         if (lastSeedVersion !== loadedFeedRef.current.version || workingCandles.length === 0) {
           workingCandles = candlesRef.current;
@@ -2937,19 +2980,19 @@ export default function App() {
             feedSource: 'OTC_SYNC',
           };
 
-          if (Date.now() - lastFallbackTickEmit >= 350) {
+          if (Date.now() - lastFallbackTickEmit >= 260) {
             lastFallbackTickEmit = Date.now();
             candlesRef.current = workingCandles;
             setLiveTickQuote({ symbol: selectedSymbol, price: tick.price });
             setCandles(workingCandles);
             setPriceTicks((prev) => {
               const lastTick = prev[prev.length - 1];
-              if (lastTick && now - lastTick.timeMs < 300) return prev;
+              if (lastTick && now - lastTick.timeMs < 240) return prev;
               return [...prev.slice(-119), { timeMs: now, price: tick.price }];
             });
           }
         }
-      }, 250);
+      }, 220);
     }
 
     return () => {
@@ -3142,7 +3185,12 @@ export default function App() {
 
   // Auto-settle active binary trades on expiry OR Forex BUY/SELL trades with TP1 Break-Even Profit-Lock + TP2 Runner
   useEffect(() => {
-    const liveExitPrice = getLatestLivePrice();
+    // Guard strictly so switching symbols mid-expiry never settles a trade against another pair's price
+    const isSymbolFeedReady =
+      loadedFeedRef.current.key.startsWith(`${selectedSymbol}:`) &&
+      candlesRef.current.length > 0 &&
+      liveQuoteRef.current?.symbol === selectedSymbol;
+    const liveExitPrice = isSymbolFeedReady ? getLatestLivePrice() : 0;
     if (liveExitPrice <= 0) return;
 
     // 1. Forex Break-Even Profit-Lock: when TP1 hits on a Forex trade with TP2 runner,
@@ -3279,7 +3327,8 @@ export default function App() {
           tr.entryPrice,
           exitPrice,
           tr.stake,
-          tr.payoutRate
+          tr.payoutRate,
+          getAssetBySymbol(tr.symbol).decimals
         );
         settledMap.set(tr.id, { ...settled, asset: tr.asset });
       }
@@ -3429,7 +3478,8 @@ export default function App() {
               tr.entryPrice,
               fetchedExit,
               tr.stake,
-              tr.payoutRate
+              tr.payoutRate,
+              getAssetBySymbol(tr.symbol).decimals
             );
             setTrades((prev) =>
               prev.map((item) =>
@@ -3599,7 +3649,8 @@ export default function App() {
         !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol)
       ) {
         autoPlacedCycleIdsRef.current.add(lockedItem.id);
-        const autoEntry = lockedItem.entryPrice > 0 ? lockedItem.entryPrice : getLatestLivePrice();
+        const liveChartEntry = getLatestLivePrice();
+        const autoEntry = liveChartEntry > 0 ? liveChartEntry : lockedItem.entryPrice;
         if (autoEntry > 0) {
           const { stopLoss: safeSl, takeProfit: safeTp } = sanitizeSlTpForEntry(
             lockedItem.direction,
@@ -3705,6 +3756,59 @@ export default function App() {
           sourceMode: 'live-chart',
         };
         setCycleExperience((prev) => [rec, ...prev].slice(0, 20));
+        if (isOtcSymbol(asset.symbol)) {
+          const localLesson =
+            result.newlySettled.outcome === 'LOSS'
+              ? diagnoseOtcLoss({
+                  trade: rec,
+                  candles: candlesRef.current,
+                  technical: computeTechnicalSummary(candlesRef.current),
+                  nowMs: Date.now(),
+                })
+              : null;
+          setOtcSelfCorrectState((prev) => {
+            const next = localLesson
+              ? recordOtcOutcome(prev, 'LOSS', localLesson)
+              : recordOtcOutcome(prev, 'PROFIT', {
+                  symbol: asset.symbol,
+                  patternName: result.newlySettled!.patternName || 'Price Action Setup',
+                  tradeId: rec.id,
+                  nowMs: Date.now(),
+                });
+            saveOtcSelfCorrectionState(next);
+            return next;
+          });
+          void fetch('/api/otc/self-correct/outcome', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(
+              localLesson
+                ? { outcome: 'LOSS', ...localLesson }
+                : {
+                    outcome: 'PROFIT',
+                    tradeId: rec.id,
+                    symbol: asset.symbol,
+                    asset: result.newlySettled.asset,
+                    patternName: result.newlySettled.patternName || 'Price Action Setup',
+                    direction: result.newlySettled.direction,
+                    entryPrice: result.newlySettled.entryPrice,
+                    exitPrice: result.newlySettled.exitPrice,
+                    recordedAt: Date.now(),
+                  }
+            ),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((json: { state?: OtcSelfCorrectionState } | null) => {
+              if (json?.state) {
+                setOtcSelfCorrectState((prev) => {
+                  const merged = mergeOtcSelfCorrectionStates(prev, json.state!);
+                  saveOtcSelfCorrectionState(merged);
+                  return merged;
+                });
+              }
+            })
+            .catch(() => undefined);
+        }
       }
       playCycleSettledAlert(
         result.newlySettled.outcome,

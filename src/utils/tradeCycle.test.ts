@@ -184,6 +184,9 @@ test('tradeCycle settles UP and DOWN WIN/LOSS outcomes accurately without invers
   assert.equal(settleDirectionPrice('DOWN', 1.2500, 1.2495), 'PROFIT');
   assert.equal(settleDirectionPrice('DOWN', 1.2500, 1.2505), 'LOSS');
   assert.equal(settleDirectionPrice('DOWN', 1.2500, 1.2500), 'TIE');
+  assert.equal(settleDirectionPrice('UP', 1.06664, 1.0666400004), 'TIE');
+  assert.equal(settleDirectionPrice('DOWN', 112.881, 112.88099999), 'TIE');
+  assert.equal(settleDirectionPrice('UP', 18438.86, 18438.8600001), 'TIE');
 
   const t0 = 1_700_000_000_000;
   let state = createInitialTradeCycle('USD/CAD (OTC)', 60, t0);

@@ -112,9 +112,9 @@ export function assessFeedAndPairQuality(params: {
       uniqueCloses,
       reasonCode: 'SIMULATED_FEED',
       reasonEn:
-        'No real live 1m candle feed for this pair — signal blocked to avoid fake/wrong trades. Use live pairs like CAD/JPY, USD/CAD, USD/JPY, EUR/USD or GBP/USD.',
+        'No real live 1m candle feed for this pair right now — signal blocked to avoid fake/wrong trades. Switch to a verified live pair below.',
       reasonUr:
-        'اس پیئر کا اصلی لائیو 1 منٹ کینڈل ڈیٹا دستیاب نہیں ہے — غلط ٹریڈ سے بچنے کے لیے سگنل روک دیا گیا ہے۔ CAD/JPY، USD/CAD، USD/JPY، EUR/USD یا GBP/USD استعمال کریں۔',
+        'اس پیئر کا اصلی لائیو 1 منٹ کینڈل ڈیٹا ابھی دستیاب نہیں ہے — غلط ٹریڈ سے بچنے کے لیے سگنل روک دیا گیا ہے۔ نیچے دیے گئے لائیو پیئر پر جائیں۔',
     };
   }
 

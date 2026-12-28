@@ -154,9 +154,12 @@ export function settleDirectionPrice(
   entryPrice: number,
   exitPrice: number
 ): 'PROFIT' | 'LOSS' | 'TIE' {
-  if (exitPrice === entryPrice) return 'TIE';
-  if (direction === 'UP') return exitPrice > entryPrice ? 'PROFIT' : 'LOSS';
-  return exitPrice < entryPrice ? 'PROFIT' : 'LOSS';
+  const d = entryPrice >= 500 ? 2 : entryPrice >= 20 ? 3 : 5;
+  const re = Number(entryPrice.toFixed(d));
+  const rx = Number(exitPrice.toFixed(d));
+  if (!Number.isFinite(re) || !Number.isFinite(rx) || rx === re) return 'TIE';
+  if (direction === 'UP') return rx > re ? 'PROFIT' : 'LOSS';
+  return rx < re ? 'PROFIT' : 'LOSS';
 }
 
 export function startNewTradeCycle(

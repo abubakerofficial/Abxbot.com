@@ -1,8 +1,9 @@
 import type { Candle, TechnicalSummary, TradeDirection, TradeRecord } from '../types/trading.ts';
 
 export const OTC_SELF_CORRECT_STORAGE_KEY = 'ab_bot_otc_self_correct_v2';
-export const OTC_PATTERN_COOLDOWN_MS = 20 * 60_000; // 20 min cooldown after 3+ consecutive losses on same pattern
-export const OTC_PAIR_COOLDOWN_MS = 10 * 60_000; // 10 min cooldown after 3+ consecutive losses on same pair
+export const OTC_PATTERN_ROTATE_COOLDOWN_MS = 15 * 60_000; // 15 min strategy rotation after 2 consecutive losses on same pattern
+export const OTC_PATTERN_COOLDOWN_MS = 30 * 60_000; // 30 min cooldown after 3+ consecutive losses on same pattern
+export const OTC_PAIR_COOLDOWN_MS = 15 * 60_000; // 15 min cooldown after 3+ consecutive losses on same pair
 
 export type OtcLossReasonCode =
   | 'COUNTER_TREND'
@@ -197,7 +198,7 @@ export function diagnoseOtcLoss(params: {
     entryPrice: trade.entryPrice,
     exitPrice,
     reasonCode,
-    penaltyPct: 6,
+    penaltyPct: 8,
     strengthenLevel: 1,
     lessonEn,
     lessonUr,
@@ -207,9 +208,9 @@ export function diagnoseOtcLoss(params: {
 
 /**
  * Escalating shared OTC learning update:
- * - 1st consecutive loss: +6% pattern penalty (+3% pair) — Level 1
- * - 2nd consecutive loss: +12% pattern penalty (+8% pair) — Level 2
- * - 3rd+ consecutive loss: +20% pattern penalty (cap 25%) + 20m pattern cooldown & 10m pair cooldown — Level 3
+ * - 1st consecutive loss: +8% pattern penalty (+4% pair) — Level 1 (>=76% guard)
+ * - 2nd consecutive loss: +15% pattern penalty (+10% pair) + 15m pattern rotation block — Level 2 (>=82% guard)
+ * - 3rd+ consecutive loss: +22% pattern penalty (cap 28%) + 30m pattern cooldown & 15m pair cooldown — Level 3 (>=86% guard)
  * - PROFIT resets consecutive losses and gradually relaxes penalty (-4% pattern / -3% pair).
  */
 export function recordOtcOutcome(
@@ -263,21 +264,25 @@ export function recordOtcOutcome(
     const level = computeStrengthenLevel(nextConsec);
     const nextPenalty =
       nextConsec === 1
-        ? Math.min(25, Math.max(6, existing.penaltyPct + 6))
+        ? Math.min(28, Math.max(8, existing.penaltyPct + 8))
         : nextConsec === 2
-          ? Math.min(25, Math.max(12, existing.penaltyPct + 6))
-          : Math.min(25, Math.max(20, existing.penaltyPct + 8));
+          ? Math.min(28, Math.max(15, existing.penaltyPct + 7))
+          : Math.min(28, Math.max(22, existing.penaltyPct + 8));
 
     const nextCooldown =
-      nextConsec >= 3 ? Math.max(existing.cooldownUntilMs ?? 0, nowMs + OTC_PATTERN_COOLDOWN_MS) : existing.cooldownUntilMs ?? 0;
+      nextConsec >= 3
+        ? Math.max(existing.cooldownUntilMs ?? 0, nowMs + OTC_PATTERN_COOLDOWN_MS)
+        : nextConsec === 2
+          ? Math.max(existing.cooldownUntilMs ?? 0, nowMs + OTC_PATTERN_ROTATE_COOLDOWN_MS)
+          : existing.cooldownUntilMs ?? 0;
 
     const nextPairConsec = existingPair.consecutiveLosses + 1;
     const nextPairPenalty =
       nextPairConsec === 1
-        ? Math.min(18, Math.max(3, existingPair.penaltyPct + 3))
+        ? Math.min(20, Math.max(4, existingPair.penaltyPct + 4))
         : nextPairConsec === 2
-          ? Math.min(18, Math.max(8, existingPair.penaltyPct + 5))
-          : Math.min(18, Math.max(14, existingPair.penaltyPct + 6));
+          ? Math.min(20, Math.max(10, existingPair.penaltyPct + 6))
+          : Math.min(20, Math.max(16, existingPair.penaltyPct + 6));
     const nextPairCooldown =
       nextPairConsec >= 3
         ? Math.max(existingPair.cooldownUntilMs, nowMs + OTC_PAIR_COOLDOWN_MS)
@@ -285,16 +290,16 @@ export function recordOtcOutcome(
 
     const levelTagEn =
       level === 3
-        ? ' [LVL 3: 20m pattern cooldown active]'
+        ? ' [LVL 3: 30m pattern & 15m pair cooldown — switching setup]'
         : level === 2
-          ? ' [LVL 2: stricter A+ consensus required]'
-          : ' [LVL 1: guard tightened]';
+          ? ' [LVL 2: strategy rotated — 15m block on losing pattern]'
+          : ' [LVL 1: stricter >=76% guard active]';
     const levelTagUr =
       level === 3
-        ? ' [لیول 3: اس پیٹرن پر 20 منٹ کول ڈاؤن]'
+        ? ' [لیول 3: 30 منٹ پیٹرن اور 15 منٹ پیئر کول ڈاؤن — نئی سٹریٹجی]'
         : level === 2
-          ? ' [لیول 2: سخت A+ کنفرمیشن لازمی]'
-          : ' [لیول 1: گارڈ سخت کر دیا گیا]';
+          ? ' [لیول 2: سٹریٹجی تبدیل — لاس پیٹرن 15 منٹ کے لیے بلاک]'
+          : ' [لیول 1: سخت >=76% گارڈ آن]';
 
     const baseEn = lessonOrMeta.lessonEn.replace(/\s*\[LVL \d:[^\]]*\]$/, '');
     const baseUr = lessonOrMeta.lessonUr.replace(/\s*\[لیول \d:[^\]]*\]$/, '');
@@ -433,25 +438,30 @@ export function evaluateOtcLearningGuard(
     : 0;
   const cooldownRemainingSec = Math.max(patCooldownRem, pairCooldownRem);
 
-  // Higher consecutive loss level raises minimum required confidence bar
+  // Higher consecutive loss level raises minimum required confidence bar & forces strategy rotation
   const minRequiredConfidence =
-    strengthenLevel >= 3 ? 82 : strengthenLevel === 2 ? 78 : strengthenLevel === 1 ? 72 : 70;
+    strengthenLevel >= 3 ? 86 : strengthenLevel === 2 ? 82 : strengthenLevel === 1 ? 76 : 70;
   const effectiveConfidence = Math.max(35, rawConfidence - combinedPenalty);
 
   if (cooldownRemainingSec > 0) {
     const mins = Math.max(1, Math.ceil(cooldownRemainingSec / 60));
     const scopeEn = patCooldownRem >= pairCooldownRem ? `"${patternName}"` : sym;
     const scopeUr = patCooldownRem >= pairCooldownRem ? `"${patternName}"` : sym;
+    const isRotation = strengthenLevel === 2 && pairCooldownRem === 0;
     return {
       allowed: false,
       penaltyPct: combinedPenalty,
       effectiveConfidence,
       consecutiveLosses,
       cooldownRemainingSec,
-      strengthenLevel: 3,
+      strengthenLevel: isRotation ? 2 : 3,
       minRequiredConfidence,
-      reasonEn: `Shared Auto-Learn Shield (LVL 3): ${scopeEn} lost ${consecutiveLosses}x in a row — paused for ~${mins}m so bot avoids repeating losses.`,
-      reasonUr: `شیئرڈ آٹو لرن شیلڈ (لیول 3): ${scopeUr} لگاتار ${consecutiveLosses} بار لاس دے چکا ہے — بوٹ نے ~${mins} منٹ کے لیے اسے روک دیا تاکہ دوبارہ غلطی نہ ہو۔`,
+      reasonEn: isRotation
+        ? `Strategy Rotated (LVL 2): ${scopeEn} lost ${consecutiveLosses}x — blocked for ~${mins}m so bot picks a stronger candle/book setup.`
+        : `Shared Auto-Learn Shield (LVL 3): ${scopeEn} lost ${consecutiveLosses}x in a row — paused for ~${mins}m so bot avoids repeating losses.`,
+      reasonUr: isRotation
+        ? `سٹریٹجی تبدیل (لیول 2): ${scopeUr} لگاتار ${consecutiveLosses} بار لاس دے چکا ہے — ~${mins} منٹ کے لیے بلاک، بوٹ اب بہتر بک/کینڈل سٹریٹجی تلاش کر رہا ہے۔`
+        : `شیئرڈ آٹو لرن شیلڈ (لیول 3): ${scopeUr} لگاتار ${consecutiveLosses} بار لاس دے چکا ہے — بوٹ نے ~${mins} منٹ کے لیے اسے روک دیا تاکہ دوبارہ غلطی نہ ہو۔`,
     };
   }
 

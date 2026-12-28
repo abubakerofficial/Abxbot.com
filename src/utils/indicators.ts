@@ -788,18 +788,30 @@ export function evaluateTradeOutcome(
   entryPrice: number,
   exitPrice: number,
   stake: number,
-  payoutRate: number
+  payoutRate: number,
+  decimals?: number
 ): { outcome: Exclude<TradeOutcome, 'ACTIVE'>; profitLoss: number } {
   const safeStake = Math.max(0, stake);
   const safePayout = Math.max(0, payoutRate);
 
-  if (exitPrice === entryPrice) {
+  const effectiveDecimals =
+    typeof decimals === 'number' && Number.isFinite(decimals)
+      ? Math.max(0, Math.min(8, decimals))
+      : entryPrice >= 500
+        ? 2
+        : entryPrice >= 20
+          ? 3
+          : 5;
+  const roundedEntry = Number(entryPrice.toFixed(effectiveDecimals));
+  const roundedExit = Number(exitPrice.toFixed(effectiveDecimals));
+
+  if (!Number.isFinite(roundedEntry) || !Number.isFinite(roundedExit) || roundedExit === roundedEntry) {
     return { outcome: 'TIE', profitLoss: 0 };
   }
 
   const isWin =
-    (direction === 'UP' && exitPrice > entryPrice) ||
-    (direction === 'DOWN' && exitPrice < entryPrice);
+    (direction === 'UP' && roundedExit > roundedEntry) ||
+    (direction === 'DOWN' && roundedExit < roundedEntry);
 
   if (isWin) {
     return {
