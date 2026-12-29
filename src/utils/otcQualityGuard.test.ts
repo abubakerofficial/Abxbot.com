@@ -106,3 +106,45 @@ test('assessFeedAndPairQuality blocks stepped OTC feeds when >=45% of recent can
   assert.equal(res.tradable, false);
   assert.equal(res.reasonCode, 'DEAD_FLAT_CANDLES');
 });
+
+test('assessFeedAndPairQuality guards EURCAD_OTC and EURGBP against stepped low-activity chop and low conviction', () => {
+  const steppedCross = [
+    1.5306, 1.5306, 1.5306, 1.5307, 1.5307, 1.5307, 1.5308, 1.5308, 1.5308, 1.5306, 1.5306, 1.5307,
+  ].map((c, idx) => ({
+    time: 1700000000 + idx * 60,
+    open: c - 0.00005,
+    high: c + 0.00008,
+    low: c - 0.00008,
+    close: c,
+    volume: 100,
+  }));
+  const steppedRes = assessFeedAndPairQuality({
+    symbol: 'EURGBP',
+    source: 'live',
+    candles: steppedCross,
+    confidence: 84,
+  });
+  assert.equal(steppedRes.tradable, false);
+  assert.equal(steppedRes.reasonCode, 'DEAD_FLAT_CANDLES');
+
+  const activeCross = makeCandles([
+    1.5301, 1.5303, 1.5302, 1.5305, 1.5307, 1.5306, 1.5309, 1.5311, 1.5310, 1.5313, 1.5315, 1.5314,
+  ]);
+  const lowOtcCross = assessFeedAndPairQuality({
+    symbol: 'EURCAD_OTC',
+    source: 'live',
+    candles: activeCross,
+    confidence: 69,
+  });
+  assert.equal(lowOtcCross.tradable, false);
+  assert.equal(lowOtcCross.reasonCode, 'EXOTIC_LOW_CONVICTION');
+
+  const highOtcCross = assessFeedAndPairQuality({
+    symbol: 'EURCAD_OTC',
+    source: 'live',
+    candles: activeCross,
+    confidence: 78,
+  });
+  assert.equal(highOtcCross.tradable, true);
+  assert.equal(highOtcCross.reasonCode, 'OK');
+});

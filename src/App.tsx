@@ -867,6 +867,22 @@ export default function App() {
         ? syncLivePatternState.pattern
         : localLivePattern;
     if (!base) return null;
+    if (
+      !isStrictOtcActive &&
+      !mtfMatrix &&
+      (selectedSymbol === 'EURGBP' || selectedSymbol === 'EURCAD') &&
+      base.direction !== 'SKIP'
+    ) {
+      return {
+        ...base,
+        direction: 'SKIP',
+        confirmed: false,
+        tradeVerdictStatus: 'WAIT_SETUP',
+        preAlert: undefined,
+        reasonEn: `Syncing multi-timeframe ${asset.displayName} confirmation before signaling — avoiding premature trade.`,
+        reasonUr: `${asset.displayName} کے ملٹی ٹائم فریم ڈیٹا کی تصدیق ہو رہی ہے — غلط قبل از وقت ٹریڈ سے بچنے کے لیے انتظار کریں۔`,
+      };
+    }
     const quality = assessFeedAndPairQuality({
       symbol: selectedSymbol,
       source: feedSource,
@@ -1325,111 +1341,10 @@ export default function App() {
           : licensedScope === 'FOREX' || marketFilter === 'forex'
             ? resolveForexPairSymbol(nextSymbol)
             : nextSymbol;
+      setSyncLivePatternState(null);
       setSelectedSymbol(targetSymbol);
-
-      // Immediately promote & lock a confirmed radar setup when user taps OPEN NOW
-      const hit = radarItemsRef.current.find(
-        (item) =>
-          item.confirmed &&
-          item.direction !== 'SKIP' &&
-          !item.isClosed &&
-          (item.symbol === targetSymbol || item.symbol === nextSymbol)
-      );
-      if (hit && hit.direction !== 'SKIP') {
-        const targetAsset = getAssetBySymbol(targetSymbol);
-        const now = Date.now() + serverOffsetMsRef.current;
-        const entryPx = hit.price > 0 ? hit.price : targetAsset.basePrice;
-        const expirySec = effectiveExpirySeconds;
-        const isFxLock = marketFilter === 'forex';
-        const frozenPlan = isFxLock
-          ? computeSmartForexPipPlan({
-              symbol: targetAsset.symbol,
-              decimals: targetAsset.decimals,
-              timeframe,
-              entryPrice: entryPx,
-              direction: hit.direction,
-              confidence: hit.confidence,
-              selectedLotSize: 0.01,
-            })
-          : null;
-        const lockId = `radar-${hit.symbol}-${Math.floor(now / 60_000)}-${hit.direction}`;
-        const lockedState: TradeCycleState = {
-          phase: 'LOCKED',
-          asset: targetAsset.displayName,
-          expirySeconds: expirySec,
-          mode: isFxLock ? 'forex' : 'binary',
-          waitStartedAt: now,
-          preAlert: null,
-          pending: null,
-          locked: {
-            id: lockId,
-            asset: targetAsset.displayName,
-            direction: hit.direction,
-            entryPrice: entryPx,
-            lockedAt: now,
-            expirySeconds: expirySec,
-            expiresAt: now + expirySec * 1000,
-            candleTime: Math.floor(now / 60_000) * 60,
-            confidence: hit.confidence,
-            patternName: `Confirmed Radar (${hit.htfTrend})`,
-            patternNameUr: 'کنفرم راڈار سیٹ اپ',
-            checksPassed: hit.checksPassed,
-            totalChecks: hit.totalChecks,
-            reasonEn: `${targetAsset.displayName} confirmed ${hit.direction === 'UP' ? 'BUY' : 'SELL'} (${hit.confidence}%) — opened & locked immediately.`,
-            reasonUr: `${targetAsset.displayName} کنفرم ${hit.direction === 'UP' ? 'BUY' : 'SELL'} (${hit.confidence}%) — فوری طور پر لاک کر دیا گیا۔`,
-            experienceNoteEn: 'Live radar promotion',
-            experienceNoteUr: 'لائیو راڈار لاک',
-            source: 'engine',
-            mode: isFxLock ? 'forex' : 'binary',
-            stopLoss: frozenPlan?.slPrice,
-            takeProfit: frozenPlan?.tp1Price,
-            takeProfit2: frozenPlan?.tp2Price,
-            takeProfit3: frozenPlan?.tp3Price,
-          },
-          lastOutcome: null,
-          nextReadyUntil: 0,
-        };
-        setTradeCycle(lockedState);
-        lastLockedCycleIdRef.current = lockId;
-
-        // Also immediately plot the auto-locked trade on the live CandlestickChart map!
-        const autoId = `auto-${lockId}`;
-        if (
-          entryPx > 0 &&
-          !autoPlacedCycleIdsRef.current.has(lockId) &&
-          !tradesRef.current.some((tr) => tr.outcome === 'ACTIVE' && tr.symbol === targetAsset.symbol)
-        ) {
-          autoPlacedCycleIdsRef.current.add(lockId);
-          const autoRecord: TradeRecord = {
-            id: autoId,
-            asset: targetAsset.displayName,
-            symbol: targetAsset.symbol,
-            timeframe,
-            direction: hit.direction,
-            stake: 50,
-            payoutRate: targetAsset.payout,
-            entryPrice: entryPx,
-            entryTime: now,
-            expirySeconds: expirySec,
-            expiryTime: now + expirySec * 1000,
-            outcome: 'ACTIVE',
-            profitLoss: 0,
-            patternName: `Confirmed Radar (${hit.htfTrend})`,
-            confidence: hit.confidence,
-            sourceMode: 'live-chart',
-            tradeMode: isFxLock ? 'forex' : 'binary',
-            stopLoss: frozenPlan?.slPrice,
-            takeProfit: frozenPlan?.tp1Price,
-          };
-          setTrades((prev) =>
-            prev.some((tr) => tr.id === autoId || (tr.outcome === 'ACTIVE' && tr.symbol === targetAsset.symbol))
-              ? prev
-              : [autoRecord, ...prev]
-          );
-        }
-      }
     },
-    [licensedScope, marketFilter, effectiveExpirySeconds, timeframe]
+    [licensedScope, marketFilter]
   );
 
   // Keep browser tab title updated with live countdown seconds even when user is in Quotex/Exness/another tab

@@ -53,6 +53,13 @@ export const EXOTIC_FX_SYMBOLS = new Set<string>([
   'USDINR',
 ]);
 
+export const TIGHT_CROSS_FX_SYMBOLS = new Set<string>([
+  'EURCAD',
+  'EURCAD_OTC',
+  'EURGBP',
+  'EURGBP_OTC',
+]);
+
 export type FeedQualityReasonCode =
   | 'OK'
   | 'SIMULATED_FEED'
@@ -79,6 +86,10 @@ export function isExoticFxSymbol(symbol: string): boolean {
   return /(PKR|BDT|IDR|EGP|COP|ARS|NGN|INR|DZD|PHP)/.test(upper);
 }
 
+export function isTightCrossFxSymbol(symbol: string): boolean {
+  return TIGHT_CROSS_FX_SYMBOLS.has(symbol.toUpperCase());
+}
+
 /**
  * Audits candle feed honesty and exotic-pair signal reliability so fabricated
  * fallback candles (e.g. USD/PKR when Yahoo returns 0 1m bars) or frozen
@@ -98,7 +109,10 @@ export function assessFeedAndPairQuality(params: {
     confidence,
     minExoticConfidence = 76,
   } = params;
-  const isExotic = isExoticFxSymbol(symbol);
+  const upper = symbol.toUpperCase();
+  const isExotic = isExoticFxSymbol(upper);
+  const isTightCross = isTightCrossFxSymbol(upper);
+  const isOtcTightCross = isTightCross && upper.endsWith('_OTC');
   const recent = candles.slice(-12);
   const flatCount = recent.filter((c) => c.high <= c.low).length;
   const flatRatio = recent.length > 0 ? flatCount / recent.length : 1;
@@ -129,6 +143,35 @@ export function assessFeedAndPairQuality(params: {
         'Price feed is flat/frozen — waiting for real market movement before issuing any trade.',
       reasonUr:
         'مارکیٹ کینڈلز فلیٹ یا رکی ہوئی ہیں — اصلی حرکت شروع ہونے تک سگنل روک دیا گیا ہے۔',
+    };
+  }
+
+  if (isTightCross && recent.length >= 10 && uniqueCloses < 5) {
+    return {
+      tradable: false,
+      isExotic,
+      flatRatio,
+      uniqueCloses,
+      reasonCode: 'DEAD_FLAT_CANDLES',
+      reasonEn: `${symbol} candles are stepped/choppy (${uniqueCloses} active closes) — waiting for real movement.`,
+      reasonUr: `${symbol} کی کینڈلز ابھی سست یا پھنسی ہوئی ہیں — غلط ٹریڈ روک دی گئی ہے، صاف حرکت کا انتظار کریں۔`,
+    };
+  }
+
+  if (
+    isOtcTightCross &&
+    typeof confidence === 'number' &&
+    confidence > 0 &&
+    confidence < 74
+  ) {
+    return {
+      tradable: false,
+      isExotic,
+      flatRatio,
+      uniqueCloses,
+      reasonCode: 'EXOTIC_LOW_CONVICTION',
+      reasonEn: `${symbol} requires >=74% conviction to avoid early OTC cross fakeouts.`,
+      reasonUr: `${symbol} پر غلط/قبل از وقت ٹریڈ سے بچنے کے لیے کم از کم 74% کنفرمیشن ضروری ہے۔`,
     };
   }
 

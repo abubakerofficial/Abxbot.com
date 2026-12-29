@@ -938,6 +938,59 @@ function rescaleCandlesToSpot(candles: Candle[], spot: number, decimals: number)
   return alignCandlesToBrokerSpot(candles, spot, decimals);
 }
 
+/**
+ * Checks whether an FX OHLC feed has active candle movement (rejects frozen/flat Kraken 1m bars
+ * like EURGBP 10/12 flat or USDJPY/EURJPY 12/12 flat).
+ */
+export function areFxCandlesHealthy(candles: Candle[]): boolean {
+  if (candles.length < 10) return false;
+  const recent = candles.slice(-12);
+  const flatCount = recent.filter((c) => c.high <= c.low).length;
+  const uniqueCloses = new Set(recent.map((c) => c.close)).size;
+  return flatCount / recent.length < 0.45 && uniqueCloses >= 4;
+}
+
+/**
+ * Picks the cleanest interbank FX candle stream between Kraken and Yahoo Finance,
+ * preferring active bars closest to live Swissquote BBO and cleanly removing small basis offsets
+ * so forming candles never show fake vertical cliff spikes.
+ */
+export function pickHealthiestFxCandles(
+  krakenBars: Candle[],
+  yahooBars: Candle[],
+  sqMid: number | null,
+  decimals: number
+): Candle[] {
+  const kHealthy = areFxCandlesHealthy(krakenBars);
+  const yHealthy = areFxCandlesHealthy(yahooBars);
+
+  let chosen: Candle[] = [];
+  if (kHealthy && yHealthy) {
+    if (sqMid && sqMid > 0) {
+      const kDiff = Math.abs(krakenBars[krakenBars.length - 1].close - sqMid) / sqMid;
+      const yDiff = Math.abs(yahooBars[yahooBars.length - 1].close - sqMid) / sqMid;
+      chosen = yDiff < kDiff ? yahooBars : krakenBars;
+    } else {
+      chosen = krakenBars;
+    }
+  } else if (yHealthy) {
+    chosen = yahooBars;
+  } else if (kHealthy) {
+    chosen = krakenBars;
+  } else {
+    chosen = yahooBars.length >= 10 ? yahooBars : krakenBars;
+  }
+
+  if (chosen.length >= 10 && sqMid && sqMid > 0) {
+    const lastClose = chosen[chosen.length - 1].close;
+    const relGap = lastClose > 0 ? Math.abs(sqMid - lastClose) / lastClose : 0;
+    if (relGap > 0.00012 && relGap <= 0.03) {
+      return alignCandlesToBrokerSpot(chosen, sqMid, decimals);
+    }
+  }
+  return chosen;
+}
+
 async function fetchBtcGoldRatioCandles(interval: string, limit: number, decimals: number): Promise<Candle[]> {
   const fetchLimit = interval === '2m' ? Math.min(500, Math.max(60, limit * 2 + 4)) : limit;
   const binanceIv = interval === '2m' ? '1m' : interval;
@@ -1216,18 +1269,34 @@ async function fetchMarketCandlesDataUncached(
       recordLiveTickForPair(symbol, sq.mid);
     }
 
-    let baseBars = krakenBars;
-    if (baseBars.length < 10 && asset.yahooSymbol) {
+    let yahooBars: Candle[] = [];
+    const needYahoo = Boolean(asset.yahooSymbol && (!areFxCandlesHealthy(krakenBars) || krakenBars.length < 10));
+    if (needYahoo && asset.yahooSymbol) {
       const rawYahoo = await fetchYahooChartCandles(
         asset.yahooSymbol,
         interval,
         interval === '4h' ? Math.min(480, limit * 4 + 8) : limit
       );
-      baseBars =
+      yahooBars =
         interval === '4h' && rawYahoo.length >= 8
           ? aggregateCandlesToInterval(rawYahoo, 14400).slice(-limit)
           : rawYahoo;
+    } else if (asset.yahooSymbol && sq && sq.mid > 0 && krakenBars.length >= 10) {
+      const kClose = krakenBars[krakenBars.length - 1].close;
+      if (kClose > 0 && Math.abs(kClose - sq.mid) / sq.mid > 0.00018) {
+        const rawYahoo = await fetchYahooChartCandles(
+          asset.yahooSymbol,
+          interval,
+          interval === '4h' ? Math.min(480, limit * 4 + 8) : limit
+        );
+        yahooBars =
+          interval === '4h' && rawYahoo.length >= 8
+            ? aggregateCandlesToInterval(rawYahoo, 14400).slice(-limit)
+            : rawYahoo;
+      }
     }
+
+    const baseBars = pickHealthiestFxCandles(krakenBars, yahooBars, sq?.mid ?? null, asset.decimals);
 
     if (baseBars.length >= 10) {
       const merged = foldLiveSpotAndBuffer(
@@ -1301,26 +1370,8 @@ async function fetchMarketCandlesDataUncached(
               volume: c.volume,
             }))
           : yahooCandles;
-      const sessionStatus = getMarketSessionStatus(symbol, Date.now(), getUpstreamQuoteAgeMs(symbol));
-      if (sessionStatus.isOpen && asset.fxBase && asset.fxQuote) {
-        const rates = await fetchLiveUsdFxRates();
-        const liveCross = rates ? computeLiveCrossRate(rates, asset.fxBase, asset.fxQuote) : null;
-        if (liveCross && liveCross > 0) {
-          recordLiveTickForPair(symbol, liveCross);
-          return {
-            source: 'live',
-            candles: foldLiveSpotAndBuffer(
-              scaledYahoo,
-              symbol,
-              liveCross,
-              interval,
-              asset.decimals,
-              true
-            ).slice(-limit),
-          };
-        }
-      }
-      return { source: 'live', candles: scaledYahoo };
+      // Return real-time Yahoo OHLC cleanly — never stamp once-a-day open.er-api.com rates onto live bars!
+      return { source: 'live', candles: scaledYahoo.slice(-limit) };
     }
   }
 
