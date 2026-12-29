@@ -17,6 +17,29 @@
     <script>
       (function () {
         try {
+          var ua = navigator.userAgent || '';
+          var sw = window.screen ? window.screen.width : 0;
+          var sh = window.screen ? window.screen.height : 0;
+          var minDim = sw > 0 && sh > 0 ? Math.min(sw, sh) : 9999;
+          var touch = (navigator.maxTouchPoints || 0) > 0 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+          var isPhone = /Android.*Mobile|iPhone|iPod|Infinix|Tecno|Itel|Redmi|POCO|SM-[A-Z]\d+/i.test(ua) || (minDim <= 560 && touch) || minDim <= 480;
+          if (isPhone) {
+            var rootEl = document.documentElement;
+            rootEl.classList.add('ab-mobile-device');
+            var vw = window.innerWidth || 0;
+            if (vw > 540) {
+              var targetW = Math.max(360, Math.min(430, minDim < 9999 ? minDim : 390));
+              var z = Math.max(1, Math.min(2.75, Math.round((vw / targetW) * 100) / 100));
+              rootEl.style.setProperty('--ab-mobile-zoom', String(z));
+              rootEl.classList.add('ab-mobile-forced-zoom');
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <script>
+      (function () {
+        try {
           var p = window.location.pathname.replace(/\/+$/, '').toLowerCase();
           var h = (window.location.hash || '').trim().toLowerCase();
           var s = new URLSearchParams(window.location.search);

@@ -1433,11 +1433,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               </p>
             </div>
 
-            {/* Always-Visible ENTRY / EXIT / END Clock Strip right under the live timer */}
-            {!isMarketClosed && (activeTrade || (cyclePhase === 'LOCKED' && lockedCall)) && (() => {
+            {/* Always-Visible ENTRY / EXIT / END Clock Strip right under the live timer (auto-clears at 0s / NEXT_READY) */}
+            {!isMarketClosed && cyclePhase !== 'NEXT_READY' && (activeTrade || (cyclePhase === 'LOCKED' && lockedCall)) && (() => {
               const entryVal = activeTrade ? activeTrade.entryPrice : lockedCall!.entryPrice;
               const startMs = activeTrade ? activeTrade.entryTime : lockedCall!.lockedAt;
               const endMs = activeTrade ? activeTrade.expiryTime : lockedCall!.expiresAt;
+              if (nowMs >= endMs) return null;
               const leftSec = activeTrade ? remainingSec : cycleRemainingSec;
               const slVal = activeTrade?.stopLoss ?? lockedCall?.stopLoss;
               const tpVal = activeTrade?.takeProfit ?? lockedCall?.takeProfit;
@@ -1483,21 +1484,27 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               );
             })()}
 
-            {/* Beginner-Friendly Forex Stop Loss, Take Profit, Live Pips & $ Guide Card */}
+            {/* Beginner-Friendly Forex Stop Loss, Take Profit, Live Pips & $ Guide Card (auto-clears when trade finishes) */}
             {!isMarketClosed && (() => {
-              const liveFxActive =
-                (activeTrade &&
+              const activeTradeStillRunning = Boolean(
+                activeTrade &&
+                  nowMs < activeTrade.expiryTime &&
                   (forexOnlyMode ||
                     activeTrade.tradeMode === 'forex' ||
                     activeTrade.expirySeconds > 300) &&
-                  (activeTrade.stopLoss || activeTrade.takeProfit)) ||
-                (cyclePhase === 'LOCKED' &&
+                  (activeTrade.stopLoss || activeTrade.takeProfit)
+              );
+              const lockedStillRunning = Boolean(
+                cyclePhase === 'LOCKED' &&
                   lockedCall &&
+                  nowMs < lockedCall.expiresAt &&
                   (forexOnlyMode || lockedCall.mode === 'forex' || lockedCall.expirySeconds > 300) &&
-                  (lockedCall.stopLoss || lockedCall.takeProfit));
+                  (lockedCall.stopLoss || lockedCall.takeProfit)
+              );
+              const liveFxActive = activeTradeStillRunning || lockedStillRunning;
 
               if (liveFxActive) {
-                const src = activeTrade
+                const src = activeTradeStillRunning && activeTrade
                   ? {
                       direction: activeTrade.direction,
                       entryPrice: activeTrade.entryPrice,
@@ -1534,6 +1541,31 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                     isLiveTrade={true}
                     lang={lang}
                   />
+                );
+              }
+
+              // Right after a trade completes, keep old SL/TP/pips cleared while scanning the next setup
+              const recentlySettled = Boolean(
+                cyclePhase === 'NEXT_READY' ||
+                  (lastSettledTrade &&
+                    nowMs - lastSettledTrade.expiryTime >= 0 &&
+                    nowMs - lastSettledTrade.expiryTime < 15_000) ||
+                  (activeTrade && nowMs >= activeTrade.expiryTime) ||
+                  (cyclePhase === 'LOCKED' && lockedCall && nowMs >= lockedCall.expiresAt)
+              );
+              if (recentlySettled) {
+                return (
+                  <div
+                    data-testid="forex-trade-completed-strip"
+                    dir={lang === 'ur' ? 'rtl' : 'ltr'}
+                    className={`mt-1.5 px-2.5 py-2 rounded-[4px] border border-cyan-500/40 bg-cyan-950/35 text-[11px] sm:text-xs text-cyan-100 font-semibold ${
+                      lang === 'ur' ? 'urdu-text' : ''
+                    }`}
+                  >
+                    {lang === 'ur'
+                      ? 'ٹریڈ مکمل ہو گئی — پرانا SL/TP صاف کر دیا گیا ہے۔ اب اگلے کنفرم سیٹ اپ کا انتظار کریں۔'
+                      : 'Trade completed — previous SL/TP cleared. Scanning next confirmed setup…'}
+                  </div>
                 );
               }
 

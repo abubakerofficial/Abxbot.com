@@ -84,16 +84,16 @@ const DEFAULT_FX_CAPS: Record<Timeframe, number> = {
 };
 
 const GOLD_CAPS: Record<Timeframe, number> = {
-  '1m': 55,
-  '2m': 70,
-  '5m': 95,
-  '10m': 125,
-  '15m': 150,
-  '30m': 200,
-  '1h': 280,
-  '2h': 360,
-  '4h': 460,
-  '1d': 760,
+  '1m': 22,
+  '2m': 28,
+  '5m': 34,
+  '10m': 45,
+  '15m': 62,
+  '30m': 92,
+  '1h': 145,
+  '2h': 195,
+  '4h': 270,
+  '1d': 440,
 };
 
 const SILVER_CAPS: Record<Timeframe, number> = {
@@ -155,7 +155,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize: 0.1,
       pipValuePerStdLot: 10,
-      minSlPips: 25,
+      minSlPips: 12,
       maxSafeSlPips: GOLD_CAPS,
       label: 'Gold (10 pts = 1 pip)',
     };
@@ -363,31 +363,35 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
   const fallbackAtr = Math.max(entryPrice * 0.0009, spec.pipSize * spec.minSlPips * 1.4);
   const atrUnit = typeof atr14 === 'number' && atr14 > 0 ? atr14 : fallbackAtr;
 
-  // Structure-aware SL anchored slightly beyond nearby S/R or Order Block + generous ATR noise buffer + 1.5x live Exness spread
-  const spreadFloorPips = spreadPipsUsed * 3.5;
-  let rawSlDistance = atrUnit * 1.65 + spreadPriceBuffer * 1.5;
+  const isFastScalpTf = timeframe === '1m' || timeframe === '2m' || timeframe === '5m' || timeframe === '10m';
+  // Structure-aware SL anchored slightly beyond nearby S/R or Order Block + realistic ATR noise buffer + live spread
+  const spreadFloorPips = spreadPipsUsed * (isFastScalpTf ? 2.5 : 3.5);
+  const atrSlMult = isFastScalpTf ? 1.15 : 1.65;
+  const maxStructAtrMult = isFastScalpTf ? 1.55 : 2.4;
+  const spreadBufMult = isFastScalpTf ? 1.2 : 1.5;
+  let rawSlDistance = atrUnit * atrSlMult + spreadPriceBuffer * spreadBufMult;
   if (isUp && typeof orderBlockPrice === 'number' && orderBlockPrice > 0 && orderBlockPrice < entryPrice) {
     rawSlDistance = Math.max(
       rawSlDistance,
-      Math.min(entryPrice - orderBlockPrice + atrUnit * 0.35 + spreadPriceBuffer * 1.5, atrUnit * 2.4 + spreadPriceBuffer * 1.5)
+      Math.min(entryPrice - orderBlockPrice + atrUnit * 0.3 + spreadPriceBuffer * spreadBufMult, atrUnit * maxStructAtrMult + spreadPriceBuffer * spreadBufMult)
     );
   } else if (!isUp && typeof orderBlockPrice === 'number' && orderBlockPrice > 0 && orderBlockPrice > entryPrice) {
     rawSlDistance = Math.max(
       rawSlDistance,
-      Math.min(orderBlockPrice - entryPrice + atrUnit * 0.35 + spreadPriceBuffer * 1.5, atrUnit * 2.4 + spreadPriceBuffer * 1.5)
+      Math.min(orderBlockPrice - entryPrice + atrUnit * 0.3 + spreadPriceBuffer * spreadBufMult, atrUnit * maxStructAtrMult + spreadPriceBuffer * spreadBufMult)
     );
   }
   if (isUp && typeof supportLevel === 'number' && supportLevel > 0 && supportLevel < entryPrice) {
-    const structDist = entryPrice - supportLevel + atrUnit * 0.35 + spreadPriceBuffer * 1.5;
-    rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * 2.5 + spreadPriceBuffer * 1.5));
+    const structDist = entryPrice - supportLevel + atrUnit * 0.3 + spreadPriceBuffer * spreadBufMult;
+    rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * maxStructAtrMult + spreadPriceBuffer * spreadBufMult));
   } else if (
     !isUp &&
     typeof resistanceLevel === 'number' &&
     resistanceLevel > 0 &&
     resistanceLevel > entryPrice
   ) {
-    const structDist = resistanceLevel - entryPrice + atrUnit * 0.35 + spreadPriceBuffer * 1.5;
-    rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * 2.5 + spreadPriceBuffer * 1.5));
+    const structDist = resistanceLevel - entryPrice + atrUnit * 0.3 + spreadPriceBuffer * spreadBufMult;
+    rawSlDistance = Math.max(rawSlDistance, Math.min(structDist, atrUnit * maxStructAtrMult + spreadPriceBuffer * spreadBufMult));
   }
 
   // True 1H / 2H / 4H Swing Floor: prevents tiny 6–9 pip ($1) targets on multi-hour Forex trades
@@ -473,9 +477,8 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
     const usableStructDist = structDist - frontRunBuffer;
     const isSwingTf = timeframe === '1h' || timeframe === '2h' || timeframe === '4h' || timeframe === '1d';
     const isLongerTf = timeframe === '15m' || timeframe === '30m' || isSwingTf;
-    const isFastScalpTf = timeframe === '1m' || timeframe === '2m' || timeframe === '5m' || timeframe === '10m';
-    const maxStructTp2 = slDistance * (isSwingTf ? 5.2 : isLongerTf ? 4.2 : isFastScalpTf ? 2.4 : 3.2);
-    const tp3StretchFactor = isFastScalpTf ? 1.28 : 1.38;
+    const maxStructTp2 = slDistance * (isSwingTf ? 5.2 : isLongerTf ? 4.2 : isFastScalpTf ? 1.9 : 3.2);
+    const tp3StretchFactor = isFastScalpTf ? 1.25 : 1.38;
     if (usableStructDist > tp2Distance && usableStructDist <= maxStructTp2) {
       tp2Distance = usableStructDist;
       tp1Distance = Math.max(tp1Distance, tp2Distance * 0.55);
@@ -486,11 +489,13 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
       tp1Distance = Math.max(tp1Distance, tp2Distance * 0.55);
       tp3Distance = Math.min(maxStructTp2 * 1.15, Math.max(tp3Distance, maxStructTp2));
     }
-    if (isFastScalpTf) {
-      tp1Distance = Math.min(tp1Distance, slDistance * 1.5);
-      tp2Distance = Math.min(tp2Distance, slDistance * 2.4);
-      tp3Distance = Math.min(tp3Distance, slDistance * 3.1);
-    }
+  }
+
+  // Unconditionally cap fast scalps (1m/2m/5m/10m) so TP1/TP2/TP3 stay inside real intraday candle ranges
+  if (isFastScalpTf) {
+    tp1Distance = Math.min(tp1Distance, slDistance * 1.25);
+    tp2Distance = Math.min(tp2Distance, slDistance * 1.85);
+    tp3Distance = Math.min(tp3Distance, slDistance * 2.4);
   }
 
   // Ensure multi-hour swing trades (1H/2H/4H) extract meaningful swing pips (1.5R / 2.8R / 4.2R minimum)

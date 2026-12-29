@@ -226,7 +226,7 @@ export const ForexSlTpGuideCard: React.FC<ForexSlTpGuideCardProps> = ({
       </div>
 
       {/* Middle Row: Clear Beginner-Friendly SL / TP1 / TP2 / TP3 Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+      <div className="ab-sltp-grid grid grid-cols-2 sm:grid-cols-4 gap-1.5">
         {guide.slPrice !== null && (
           <div className="flex items-center justify-between gap-1 px-2 py-1 rounded bg-red-950/45 border border-red-500/45 min-w-0">
             <div className="min-w-0">

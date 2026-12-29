@@ -108,6 +108,8 @@ import {
 } from './utils/tradeCycle';
 import {
   STORAGE_PC_WINDOW_V2_KEY,
+  computeMobileViewportZoom,
+  detectRealPhoneDevice,
   resolveInitialPcWindowMode,
 } from './utils/mobileLayout';
 import { analyzeMultiHorizons } from './utils/multiHorizonBrain';
@@ -264,15 +266,35 @@ function loadSavedMarketFilter(): MarketFilterMode {
   }
 }
 
+function detectIsRealPhoneNow(): boolean {
+  try {
+    if (typeof window === 'undefined') return false;
+    return detectRealPhoneDevice({
+      screenWidth: window.screen?.width,
+      screenHeight: window.screen?.height,
+      userAgent: navigator.userAgent,
+      isCoarsePointer:
+        typeof window.matchMedia === 'function'
+          ? window.matchMedia('(pointer: coarse)').matches
+          : undefined,
+      maxTouchPoints: navigator.maxTouchPoints,
+    });
+  } catch {
+    return false;
+  }
+}
+
 function loadSavedPcWindow(): boolean {
   try {
+    const isPhone = detectIsRealPhoneNow();
+    if (isPhone) return false;
     const saved = localStorage.getItem(STORAGE_PC_WINDOW_KEY);
     const vw = typeof window !== 'undefined' ? window.innerWidth : undefined;
     const coarse =
       typeof window !== 'undefined' && typeof window.matchMedia === 'function'
         ? window.matchMedia('(pointer: coarse)').matches
         : undefined;
-    return resolveInitialPcWindowMode(saved, vw, coarse);
+    return resolveInitialPcWindowMode(saved, vw, coarse, isPhone);
   } catch {
     return typeof window !== 'undefined' ? window.innerWidth >= 1024 : true;
   }
@@ -428,7 +450,38 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [refreshGeoLocation]);
+  const [isRealPhone] = useState<boolean>(detectIsRealPhoneNow);
   const [pcWindowMode, setPcWindowMode] = useState<boolean>(loadSavedPcWindow);
+  const effectivePcWindowMode = isRealPhone ? false : pcWindowMode;
+
+  // Keep mobile-only CSS flags and forced Desktop Site zoom synced on resize/rotation
+  useEffect(() => {
+    if (!isRealPhone || typeof document === 'undefined' || typeof window === 'undefined') return;
+    const syncZoom = () => {
+      const rootEl = document.documentElement;
+      rootEl.classList.add('ab-mobile-device');
+      const zoom = computeMobileViewportZoom(
+        window.innerWidth,
+        window.screen?.width,
+        window.screen?.height,
+        true
+      );
+      if (zoom > 1.02) {
+        rootEl.style.setProperty('--ab-mobile-zoom', String(zoom));
+        rootEl.classList.add('ab-mobile-forced-zoom');
+      } else {
+        rootEl.style.removeProperty('--ab-mobile-zoom');
+        rootEl.classList.remove('ab-mobile-forced-zoom');
+      }
+    };
+    syncZoom();
+    window.addEventListener('resize', syncZoom);
+    window.addEventListener('orientationchange', syncZoom);
+    return () => {
+      window.removeEventListener('resize', syncZoom);
+      window.removeEventListener('orientationchange', syncZoom);
+    };
+  }, [isRealPhone]);
   const [selectedSymbol, setSelectedSymbol] = useState<string>(() => {
     const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
     if (sharedUrlInit.symbol && !isRemovedPairSymbol(sharedUrlInit.symbol)) {
@@ -5280,8 +5333,8 @@ export default function App() {
               forexOnlyMode={forexOnlyMode}
               onToggleForexOnly={handleToggleForexOnly}
               licensedScope={licensedScope}
-              pcWindowMode={pcWindowMode}
-              onTogglePcWindow={() => setPcWindowMode((v) => !v)}
+              pcWindowMode={effectivePcWindowMode}
+              onTogglePcWindow={isRealPhone ? undefined : () => setPcWindowMode((v) => !v)}
               marketStatus={marketStatus}
               marketIntelligence={effectiveMarketIntelligence}
               spreadGuard={effectiveSpreadGuard}
@@ -5330,7 +5383,7 @@ export default function App() {
               onManualSettle={handleManualSettle}
               otcOnlyMode={otcOnlyMode}
               marketFilter={marketFilter}
-              pcWindowMode={pcWindowMode}
+              pcWindowMode={effectivePcWindowMode}
               lang={lang}
               multiHorizon={multiHorizonSnapshot}
               feedTelemetry={feedTelemetry}
@@ -5391,7 +5444,7 @@ export default function App() {
               onLogExternalOutcome={handleLogExternalOutcome}
               otcOnlyMode={otcOnlyMode}
               marketFilter={marketFilter}
-              pcWindowMode={pcWindowMode}
+              pcWindowMode={effectivePcWindowMode}
               lang={lang}
             />
           )}

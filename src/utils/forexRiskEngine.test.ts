@@ -244,3 +244,29 @@ test('computeSmartForexPipPlan enforces meaningful 1H and 2H swing pips even dur
   assert.ok(h2.tp1Pips > h1.tp1Pips, `Expected 2H TP1 (${h2.tp1Pips}) > 1H TP1 (${h1.tp1Pips})`);
   assert.ok(h2.tp3Pips > h2.tp2Pips && h2.tp2Pips > h2.tp1Pips);
 });
+
+test('computeSmartForexPipPlan keeps Gold 5m SL/TP tightly inside real intraday Exness ranges', () => {
+  const gold5m = computeSmartForexPipPlan({
+    symbol: 'PAXGUSDT',
+    decimals: 3,
+    timeframe: '5m',
+    entryPrice: 3540.625,
+    direction: 'DOWN',
+    atr14: 3.2,
+    confidence: 80,
+    adx: 25,
+    mtfAligned: true,
+    orderflowAligned: true,
+    strategyVotesFor: 4,
+    strategyVotesAgainst: 0,
+    selectedLotSize: 0.01,
+  });
+
+  assert.ok(gold5m.slPips <= 34, `expected Gold 5m SL <= 34p ($3.40), got ${gold5m.slPips}`);
+  assert.ok(gold5m.tp1Pips <= 43, `expected Gold 5m TP1 <= 43p ($4.30), got ${gold5m.tp1Pips}`);
+  assert.ok(gold5m.tp2Pips <= 63, `expected Gold 5m TP2 <= 63p ($6.30), got ${gold5m.tp2Pips}`);
+  assert.ok(gold5m.tp3Pips <= 82, `expected Gold 5m TP3 <= 82p ($8.20), got ${gold5m.tp3Pips}`);
+  assert.ok(gold5m.slPrice > gold5m.entryPrice);
+  assert.ok(gold5m.tp3Price < gold5m.tp2Price && gold5m.tp2Price < gold5m.tp1Price && gold5m.tp1Price < gold5m.entryPrice);
+});
+

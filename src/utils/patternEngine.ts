@@ -1628,7 +1628,7 @@ export function evaluateLivePattern(
   const blockedBySmartMoneyTrap = Boolean(
     !isOtcMode &&
       smartMoneyTrap?.opposesCandidate &&
-      !(coreRelax && orderflowSupportsCandidate && (smartMoneyTrap.activeTrap?.strengthPct ?? 0) < 88)
+      !(coreRelax && orderflowSupportsCandidate && (smartMoneyTrap.activeTrap?.strengthPct ?? 0) < 70)
   );
   // v0.4 Hard Anti-Counter-Trend Bias Lock: strict on 1H/4H/1D swings, relaxed on intraday (<1H) when 3+/4 core pillars align
   const blockedByV04BiasLock = Boolean(
@@ -1722,7 +1722,7 @@ export function evaluateLivePattern(
     corePillarsAligned: coreRelax,
   });
   const chainScoreRelief = strongChainAlign ? 2 : 0;
-  const coreScoreRelief = coreRelax ? 5 : isProCoreForex && corePillars && corePillars.alignedCount >= 2 ? 2 : 0;
+  const coreScoreRelief = coreRelax ? 2 : isProCoreForex && corePillars && corePillars.alignedCount >= 2 ? 1 : 0;
   const minWeightedScore = isOtcMode
     ? Math.max(58, (expirySeconds <= 30 ? 60 : expirySeconds <= 60 ? 62 : 64) - chainScoreRelief)
     : Math.max(
