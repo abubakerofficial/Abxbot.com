@@ -23,6 +23,7 @@ import {
   resolveEffectiveStatus,
   type LicenseAccessScope,
 } from '../utils/licenseKey';
+import { setAutoUpdateTradeActive } from '../utils/autoUpdate';
 import { AdminKeyPanel } from './AdminKeyPanel';
 
 interface LicenseAccessContextValue {
@@ -52,6 +53,132 @@ function readInitialLang(): 'en' | 'ur' {
     return 'en';
   }
 }
+
+interface LicenseTimerBadgeProps {
+  adminBypassActive: boolean;
+  activeScope: LicenseAccessScope;
+  expiresAtMs: number | null | undefined;
+  lang: 'en' | 'ur';
+  allowAdminUi: boolean;
+  onOpenAdmin: () => void;
+  onLogout: () => void;
+}
+
+const LicenseTimerBadge: React.FC<LicenseTimerBadgeProps> = React.memo(
+  ({
+    adminBypassActive,
+    activeScope,
+    expiresAtMs,
+    lang,
+    allowAdminUi,
+    onOpenAdmin,
+    onLogout,
+  }) => {
+    const [expanded, setExpanded] = useState(false);
+    const [nowMs, setNowMs] = useState(() => getServerNowMs());
+
+    useEffect(() => {
+      if (adminBypassActive || !expiresAtMs) return;
+      const tick = () => setNowMs(getServerNowMs());
+      tick();
+      const id = window.setInterval(tick, 1000);
+      return () => window.clearInterval(id);
+    }, [adminBypassActive, expiresAtMs]);
+
+    const remainingMs = expiresAtMs ? Math.max(0, expiresAtMs - nowMs) : 0;
+    const scopeBadgeText =
+      activeScope === 'OTC' ? 'OTC' : activeScope === 'FOREX' ? 'FX' : 'ALL';
+    const scopeColorClass =
+      activeScope === 'OTC'
+        ? 'text-amber-300'
+        : activeScope === 'FOREX'
+          ? 'text-cyan-300'
+          : 'text-emerald-300';
+
+    return (
+      <div className="fixed bottom-[3.25rem] right-2 z-[80] sm:bottom-3 sm:right-3">
+        {expanded ? (
+          <div className="flex items-center gap-2 rounded-xl border border-slate-700/90 bg-[#0b1019]/95 px-2.5 py-1.5 text-[11px] shadow-xl backdrop-blur-md">
+            <div className="flex items-center gap-1.5 font-mono font-bold text-emerald-300">
+              {adminBypassActive ? (
+                <>
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>ADMIN</span>
+                </>
+              ) : (
+                <>
+                  <Clock className="h-3.5 w-3.5" />
+                  <span className={scopeColorClass}>{scopeBadgeText}</span>
+                  <span>{formatRemainingDuration(remainingMs, lang)}</span>
+                </>
+              )}
+            </div>
+            {allowAdminUi && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenAdmin();
+                  setExpanded(false);
+                }}
+                className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 font-semibold text-slate-200 hover:border-emerald-400"
+              >
+                {lang === 'ur' ? 'ایڈمن' : 'Admin'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setExpanded(false);
+                onLogout();
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 font-semibold text-rose-300 hover:bg-rose-500/20"
+              title={lang === 'ur' ? 'لاگ آؤٹ' : 'Logout Key'}
+            >
+              <LogOut className="h-3 w-3" />
+              <span>{lang === 'ur' ? 'لاک' : 'Lock'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setExpanded(false)}
+              className="text-slate-400 hover:text-white"
+              aria-label="Collapse timer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setExpanded(true)}
+            className={`flex items-center gap-1 rounded-lg border px-1.5 py-0.5 font-mono text-[9.5px] font-bold shadow-md backdrop-blur-md transition opacity-80 hover:opacity-100 ${
+              adminBypassActive
+                ? 'border-emerald-500/40 bg-[#0b1019]/80 text-emerald-300'
+                : remainingMs < 10 * 60 * 1000
+                  ? 'border-rose-500/50 bg-rose-950/90 text-rose-200 opacity-100'
+                  : 'border-slate-700/75 bg-[#0b1019]/75 text-emerald-300 hover:border-emerald-400/60'
+            }`}
+            title={formatAccessScopeLabel(activeScope, lang)}
+          >
+            {adminBypassActive ? (
+              <>
+                <ShieldCheck className="h-2.5 w-2.5" />
+                <span>ADMIN</span>
+              </>
+            ) : (
+              <>
+                <Clock className="h-2.5 w-2.5" />
+                <span className={scopeColorClass}>{scopeBadgeText}</span>
+                <span>·</span>
+                <span>{formatRemainingDuration(remainingMs, lang)}</span>
+              </>
+            )}
+          </button>
+        )}
+      </div>
+    );
+  }
+);
+LicenseTimerBadge.displayName = 'LicenseTimerBadge';
 
 export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
   // Visible Admin Panel buttons appear ONLY inside AI Studio Google Preview / local dev (hidden from visitors on Vercel)
@@ -86,8 +213,6 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
     );
   });
 
-  const [badgeExpanded, setBadgeExpanded] = useState(false);
-  const [nowMs, setNowMs] = useState(() => getServerNowMs());
   const deviceIdRef = useRef<string>('');
   const lockTapRef = useRef<{ count: number; lastMs: number }>({ count: 0, lastMs: 0 });
 
@@ -198,9 +323,9 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
   const forceLockout = useCallback(
     (reasonEn: string, reasonUr: string) => {
       clearActiveLicenseKey();
+      setAutoUpdateTradeActive(false);
       setUnlockedKey(null);
       setLicenseDoc(null);
-      setBadgeExpanded(false);
       setErrorMsg(lang === 'ur' ? reasonUr : reasonEn);
     },
     [lang]
@@ -216,7 +341,6 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
         setLicenseDoc(result.doc);
         setAdminBypassActive(false);
         setErrorMsg(null);
-        setNowMs(getServerNowMs());
         return true;
       }
       if (!silentIfInvalid) {
@@ -318,21 +442,40 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
     return unsub;
   }, [activeKeyHash, adminBypassActive, forceLockout]);
 
-  // 1-second hard expiration ticker using server-adjusted clock
+  // Precise expiration timeout (plus wake-up visibility check) — never re-renders <App /> every second!
+  const licenseExpiresAtMs = licenseDoc?.expiresAtMs ?? null;
   useEffect(() => {
-    if (!licenseDoc || adminBypassActive) return;
-    const id = window.setInterval(() => {
-      const serverNow = getServerNowMs();
-      setNowMs(serverNow);
-      if (licenseDoc.expiresAtMs && serverNow >= licenseDoc.expiresAtMs) {
+    if (!licenseExpiresAtMs || adminBypassActive) return;
+    let timerId: number | null = null;
+    const scheduleCheck = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+      const leftMs = licenseExpiresAtMs - getServerNowMs();
+      if (leftMs <= 0) {
         forceLockout(
           'Your key time has expired. Enter a new key to continue.',
           'آپ کی کی کا ٹائم ختم ہو گیا ہے۔ جاری رکھنے کے لیے نئی کی لگائیں۔'
         );
+        return;
       }
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [licenseDoc, adminBypassActive, forceLockout]);
+      // Cap single setTimeout delay to 32-bit signed max (~24.8 days) and chain smoothly
+      const delay = Math.min(leftMs + 100, 2_147_483_000);
+      timerId = window.setTimeout(scheduleCheck, delay);
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        scheduleCheck();
+      }
+    };
+    scheduleCheck();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [licenseExpiresAtMs, adminBypassActive, forceLockout]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -352,21 +495,24 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
     }
   };
 
-  const handleLogoutKey = () => {
+  const handleLogoutKey = useCallback(() => {
     clearActiveLicenseKey();
+    setAutoUpdateTradeActive(false);
     setUnlockedKey(null);
     setLicenseDoc(null);
     setAdminBypassActive(false);
-    setBadgeExpanded(false);
     setInputKey('');
     setErrorMsg(null);
-  };
+  }, []);
+
+  const handleOpenAdmin = useCallback(() => {
+    setAdminOpen(true);
+  }, []);
 
   const isUnlocked = Boolean(adminBypassActive || (unlockedKey && licenseDoc));
   const activeScope: LicenseAccessScope = adminBypassActive
     ? 'ALL'
     : licenseDoc?.accessScope ?? 'ALL';
-  const remainingMs = licenseDoc?.expiresAtMs ? Math.max(0, licenseDoc.expiresAtMs - nowMs) : 0;
 
   const contextValue = useMemo<LicenseAccessContextValue>(
     () => ({
@@ -390,112 +536,21 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
     );
   }
 
-  const scopeBadgeText =
-    activeScope === 'OTC' ? 'OTC' : activeScope === 'FOREX' ? 'FX' : 'ALL';
-
   return (
     <LicenseAccessContext.Provider value={contextValue}>
       {isUnlocked ? (
         <>
           {children}
 
-          {/* Non-intrusive license countdown chip */}
-          <div className="fixed bottom-16 left-2 z-[80] sm:bottom-3 sm:left-3">
-            {badgeExpanded ? (
-              <div className="flex items-center gap-2 rounded-xl border border-slate-700/90 bg-[#0b1019]/95 px-2.5 py-1.5 text-[11px] shadow-xl backdrop-blur-md">
-                <div className="flex items-center gap-1.5 font-mono font-bold text-emerald-300">
-                  {adminBypassActive ? (
-                    <>
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      <span>ADMIN</span>
-                    </>
-                  ) : (
-                    <>
-                      <Clock className="h-3.5 w-3.5" />
-                      <span
-                        className={
-                          activeScope === 'OTC'
-                            ? 'text-amber-300'
-                            : activeScope === 'FOREX'
-                              ? 'text-cyan-300'
-                              : 'text-emerald-300'
-                        }
-                      >
-                        {scopeBadgeText}
-                      </span>
-                      <span>{formatRemainingDuration(remainingMs, lang)}</span>
-                    </>
-                  )}
-                </div>
-                {allowAdminUi && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdminOpen(true);
-                      setBadgeExpanded(false);
-                    }}
-                    className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 font-semibold text-slate-200 hover:border-emerald-400"
-                  >
-                    {lang === 'ur' ? 'ایڈمن' : 'Admin'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleLogoutKey}
-                  className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 font-semibold text-rose-300 hover:bg-rose-500/20"
-                  title={lang === 'ur' ? 'لاگ آؤٹ' : 'Logout Key'}
-                >
-                  <LogOut className="h-3 w-3" />
-                  <span>{lang === 'ur' ? 'لاک' : 'Lock'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBadgeExpanded(false)}
-                  className="text-slate-400 hover:text-white"
-                  aria-label="Collapse timer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setBadgeExpanded(true)}
-                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[10px] font-bold shadow-lg backdrop-blur-md transition ${
-                  adminBypassActive
-                    ? 'border-emerald-500/40 bg-[#0b1019]/90 text-emerald-300'
-                    : remainingMs < 10 * 60 * 1000
-                      ? 'border-rose-500/50 bg-rose-950/90 text-rose-200'
-                      : 'border-slate-700/80 bg-[#0b1019]/85 text-emerald-300 hover:border-emerald-400/60'
-                }`}
-                title={formatAccessScopeLabel(activeScope, lang)}
-              >
-                {adminBypassActive ? (
-                  <>
-                    <ShieldCheck className="h-3 w-3" />
-                    <span>ADMIN</span>
-                  </>
-                ) : (
-                  <>
-                    <Clock className="h-3 w-3" />
-                    <span
-                      className={
-                        activeScope === 'OTC'
-                          ? 'text-amber-300'
-                          : activeScope === 'FOREX'
-                            ? 'text-cyan-300'
-                            : 'text-emerald-300'
-                      }
-                    >
-                      {scopeBadgeText}
-                    </span>
-                    <span>·</span>
-                    <span>{formatRemainingDuration(remainingMs, lang)}</span>
-                  </>
-                )}
-              </button>
-            )}
-          </div>
+          <LicenseTimerBadge
+            adminBypassActive={adminBypassActive}
+            activeScope={activeScope}
+            expiresAtMs={licenseExpiresAtMs}
+            lang={lang}
+            allowAdminUi={allowAdminUi}
+            onOpenAdmin={handleOpenAdmin}
+            onLogout={handleLogoutKey}
+          />
         </>
       ) : (
         <div className="relative flex min-h-screen w-full flex-col overflow-hidden bg-[#06090e] px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] text-slate-100">

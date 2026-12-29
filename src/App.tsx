@@ -2484,22 +2484,28 @@ export default function App() {
 
                 // Update authoritative interbank basis so fast WS micro-ticks never drift from broker spot
                 if (hasInterbankAnchor) {
+                  const prevSqAt = lastSqAt;
+                  const nowWall = Date.now();
                   lastSqMid = sqMid;
-                  lastSqAt = Date.now();
-                  lastSseSqAt = lastSqAt;
+                  lastSqAt = nowWall;
+                  lastSseSqAt = nowWall;
                   if (bidVal !== undefined && askVal !== undefined && askVal >= bidVal) {
                     lastHalfSpread = (askVal - bidVal) / 2;
                   }
-                  if (lastFapiRaw > 0 && lastWsTickAt > 0 && lastSqAt - lastWsTickAt < 3500) {
+                  if (lastFapiRaw > 0 && lastWsTickAt > 0 && nowWall - lastWsTickAt < 3500) {
                     const freshBasis = sqMid - lastFapiRaw;
                     metalBasis = hasBasis ? metalBasis * 0.65 + freshBasis * 0.35 : freshBasis;
                     hasBasis = true;
                   }
-                  // If existing candles were loaded from a slightly different basis (e.g. cached/stale bar >0.15% away),
+                  // If existing candles were loaded from a different basis OR an active stream suddenly jumps >0.18% in <5s,
                   // shift the entire series cleanly instead of stamping one giant fake crash candle!
-                  if (!didInitialRealign && candlesRef.current.length > 0) {
+                  if (candlesRef.current.length > 0) {
                     const lastCandleClose = candlesRef.current[candlesRef.current.length - 1]?.close ?? 0;
-                    if (lastCandleClose > 0 && Math.abs(sqMid - lastCandleClose) / lastCandleClose > 0.0015) {
+                    const relGap = lastCandleClose > 0 ? Math.abs(sqMid - lastCandleClose) / lastCandleClose : 0;
+                    const needsInitialShift = !didInitialRealign && relGap > 0.0015;
+                    const needsLateBasisShift =
+                      didInitialRealign && prevSqAt > 0 && nowWall - prevSqAt < 5000 && relGap > 0.0018;
+                    if (needsInitialShift || needsLateBasisShift) {
                       const aligned = alignCandlesToBrokerSpot(candlesRef.current, sqMid, decimals);
                       candlesRef.current = aligned;
                       setCandles(aligned);

@@ -480,6 +480,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
           const assetTrades = currTrades.filter((t) => t.symbol === currAsset.symbol);
           const activeTrades = assetTrades.filter((t) => t.outcome === 'ACTIVE');
 
+          const isCompactMobile = width < 480;
           let minPrice = Infinity;
           let maxPrice = -Infinity;
           let maxVol = 0;
@@ -489,9 +490,22 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
             if (c.low < minPrice) minPrice = c.low;
             if (c.high > maxPrice) maxPrice = c.high;
             if (c.volume > maxVol) maxVol = c.volume;
-            if (drawBb && offset + i < bbUpperAll.length) {
-              if (bbLowerAll[offset + i] < minPrice) minPrice = bbLowerAll[offset + i];
-              if (bbUpperAll[offset + i] > maxPrice) maxPrice = bbUpperAll[offset + i];
+          }
+
+          const candleMin = minPrice;
+          const candleMax = maxPrice;
+          const candleSpan = Math.max(candleMax - candleMin, currAsset.basePrice * 0.0005);
+
+          // Allow Bollinger Bands to breathe slightly without squashing candles flat
+          if (drawBb) {
+            const bbCap = candleSpan * 0.25;
+            for (let i = 0; i < visibleCandles.length; i++) {
+              if (offset + i < bbUpperAll.length) {
+                const clampedLow = Math.max(bbLowerAll[offset + i], candleMin - bbCap);
+                const clampedHigh = Math.min(bbUpperAll[offset + i], candleMax + bbCap);
+                if (clampedLow < minPrice) minPrice = clampedLow;
+                if (clampedHigh > maxPrice) maxPrice = clampedHigh;
+              }
             }
           }
 
@@ -516,22 +530,28 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
           if (includeBlueprintProjection && currBlueprint) {
             const p = currBlueprint.plan;
             const projPrices = [p.stopLoss, p.tp1];
-            // Include tp2 only when reasonably close to keep candles crisp
-            const spanNow = Math.max(maxPrice - minPrice, currAsset.basePrice * 0.0005);
-            if (Math.abs(p.tp2 - p.entryPrice) <= spanNow * 1.65) {
+            // Include tp2 only when close to visible candles so bars stay crisp & Exness-proportioned
+            const tp2MaxRatio = isCompactMobile ? 0.72 : 0.9;
+            if (Math.abs(p.tp2 - p.entryPrice) <= candleSpan * tp2MaxRatio) {
               projPrices.push(p.tp2);
             }
+            const projCap = candleSpan * (isCompactMobile ? 0.36 : 0.45);
             for (const val of projPrices) {
               if (Number.isFinite(val) && val > 0) {
-                if (val < minPrice) minPrice = val;
-                if (val > maxPrice) maxPrice = val;
+                const clampedVal = Math.max(
+                  candleMin - projCap,
+                  Math.min(candleMax + projCap, val)
+                );
+                if (clampedVal < minPrice) minPrice = clampedVal;
+                if (clampedVal > maxPrice) maxPrice = clampedVal;
               }
             }
           }
 
           const rawRange = Math.max(maxPrice - minPrice, currAsset.basePrice * 0.0005);
-          minPrice -= rawRange * 0.08;
-          maxPrice += rawRange * 0.08;
+          const yPadRatio = isCompactMobile ? 0.055 : 0.07;
+          minPrice -= rawRange * yPadRatio;
+          maxPrice += rawRange * yPadRatio;
           const priceRange = maxPrice - minPrice;
 
           const priceToY = (p: number) =>
@@ -701,10 +721,21 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               const yBox = Math.min(yTop, yBot);
               ctx.fillStyle = ote.inZone ? 'rgba(99, 102, 241, 0.16)' : 'rgba(99, 102, 241, 0.07)';
               ctx.fillRect(padLeft, yBox, width - padRight - padLeft, h);
-              ctx.font = '700 8px "JetBrains Mono", monospace';
-              ctx.fillStyle = '#A5B4FC';
-              ctx.textAlign = 'left';
-              ctx.fillText(ote.inZone ? 'OTE 0.705 (ACTIVE)' : 'OTE 0.618–0.786', padLeft + 6, Math.max(padTop + 10, yBox + 9));
+              const oteLabelY = Math.max(padTop + 10, yBox + 9);
+              if (!placedLeftLabelYs.some((py) => Math.abs(py - oteLabelY) < 12)) {
+                ctx.font = '700 8px "JetBrains Mono", monospace';
+                ctx.fillStyle = '#A5B4FC';
+                ctx.textAlign = 'left';
+                const oteText = isCompactMobile
+                  ? ote.inZone
+                    ? 'OTE*'
+                    : 'OTE'
+                  : ote.inZone
+                    ? 'OTE 0.705 (ACTIVE)'
+                    : 'OTE 0.618–0.786';
+                ctx.fillText(oteText, padLeft + 6, oteLabelY);
+                placedLeftLabelYs.push(oteLabelY);
+              }
             }
 
             // BPR (Balanced Price Range) magnet band
@@ -716,10 +747,14 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               const h = Math.max(4, Math.abs(yB - yT));
               ctx.fillStyle = 'rgba(245, 158, 11, 0.11)';
               ctx.fillRect(xS, Math.min(yT, yB), Math.max(18, width - padRight - xS), h);
-              ctx.font = '700 7.5px "JetBrains Mono", monospace';
-              ctx.fillStyle = '#FCD34D';
-              ctx.textAlign = 'left';
-              ctx.fillText('BPR', Math.min(xS + 3, width - padRight - 140), Math.min(yT, yB) + Math.min(h, 9));
+              const bprLabelY = Math.min(yT, yB) + Math.min(h, 9);
+              if (!isCompactMobile && !placedLeftLabelYs.some((py) => Math.abs(py - bprLabelY) < 12)) {
+                ctx.font = '700 7.5px "JetBrains Mono", monospace';
+                ctx.fillStyle = '#FCD34D';
+                ctx.textAlign = 'left';
+                ctx.fillText('BPR', Math.min(xS + 3, width - padRight - 140), bprLabelY);
+                placedLeftLabelYs.push(bprLabelY);
+              }
             }
 
             // Breaker Block dashed box
@@ -756,7 +791,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
 
               ctx.font = '700 8px "JetBrains Mono", monospace';
               ctx.textAlign = 'center';
-              for (const pt of visPts.slice(-6)) {
+              for (const pt of visPts.slice(isCompactMobile ? -3 : -6)) {
                 const px = mapTimeToX(pt.time);
                 if (px > width - padRight - 14) continue;
                 const pyRaw = priceToY(pt.price);
@@ -773,20 +808,22 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               }
             }
 
-            // Buyer / Seller Origin Pivot Markers (B↑ / S↓)
-            ctx.font = '800 8px "JetBrains Mono", monospace';
-            ctx.textAlign = 'center';
-            for (const o of currIctSuite.origins) {
-              if (o.time < firstVisT) continue;
-              const ox = mapTimeToX(o.time);
-              if (ox > width - padRight - 22) continue;
-              const oyRaw = priceToY(o.price);
-              const oy =
-                o.side === 'BUYER'
-                  ? Math.min(padTop + priceAreaH - 4, oyRaw + 19)
-                  : Math.max(padTop + 12, oyRaw - 14);
-              ctx.fillStyle = o.side === 'BUYER' ? '#10B981' : '#F43F5E';
-              ctx.fillText(o.label, ox, oy);
+            // Buyer / Seller Origin Pivot Markers (B↑ / S↓) — hidden on tight mobile zoom to avoid piling over candles
+            if (!isCompactMobile || stepX >= 14) {
+              ctx.font = '800 8px "JetBrains Mono", monospace';
+              ctx.textAlign = 'center';
+              for (const o of currIctSuite.origins) {
+                if (o.time < firstVisT) continue;
+                const ox = mapTimeToX(o.time);
+                if (ox > width - padRight - 22) continue;
+                const oyRaw = priceToY(o.price);
+                const oy =
+                  o.side === 'BUYER'
+                    ? Math.min(padTop + priceAreaH - 4, oyRaw + 19)
+                    : Math.max(padTop + 12, oyRaw - 14);
+                ctx.fillStyle = o.side === 'BUYER' ? '#10B981' : '#F43F5E';
+                ctx.fillText(o.label, ox, oy);
+              }
             }
           }
 
@@ -853,17 +890,24 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               ctx.stroke();
               ctx.setLineDash([]);
 
-              // Crisp left-anchored label away from right-edge price badges
-              const tagText = `${z.labelEn} · ${z.pattern}`;
+              // Crisp left-anchored label away from right-edge price badges (shared collision check)
+              const tagText = isCompactMobile
+                ? isDemand
+                  ? 'DEMAND'
+                  : 'SUPPLY'
+                : `${z.labelEn} · ${z.pattern}`;
               ctx.font = '700 8px "JetBrains Mono", monospace';
               const tw = ctx.measureText(tagText).width;
               const lx = Math.min(Math.max(padLeft + 4, xStart + 4), Math.max(padLeft + 4, xEnd - tw - 110));
               const ly = Math.max(padTop + 10, Math.min(padTop + priceAreaH - 6, isDemand ? yTop + 9 : yTop - 3));
-              ctx.fillStyle = 'rgba(7, 16, 25, 0.72)';
-              ctx.fillRect(lx - 2, ly - 8, tw + 4, 10);
-              ctx.fillStyle = isDemand ? '#6EE7B7' : '#FDA4AF';
-              ctx.textAlign = 'left';
-              ctx.fillText(tagText, lx, ly);
+              if (!placedLeftLabelYs.some((py) => Math.abs(py - ly) < 12)) {
+                ctx.fillStyle = 'rgba(7, 16, 25, 0.72)';
+                ctx.fillRect(lx - 2, ly - 8, tw + 4, 10);
+                ctx.fillStyle = isDemand ? '#6EE7B7' : '#FDA4AF';
+                ctx.textAlign = 'left';
+                ctx.fillText(tagText, lx, ly);
+                placedLeftLabelYs.push(ly);
+              }
             }
           }
 
@@ -895,16 +939,25 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               ctx.setLineDash([4, 3]);
               ctx.strokeRect(xStart, yBox, wBox, h);
               ctx.setLineDash([]);
-              const zText = isBuyer ? `BUYERS ${zone.strengthPct}%` : `SELLERS ${zone.strengthPct}%`;
+              const zText = isCompactMobile
+                ? isBuyer
+                  ? `BUY ${zone.strengthPct}%`
+                  : `SELL ${zone.strengthPct}%`
+                : isBuyer
+                  ? `BUYERS ${zone.strengthPct}%`
+                  : `SELLERS ${zone.strengthPct}%`;
               ctx.font = '700 8px "JetBrains Mono", monospace';
               const zW = ctx.measureText(zText).width;
               const zLabelX = Math.max(padLeft + 4, Math.min(xStart, width - padRight - zW - 150));
               const zLabelY = isBuyer ? Math.min(padTop + priceAreaH - 12, yBox + h - 2) : Math.max(padTop + 10, yBox + 9);
-              ctx.fillStyle = isBuyer ? 'rgba(6, 78, 59, 0.88)' : 'rgba(136, 19, 55, 0.88)';
-              ctx.fillRect(zLabelX - 2, zLabelY - 8, zW + 5, 11);
-              ctx.fillStyle = isBuyer ? '#6EE7B7' : '#FDA4AF';
-              ctx.textAlign = 'left';
-              ctx.fillText(zText, zLabelX, zLabelY);
+              if (!placedLeftLabelYs.some((py) => Math.abs(py - zLabelY) < 12)) {
+                ctx.fillStyle = isBuyer ? 'rgba(6, 78, 59, 0.88)' : 'rgba(136, 19, 55, 0.88)';
+                ctx.fillRect(zLabelX - 2, zLabelY - 8, zW + 5, 11);
+                ctx.fillStyle = isBuyer ? '#6EE7B7' : '#FDA4AF';
+                ctx.textAlign = 'left';
+                ctx.fillText(zText, zLabelX, zLabelY);
+                placedLeftLabelYs.push(zLabelY);
+              }
             };
             if (currSmartMoneyTrap.buyerZone) {
               drawFootprintZone(currSmartMoneyTrap.buyerZone, true);
@@ -987,16 +1040,20 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               ctx.strokeRect(xStart, yBox, wBox, h);
               ctx.setLineDash([]);
 
-              ctx.font = '700 8.5px "JetBrains Mono", monospace';
-              ctx.fillStyle = isBull
-                ? isFvg
-                  ? '#67E8F9'
-                  : '#6EE7B7'
-                : isFvg
-                  ? '#FCD34D'
-                  : '#FDA4AF';
-              ctx.textAlign = 'left';
-              ctx.fillText(zone.label, xStart + 4, yBox + Math.min(h - 2, 10));
+              const zoneLabelY = yBox + Math.min(h - 2, 10);
+              if (!placedLeftLabelYs.some((py) => Math.abs(py - zoneLabelY) < 12)) {
+                ctx.font = '700 8.5px "JetBrains Mono", monospace';
+                ctx.fillStyle = isBull
+                  ? isFvg
+                    ? '#67E8F9'
+                    : '#6EE7B7'
+                  : isFvg
+                    ? '#FCD34D'
+                    : '#FDA4AF';
+                ctx.textAlign = 'left';
+                ctx.fillText(zone.label, xStart + 4, zoneLabelY);
+                placedLeftLabelYs.push(zoneLabelY);
+              }
             }
 
             // 2. Session High / Low & BSL / SSL Liquidity Lines (right-aligned away from PDH/PDL labels)
@@ -1005,6 +1062,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               currSlice.isAtLiveEdge && activeTrades.length === 0
                 ? Math.max(padLeft + 70, indexToX(visibleCandles.length - 1) - 8)
                 : width - padRight - 6;
+            const minRightSpacing = isCompactMobile ? 13 : 11;
             for (const lvl of currBlueprint.levels) {
               const ly = priceToY(lvl.price);
               if (ly < padTop + 6 || ly > padTop + priceAreaH - 6) continue;
@@ -1023,7 +1081,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
               ctx.stroke();
               ctx.setLineDash([]);
               const textY = isHigh ? Math.max(padTop + 9, ly - 3) : Math.min(padTop + priceAreaH - 3, ly + 9);
-              if (!placedRightLabelYs.some((py) => Math.abs(py - textY) < 11)) {
+              if (!placedRightLabelYs.some((py) => Math.abs(py - textY) < minRightSpacing)) {
                 ctx.font = '700 8.5px "JetBrains Mono", monospace';
                 ctx.fillStyle = isSess ? '#7DD3FC' : isHigh ? '#FCD34D' : '#C4B5FD';
                 ctx.textAlign = 'right';
