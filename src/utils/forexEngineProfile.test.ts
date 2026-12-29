@@ -64,7 +64,7 @@ test('evaluateCoreFourPillars boosts EMA+RSI+ICT+VWAP in PRO_CORE and keeps LEGA
   });
   assert.equal(pro.direction, 'UP');
   assert.equal(pro.alignedCount, 4);
-  assert.equal(pro.scoreBoost, 26);
+  assert.equal(pro.scoreBoost, 16);
   assert.equal(pro.relaxSecondaryFilters, true);
   assert.ok(pro.vwapValue > 0 && pro.vwapValue < last);
 

@@ -90,10 +90,31 @@ test('computeSmartForexPipPlan calculates clean BTC/USDT pip distances and safe 
     selectedLotSize: 0.1,
   });
 
-  assert.ok(btc.slPips >= 140 && btc.slPips <= 260, `expected realistic BTC 1m SL 140-260 pips, got ${btc.slPips}`);
+  assert.ok(btc.slPips >= 65 && btc.slPips <= 110, `expected realistic BTC 1m SL 65-110 pips, got ${btc.slPips}`);
   assert.ok(btc.tp3Pips > btc.tp2Pips && btc.tp2Pips > btc.tp1Pips);
   assert.match(btc.voiceSummaryEn, /Safe stop loss/i);
   assert.match(btc.breakEvenRuleUr, /زیرو رسک/);
+
+  const btc10mSell = computeSmartForexPipPlan({
+    symbol: 'BTCUSDT_LIVE',
+    decimals: 2,
+    timeframe: '10m',
+    entryPrice: 48340,
+    direction: 'DOWN',
+    atr14: 110,
+    supportLevel: 47200, // very far support should NOT inflate 10m TP2/TP3 into $700-$1150 swings
+    confidence: 80,
+    adx: 24,
+    mtfAligned: true,
+    orderflowAligned: true,
+    selectedLotSize: 0.01,
+  });
+  assert.ok(btc10mSell.slPrice > btc10mSell.entryPrice);
+  assert.ok(btc10mSell.tp1Price < btc10mSell.entryPrice);
+  assert.ok(btc10mSell.tp2Price < btc10mSell.tp1Price);
+  assert.ok(btc10mSell.tp3Price < btc10mSell.tp2Price);
+  assert.ok(btc10mSell.slPips <= 215, `expected realistic 10m BTC SL <= 215, got ${btc10mSell.slPips}`);
+  assert.ok(btc10mSell.tp2Pips <= btc10mSell.slPips * 2.5, `expected capped 10m TP2 <= 2.5R, got ${btc10mSell.tp2Pips} vs SL ${btc10mSell.slPips}`);
 });
 
 test('evaluateLivePattern blocks contradictory BUY into Bearish Wyckoff Upthrust sweep and caps weak MTF consensus', async () => {

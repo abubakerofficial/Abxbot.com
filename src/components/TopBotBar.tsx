@@ -1501,18 +1501,18 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   ? {
                       direction: activeTrade.direction,
                       entryPrice: activeTrade.entryPrice,
-                      stopLoss: activeTrade.stopLoss,
-                      takeProfit1: activeTrade.takeProfit,
-                      takeProfit2: livePattern?.tradeSetup?.takeProfit2,
-                      takeProfit3: livePattern?.tradePlan?.tp3Price,
+                      stopLoss: activeTrade.stopLoss ?? lockedCall?.stopLoss,
+                      takeProfit1: activeTrade.takeProfit ?? lockedCall?.takeProfit,
+                      takeProfit2: lockedCall?.takeProfit2,
+                      takeProfit3: lockedCall?.takeProfit3,
                     }
                   : {
                       direction: lockedCall!.direction,
                       entryPrice: lockedCall!.entryPrice,
                       stopLoss: lockedCall!.stopLoss,
                       takeProfit1: lockedCall!.takeProfit,
-                      takeProfit2: lockedCall!.takeProfit2 ?? livePattern?.tradeSetup?.takeProfit2,
-                      takeProfit3: lockedCall!.takeProfit3 ?? livePattern?.tradePlan?.tp3Price,
+                      takeProfit2: lockedCall!.takeProfit2,
+                      takeProfit3: lockedCall!.takeProfit3,
                     };
                 return (
                   <ForexSlTpGuideCard

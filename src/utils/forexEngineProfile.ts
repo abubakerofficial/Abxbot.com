@@ -249,17 +249,20 @@ export function evaluateCoreFourPillars(input: EvaluateCoreFourInput): CoreFourP
         : 'NEUTRAL';
   const alignedCount = direction === 'UP' ? bullCount : direction === 'DOWN' ? bearCount : 0;
 
-  // Boost score heavily in PRO_CORE when the 4 core pillars agree (no boost in LEGACY_BACKUP!)
+  // Realistic confluence boost (no artificial 89% inflation on weak/ranging charts)
   const scoreBoost =
     profile !== 'PRO_CORE' || direction === 'NEUTRAL'
       ? 0
       : alignedCount === 4
-        ? 26
+        ? 16
         : alignedCount === 3
-          ? 18
-          : 10;
+          ? 10
+          : 4;
 
-  const relaxSecondaryFilters = profile === 'PRO_CORE' && alignedCount >= 3;
+  const isRangeOrVetoed = Boolean(
+    ictSuite?.autoPlaybook?.vetoesEntry || ictSuite?.biasVerdict === 'NEUTRAL'
+  );
+  const relaxSecondaryFilters = profile === 'PRO_CORE' && alignedCount === 4 && !isRangeOrVetoed;
 
   const summaryEn =
     direction === 'NEUTRAL'

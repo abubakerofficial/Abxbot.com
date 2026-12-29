@@ -1336,12 +1336,24 @@ export default function App() {
         const now = Date.now() + serverOffsetMsRef.current;
         const entryPx = hit.price > 0 ? hit.price : targetAsset.basePrice;
         const expirySec = effectiveExpirySeconds;
+        const isFxLock = marketFilter === 'forex';
+        const frozenPlan = isFxLock
+          ? computeSmartForexPipPlan({
+              symbol: targetAsset.symbol,
+              decimals: targetAsset.decimals,
+              timeframe,
+              entryPrice: entryPx,
+              direction: hit.direction,
+              confidence: hit.confidence,
+              selectedLotSize: 0.01,
+            })
+          : null;
         const lockId = `radar-${hit.symbol}-${Math.floor(now / 60_000)}-${hit.direction}`;
         const lockedState: TradeCycleState = {
           phase: 'LOCKED',
           asset: targetAsset.displayName,
           expirySeconds: expirySec,
-          mode: marketFilter === 'forex' ? 'forex' : 'binary',
+          mode: isFxLock ? 'forex' : 'binary',
           waitStartedAt: now,
           preAlert: null,
           pending: null,
@@ -1364,7 +1376,11 @@ export default function App() {
             experienceNoteEn: 'Live radar promotion',
             experienceNoteUr: 'لائیو راڈار لاک',
             source: 'engine',
-            mode: marketFilter === 'forex' ? 'forex' : 'binary',
+            mode: isFxLock ? 'forex' : 'binary',
+            stopLoss: frozenPlan?.slPrice,
+            takeProfit: frozenPlan?.tp1Price,
+            takeProfit2: frozenPlan?.tp2Price,
+            takeProfit3: frozenPlan?.tp3Price,
           },
           lastOutcome: null,
           nextReadyUntil: 0,
@@ -1397,7 +1413,9 @@ export default function App() {
             patternName: `Confirmed Radar (${hit.htfTrend})`,
             confidence: hit.confidence,
             sourceMode: 'live-chart',
-            tradeMode: marketFilter === 'forex' ? 'forex' : 'binary',
+            tradeMode: isFxLock ? 'forex' : 'binary',
+            stopLoss: frozenPlan?.slPrice,
+            takeProfit: frozenPlan?.tp1Price,
           };
           setTrades((prev) =>
             prev.some((tr) => tr.id === autoId || (tr.outcome === 'ACTIVE' && tr.symbol === targetAsset.symbol))

@@ -96,7 +96,7 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /\/(version\.json|sw\.js|registerSW\.js|manifest\.webmanifest)(\?.*)?$/i,
+              urlPattern: /\/(version\.json|sw\.js|registerSW\.js|manifest\.webmanifest|admin-manifest\.webmanifest)(\?.*)?$/i,
               handler: 'NetworkOnly',
             },
             {

@@ -1649,31 +1649,53 @@ export function evaluateLivePattern(
   const blockedByAutoAccumulation = Boolean(
     !isOtcMode &&
       ictSuite?.autoPlaybook?.vetoesEntry &&
-      !(isIntradayForexOrBtc && edgeForGuards >= 18)
+      !newsTradeActiveDir
   );
+
+  // Sam Seiden Demand/Supply Wall Guard:
+  // NEVER sell right on top of a nearby fresh Demand zone or buy straight into a Supply wall!
+  const dsAtr = technical.atr14 && technical.atr14 > 0 ? technical.atr14 : technical.currentPrice * 0.001;
+  const sellingIntoDemandWall = Boolean(
+    !isOtcMode &&
+      !isCandidateUp &&
+      samSeiden?.bestDemand &&
+      samSeiden.bestDemand.freshness !== 'WEAK_TESTED' &&
+      technical.currentPrice >= samSeiden.bestDemand.distalLine &&
+      technical.currentPrice - samSeiden.bestDemand.proximalLine <= dsAtr * 0.85
+  );
+  const buyingIntoSupplyWall = Boolean(
+    !isOtcMode &&
+      isCandidateUp &&
+      samSeiden?.bestSupply &&
+      samSeiden.bestSupply.freshness !== 'WEAK_TESTED' &&
+      technical.currentPrice <= samSeiden.bestSupply.distalLine &&
+      samSeiden.bestSupply.proximalLine - technical.currentPrice <= dsAtr * 0.85
+  );
+  const blockedByOpposingDemandSupply = sellingIntoDemandWall || buyingIntoSupplyWall;
 
   const blockedByTrap =
     microTrapBlocked ||
     blockedByPatternReversal ||
-    (!coreRelax && blockedByPlaybookChase) ||
+    blockedByPlaybookChase ||
     blockedByEma21Stretch ||
     (!coreRelax && blockedByNoValueZoneEdge) ||
     sellingIntoOversoldTrap ||
     buyingIntoOverboughtTrap ||
+    blockedByOpposingDemandSupply ||
     blockedByEndingPoint ||
     blockedBySmartMoneyTrap ||
     blockedByV04BiasLock ||
-    (!coreRelax && blockedByAutoAccumulation) ||
+    blockedByAutoAccumulation ||
     lowerTfReversal.blocked ||
     counterHtfConflict ||
     (!coreRelax && counterPrimaryTrendGuard) ||
     (!coreRelax && counter1mMacroGuard) ||
     (!coreRelax && closedBarOpposesCandidate) ||
-    (!coreRelax && twoClosedBarsOpposeCandidate) ||
+    twoClosedBarsOpposeCandidate ||
     (!coreRelax && blockedByMtfConflict) ||
-    (!coreRelax && blockedByDeadRange) ||
-    (!coreRelax && blockedByOrderflowOpposition) ||
-    (!coreRelax && blockedByStrategyOpposition) ||
+    blockedByDeadRange ||
+    blockedByOrderflowOpposition ||
+    blockedByStrategyOpposition ||
     blockedByOtcAntiTrap ||
     (!coreRelax && blockedByIntelligenceConflict) ||
     blockedByForexFactoryFreeze ||
@@ -1682,7 +1704,7 @@ export function evaluateLivePattern(
     blockedByCooldown ||
     blockedByPairMemory ||
     candleOpposes ||
-    (!coreRelax && candleNeutralUnconfirmed) ||
+    candleNeutralUnconfirmed ||
     bookVetoTriggered ||
     (!coreRelax && bookStrongOpposition);
 
@@ -2149,6 +2171,10 @@ export function evaluateLivePattern(
               ? `v0.4 BIAS LOCK: ${ictSuite.biasReasonEn}`
               : blockedByAutoAccumulation && ictSuite
                 ? `AUTO ICT PLAYBOOK: ${ictSuite.autoPlaybook.whyNowEn}`
+              : blockedByOpposingDemandSupply
+                ? sellingIntoDemandWall
+                  ? `Demand Zone Guard: ${assetName} is right on top of fresh Demand — refusing to SELL into support.`
+                  : `Supply Zone Guard: ${assetName} is right below fresh Supply — refusing to BUY into resistance.`
               : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
                 ? `${smartMoneyTrap.activeTrap.titleEn}: ${smartMoneyTrap.activeTrap.reasonEn}`
                 : blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
@@ -2213,6 +2239,10 @@ export function evaluateLivePattern(
               ? `v0.4 بائیس لاک: ${ictSuite.biasReasonUr}`
               : blockedByAutoAccumulation && ictSuite
                 ? `آٹو ICT پلے بک: ${ictSuite.autoPlaybook.whyNowUr}`
+              : blockedByOpposingDemandSupply
+                ? sellingIntoDemandWall
+                  ? `ڈیمانڈ زون گارڈ: ${assetName} تازہ ڈیمانڈ سپورٹ کے اوپر ہے — یہاں SELL کرنا خطرناک ہے، انتظار کریں۔`
+                  : `سپلائی زون گارڈ: ${assetName} تازہ سپلائی ریزسٹنس کے نیچے ہے — یہاں BUY کرنا خطرناک ہے، انتظار کریں۔`
               : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
                 ? `${smartMoneyTrap.activeTrap.titleUr}: ${smartMoneyTrap.activeTrap.reasonUr}`
                 : blockedByEndingPoint && forexHoldPlan?.endingPointReasonUr

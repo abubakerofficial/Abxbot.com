@@ -129,7 +129,12 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
       if (u) {
         const ok = await checkIsAdminUser(u);
         setIsAdminSignedIn(ok);
-        if (!ok) setAdminBypassActive(false);
+        if (ok) {
+          // Verified owner never needs to type a license key
+          setAdminBypassActive(true);
+        } else {
+          setAdminBypassActive(false);
+        }
       } else {
         setIsAdminSignedIn(false);
         setAdminBypassActive(false);
@@ -137,6 +142,36 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
     });
     return unsub;
   }, [allowAdminRoute]);
+
+  // Keep manifest & iOS Home Screen title synced to /admin-manifest.webmanifest whenever Admin Panel is active
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const isAdminRouteNow =
+      adminOpen ||
+      isAdminPathRequested(
+        window.location.pathname,
+        window.location.hash,
+        window.location.search
+      );
+    const targetManifest = isAdminRouteNow
+      ? '/admin-manifest.webmanifest'
+      : '/manifest.webmanifest';
+    let link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'manifest';
+      document.head.appendChild(link);
+    }
+    if (link.getAttribute('href') !== targetManifest) {
+      link.setAttribute('href', targetManifest);
+    }
+    const appleTitle = document.querySelector<HTMLMetaElement>(
+      'meta[name="apple-mobile-web-app-title"]'
+    );
+    if (appleTitle) {
+      appleTitle.content = isAdminRouteNow ? 'AB Admin' : 'AB Bot';
+    }
+  }, [adminOpen]);
 
   // Keep /admin and #admin navigation smooth without requiring a full page reload
   useEffect(() => {

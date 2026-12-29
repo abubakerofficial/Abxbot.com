@@ -5,7 +5,7 @@
       "destination": "/api/$1"
     },
     {
-      "source": "/((?!api/|assets/|audio/|docs/|version\\.json$|sw\\.js$|registerSW\\.js$|workbox-.*\\.js$|manifest\\.webmanifest$|icon\\.svg$|apple-touch-icon\\.png$|pwa-.*\\.png$).*)",
+      "source": "/((?!api/|assets/|audio/|docs/|version\\.json$|sw\\.js$|registerSW\\.js$|workbox-.*\\.js$|manifest\\.webmanifest$|admin-manifest\\.webmanifest$|icon\\.svg$|apple-touch-icon\\.png$|pwa-.*\\.png$).*)",
       "destination": "/index.html"
     }
   ],
@@ -64,6 +64,17 @@
     {
       "source": "/manifest.webmanifest",
       "headers": [
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate, max-age=0" },
+        { "key": "CDN-Cache-Control", "value": "no-store" },
+        { "key": "Vercel-CDN-Cache-Control", "value": "no-store" },
+        { "key": "Pragma", "value": "no-cache" },
+        { "key": "Expires", "value": "0" }
+      ]
+    },
+    {
+      "source": "/admin-manifest.webmanifest",
+      "headers": [
+        { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" },
         { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate, max-age=0" },
         { "key": "CDN-Cache-Control", "value": "no-store" },
         { "key": "Vercel-CDN-Cache-Control", "value": "no-store" },

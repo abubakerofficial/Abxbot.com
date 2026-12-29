@@ -63,3 +63,33 @@ test('computeForexTradeGuide detects SL_HIT cleanly on adverse move', () => {
   assert.ok(g.livePips < 0);
   assert.equal(g.barPositionPct, 0);
 });
+
+test('computeForexTradeGuide rejects inverted SL/TP levels on wrong side of entry price', () => {
+  const badSell = computeForexTradeGuide({
+    symbol: 'BTCUSDT',
+    direction: 'DOWN',
+    entryPrice: 48300,
+    currentPrice: 48290,
+    stopLoss: 48100, // INVALID for SELL (below entry!)
+    takeProfit1: 48500, // INVALID for SELL (above entry!)
+    takeProfit2: 48700,
+    lotSize: 0.01,
+  });
+  assert.ok(badSell);
+  assert.equal(badSell.slPrice, null);
+  assert.equal(badSell.tp1Price, null);
+  assert.equal(badSell.tp2Price, null);
+
+  const badBuy = computeForexTradeGuide({
+    symbol: 'BTCUSDT',
+    direction: 'UP',
+    entryPrice: 48300,
+    currentPrice: 48310,
+    stopLoss: 48500, // INVALID for BUY (above entry!)
+    takeProfit1: 48100, // INVALID for BUY (below entry!)
+    lotSize: 0.01,
+  });
+  assert.ok(badBuy);
+  assert.equal(badBuy.slPrice, null);
+  assert.equal(badBuy.tp1Price, null);
+});

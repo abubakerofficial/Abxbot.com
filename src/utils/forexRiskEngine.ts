@@ -123,16 +123,16 @@ const OIL_CAPS: Record<Timeframe, number> = {
 };
 
 const BTC_CAPS: Record<Timeframe, number> = {
-  '1m': 260,
-  '2m': 340,
-  '5m': 480,
-  '10m': 630,
-  '15m': 780,
-  '30m': 1080,
-  '1h': 1450,
-  '2h': 1920,
-  '4h': 2450,
-  '1d': 4100,
+  '1m': 110,
+  '2m': 135,
+  '5m': 175,
+  '10m': 215,
+  '15m': 260,
+  '30m': 340,
+  '1h': 480,
+  '2h': 650,
+  '4h': 880,
+  '1d': 1500,
 };
 
 const ETH_CAPS: Record<Timeframe, number> = {
@@ -249,7 +249,7 @@ export function getInstrumentPipSpec(symbol: string, entryPrice: number): Instru
     return {
       pipSize: 1.0,
       pipValuePerStdLot: 1,
-      minSlPips: 140,
+      minSlPips: 65,
       maxSafeSlPips: BTC_CAPS,
       label: 'Bitcoin ($1 = 1 pip)',
     };
@@ -473,16 +473,23 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
     const usableStructDist = structDist - frontRunBuffer;
     const isSwingTf = timeframe === '1h' || timeframe === '2h' || timeframe === '4h' || timeframe === '1d';
     const isLongerTf = timeframe === '15m' || timeframe === '30m' || isSwingTf;
-    const maxStructTp2 = slDistance * (isSwingTf ? 5.8 : isLongerTf ? 5.2 : 3.8);
+    const isFastScalpTf = timeframe === '1m' || timeframe === '2m' || timeframe === '5m' || timeframe === '10m';
+    const maxStructTp2 = slDistance * (isSwingTf ? 5.2 : isLongerTf ? 4.2 : isFastScalpTf ? 2.4 : 3.2);
+    const tp3StretchFactor = isFastScalpTf ? 1.28 : 1.38;
     if (usableStructDist > tp2Distance && usableStructDist <= maxStructTp2) {
       tp2Distance = usableStructDist;
-      tp1Distance = Math.max(tp1Distance, tp2Distance * 0.52);
-      tp3Distance = Math.max(tp3Distance, tp2Distance * 1.38);
+      tp1Distance = Math.max(tp1Distance, tp2Distance * 0.55);
+      tp3Distance = Math.max(tp3Distance, tp2Distance * tp3StretchFactor);
     } else if (usableStructDist > maxStructTp2) {
       // Structure is very far out — step TP1/TP2 smoothly outward within realistic cap
-      tp2Distance = Math.max(tp2Distance, maxStructTp2 * 0.74);
-      tp1Distance = Math.max(tp1Distance, tp2Distance * 0.52);
-      tp3Distance = Math.max(tp3Distance, maxStructTp2);
+      tp2Distance = Math.max(tp2Distance, maxStructTp2 * 0.78);
+      tp1Distance = Math.max(tp1Distance, tp2Distance * 0.55);
+      tp3Distance = Math.min(maxStructTp2 * 1.15, Math.max(tp3Distance, maxStructTp2));
+    }
+    if (isFastScalpTf) {
+      tp1Distance = Math.min(tp1Distance, slDistance * 1.5);
+      tp2Distance = Math.min(tp2Distance, slDistance * 2.4);
+      tp3Distance = Math.min(tp3Distance, slDistance * 3.1);
     }
   }
 
@@ -493,10 +500,21 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
     tp3Distance = Math.max(tp3Distance, slDistance * (timeframe === '1h' ? 4.2 : 4.8));
   }
 
-  const slPrice = roundTo(isUp ? entryPrice - slDistance : entryPrice + slDistance, decimals);
-  const tp1Price = roundTo(isUp ? entryPrice + tp1Distance : entryPrice - tp1Distance, decimals);
-  const tp2Price = roundTo(isUp ? entryPrice + tp2Distance : entryPrice - tp2Distance, decimals);
-  const tp3Price = roundTo(isUp ? entryPrice + tp3Distance : entryPrice - tp3Distance, decimals);
+  // Strictly guarantee monotonic distances so SL/TP1/TP2/TP3 never collide or invert on rounding
+  const minTick = Math.max(Math.pow(10, -decimals), spec.pipSize * 0.1);
+  const safeSlDist = Math.max(slDistance, minTick * 2);
+  const safeTp1Dist = Math.max(tp1Distance, minTick * 2);
+  const safeTp2Dist = Math.max(tp2Distance, safeTp1Dist + minTick);
+  const safeTp3Dist = Math.max(tp3Distance, safeTp2Dist + minTick);
+
+  const slPrice = roundTo(isUp ? entryPrice - safeSlDist : entryPrice + safeSlDist, decimals);
+  const tp1Price = roundTo(isUp ? entryPrice + safeTp1Dist : entryPrice - safeTp1Dist, decimals);
+  const tp2Price = roundTo(isUp ? entryPrice + safeTp2Dist : entryPrice - safeTp2Dist, decimals);
+  const tp3Price = roundTo(isUp ? entryPrice + safeTp3Dist : entryPrice - safeTp3Dist, decimals);
+
+  tp1Distance = safeTp1Dist;
+  tp2Distance = safeTp2Dist;
+  tp3Distance = safeTp3Dist;
 
   const effTp1Mult = tp1Distance / Math.max(slDistance, 1e-9);
   const effTp2Mult = tp2Distance / Math.max(slDistance, 1e-9);

@@ -124,26 +124,37 @@ export function computeForexTradeGuide(input: ForexTradeGuideInput): ForexTradeG
   const livePips = round1(signedDiff / pipSize);
   const liveUsd = round2(livePips * pipValueUsd);
 
+  // Enforce strict directional sanity:
+  // BUY (UP):  SL < Entry < TP1 < TP2 < TP3
+  // SELL (DOWN): SL > Entry > TP1 > TP2 > TP3
   const validSl =
-    typeof input.stopLoss === 'number' && Number.isFinite(input.stopLoss) && input.stopLoss > 0
+    typeof input.stopLoss === 'number' &&
+    Number.isFinite(input.stopLoss) &&
+    input.stopLoss > 0 &&
+    (isUp ? input.stopLoss < entryPrice : input.stopLoss > entryPrice)
       ? input.stopLoss
       : null;
   const validTp1 =
     typeof input.takeProfit1 === 'number' &&
     Number.isFinite(input.takeProfit1) &&
-    input.takeProfit1 > 0
+    input.takeProfit1 > 0 &&
+    (isUp ? input.takeProfit1 > entryPrice : input.takeProfit1 < entryPrice)
       ? input.takeProfit1
       : null;
   const validTp2 =
     typeof input.takeProfit2 === 'number' &&
     Number.isFinite(input.takeProfit2) &&
-    input.takeProfit2 > 0
+    input.takeProfit2 > 0 &&
+    (isUp ? input.takeProfit2 > entryPrice : input.takeProfit2 < entryPrice) &&
+    (validTp1 === null || (isUp ? input.takeProfit2 >= validTp1 : input.takeProfit2 <= validTp1))
       ? input.takeProfit2
       : null;
   const validTp3 =
     typeof input.takeProfit3 === 'number' &&
     Number.isFinite(input.takeProfit3) &&
-    input.takeProfit3 > 0
+    input.takeProfit3 > 0 &&
+    (isUp ? input.takeProfit3 > entryPrice : input.takeProfit3 < entryPrice) &&
+    (validTp2 === null || (isUp ? input.takeProfit3 >= validTp2 : input.takeProfit3 <= validTp2))
       ? input.takeProfit3
       : null;
 

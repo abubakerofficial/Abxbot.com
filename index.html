@@ -14,6 +14,33 @@
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>AB Bot by Abubakar — AI Quotex Chart Scanner & Signal Desk</title>
+    <script>
+      (function () {
+        try {
+          var p = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+          var h = (window.location.hash || '').trim().toLowerCase();
+          var s = new URLSearchParams(window.location.search);
+          if (p === '/admin' || h === '#admin' || s.get('admin') === '1') {
+            var meta = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+            if (meta) meta.setAttribute('content', 'AB Admin');
+            document.title = 'AB Bot Admin Panel';
+            var apply = function () {
+              var link = document.querySelector('link[rel="manifest"]');
+              if (!link) {
+                link = document.createElement('link');
+                link.setAttribute('rel', 'manifest');
+                document.head.appendChild(link);
+              }
+              if (link.getAttribute('href') !== '/admin-manifest.webmanifest') {
+                link.setAttribute('href', '/admin-manifest.webmanifest');
+              }
+            };
+            apply();
+            document.addEventListener('DOMContentLoaded', apply);
+          }
+        } catch (e) {}
+      })();
+    </script>
     <meta
       name="description"
       content="AI-powered Quotex chart scanner, BUY/SELL signal desk, Profit/Loss tracker, and trading book knowledge engine."
