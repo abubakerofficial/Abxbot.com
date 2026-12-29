@@ -39,10 +39,12 @@ export function startBackgroundTicker(
     }
   }
 
-  // Fallback interval alongside worker for environments restricting Blob workers
-  fallbackId = window.setInterval(() => {
-    onTick(Date.now());
-  }, Math.max(180, Math.floor(intervalMs)));
+  // Fallback interval only when Blob workers are unavailable/restricted (never double-tick!)
+  if (!worker) {
+    fallbackId = window.setInterval(() => {
+      onTick(Date.now());
+    }, Math.max(180, Math.floor(intervalMs)));
+  }
 
   return {
     stop: () => {

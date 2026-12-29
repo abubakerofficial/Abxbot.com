@@ -1164,12 +1164,12 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
         </div>
       )}
 
-      {/* Quotex-Style Trading Viewport Below the Top Bot Bar */}
-      <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-2.5 sm:gap-4 items-start">
+      {/* Balanced Quotex/TradingView-Style Viewport for Laptops & Wide PC Monitors */}
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_256px] xl:grid-cols-[1fr_268px] 2xl:grid-cols-[1fr_290px] gap-2.5 sm:gap-3.5 items-start">
         {/* Left: Live Candlestick Chart + Indicators */}
-        <div className="cyber-panel cyber-hud rounded-[4px] overflow-hidden">
+        <div className="cyber-panel cyber-hud rounded-[4px] overflow-hidden min-w-0">
           {isLoadingCandles && candles.length === 0 ? (
-            <div className="h-[234px] min-[390px]:h-[290px] sm:h-[420px] flex items-center justify-center text-xs sm:text-sm text-slate-400">
+            <div className="h-[234px] min-[390px]:h-[290px] sm:h-[360px] xl:h-[390px] 2xl:h-[460px] flex items-center justify-center text-xs sm:text-sm text-slate-400">
               Loading market candles...
             </div>
           ) : (
@@ -2650,9 +2650,9 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
           )}
         </div>
 
-        {/* Right: Quotex Binary Options OR Institutional Forex BUY/SELL SL-TP Order Ticket */}
-        <div className="cyber-panel cyber-hud rounded-[4px] p-4 space-y-4">
-          <div className="flex items-center justify-between pb-2.5 border-b border-slate-800/90">
+        {/* Right: Compact Sticky Order Ticket (stays aligned beside chart on PC) */}
+        <div className="cyber-panel cyber-hud rounded-[4px] p-3 space-y-3 lg:sticky lg:top-[64px]">
+          <div className="flex items-center justify-between pb-2 border-b border-slate-800/90">
             <span className="text-sm font-bold text-slate-100 font-display">
               {asset.displayName}
             </span>
@@ -3265,9 +3265,9 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 xl:grid-cols-1 gap-2.5 pt-1">
+                  <div className="grid grid-cols-2 lg:grid-cols-1 gap-2.5 pt-1">
                     {isMarketClosed && (
-                      <div className="col-span-2 xl:col-span-1 px-2.5 py-1.5 rounded border border-amber-500/40 bg-amber-950/30 text-[11px] text-amber-200 text-center font-semibold">
+                      <div className="col-span-2 lg:col-span-1 px-2.5 py-1.5 rounded border border-amber-500/40 bg-amber-950/30 text-[11px] text-amber-200 text-center font-semibold">
                         {lang === 'ur'
                           ? 'مارکیٹ بند ہے — آرڈر لاک ہیں'
                           : 'Market is Closed — Orders Halted'}

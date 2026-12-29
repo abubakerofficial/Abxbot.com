@@ -328,7 +328,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     [onSelectTimeframe]
   );
 
-  // Only intercept wheel for chart zoom on Ctrl/Cmd+Wheel (or trackpad pinch); normal wheel scrolls the PC page smoothly!
+  // Direct mouse-wheel zoom smoothly over the chart canvas (never jumps the page up!); Shift+Wheel or trackpad horizontal pans candles
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -337,6 +337,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         e.shiftKey || (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 4);
       if (wantHorizontalPan) {
         e.preventDefault();
+        e.stopPropagation();
         const rawDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
         const barDelta = rawDelta > 0 ? -3 : 3;
         const maxPan = Math.max(
@@ -346,12 +347,11 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         setPanOffset((prev) => Math.max(0, Math.min(maxPan, prev + barDelta)));
         return;
       }
-      if (!e.ctrlKey && !e.metaKey) {
-        return;
-      }
+      if (Math.abs(e.deltaY) < 2) return;
       e.preventDefault();
-      const zoomFactor = e.deltaY > 0 ? 1.18 : 0.85;
-      applyZoomFactor(zoomFactor, true);
+      e.stopPropagation();
+      const zoomFactor = e.deltaY > 0 ? 1.14 : 0.88;
+      applyZoomFactor(zoomFactor, false);
     };
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => canvas.removeEventListener('wheel', onWheel);
@@ -1932,7 +1932,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     <div
       ref={containerRef}
       data-testid="candlestick-chart"
-      className="relative w-full h-[234px] min-[390px]:h-[290px] sm:h-[420px] bg-[#0D131F] overflow-hidden select-none"
+      className="relative w-full h-[234px] min-[390px]:h-[290px] sm:h-[360px] xl:h-[390px] 2xl:h-[460px] bg-[#0D131F] overflow-hidden overscroll-contain select-none"
     >
       {inspected && (
         <div className="pointer-events-none absolute top-2 left-2.5 sm:left-3 right-14 sm:right-[235px] z-10 flex items-center gap-x-2 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap overflow-hidden">

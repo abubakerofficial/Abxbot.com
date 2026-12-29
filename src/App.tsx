@@ -1597,6 +1597,9 @@ export default function App() {
     const syncClockNow = (ts: number) => {
       const isHidden = typeof document !== 'undefined' && document.hidden;
       if (!shouldEmitTickerTick(ts, lastWorkerTickEmitRef.current, isHidden)) return;
+      if (!isHidden && lastWorkerTickEmitRef.current > 0 && ts - lastWorkerTickEmitRef.current < 450) {
+        return;
+      }
       lastWorkerTickEmitRef.current = ts;
       setNowMs(ts + serverOffsetMsRef.current);
       const q = liveQuoteRef.current;
@@ -1608,7 +1611,7 @@ export default function App() {
         );
       }
     };
-    const ticker = startBackgroundTicker(250, syncClockNow);
+    const ticker = startBackgroundTicker(500, syncClockNow);
     const handleWakeUp = () => {
       lastWorkerTickEmitRef.current = 0;
       const now = Date.now();
@@ -4879,15 +4882,15 @@ export default function App() {
     <div className="relative min-h-screen bg-black text-white">
       <GlobeVideoBackground />
       <div className="sellix-app-shell relative z-10 min-h-screen flex flex-col lg:flex-row">
-      {/* Desktop Sidebar Navigation (pinned sticky on PC Chrome for effortless scrolling) */}
-      <aside className="hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:w-[220px] xl:w-[240px] shrink-0 border-r border-white/10 bg-[#050a0e]">
-        <div className="h-16 px-4 flex items-center border-b border-emerald-500/20">
+      {/* Desktop Sidebar Navigation (slim, pinned sticky on PC Chrome to maximize center board width) */}
+      <aside className="hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:w-[172px] xl:w-[190px] shrink-0 border-r border-white/10 bg-[#050a0e]">
+        <div className="h-14 px-3 flex items-center border-b border-emerald-500/20">
           <button
             type="button"
             onClick={() => setActiveView('desk')}
-            className="flex items-center gap-2.5 text-left cursor-pointer focus:outline-none min-w-0"
+            className="flex items-center gap-2 text-left cursor-pointer focus:outline-none min-w-0"
           >
-            <span className="ab-hacker-dp w-9 h-9 shrink-0 inline-block">
+            <span className="ab-hacker-dp w-8 h-8 shrink-0 inline-block">
               <img
                 src={abHackerDp}
                 alt="AB Bot v0.5"
@@ -4895,22 +4898,22 @@ export default function App() {
               />
             </span>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[15px] font-extrabold font-display tracking-tight text-slate-100 whitespace-nowrap">
+              <div className="flex items-center gap-1">
+                <span className="text-[14px] font-extrabold font-display tracking-tight text-slate-100 whitespace-nowrap">
                   {t(lang, 'brandName')}
                 </span>
-                <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[9px] font-mono font-extrabold leading-none">
+                <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[8.5px] font-mono font-extrabold leading-none">
                   v0.5.1
                 </span>
               </div>
-              <div className="text-[10.5px] text-emerald-300/80 leading-none mt-0.5 font-mono truncate">
+              <div className="text-[9.5px] text-emerald-300/80 leading-none mt-0.5 font-mono truncate">
                 {t(lang, 'brandByline')}
               </div>
             </div>
           </button>
         </div>
 
-        <nav aria-label="Primary workspace navigation" className="flex-1 px-3 py-4 space-y-1">
+        <nav aria-label="Primary workspace navigation" className="flex-1 px-2 py-3 space-y-1">
           {navItems.map((item) => {
             const active = activeView === item.id;
             return (
@@ -4919,16 +4922,16 @@ export default function App() {
                 type="button"
                 onClick={() => setActiveView(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-[13px] font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-slate-800/90 text-slate-100'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/40'
                 }`}
               >
-                <span className={active ? 'text-blue-400' : 'text-slate-500'}>
+                <span className={active ? 'text-blue-400 shrink-0' : 'text-slate-500 shrink-0'}>
                   {item.icon}
                 </span>
-                <span>{item.label}</span>
+                <span className="truncate">{item.label}</span>
               </button>
             );
           })}
@@ -5055,8 +5058,8 @@ export default function App() {
         <OfflineIndicator lang={lang} />
         <AppUpdateBanner lang={lang} />
 
-        {/* Main Workspace: Fluid responsive width for laptops, 1080p, 1440p & wide PC monitors */}
-        <main className="flex-1 px-1.5 sm:px-5 lg:px-6 py-1.5 sm:py-4 pb-[54px] lg:pb-8 max-w-[1680px] w-full mx-auto space-y-1.5 sm:space-y-4">
+        {/* Main Workspace: Fluid wide layout maximizing center chart across laptops & desktop monitors */}
+        <main className="flex-1 px-1.5 sm:px-3.5 lg:px-4 py-1.5 sm:py-3 pb-[54px] lg:pb-8 max-w-[1720px] w-full mx-auto space-y-1.5 sm:space-y-3">
           {activeView !== 'journal' && (
             <TopBotBar
               symbol={asset.symbol}
