@@ -87,7 +87,7 @@ export const BotGuidePreviewModal: React.FC<BotGuidePreviewModalProps> = ({
       aria-modal="true"
       aria-label="AB Bot Complete Inventory Guide Preview"
       dir={isUr ? 'rtl' : 'ltr'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-2 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2 sm:p-5"
       onClick={onClose}
     >
       <div

@@ -328,14 +328,17 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     [onSelectTimeframe]
   );
 
-  // Attach native non-passive wheel listener so mouse-wheel zoom never scrolls the page while zooming chart
+  // Only intercept wheel for chart zoom on Ctrl/Cmd+Wheel (or trackpad pinch); normal wheel scrolls the PC page smoothly!
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 4) {
-        const barDelta = e.deltaX > 0 ? -3 : 3;
+      const wantHorizontalPan =
+        e.shiftKey || (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 4);
+      if (wantHorizontalPan) {
+        e.preventDefault();
+        const rawDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        const barDelta = rawDelta > 0 ? -3 : 3;
         const maxPan = Math.max(
           0,
           latestPropsRef.current.candles.length - visibleCountRef.current
@@ -343,6 +346,10 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         setPanOffset((prev) => Math.max(0, Math.min(maxPan, prev + barDelta)));
         return;
       }
+      if (!e.ctrlKey && !e.metaKey) {
+        return;
+      }
+      e.preventDefault();
       const zoomFactor = e.deltaY > 0 ? 1.18 : 0.85;
       applyZoomFactor(zoomFactor, true);
     };
@@ -354,6 +361,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
     let rafId = 0;
     let disposed = false;
     let lastDrawAt = 0;
+    let lastDirtySig = '';
 
     const drawFrame = (frameTs: number) => {
       if (disposed) return;
@@ -363,15 +371,52 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
         return;
       }
 
+      const peek = latestPropsRef.current;
+      const peekCandles = peek.candles;
+      const peekLast = peekCandles[peekCandles.length - 1];
+      const peekImp = imperativeQuoteRef.current;
+      const peekProp = liveQuoteRef?.current;
+      const peekLive =
+        peekImp && (!peekProp || peekImp.timeMs >= peekProp.timeMs) ? peekImp : peekProp;
+      const peekPrice =
+        peekLive && peekLive.symbol === peek.asset.symbol && peekLive.price > 0
+          ? peekLive.price
+          : peekLast?.close ?? 0;
+      const peekSec = Math.floor(Math.max(peek.nowMs, Date.now()) / 1000);
+      const dirtySig = [
+        peek.asset.symbol,
+        peek.timeframe,
+        peekCandles.length,
+        peekLast?.time ?? 0,
+        peekLast?.close ?? 0,
+        peekPrice,
+        peekLive?.bid ?? 0,
+        peekLive?.ask ?? 0,
+        peekSec,
+        peek.hoverIdx ?? -1,
+        peek.hoverY ?? -1,
+        peek.size.width,
+        peek.size.height,
+        peek.sliceRange.startIdx,
+        peek.sliceRange.endIdx,
+        peek.showEMA ? 1 : 0,
+        peek.showBollinger ? 1 : 0,
+        peek.showMT5Map ? 1 : 0,
+        peek.trades.length,
+        peek.blueprint?.plan.entryPrice ?? 0,
+      ].join('|');
+
+      const stateChanged = dirtySig !== lastDirtySig;
       const isMobileLike =
         typeof window !== 'undefined' &&
         (window.innerWidth < 1024 || Boolean(window.matchMedia?.('(pointer: coarse)').matches));
-      // Buttery smooth 60fps desktop / ~40fps mobile cadence (single rAF loop — zero stacking)
-      const minFrameIntervalMs = isMobileLike ? 24 : 15;
-      if (frameTs - lastDrawAt < minFrameIntervalMs) {
+      // Instant draw on any real tick/interaction; calm ~8fps idle pulse redraw to keep PC & mobile buttery smooth
+      const minIntervalMs = stateChanged ? (isMobileLike ? 24 : 15) : isMobileLike ? 180 : 125;
+      if (frameTs - lastDrawAt < minIntervalMs) {
         return;
       }
       lastDrawAt = frameTs;
+      lastDirtySig = dirtySig;
 
       const {
         candles: baseCandles,
@@ -1958,7 +2003,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, CandlestickCh
       {/* Interactive Hand Zoom In / Zoom Out / 1H / 1D / Live Reset HUD */}
       <div
         data-testid="chart-zoom-controls"
-        className="absolute top-7 left-2.5 sm:top-1.5 sm:left-auto sm:right-[82px] z-10 inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0B0F17]/90 border border-slate-700/80 backdrop-blur-sm"
+        className="absolute top-7 left-2.5 sm:top-1.5 sm:left-auto sm:right-[82px] z-10 inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0B0F17]/95 border border-slate-700/80"
       >
         <button
           type="button"

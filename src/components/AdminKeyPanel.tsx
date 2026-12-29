@@ -57,6 +57,19 @@ interface AdminKeyPanelProps {
 
 type StatusFilter = 'ALL' | LicenseStatus;
 
+const KeyCountdown: React.FC<{ expiresAtMs: number; lang: 'en' | 'ur' }> = React.memo(
+  ({ expiresAtMs, lang }) => {
+    const [nowMs, setNowMs] = useState(() => getServerNowMs());
+    useEffect(() => {
+      const id = window.setInterval(() => setNowMs(getServerNowMs()), 1000);
+      return () => window.clearInterval(id);
+    }, []);
+    const remainingMs = Math.max(0, expiresAtMs - nowMs);
+    return <>{formatRemainingDuration(remainingMs, lang)}</>;
+  }
+);
+KeyCountdown.displayName = 'KeyCountdown';
+
 export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
   lang,
   onToggleLang,
@@ -137,8 +150,9 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
     return unsub;
   }, [lang]);
 
+  // Slow 30s status sweep (individual active row countdowns tick in isolated <KeyCountdown />)
   useEffect(() => {
-    const id = window.setInterval(() => setTickNow(getServerNowMs()), 1000);
+    const id = window.setInterval(() => setTickNow(getServerNowMs()), 30_000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -417,11 +431,11 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
   return (
     <div
       dir={lang === 'ur' ? 'rtl' : 'ltr'}
-      className="fixed inset-0 z-[120] overflow-y-auto bg-[#06090e]/95 backdrop-blur-md"
+      className="fixed inset-0 z-[120] overflow-y-auto overscroll-contain bg-[#06090e]"
     >
-      <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col px-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:px-6 sm:py-6">
-        {/* Top bar */}
-        <div className="mb-4 flex items-center justify-between gap-2 border-b border-slate-800/90 pb-3">
+      {/* Sticky header so controls & close button remain accessible while scrolling on PC or mobile */}
+      <div className="sticky top-0 z-10 border-b border-slate-800/90 bg-[#06090e]/98 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:px-6 lg:px-8">
+        <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400">
               <ShieldCheck className="h-5 w-5" />
@@ -440,7 +454,7 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
             <button
               type="button"
               onClick={onToggleLang}
-              className="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:border-slate-500"
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:border-slate-500 cursor-pointer"
             >
               {lang === 'ur' ? 'EN' : 'اردو'}
             </button>
@@ -449,7 +463,7 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
                 type="button"
                 onClick={handleSignOut}
                 title={lang === 'ur' ? 'لاگ آؤٹ' : 'Sign Out'}
-                className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-rose-500/60 hover:text-rose-300"
+                className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-rose-500/60 hover:text-rose-300 cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">{lang === 'ur' ? 'آؤٹ' : 'Out'}</span>
@@ -459,7 +473,7 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white cursor-pointer"
                 aria-label="Close Admin Panel"
               >
                 <X className="h-4 w-4" />
@@ -467,6 +481,9 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
             )}
           </div>
         </div>
+      </div>
+
+      <div className="mx-auto flex min-h-[calc(100%-64px)] w-full max-w-7xl flex-col px-3 pb-[max(2rem,env(safe-area-inset-bottom))] pt-4 sm:px-6 lg:px-8 lg:py-6">
 
         {/* Auth gate */}
         {!authReady ? (
@@ -542,7 +559,8 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
             </p>
           </div>
         ) : (
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-4 lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
+            <div className="flex flex-col gap-4 lg:col-span-5 lg:sticky lg:top-[84px]">
             {/* Admin quick-enter banner */}
             {onEnterAsAdmin && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5">
@@ -554,7 +572,7 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
                 <button
                   type="button"
                   onClick={onEnterAsAdmin}
-                  className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                  className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
                 >
                   {lang === 'ur' ? 'بوٹ کھولیں (ایڈمن)' : 'Open Bot (Admin Access)'}
                 </button>
@@ -562,7 +580,7 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
             )}
 
             {/* KPI row */}
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2">
               <div className="rounded-xl border border-slate-800 bg-[#0b1019] p-3">
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                   {lang === 'ur' ? 'کل کیز' : 'Total Keys'}
@@ -774,7 +792,9 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
                 </div>
               )}
             </form>
+            </div>
 
+            <div className="flex min-w-0 flex-col gap-3 lg:col-span-7">
             {listError && (
               <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
                 {listError}
@@ -831,10 +851,6 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
                 </div>
               ) : (
                 filteredKeys.map((item) => {
-                  const remainingMs =
-                    item.status === 'ACTIVE' && item.expiresAtMs
-                      ? item.expiresAtMs - tickNow
-                      : 0;
                   const shareLink = buildShareableKeyLink(originUrl, item.keyCode);
                   const isBusy = busyHash === item.keyHash;
                   return (
@@ -888,13 +904,17 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
                             </span>
                             <span className="inline-flex items-center gap-1 font-mono">
                               <Clock className="h-3 w-3 text-slate-500" />
-                              {item.status === 'ACTIVE'
-                                ? formatRemainingDuration(remainingMs, lang)
-                                : item.status === 'UNUSED'
-                                  ? lang === 'ur'
-                                    ? 'شروع ہونے کا انتظار'
-                                    : 'Starts on first login'
-                                  : item.status}
+                              {item.status === 'ACTIVE' && item.expiresAtMs ? (
+                                <KeyCountdown expiresAtMs={item.expiresAtMs} lang={lang} />
+                              ) : item.status === 'UNUSED' ? (
+                                lang === 'ur' ? (
+                                  'شروع ہونے کا انتظار'
+                                ) : (
+                                  'Starts on first login'
+                                )
+                              ) : (
+                                item.status
+                              )}
                             </span>
                             <div className="inline-flex items-center gap-1">
                               {(['ALL', 'OTC', 'FOREX'] as LicenseAccessScope[]).map((sc) => (
@@ -1002,6 +1022,7 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
                   );
                 })
               )}
+            </div>
             </div>
           </div>
         )}

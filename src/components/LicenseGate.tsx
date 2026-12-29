@@ -98,7 +98,7 @@ const LicenseTimerBadge: React.FC<LicenseTimerBadgeProps> = React.memo(
     return (
       <div className="fixed bottom-[3.25rem] right-2 z-[80] sm:bottom-3 sm:right-3">
         {expanded ? (
-          <div className="flex items-center gap-2 rounded-xl border border-slate-700/90 bg-[#0b1019]/95 px-2.5 py-1.5 text-[11px] shadow-xl backdrop-blur-md">
+          <div className="flex items-center gap-2 rounded-xl border border-slate-700/90 bg-[#0b1019]/98 px-2.5 py-1.5 text-[11px] shadow-xl">
             <div className="flex items-center gap-1.5 font-mono font-bold text-emerald-300">
               {adminBypassActive ? (
                 <>
@@ -150,7 +150,7 @@ const LicenseTimerBadge: React.FC<LicenseTimerBadgeProps> = React.memo(
           <button
             type="button"
             onClick={() => setExpanded(true)}
-            className={`flex items-center gap-1 rounded-lg border px-1.5 py-0.5 font-mono text-[9.5px] font-bold shadow-md backdrop-blur-md transition opacity-80 hover:opacity-100 ${
+            className={`flex items-center gap-1 rounded-lg border px-1.5 py-0.5 font-mono text-[9.5px] font-bold shadow-md transition opacity-85 hover:opacity-100 ${
               adminBypassActive
                 ? 'border-emerald-500/40 bg-[#0b1019]/80 text-emerald-300'
                 : remainingMs < 10 * 60 * 1000
@@ -319,6 +319,16 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
       window.removeEventListener('popstate', syncAdminFromUrl);
     };
   }, [allowAdminRoute]);
+
+  // Prevent background page scrolling while the full-screen Admin Panel is open on PC / mobile
+  useEffect(() => {
+    if (!(allowAdminRoute && adminOpen) || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [allowAdminRoute, adminOpen]);
 
   const forceLockout = useCallback(
     (reasonEn: string, reasonUr: string) => {
@@ -580,7 +590,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
           <div className="relative z-10 flex flex-1 items-center justify-center">
           <div
             dir={lang === 'ur' ? 'rtl' : 'ltr'}
-            className="w-full max-w-md rounded-2xl border border-slate-800/90 bg-[#0b1019]/95 p-6 shadow-2xl backdrop-blur-md"
+            className="w-full max-w-md rounded-2xl border border-slate-800/90 bg-[#0b1019] p-6 shadow-2xl"
           >
             <div className="mb-5 flex flex-col items-center text-center">
               <button

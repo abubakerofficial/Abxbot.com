@@ -233,7 +233,7 @@ export const NewsAlertPanel: React.FC<NewsAlertPanelProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-2 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={isUr ? 'لائیو نیوز اور فوریکس فیکٹری الرٹس' : 'Live News and Economic Calendar Alerts'}

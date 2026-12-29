@@ -721,6 +721,10 @@ export default function App() {
     }
     return mtfBundle;
   }, [mtfBundle, candles, timeframe]);
+  const multiHorizonSnapshot = useMemo(
+    () => analyzeMultiHorizons(effectiveMtfBundle, candles, effectiveCurrentPrice),
+    [effectiveMtfBundle, candles, effectiveCurrentPrice]
+  );
   const localMtfMatrix = useMemo(
     () => (effectiveMtfBundle ? analyzeMultiTimeframeMatrix(effectiveMtfBundle) : null),
     [effectiveMtfBundle]
@@ -4875,8 +4879,8 @@ export default function App() {
     <div className="relative min-h-screen bg-black text-white">
       <GlobeVideoBackground />
       <div className="sellix-app-shell relative z-10 min-h-screen flex flex-col lg:flex-row">
-      {/* Desktop Sidebar Navigation (240px, strictly 3 focused items — no Book Library tab) */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-[240px] shrink-0 border-r border-white/10 bg-black/70">
+      {/* Desktop Sidebar Navigation (pinned sticky on PC Chrome for effortless scrolling) */}
+      <aside className="hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:w-[220px] xl:w-[240px] shrink-0 border-r border-white/10 bg-[#050a0e]">
         <div className="h-16 px-4 flex items-center border-b border-emerald-500/20">
           <button
             type="button"
@@ -4971,8 +4975,8 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Clean Single-Row Top Header */}
-        <header className="h-12 sm:h-14 sticky top-0 z-30 flex items-center justify-between gap-2 px-2 sm:px-6 border-b border-emerald-500/20 bg-[#04070b]/95 backdrop-blur-sm overflow-hidden">
+        {/* Clean Single-Row Top Header (solid obsidian — zero scroll blur lag on PC Chrome) */}
+        <header className="h-12 sm:h-14 sticky top-0 z-30 flex items-center justify-between gap-2 px-2 sm:px-6 border-b border-emerald-500/20 bg-[#04070b] overflow-hidden">
           <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0 shrink-0">
             <span className="ab-hacker-dp w-7 h-7 sm:w-8 sm:h-8 shrink-0 inline-block lg:hidden">
               <img
@@ -5051,8 +5055,8 @@ export default function App() {
         <OfflineIndicator lang={lang} />
         <AppUpdateBanner lang={lang} />
 
-        {/* Main Workspace: Compact AB Bot Top Bar -> Trading Area Below */}
-        <main className="flex-1 px-1.5 sm:px-6 py-1.5 sm:py-4 pb-[54px] lg:pb-8 max-w-[1440px] w-full mx-auto space-y-1.5 sm:space-y-4">
+        {/* Main Workspace: Fluid responsive width for laptops, 1080p, 1440p & wide PC monitors */}
+        <main className="flex-1 px-1.5 sm:px-5 lg:px-6 py-1.5 sm:py-4 pb-[54px] lg:pb-8 max-w-[1680px] w-full mx-auto space-y-1.5 sm:space-y-4">
           {activeView !== 'journal' && (
             <TopBotBar
               symbol={asset.symbol}
@@ -5100,11 +5104,7 @@ export default function App() {
               onResetCooldown={handleResetCooldown}
               sessionContext={sessionContext}
               hasActiveUserTrade={Boolean(anyActiveUserTrade)}
-              multiHorizon={analyzeMultiHorizons(
-                effectiveMtfBundle,
-                candles,
-                effectiveCurrentPrice
-              )}
+              multiHorizon={multiHorizonSnapshot}
               feedTelemetry={feedTelemetry}
               notifPermission={notifPermission}
               wakeLockActive={wakeLockActive}
@@ -5147,11 +5147,7 @@ export default function App() {
               marketFilter={marketFilter}
               pcWindowMode={pcWindowMode}
               lang={lang}
-              multiHorizon={analyzeMultiHorizons(
-                effectiveMtfBundle,
-                candles,
-                effectiveCurrentPrice
-              )}
+              multiHorizon={multiHorizonSnapshot}
               feedTelemetry={feedTelemetry}
               otcLesson={
                 isStrictOtcActive

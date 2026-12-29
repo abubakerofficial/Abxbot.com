@@ -154,7 +154,7 @@ export const GlobeVideoBackground: React.FC = () => {
         muted
         loop
         playsInline
-        preload="auto"
+        preload="metadata"
       />
       <video
         ref={videoBRef}
@@ -165,7 +165,7 @@ export const GlobeVideoBackground: React.FC = () => {
         muted
         loop
         playsInline
-        preload="auto"
+        preload="none"
       />
       <div className="sellix-bg-scrim" />
     </div>
