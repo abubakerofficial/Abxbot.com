@@ -4,9 +4,10 @@ import { computeTechnicalSummary } from './indicators.ts';
 import { fetchMarketCandlesData, getUpstreamQuoteAgeMs } from './marketFeed.ts';
 import { getMarketSessionStatus } from './marketHours.ts';
 import { evaluateLivePattern, timeframeToSeconds } from './patternEngine.ts';
-import { assessFeedAndPairQuality, isRemovedPairSymbol } from './otcQualityGuard.ts';
+import { assessFeedAndPairQuality, isRemovedPairSymbol, isTightCrossFxSymbol } from './otcQualityGuard.ts';
 import { evaluateOtcLearningGuard } from './otcSelfCorrect.ts';
 import { getSharedOtcLearningState } from './sharedOtcMemory.ts';
+import { getCycleThresholds } from './tradeCycle.ts';
 
 export type MarketFilterMode = 'all' | 'otc' | 'forex';
 
@@ -28,6 +29,9 @@ export interface PairRadarItem {
   upcomingStatus?: 'READY' | 'INCOMING' | 'WAIT';
   isClosed?: boolean;
   marketStatus?: MarketSessionStatus;
+  weightedScore?: number;
+  patternName?: string;
+  patternNameUr?: string;
 }
 
 export function isOtcSymbol(symbol: string): boolean {
@@ -510,8 +514,24 @@ export async function scanQuotexWatchlist(
         };
       }
 
+      const cycleThresholds = getCycleThresholds(expirySeconds, otc);
+      const tightCrossFloor = otc && isTightCrossFxSymbol(asset.symbol) ? 74 : 0;
+      const minRadarConfidence = Math.max(cycleThresholds.minConfidence, tightCrossFloor);
+
       // Only check 1H higher-timeframe confirmation when primary timeframe already shows an active directional/near-ready edge
       if (timeframe === '1h' || quickReadout.direction === 'SKIP') {
+        const quickWeightedOk =
+          typeof quickReadout.weightedConsensus?.score !== 'number' ||
+          quickReadout.weightedConsensus.score >= cycleThresholds.minWeightedScore;
+        const quickConfirmed = Boolean(
+          quickReadout.confirmed &&
+            quickReadout.direction !== 'SKIP' &&
+            quickReadout.tradeVerdictStatus !== 'WRONG_TRADE' &&
+            !quickReadout.bookBrain?.veto &&
+            quickReadout.checksPassed >= cycleThresholds.minChecks &&
+            quickReadout.confidence >= minRadarConfidence &&
+            quickWeightedOk
+        );
         return {
           symbol: asset.symbol,
           displayName: asset.displayName,
@@ -520,22 +540,24 @@ export async function scanQuotexWatchlist(
           isForex: forex,
           isCryptoOtc: cryptoOtc,
           direction: quickReadout.direction,
-          confirmed: quickReadout.confirmed,
+          confirmed: quickConfirmed,
           confidence: quickReadout.confidence,
           checksPassed: quickReadout.checksPassed,
           totalChecks: quickReadout.totalChecks,
           htfTrend: tech.trend,
           price: tech.currentPrice,
           decimals: asset.decimals,
-          upcomingStatus:
-            quickReadout.confirmed && quickReadout.direction !== 'SKIP'
-              ? 'READY'
-              : quickReadout.direction !== 'SKIP' ||
-                  (quickReadout.checksPassed >= 3 && quickReadout.confidence >= 60)
-                ? 'INCOMING'
-                : 'WAIT',
+          upcomingStatus: quickConfirmed
+            ? 'READY'
+            : quickReadout.direction !== 'SKIP' ||
+                (quickReadout.checksPassed >= 3 && quickReadout.confidence >= 60)
+              ? 'INCOMING'
+              : 'WAIT',
           isClosed: false,
           marketStatus,
+          weightedScore: quickReadout.weightedConsensus?.score,
+          patternName: quickReadout.patternName,
+          patternNameUr: quickReadout.patternNameUr,
         };
       }
 
@@ -573,6 +595,19 @@ export async function scanQuotexWatchlist(
         : sharedOtcCheck
           ? sharedOtcCheck.effectiveConfidence
           : verified.confidence;
+      const verifiedWeightedOk =
+        typeof verified.weightedConsensus?.score !== 'number' ||
+        verified.weightedConsensus.score >= cycleThresholds.minWeightedScore;
+      const verifiedConfirmed = Boolean(
+        allowVerified &&
+          verified.confirmed &&
+          verified.direction !== 'SKIP' &&
+          verified.tradeVerdictStatus !== 'WRONG_TRADE' &&
+          !verified.bookBrain?.veto &&
+          verified.checksPassed >= cycleThresholds.minChecks &&
+          effectiveConfidence >= minRadarConfidence &&
+          verifiedWeightedOk
+      );
 
       return {
         symbol: asset.symbol,
@@ -582,7 +617,7 @@ export async function scanQuotexWatchlist(
         isForex: forex,
         isCryptoOtc: cryptoOtc,
         direction: allowVerified ? verified.direction : 'SKIP',
-        confirmed: allowVerified ? verified.confirmed : false,
+        confirmed: verifiedConfirmed,
         confidence: effectiveConfidence,
         checksPassed: verified.checksPassed,
         totalChecks: verified.totalChecks,
@@ -591,14 +626,17 @@ export async function scanQuotexWatchlist(
         decimals: asset.decimals,
         upcomingStatus: !allowVerified
           ? 'WAIT'
-          : verified.confirmed && verified.direction !== 'SKIP'
+          : verifiedConfirmed
             ? 'READY'
             : verified.direction !== 'SKIP' ||
-                (verified.checksPassed >= 3 && verified.confidence >= 60)
+                (verified.checksPassed >= 3 && effectiveConfidence >= 60)
               ? 'INCOMING'
               : 'WAIT',
         isClosed: false,
         marketStatus,
+        weightedScore: verified.weightedConsensus?.score,
+        patternName: verified.patternName,
+        patternNameUr: verified.patternNameUr,
       };
     })
   );

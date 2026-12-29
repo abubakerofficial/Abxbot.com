@@ -196,7 +196,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   forexOnlyMode = false,
   onToggleForexOnly,
   licensedScope = 'ALL',
-  pcWindowMode = true,
+  pcWindowMode = false,
   onTogglePcWindow,
   marketStatus,
   marketIntelligence,
@@ -1086,7 +1086,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 type="button"
                 data-testid="confirmed-switch-btn"
                 onClick={() => onSelectRecommendedPair(confirmedOtherPair.symbol)}
-                className="px-2.5 py-1.5 rounded-[4px] bg-white text-[#050a0c] hover:bg-emerald-200 font-mono font-black text-[10px] sm:text-xs cursor-pointer whitespace-nowrap shrink-0"
+                className="px-3 py-2 min-h-[36px] rounded-[4px] bg-white text-[#050a0c] hover:bg-emerald-200 font-mono font-black text-[11px] sm:text-xs cursor-pointer whitespace-nowrap shrink-0"
               >
                 {lang === 'ur' ? 'ابھی کھولیں' : 'OPEN NOW'}
               </button>
@@ -1195,7 +1195,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               type="button"
               data-testid="spotlight-open-pair-btn"
               onClick={() => onSelectRecommendedPair(spotlightPair.symbol)}
-              className={`px-2 sm:px-3 py-1 sm:py-1.5 text-[10px] sm:text-xs font-bold rounded-md sm:rounded-lg text-white cursor-pointer whitespace-nowrap shrink-0 text-center ${
+              className={`px-2.5 sm:px-3 py-1.5 min-h-[34px] text-[11px] sm:text-xs font-bold rounded-md sm:rounded-lg text-white cursor-pointer whitespace-nowrap shrink-0 text-center ${
                 vipPreemptingCurrent
                   ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
                   : 'bg-blue-600 hover:bg-blue-500'
@@ -1936,7 +1936,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 onClick={onTogglePcWindow}
                 aria-pressed={pcWindowMode}
                 title="Display full PC Window controls across mobile & desktop"
-                className={`inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 min-h-[28px] sm:min-h-[34px] text-[10px] sm:text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-1 px-2 min-h-[34px] text-[11px] font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   pcWindowMode
                     ? 'cyber-btn-cyan'
                     : 'cyber-btn-metal'

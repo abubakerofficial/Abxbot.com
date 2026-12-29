@@ -224,7 +224,7 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
   onLogExternalOutcome,
   otcOnlyMode,
   marketFilter,
-  pcWindowMode = true,
+  pcWindowMode = false,
   lang,
 }) => {
   const effectiveFilter: MarketFilterMode = marketFilter ?? (otcOnlyMode ? 'otc' : 'all');

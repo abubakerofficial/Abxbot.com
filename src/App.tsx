@@ -100,11 +100,16 @@ import {
 import {
   advanceTradeCycle,
   createInitialTradeCycle,
+  lockConfirmedRadarCycle,
   lockGeminiSignalCycle,
   reconcileActiveTradeCycle,
   startNewTradeCycle,
   type TradeCycleState,
 } from './utils/tradeCycle';
+import {
+  STORAGE_PC_WINDOW_V2_KEY,
+  resolveInitialPcWindowMode,
+} from './utils/mobileLayout';
 import { analyzeMultiHorizons } from './utils/multiHorizonBrain';
 import { parseSafeJsonText } from './utils/imagePrep';
 import {
@@ -116,7 +121,7 @@ import {
   type MultiTimeframeCandleBundle,
 } from './utils/marketFeed';
 import { applyLiveTickToCandles, generateSubSecondOtcTick } from './utils/liveTickEngine';
-import { assessFeedAndPairQuality, isRemovedPairSymbol } from './utils/otcQualityGuard';
+import { assessFeedAndPairQuality, isRemovedPairSymbol, isTightCrossFxSymbol } from './utils/otcQualityGuard';
 import {
   ALL_FOREX_SYMBOLS,
   ALL_OTC_SYMBOLS,
@@ -163,7 +168,7 @@ const STORAGE_TRADES_KEY = 'ab_bot_trades_v2';
 const STORAGE_LANG_KEY = 'ab_bot_lang_v1';
 const STORAGE_OTC_ONLY_KEY = 'ab_bot_otc_only_v1';
 const STORAGE_MARKET_FILTER_KEY = 'ab_bot_market_filter_v1';
-const STORAGE_PC_WINDOW_KEY = 'ab_bot_pc_window_v1';
+const STORAGE_PC_WINDOW_KEY = STORAGE_PC_WINDOW_V2_KEY;
 const STORAGE_COOLDOWN_UNLOCK_KEY = 'ab_bot_cooldown_unlock_v1';
 
 function readSavedForexLotSize(): number {
@@ -261,9 +266,15 @@ function loadSavedMarketFilter(): MarketFilterMode {
 
 function loadSavedPcWindow(): boolean {
   try {
-    return localStorage.getItem(STORAGE_PC_WINDOW_KEY) !== '0';
+    const saved = localStorage.getItem(STORAGE_PC_WINDOW_KEY);
+    const vw = typeof window !== 'undefined' ? window.innerWidth : undefined;
+    const coarse =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(pointer: coarse)').matches
+        : undefined;
+    return resolveInitialPcWindowMode(saved, vw, coarse);
   } catch {
-    return true;
+    return typeof window !== 'undefined' ? window.innerWidth >= 1024 : true;
   }
 }
 
@@ -569,6 +580,18 @@ export default function App() {
   const lastStartTickKeyRef = useRef<string>('');
   const lastSettledCycleIdRef = useRef<string>('');
   const settledCycleIdsRef = useRef<Set<string>>(new Set());
+  const pendingRadarConfirmRef = useRef<{
+    symbol: string;
+    direction: TradeDirection;
+    confidence: number;
+    patternName?: string;
+    patternNameUr?: string;
+    checksPassed?: number;
+    totalChecks?: number;
+    weightedScore?: number;
+    requestedAt: number;
+    expiresAt: number;
+  } | null>(null);
   const lastClosedAnnouncedKeyRef = useRef<string>('');
   const lastBriefedPairRef = useRef<string>('');
   const serverOffsetMsRef = useRef<number>(0);
@@ -1335,12 +1358,51 @@ export default function App() {
 
   const handleSelectAsset = useCallback(
     (nextSymbol: string) => {
+      pendingRadarConfirmRef.current = null;
       const targetSymbol =
         licensedScope === 'OTC' || marketFilter === 'otc'
           ? resolveOtcPairSymbol(nextSymbol)
           : licensedScope === 'FOREX' || marketFilter === 'forex'
             ? resolveForexPairSymbol(nextSymbol)
             : nextSymbol;
+      setSyncLivePatternState(null);
+      setSelectedSymbol(targetSymbol);
+    },
+    [licensedScope, marketFilter]
+  );
+
+  // Explicit click on a top CONFIRMED alert (OPEN NOW / confirmed chip): switch to pair AND lock/open the trade once live feed confirms it.
+  const handleOpenConfirmedAlert = useCallback(
+    (nextSymbol: string) => {
+      const targetSymbol =
+        licensedScope === 'OTC' || marketFilter === 'otc'
+          ? resolveOtcPairSymbol(nextSymbol)
+          : licensedScope === 'FOREX' || marketFilter === 'forex'
+            ? resolveForexPairSymbol(nextSymbol)
+            : nextSymbol;
+      const radarHit = radarItemsRef.current.find((r) => r.symbol === targetSymbol);
+      const isOpenHit = Boolean(
+        radarHit &&
+          !radarHit.isClosed &&
+          (!radarHit.marketStatus || radarHit.marketStatus.isOpen)
+      );
+      if (isOpenHit && radarHit && radarHit.confirmed && radarHit.direction !== 'SKIP') {
+        const now = Date.now();
+        pendingRadarConfirmRef.current = {
+          symbol: targetSymbol,
+          direction: radarHit.direction,
+          confidence: radarHit.confidence,
+          patternName: radarHit.patternName,
+          patternNameUr: radarHit.patternNameUr,
+          checksPassed: radarHit.checksPassed,
+          totalChecks: radarHit.totalChecks,
+          weightedScore: radarHit.weightedScore,
+          requestedAt: now,
+          expiresAt: now + 12_000,
+        };
+      } else {
+        pendingRadarConfirmRef.current = null;
+      }
       setSyncLivePatternState(null);
       setSelectedSymbol(targetSymbol);
     },
@@ -3597,6 +3659,208 @@ export default function App() {
     }
   }, [nowMs, getLatestLivePrice, selectedSymbol, soundAlerts, lang, voiceAlerts, voiceMarketMode]);
 
+  // Fulfill explicit click on a top CONFIRMED alert (OPEN NOW / confirmed chip): lock & place the trade once live healthy feed confirms it.
+  useEffect(() => {
+    const pending = pendingRadarConfirmRef.current;
+    if (!pending) return;
+    if (activeView === 'quotex') {
+      pendingRadarConfirmRef.current = null;
+      return;
+    }
+    const now = Date.now();
+    if (now > pending.expiresAt) {
+      pendingRadarConfirmRef.current = null;
+      return;
+    }
+    if (selectedSymbol !== pending.symbol || asset.symbol !== pending.symbol) return;
+    if (tradesRef.current.some((tr) => tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol)) {
+      pendingRadarConfirmRef.current = null;
+      return;
+    }
+    if (!marketStatus.isOpen) {
+      pendingRadarConfirmRef.current = null;
+      return;
+    }
+    if (isLoadingCandles || candles.length < 10) return;
+
+    const activeFeedQuality = assessFeedAndPairQuality({
+      symbol: asset.symbol,
+      source: feedSource,
+      candles,
+      confidence: livePattern?.confidence ?? pending.confidence,
+    });
+    if (!activeFeedQuality.tradable) return;
+
+    const isTightPair = isTightCrossFxSymbol(asset.symbol);
+    const isTightRealFx = isTightPair && !isOtcSymbol(asset.symbol);
+    if (isTightRealFx && !mtfMatrix && now - pending.requestedAt < 4500) return;
+
+    if (livePattern) {
+      if (
+        livePattern.cooldownStatus?.active ||
+        livePattern.bookBrain?.veto ||
+        livePattern.tradeVerdictStatus === 'WRONG_TRADE' ||
+        (livePattern.direction !== 'SKIP' && livePattern.direction !== pending.direction)
+      ) {
+        pendingRadarConfirmRef.current = null;
+        return;
+      }
+      if (isTightPair && (!livePattern.confirmed || livePattern.direction !== pending.direction)) {
+        if (now - pending.requestedAt < 4500) return;
+        pendingRadarConfirmRef.current = null;
+        return;
+      }
+    } else if (isTightPair) {
+      if (now - pending.requestedAt < 4500) return;
+      pendingRadarConfirmRef.current = null;
+      return;
+    }
+
+    const patternName = livePattern?.patternName ?? pending.patternName ?? 'Confirmed Setup';
+    const patternNameUr = livePattern?.patternNameUr ?? pending.patternNameUr ?? 'کنفرم ٹریڈ سیٹ اپ';
+    const confidence = livePattern?.confidence ?? pending.confidence;
+
+    if (isOtcSymbol(asset.symbol)) {
+      const otcGuard = evaluateOtcLearningGuard(
+        otcSelfCorrectState,
+        asset.symbol,
+        patternName,
+        confidence,
+        now
+      );
+      if (!otcGuard.allowed) {
+        pendingRadarConfirmRef.current = null;
+        return;
+      }
+    }
+
+    const liveEntry = getLatestLivePrice();
+    if (!Number.isFinite(liveEntry) || liveEntry <= 0) return;
+
+    const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
+    const { stopLoss: safeSl, takeProfit: safeTp } = sanitizeSlTpForEntry(
+      pending.direction,
+      liveEntry,
+      livePattern?.tradeSetup?.stopLoss,
+      livePattern?.tradeSetup?.takeProfit1
+    );
+    const nextLockedState = lockConfirmedRadarCycle({
+      state: tradeCycleRef.current,
+      asset: asset.displayName,
+      direction: pending.direction,
+      entryPrice: liveEntry,
+      expirySeconds: effectiveExpirySeconds,
+      candleTime: latestCandleTime,
+      confidence,
+      patternName,
+      patternNameUr,
+      checksPassed: livePattern?.checksPassed ?? pending.checksPassed ?? 4,
+      totalChecks: livePattern?.totalChecks ?? pending.totalChecks ?? 6,
+      weightedScore: livePattern?.weightedConsensus?.score ?? pending.weightedScore,
+      mode: forexOnlyMode ? 'forex' : 'binary',
+      stopLoss: safeSl,
+      takeProfit: safeTp,
+      takeProfit2: livePattern?.tradeSetup?.takeProfit2,
+      nowMs: now,
+    });
+
+    pendingRadarConfirmRef.current = null;
+    if (nextLockedState.phase === 'LOCKED' && nextLockedState.locked) {
+      const lockedItem = nextLockedState.locked;
+      setTradeCycle(nextLockedState);
+      lastLockedCycleIdRef.current = lockedItem.id;
+      const autoId = `auto-${lockedItem.id}`;
+      if (!autoPlacedCycleIdsRef.current.has(lockedItem.id)) {
+        autoPlacedCycleIdsRef.current.add(lockedItem.id);
+        const savedLot = forexOnlyMode ? readSavedForexLotSize() : undefined;
+        const autoRecord: TradeRecord = {
+          id: autoId,
+          asset: lockedItem.asset || asset.displayName,
+          symbol: asset.symbol,
+          timeframe,
+          direction: lockedItem.direction,
+          stake: 50,
+          payoutRate: asset.payout,
+          entryPrice: liveEntry,
+          entryTime: lockedItem.lockedAt,
+          expirySeconds: lockedItem.expirySeconds,
+          expiryTime: lockedItem.expiresAt,
+          outcome: 'ACTIVE',
+          profitLoss: 0,
+          patternName: lockedItem.patternName,
+          confidence: lockedItem.confidence,
+          sourceMode: 'live-chart',
+          tradeMode: forexOnlyMode ? 'forex' : 'binary',
+          stopLoss: safeSl,
+          takeProfit: safeTp,
+          takeProfit2:
+            forexOnlyMode &&
+            typeof lockedItem.takeProfit2 === 'number' &&
+            typeof safeTp === 'number' &&
+            (lockedItem.direction === 'UP'
+              ? lockedItem.takeProfit2 > safeTp
+              : lockedItem.takeProfit2 < safeTp)
+              ? lockedItem.takeProfit2
+              : undefined,
+          lotSize: savedLot,
+        };
+        setTrades((prev) =>
+          prev.some((tr) => tr.id === autoId || (tr.outcome === 'ACTIVE' && tr.symbol === asset.symbol))
+            ? prev
+            : [autoRecord, ...prev]
+        );
+      }
+      playConfirmedEntryAlert(
+        lockedItem.direction,
+        lockedItem.asset,
+        lockedItem.confidence,
+        lang,
+        soundAlerts || pipActive,
+        voiceAlerts,
+        formatExpiryLabel(lockedItem.expirySeconds),
+        voiceMarketMode,
+        undefined,
+        getVipPriorityTier(asset.symbol)
+      );
+      const pickup = buildPickupAlertCopy({
+        assetName: lockedItem.asset,
+        direction: lockedItem.direction,
+        confidence: lockedItem.confidence,
+        lang,
+        vipTier: getVipPriorityTier(asset.symbol),
+      });
+      void sendLockScreenTradeNotification({
+        title: pickup.title,
+        body: pickup.body,
+        tag: `ab-bot-locked-${lockedItem.id}`,
+        urgent: true,
+      });
+    }
+  }, [
+    activeView,
+    asset.displayName,
+    asset.payout,
+    asset.symbol,
+    candles,
+    effectiveExpirySeconds,
+    feedSource,
+    forexOnlyMode,
+    getLatestLivePrice,
+    isLoadingCandles,
+    lang,
+    livePattern,
+    marketStatus.isOpen,
+    mtfMatrix,
+    nowMs,
+    otcSelfCorrectState,
+    pipActive,
+    selectedSymbol,
+    soundAlerts,
+    timeframe,
+    voiceAlerts,
+    voiceMarketMode,
+  ]);
+
   // Local Trade Cycle Progression: ALWAYS active for fast Quotex OTC (<=60s), and fallback offline for Forex/1m+
   // Paused while inside Connect Quotex view so mismatched reference-chart alerts never conflict with live Quotex scans.
   useEffect(() => {
@@ -4794,9 +5058,9 @@ export default function App() {
     navItems.find((n) => n.id === activeView)?.label ?? t(lang, 'navDesk');
 
   return (
-    <div className="relative min-h-screen bg-black text-white">
+    <div className="relative min-h-screen overflow-x-clip bg-black text-white">
       <GlobeVideoBackground />
-      <div className="sellix-app-shell relative z-10 min-h-screen flex flex-col lg:flex-row">
+      <div className="sellix-app-shell relative z-10 min-h-screen flex flex-col lg:flex-row overflow-x-clip">
       {/* Desktop Sidebar Navigation (slim, pinned sticky on PC Chrome to maximize center board width) */}
       <aside className="hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto lg:w-[172px] xl:w-[190px] shrink-0 border-r border-white/10 bg-[#050a0e]">
         <div className="h-14 px-3 flex items-center border-b border-emerald-500/20">
@@ -4894,14 +5158,17 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean Single-Row Top Header (solid obsidian — zero scroll blur lag on PC Chrome) */}
-        <header className="h-12 sm:h-14 sticky top-0 z-30 flex items-center justify-between gap-2 px-2 sm:px-6 border-b border-emerald-500/20 bg-[#04070b] overflow-hidden">
-          <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0 shrink-0">
-            <span className="ab-hacker-dp w-7 h-7 sm:w-8 sm:h-8 shrink-0 inline-block lg:hidden">
+        <header className="h-13 sm:h-14 sticky top-0 z-30 flex items-center justify-between gap-2 px-2.5 sm:px-6 border-b border-emerald-500/20 bg-[#04070b] overflow-hidden">
+          <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0 shrink-0">
+            <span className="ab-hacker-dp w-8 h-8 shrink-0 inline-block lg:hidden">
               <img
                 src={abHackerDp}
                 alt="AB Bot v0.5.1"
                 className="w-full h-full object-cover"
               />
+            </span>
+            <span className="sm:hidden font-bold font-display text-[13px] text-slate-100 whitespace-nowrap shrink-0">
+              AB Bot
             </span>
             <span className="hidden sm:inline font-bold font-display text-slate-100 whitespace-nowrap shrink-0">
               AB Bot by Abubakar
@@ -4917,7 +5184,7 @@ export default function App() {
             </span>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {import.meta.env.DEV && (
               <button
                 type="button"
@@ -4925,7 +5192,7 @@ export default function App() {
                 onClick={() => setPdfGuideOpen(true)}
                 title={lang === 'ur' ? 'پریویو کے اندر مکمل PDF گائیڈ دیکھیں' : 'Preview Complete AB Bot PDF Guide (Preview Only)'}
                 aria-label="Preview Complete AB Bot PDF Guide"
-                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-2 text-[10px] sm:text-xs font-bold rounded-[4px] border border-cyan-500/50 bg-cyan-950/50 hover:bg-cyan-900/70 text-cyan-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold rounded-[4px] border border-cyan-500/50 bg-cyan-950/50 hover:bg-cyan-900/70 text-cyan-200 transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[34px]"
               >
                 <FileDown className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">{lang === 'ur' ? 'PDF گائیڈ' : 'PDF Guide'}</span>
@@ -4938,7 +5205,7 @@ export default function App() {
               type="button"
               onClick={() => setLang((prev) => (prev === 'en' ? 'ur' : 'en'))}
               aria-label="Switch language between English and Urdu"
-              className="lg:hidden px-1.5 py-1 text-[10px] font-semibold text-slate-300 border border-slate-700 rounded-md cursor-pointer whitespace-nowrap"
+              className="lg:hidden px-2.5 py-1.5 min-h-[34px] text-[11px] font-semibold text-slate-200 border border-slate-700 rounded-md cursor-pointer whitespace-nowrap"
             >
               {lang === 'en' ? 'اردو' : 'EN'}
             </button>
@@ -4948,7 +5215,7 @@ export default function App() {
               data-testid="header-news-alerts-btn"
               onClick={() => setNewsPanelOpen(true)}
               aria-label="Open live news and Forex Factory calendar alerts"
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 min-h-[34px] text-[11px] sm:text-xs font-bold rounded-[4px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 effectiveMarketIntelligence?.newsFreezeActive
                   ? 'cyber-btn-red animate-pulse'
                   : 'cyber-btn-amber'
@@ -4961,7 +5228,7 @@ export default function App() {
                   (effectiveMarketIntelligence?.economicCalendar?.length ?? 0) +
                   (effectiveMarketIntelligence?.newsEvents?.length ?? 0);
                 return count > 0 ? (
-                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[9.5px] font-mono font-bold tabular-nums leading-none">
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[10px] font-mono font-bold tabular-nums leading-none">
                     {count > 99 ? '99+' : count}
                   </span>
                 ) : null;
@@ -4974,7 +5241,7 @@ export default function App() {
         <AppUpdateBanner lang={lang} />
 
         {/* Main Workspace: Fluid wide layout maximizing center chart across laptops & desktop monitors */}
-        <main className="flex-1 px-1.5 sm:px-3.5 lg:px-4 py-1.5 sm:py-3 pb-[54px] lg:pb-8 max-w-[1720px] w-full mx-auto space-y-1.5 sm:space-y-3">
+        <main className="flex-1 min-w-0 px-2 sm:px-3.5 lg:px-4 py-2 sm:py-3 pb-[66px] lg:pb-8 max-w-[1720px] w-full mx-auto space-y-2 sm:space-y-3 overflow-x-clip">
           {activeView !== 'journal' && (
             <TopBotBar
               symbol={asset.symbol}
@@ -5007,7 +5274,7 @@ export default function App() {
               onLaunchFloatBar={() => handleLaunchFloatBar(false)}
               recommendedPair={recommendedRadarItem}
               otherPairAlerts={otherPairAlerts}
-              onSelectRecommendedPair={handleSelectAsset}
+              onSelectRecommendedPair={handleOpenConfirmedAlert}
               otcOnlyMode={otcOnlyMode}
               onToggleOtcOnly={handleToggleOtcOnly}
               forexOnlyMode={forexOnlyMode}
@@ -5145,10 +5412,10 @@ export default function App() {
         </main>
       </div>
 
-      {/* Slim 3-Tab Mobile Bottom Navigation Bar */}
+      {/* Native-feeling 3-Tab Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[48px] grid grid-cols-3 border-t-2 border-[#2c4d5b] bg-[#0a1318]"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[56px] pb-[env(safe-area-inset-bottom)] grid grid-cols-3 border-t-2 border-[#2c4d5b] bg-[#0a1318]"
       >
         {navItems.map((item) => {
           const active = activeView === item.id;
@@ -5157,8 +5424,8 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveView(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-mono font-bold cursor-pointer leading-none transition-colors ${
-                active ? 'cyber-dock-active text-[#00e5ff]' : 'text-[#7ea0b0]'
+              className={`flex flex-col items-center justify-center gap-1 text-[11px] font-mono font-bold cursor-pointer leading-none transition-colors ${
+                active ? 'cyber-dock-active text-[#00e5ff]' : 'text-[#8db0c0]'
               }`}
             >
               {item.icon}

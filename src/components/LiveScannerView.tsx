@@ -203,7 +203,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
   onManualSettle,
   otcOnlyMode,
   marketFilter,
-  pcWindowMode = true,
+  pcWindowMode = false,
   lang,
   multiHorizon,
   feedTelemetry,
@@ -639,7 +639,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 data-testid="bollinger-toggle-btn"
                 onClick={() => setShowBollinger((v) => !v)}
                 aria-pressed={showBollinger}
-                className={`px-1.5 sm:px-2.5 py-0.5 sm:py-1.5 text-[10px] sm:text-xs font-medium rounded sm:rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-2 sm:px-2.5 py-1 sm:py-1.5 min-h-[32px] text-[11px] sm:text-xs font-medium rounded sm:rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
                   showBollinger
                     ? 'bg-slate-800/80 border-slate-700 text-blue-300'
                     : 'border-slate-800 text-slate-500 hover:text-slate-300'
@@ -653,7 +653,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 data-testid="mt5-map-toggle-btn"
                 onClick={() => setShowMT5Map((v) => !v)}
                 aria-pressed={showMT5Map}
-                className={`px-1.5 sm:px-2.5 py-0.5 sm:py-1.5 text-[10px] sm:text-xs font-semibold rounded sm:rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-2 sm:px-2.5 py-1 sm:py-1.5 min-h-[32px] text-[11px] sm:text-xs font-semibold rounded sm:rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
                   showMT5Map
                     ? 'bg-cyan-950/80 border-cyan-400/60 text-cyan-200'
                     : 'border-slate-800 text-slate-500 hover:text-slate-300'
@@ -663,8 +663,8 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 <span className="hidden sm:inline">MT5 Map</span>
               </button>
             </div>
-            {/* Compact inline live price on mobile so it shares this row and saves 28px */}
-            <div className="sm:hidden flex items-center gap-1.5 text-[10.5px] font-mono tabular-nums min-w-0">
+            {/* Clean readable live price on mobile */}
+            <div className="sm:hidden flex items-center gap-2 text-xs font-mono tabular-nums min-w-0">
               <span className="font-bold text-slate-100 truncate">
                 {formatPrice(livePrice, asset.decimals)}
               </span>

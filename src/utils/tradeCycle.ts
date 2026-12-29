@@ -104,7 +104,7 @@ export interface TradeCycleState {
 
 export const GET_READY_VERIFY_MS = 1500;
 
-function getCycleThresholds(expirySeconds: number, isOtc: boolean) {
+export function getCycleThresholds(expirySeconds: number, isOtc: boolean) {
   if (isOtc) {
     return {
       minWeightedScore: expirySeconds <= 30 ? 61 : expirySeconds <= 60 ? 63 : 65,
@@ -235,6 +235,93 @@ export function lockGeminiSignalCycle(
       exitRuleEn: signal.exitRuleEn,
       exitRuleUr: signal.exitRuleUr,
       weightedScore: signal.weightedScore,
+    },
+    nextReadyUntil: 0,
+  };
+}
+
+export interface LockConfirmedRadarInput {
+  state: TradeCycleState;
+  asset: string;
+  direction: TradeDirection;
+  entryPrice: number;
+  expirySeconds: number;
+  candleTime: number;
+  confidence: number;
+  patternName?: string;
+  patternNameUr?: string;
+  checksPassed?: number;
+  totalChecks?: number;
+  weightedScore?: number;
+  mode?: 'binary' | 'forex';
+  stopLoss?: number;
+  takeProfit?: number;
+  takeProfit2?: number;
+  nowMs?: number;
+}
+
+/**
+ * Locks a verified, user-clicked top confirmation alert directly into the active trade cycle
+ * so clicking OPEN NOW reliably opens and tracks the trade on the chart.
+ */
+export function lockConfirmedRadarCycle(input: LockConfirmedRadarInput): TradeCycleState {
+  const {
+    state,
+    asset,
+    direction,
+    entryPrice,
+    expirySeconds,
+    candleTime,
+    confidence,
+    patternName = 'Confirmed Setup',
+    patternNameUr = 'کنفرم ٹریڈ سیٹ اپ',
+    checksPassed = 4,
+    totalChecks = 6,
+    weightedScore,
+    mode = 'binary',
+    stopLoss,
+    takeProfit,
+    takeProfit2,
+    nowMs = Date.now(),
+  } = input;
+
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0) return state;
+  if (state.phase === 'LOCKED' && state.locked && state.locked.asset === asset && state.locked.expiresAt > nowMs) {
+    return state;
+  }
+
+  return {
+    ...state,
+    phase: 'LOCKED',
+    asset,
+    expirySeconds,
+    mode,
+    preAlert: null,
+    pending: null,
+    locked: {
+      id: `cyc-${candleTime || Math.floor(nowMs / Math.max(1000, expirySeconds * 1000))}-${direction}-${expirySeconds}-rd`,
+      asset,
+      direction,
+      entryPrice,
+      lockedAt: nowMs,
+      expirySeconds,
+      expiresAt: nowMs + expirySeconds * 1000,
+      candleTime,
+      confidence,
+      patternName,
+      patternNameUr,
+      checksPassed,
+      totalChecks,
+      reasonEn: `Opened from confirmed ${mode === 'forex' ? 'Forex' : 'Quotex OTC'} alert`,
+      reasonUr: `کنفرم ${mode === 'forex' ? 'فوریکس' : 'کوٹیکس OTC'} الرٹ سے ٹریڈ لاک کی گئی`,
+      experienceNoteEn: patternName,
+      experienceNoteUr: patternNameUr,
+      source: 'engine',
+      mode,
+      stopLoss,
+      takeProfit,
+      takeProfit2,
+      weightedScore,
     },
     nextReadyUntil: 0,
   };

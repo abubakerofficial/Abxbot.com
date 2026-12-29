@@ -4,6 +4,8 @@ import {
   advanceTradeCycle,
   createInitialTradeCycle,
   formatCycleHeadline,
+  getCycleThresholds,
+  lockConfirmedRadarCycle,
   startNewTradeCycle,
 } from './tradeCycle';
 import type { LivePatternReadout } from './patternEngine';
@@ -921,3 +923,50 @@ test('expired 1m trade settles cleanly and NEVER jumps back to ~19s from stale s
   assert.notEqual(afterCooldown.nextState.phase, 'GET_READY');
   assert.notEqual(afterCooldown.nextState.phase, 'LOCKED');
 });
+
+test('getCycleThresholds and lockConfirmedRadarCycle reliably lock clicked confirmed alerts', () => {
+  const otc60 = getCycleThresholds(60, true);
+  assert.equal(otc60.minConfidence, 67);
+  assert.equal(otc60.minWeightedScore, 63);
+  assert.equal(otc60.minChecks, 3);
+
+  const t0 = 1_700_000_000_000;
+  const initial = createInitialTradeCycle('EUR/USD (OTC)', 60, t0);
+  const locked = lockConfirmedRadarCycle({
+    state: initial,
+    asset: 'EUR/USD (OTC)',
+    direction: 'UP',
+    entryPrice: 1.0842,
+    expirySeconds: 60,
+    candleTime: 1000,
+    confidence: 78,
+    patternName: 'Bullish Engulfing',
+    patternNameUr: 'بلش اینگلفنگ',
+    checksPassed: 5,
+    totalChecks: 6,
+    weightedScore: 74,
+    mode: 'binary',
+    nowMs: t0,
+  });
+
+  assert.equal(locked.phase, 'LOCKED');
+  assert.equal(locked.locked?.direction, 'UP');
+  assert.equal(locked.locked?.entryPrice, 1.0842);
+  assert.equal(locked.locked?.asset, 'EUR/USD (OTC)');
+  assert.equal(locked.locked?.expiresAt, t0 + 60_000);
+
+  // Calling again for the exact same active asset must NOT overwrite the locked entry price
+  const duplicate = lockConfirmedRadarCycle({
+    state: locked,
+    asset: 'EUR/USD (OTC)',
+    direction: 'DOWN',
+    entryPrice: 1.09,
+    expirySeconds: 60,
+    candleTime: 1060,
+    confidence: 80,
+    nowMs: t0 + 5_000,
+  });
+  assert.equal(duplicate.locked?.direction, 'UP');
+  assert.equal(duplicate.locked?.entryPrice, 1.0842);
+});
+
