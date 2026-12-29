@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type {
   AISignal,
+  Candle,
   CurrencyStrengthSnapshot,
   Language,
   MarketIntelligenceReport,
@@ -35,6 +36,7 @@ import type {
   TradeRecord,
 } from '../types/trading';
 import type { ChartFeedTelemetry } from './CandlestickChart';
+import { AiProFiltersPanel } from './AiProFiltersPanel';
 import { FilterTransparencyPanel } from './FilterTransparencyPanel';
 import { ForexSlTpGuideCard } from './ForexSlTpGuideCard';
 import { computeForexTradeGuide } from '../utils/forexTradeGuide';
@@ -156,6 +158,7 @@ interface TopBotBarProps {
   reversalAlert?: ReversalAlertResult | null;
   forexEngineProfile?: import('../utils/forexEngineProfile').ForexEngineProfile;
   onChangeForexEngineProfile?: (profile: import('../utils/forexEngineProfile').ForexEngineProfile) => void;
+  candles?: Candle[];
   lang: Language;
 }
 
@@ -213,6 +216,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   reversalAlert = null,
   forexEngineProfile = 'PRO_CORE',
   onChangeForexEngineProfile,
+  candles,
   lang,
 }) => {
   const [mobileDetailsOpen, setMobileDetailsOpen] = React.useState(false);
@@ -2818,6 +2822,21 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           onChangeForexEngineProfile={onChangeForexEngineProfile}
         />
       )}
+
+      {/* Optional Non-Destructive AI Pro Filters (Signal Intelligence) */}
+      <AiProFiltersPanel
+        symbol={symbol}
+        decimals={decimals}
+        livePattern={livePattern}
+        signal={signal}
+        candles={candles}
+        currentPrice={currentPrice}
+        nowMs={nowMs}
+        otcOnlyMode={otcOnlyMode}
+        marketIntelligence={marketIntelligence}
+        lang={lang}
+        defaultOpen={false}
+      />
     </section>
   );
 };

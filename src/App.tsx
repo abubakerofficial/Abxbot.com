@@ -5350,6 +5350,7 @@ export default function App() {
               reversalAlert={liveReversalAlert}
               forexEngineProfile={forexEngineProfile}
               onChangeForexEngineProfile={handleChangeForexEngineProfile}
+              candles={candles}
               lang={lang}
             />
           )}
