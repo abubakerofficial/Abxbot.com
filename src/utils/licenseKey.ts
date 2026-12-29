@@ -85,8 +85,8 @@ const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ADMIN_BOOTSTRAP_EMAIL = 'abubakericloud777@gmail.com';
 
 /**
- * Only show the Admin Panel inside AI Studio Google Preview (`ais-dev-*.run.app`) or local dev.
- * Public / Vercel / shared links (`abxbot-com.vercel.app`, `ais-pre-*.run.app`, etc.) NEVER show it.
+ * Show visible "Admin Panel" buttons ONLY inside AI Studio Google Preview or local dev.
+ * Public visitors on abxbot-com.vercel.app never see any Admin button on the lock screen or bot UI.
  */
 export function isAdminPanelAllowedHost(hostname: string): boolean {
   const h = hostname.trim().toLowerCase();
@@ -95,6 +95,27 @@ export function isAdminPanelAllowedHost(hostname: string): boolean {
     h === '127.0.0.1' ||
     /^ais-dev-[a-z0-9-]+\.[a-z0-9.-]*run\.app$/.test(h)
   );
+}
+
+/**
+ * Allow opening the Admin Panel directly via the `/admin` URL path (still protected by Google Auth
+ * & verified owner email `abubakericloud777@gmail.com` in Firestore security rules) on the owner's
+ * permanent Vercel domain as well as preview/local hosts.
+ */
+export function isAdminRouteAllowedHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase();
+  return (
+    isAdminPanelAllowedHost(h) ||
+    h === 'abxbot-com.vercel.app' ||
+    h === 'www.abxbot-com.vercel.app'
+  );
+}
+
+export function isAdminPathRequested(pathname: string, hash: string, search: string): boolean {
+  const cleanPath = pathname.replace(/\/+$/, '').toLowerCase();
+  const cleanHash = hash.trim().toLowerCase();
+  const sp = new URLSearchParams(search);
+  return cleanPath === '/admin' || cleanHash === '#admin' || sp.get('admin') === '1';
 }
 
 export function normalizeAccessScope(raw: unknown): LicenseAccessScope {

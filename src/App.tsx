@@ -1407,7 +1407,7 @@ export default function App() {
         }
       }
     },
-    [marketFilter, effectiveExpirySeconds, timeframe]
+    [licensedScope, marketFilter, effectiveExpirySeconds, timeframe]
   );
 
   // Keep browser tab title updated with live countdown seconds even when user is in Quotex/Exness/another tab

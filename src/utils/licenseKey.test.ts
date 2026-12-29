@@ -8,6 +8,8 @@ import {
   generateLicenseKeyCode,
   hashLicenseKey,
   isAdminPanelAllowedHost,
+  isAdminPathRequested,
+  isAdminRouteAllowedHost,
   isValidLicenseKeyFormat,
   LICENSE_DURATION_PRESETS,
   normalizeAccessScope,
@@ -88,7 +90,7 @@ test('generateDeviceId produces valid unique device identifier', () => {
   assert.notEqual(d1, d2);
 });
 
-test('isAdminPanelAllowedHost restricts Admin UI strictly to Google Preview / local dev', () => {
+test('isAdminPanelAllowedHost restricts Admin UI buttons strictly to Google Preview / local dev', () => {
   assert.equal(isAdminPanelAllowedHost('localhost'), true);
   assert.equal(isAdminPanelAllowedHost('127.0.0.1'), true);
   assert.equal(
@@ -101,6 +103,18 @@ test('isAdminPanelAllowedHost restricts Admin UI strictly to Google Preview / lo
   );
   assert.equal(isAdminPanelAllowedHost('abxbot-com.vercel.app'), false);
   assert.equal(isAdminPanelAllowedHost('evil.example.com'), false);
+});
+
+test('isAdminRouteAllowedHost enables direct /admin route on abxbot-com.vercel.app only (not random domains)', () => {
+  assert.equal(isAdminRouteAllowedHost('abxbot-com.vercel.app'), true);
+  assert.equal(isAdminRouteAllowedHost('www.abxbot-com.vercel.app'), true);
+  assert.equal(isAdminRouteAllowedHost('localhost'), true);
+  assert.equal(isAdminRouteAllowedHost('evil.example.com'), false);
+  assert.equal(isAdminPathRequested('/admin', '', ''), true);
+  assert.equal(isAdminPathRequested('/admin/', '', ''), true);
+  assert.equal(isAdminPathRequested('/', '#admin', ''), true);
+  assert.equal(isAdminPathRequested('/', '', '?admin=1'), true);
+  assert.equal(isAdminPathRequested('/', '', ''), false);
 });
 
 test('normalizeAccessScope preserves ALL/OTC/FOREX and defaults legacy keys to ALL', () => {

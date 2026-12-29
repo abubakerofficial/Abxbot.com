@@ -16,6 +16,8 @@ import {
   formatAccessScopeLabel,
   formatRemainingDuration,
   isAdminPanelAllowedHost,
+  isAdminPathRequested,
+  isAdminRouteAllowedHost,
   normalizeLicenseKey,
   readLicenseKeyFromUrl,
   resolveEffectiveStatus,
@@ -52,10 +54,16 @@ function readInitialLang(): 'en' | 'ur' {
 }
 
 export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
-  // Admin Panel UI is strictly hidden on Vercel, shared links, and every public host — only visible in AI Studio Google Preview / local dev
+  // Visible Admin Panel buttons appear ONLY inside AI Studio Google Preview / local dev (hidden from visitors on Vercel)
   const allowAdminUi = useMemo(() => {
     if (typeof window === 'undefined') return false;
     return isAdminPanelAllowedHost(window.location.hostname);
+  }, []);
+
+  // Direct `/admin` route works on abxbot-com.vercel.app/admin as well as preview/local dev (still locked to verified owner Google login)
+  const allowAdminRoute = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return isAdminRouteAllowedHost(window.location.hostname);
   }, []);
 
   const [lang, setLang] = useState<'en' | 'ur'>(readInitialLang);
@@ -70,10 +78,12 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [adminOpen, setAdminOpen] = useState(() => {
     if (typeof window === 'undefined') return false;
-    if (!isAdminPanelAllowedHost(window.location.hostname)) return false;
-    const sp = new URLSearchParams(window.location.search);
-    const path = window.location.pathname.replace(/\/+$/, '');
-    return path === '/admin' || window.location.hash === '#admin' || sp.get('admin') === '1';
+    if (!isAdminRouteAllowedHost(window.location.hostname)) return false;
+    return isAdminPathRequested(
+      window.location.pathname,
+      window.location.hash,
+      window.location.search
+    );
   });
 
   const [badgeExpanded, setBadgeExpanded] = useState(false);
@@ -96,9 +106,9 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
     });
   }, []);
 
-  // Watch Firebase auth only when inside Google Preview host
+  // Watch Firebase auth when Admin button or /admin route is allowed
   useEffect(() => {
-    if (!allowAdminUi) return;
+    if (!allowAdminRoute) return;
     const unsub = onAuthStateChanged(auth, async (u) => {
       if (u) {
         const ok = await checkIsAdminUser(u);
@@ -110,7 +120,29 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
       }
     });
     return unsub;
-  }, [allowAdminUi]);
+  }, [allowAdminRoute]);
+
+  // Keep /admin and #admin navigation smooth without requiring a full page reload
+  useEffect(() => {
+    if (!allowAdminRoute) return;
+    const syncAdminFromUrl = () => {
+      if (
+        isAdminPathRequested(
+          window.location.pathname,
+          window.location.hash,
+          window.location.search
+        )
+      ) {
+        setAdminOpen(true);
+      }
+    };
+    window.addEventListener('hashchange', syncAdminFromUrl);
+    window.addEventListener('popstate', syncAdminFromUrl);
+    return () => {
+      window.removeEventListener('hashchange', syncAdminFromUrl);
+      window.removeEventListener('popstate', syncAdminFromUrl);
+    };
+  }, [allowAdminRoute]);
 
   const forceLockout = useCallback(
     (reasonEn: string, reasonUr: string) => {
@@ -293,7 +325,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
     [activeScope, adminBypassActive]
   );
 
-  if (checking) {
+  if (checking && !(allowAdminRoute && adminOpen)) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#06090e] px-4 text-slate-300">
         <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
@@ -499,7 +531,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
               </button>
             </form>
 
-            {allowAdminUi && isAdminSignedIn && (
+            {allowAdminRoute && isAdminSignedIn && (
               <button
                 type="button"
                 onClick={() => setAdminBypassActive(true)}
@@ -519,14 +551,58 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
         </div>
       )}
 
-      {allowAdminUi && adminOpen && (
+      {allowAdminRoute && adminOpen && (
         <AdminKeyPanel
           lang={lang}
           onToggleLang={toggleLang}
-          onClose={() => setAdminOpen(false)}
+          onClose={() => {
+            setAdminOpen(false);
+            try {
+              const url = new URL(window.location.href);
+              let changed = false;
+              if (url.pathname.replace(/\/+$/, '').toLowerCase() === '/admin') {
+                url.pathname = '/';
+                changed = true;
+              }
+              if (url.hash.toLowerCase() === '#admin') {
+                url.hash = '';
+                changed = true;
+              }
+              if (url.searchParams.has('admin')) {
+                url.searchParams.delete('admin');
+                changed = true;
+              }
+              if (changed) {
+                window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+              }
+            } catch {
+              // ignore
+            }
+          }}
           onEnterAsAdmin={() => {
             setAdminBypassActive(true);
             setAdminOpen(false);
+            try {
+              const url = new URL(window.location.href);
+              let changed = false;
+              if (url.pathname.replace(/\/+$/, '').toLowerCase() === '/admin') {
+                url.pathname = '/';
+                changed = true;
+              }
+              if (url.hash.toLowerCase() === '#admin') {
+                url.hash = '';
+                changed = true;
+              }
+              if (url.searchParams.has('admin')) {
+                url.searchParams.delete('admin');
+                changed = true;
+              }
+              if (changed) {
+                window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+              }
+            } catch {
+              // ignore
+            }
           }}
         />
       )}

@@ -154,27 +154,39 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
   const handleSignIn = async () => {
     setIsSigningIn(true);
     setAuthError(null);
+    const inIframe =
+      typeof window !== 'undefined' &&
+      (() => {
+        try {
+          return window.self !== window.top;
+        } catch {
+          return true;
+        }
+      })();
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
       const msg = err instanceof Error ? err.message : '';
       if (code === 'auth/popup-blocked') {
-        try {
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        } catch {
-          setAuthError(
-            lang === 'ur'
-              ? 'براؤزر نے پاپ اپ بلاک کیا ہے۔ براؤزر سیٹنگ میں Pop-ups آن کریں اور دوبارہ کوشش کریں۔'
-              : 'Browser blocked the sign-in popup. Please allow popups and try again.'
-          );
+        if (!inIframe) {
+          try {
+            await signInWithRedirect(auth, googleProvider);
+            return;
+          } catch {
+            // fall through to user guidance
+          }
         }
+        setAuthError(
+          lang === 'ur'
+            ? 'موبائل/پریویو فریم میں گوگل پاپ اپ بلاک ہو رہا ہے۔ نیچے "الگ ٹیب میں کھولیں" پر کلک کریں اور وہاں لاگ ان کریں۔'
+            : 'Google popup was blocked inside this frame. Tap "Open in New Tab" below and sign in there.'
+        );
       } else if (code === 'auth/unauthorized-domain') {
         setAuthError(
           lang === 'ur'
-            ? `یہ ڈومین (${window.location.hostname}) Firebase Auth میں شامل نہیں ہے۔ براہ کرم AI Studio Google Preview میں لاگ ان کریں۔`
-            : `This domain (${window.location.hostname}) is not in Firebase Authorized Domains. Open Admin Panel from AI Studio Google Preview.`
+            ? `یہ ڈومین (${window.location.hostname}) Firebase Authorized Domains میں شامل نہیں ہے۔ نیچے Firebase لنک سے اسے شامل کریں۔`
+            : `Domain (${window.location.hostname}) is not in Firebase Authorized Domains. Add it in Firebase Authentication settings.`
         );
       } else if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
         // user closed popup intentionally
@@ -187,8 +199,8 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
       } else {
         setAuthError(
           lang === 'ur'
-            ? `گوگل لاگ ان مکمل نہیں ہو سکا (${code || 'error'})۔ دوبارہ کوشش کریں۔`
-            : `Google sign-in failed (${code || 'error'}). Please allow popups and try again.`
+            ? `گوگل لاگ ان مکمل نہیں ہو سکا (${code || 'error'})۔ الگ ٹیب میں کھول کر کوشش کریں۔`
+            : `Google sign-in failed (${code || 'error'}). Try opening Admin Panel in a new tab.`
         );
       }
     } finally {
@@ -469,6 +481,16 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
                   ? 'Google سے ایڈمن لاگ ان کریں'
                   : 'Sign in with Google'}
             </button>
+
+            <a
+              href={`${originUrl}#admin`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900/90 px-4 py-2.5 text-xs font-semibold text-sky-300 transition hover:border-sky-400/60 hover:text-sky-200"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              {lang === 'ur' ? 'ایڈمن پینل الگ ٹیب میں کھولیں' : 'Open Admin Panel in New Tab'}
+            </a>
 
             <p dir="ltr" className="mt-3 text-center text-[11px] text-slate-500">
               {ADMIN_BOOTSTRAP_EMAIL}
