@@ -118,7 +118,7 @@ export function assessFeedAndPairQuality(params: {
     };
   }
 
-  if (recent.length >= 6 && (flatRatio >= 0.6 || uniqueCloses <= 2)) {
+  if (recent.length >= 6 && (flatRatio >= 0.45 || uniqueCloses <= 2)) {
     return {
       tradable: false,
       isExotic,

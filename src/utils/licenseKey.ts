@@ -98,17 +98,12 @@ export function isAdminPanelAllowedHost(hostname: string): boolean {
 }
 
 /**
- * Allow opening the Admin Panel directly via the `/admin` URL path (still protected by Google Auth
- * & verified owner email `abubakericloud777@gmail.com` in Firestore security rules) on the owner's
- * permanent Vercel domain as well as preview/local hosts.
+ * Allow opening the Admin Panel directly via the `/admin`, `#admin`, or `?admin=1` route
+ * (strictly protected by Firebase Google Auth & verified owner email `abubakericloud777@gmail.com`
+ * in Firestore security rules). Visible Admin buttons remain hidden from public visitors via `isAdminPanelAllowedHost`.
  */
 export function isAdminRouteAllowedHost(hostname: string): boolean {
-  const h = hostname.trim().toLowerCase();
-  return (
-    isAdminPanelAllowedHost(h) ||
-    h === 'abxbot-com.vercel.app' ||
-    h === 'www.abxbot-com.vercel.app'
-  );
+  return hostname.trim().length > 0;
 }
 
 export function isAdminPathRequested(pathname: string, hash: string, search: string): boolean {

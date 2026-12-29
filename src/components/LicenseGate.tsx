@@ -89,6 +89,22 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
   const [badgeExpanded, setBadgeExpanded] = useState(false);
   const [nowMs, setNowMs] = useState(() => getServerNowMs());
   const deviceIdRef = useRef<string>('');
+  const lockTapRef = useRef<{ count: number; lastMs: number }>({ count: 0, lastMs: 0 });
+
+  const handleSecretLockTap = useCallback(() => {
+    if (!allowAdminRoute) return;
+    const now = Date.now();
+    if (now - lockTapRef.current.lastMs > 2500) {
+      lockTapRef.current = { count: 1, lastMs: now };
+      return;
+    }
+    const nextCount = lockTapRef.current.count + 1;
+    lockTapRef.current = { count: nextCount, lastMs: now };
+    if (nextCount >= 5) {
+      lockTapRef.current = { count: 0, lastMs: 0 };
+      setAdminOpen(true);
+    }
+  }, [allowAdminRoute]);
 
   useEffect(() => {
     deviceIdRef.current = getOrCreateDeviceId();
@@ -447,11 +463,11 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
           </div>
         </>
       ) : (
-        <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-[#06090e] px-4 py-8 text-slate-100">
+        <div className="relative flex min-h-screen w-full flex-col overflow-hidden bg-[#06090e] px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] text-slate-100">
           <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_20%,rgba(16,185,129,0.12),transparent_55%)]" />
 
-          {/* Top-right controls — Admin Panel button ONLY shown inside AI Studio Google Preview / local dev */}
-          <div className="fixed right-3 top-3 z-10 flex items-center gap-2">
+          {/* Safe-area top controls — visible Admin Panel button ONLY inside AI Studio Google Preview / local dev */}
+          <div className="relative z-10 flex w-full items-center justify-end gap-2 pb-4">
             <button
               type="button"
               onClick={toggleLang}
@@ -471,14 +487,20 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
             )}
           </div>
 
+          <div className="relative z-10 flex flex-1 items-center justify-center">
           <div
             dir={lang === 'ur' ? 'rtl' : 'ltr'}
-            className="relative z-10 w-full max-w-md rounded-2xl border border-slate-800/90 bg-[#0b1019]/95 p-6 shadow-2xl backdrop-blur-md"
+            className="w-full max-w-md rounded-2xl border border-slate-800/90 bg-[#0b1019]/95 p-6 shadow-2xl backdrop-blur-md"
           >
             <div className="mb-5 flex flex-col items-center text-center">
-              <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 shadow-lg shadow-emerald-500/10">
+              <button
+                type="button"
+                onClick={handleSecretLockTap}
+                className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 shadow-lg shadow-emerald-500/10 active:scale-95"
+                aria-label="AB Bot Lock"
+              >
                 <Lock className="h-7 w-7" />
-              </div>
+              </button>
               <h1 className="text-lg font-extrabold tracking-wide text-slate-100">AB Bot v0.5.1</h1>
               <p className="mt-1 text-xs text-slate-400">
                 {lang === 'ur'
@@ -547,6 +569,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
                 ? 'ٹائم ختم ہوتے ہی بوٹ خودکار لاک ہو جائے گا۔ کی لینے کے لیے ایڈمن سے رابطہ کریں۔'
                 : 'Access automatically locks when your key timer reaches zero.'}
             </div>
+          </div>
           </div>
         </div>
       )}

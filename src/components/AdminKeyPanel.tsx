@@ -90,14 +90,29 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
   const [confirmDeleteHash, setConfirmDeleteHash] = useState<string | null>(null);
   const [busyHash, setBusyHash] = useState<string | null>(null);
 
+  const isInIframe = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  }, []);
+
   useEffect(() => {
     void getRedirectResult(auth).catch((err) => {
       const code = (err as { code?: string })?.code ?? '';
       if (code === 'auth/unauthorized-domain') {
         setAuthError(
           lang === 'ur'
-            ? `یہ ڈومین (${window.location.hostname}) Firebase میں Authorized نہیں ہے۔ Google Preview سے ایڈمن پینل کھولیں۔`
-            : `Domain (${window.location.hostname}) is not authorized in Firebase Auth. Open Admin Panel from AI Studio Google Preview.`
+            ? `یہ ڈومین (${window.location.hostname}) Firebase میں Authorized نہیں ہے۔ Firebase Console > Authentication > Settings > Authorized domains میں شامل کریں۔`
+            : `Domain (${window.location.hostname}) is not authorized in Firebase Auth. Add it under Authentication > Settings > Authorized domains.`
+        );
+      } else if (code && code !== 'auth/popup-closed-by-user') {
+        setAuthError(
+          lang === 'ur'
+            ? `گوگل ری ڈائریکٹ لاگ ان مکمل نہیں ہو سکا (${code})۔ دوبارہ کوشش کریں۔`
+            : `Google redirect sign-in failed (${code}). Please try again.`
         );
       }
     });
@@ -151,45 +166,61 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
     }
   }, [isAdmin, loadKeys]);
 
+  const handleRedirectSignIn = async () => {
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      setAuthError(
+        lang === 'ur'
+          ? `ری ڈائریکٹ لاگ ان میں مسئلہ (${code || 'error'})۔ براہِ کرم Safari/Chrome میں نیا ٹیب کھول کر کوشش کریں۔`
+          : `Redirect sign-in failed (${code || 'error'}). Try opening in Safari/Chrome directly.`
+      );
+      setIsSigningIn(false);
+    }
+  };
+
   const handleSignIn = async () => {
     setIsSigningIn(true);
     setAuthError(null);
-    const inIframe =
-      typeof window !== 'undefined' &&
-      (() => {
-        try {
-          return window.self !== window.top;
-        } catch {
-          return true;
-        }
-      })();
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
       const msg = err instanceof Error ? err.message : '';
-      if (code === 'auth/popup-blocked') {
-        if (!inIframe) {
-          try {
-            await signInWithRedirect(auth, googleProvider);
-            return;
-          } catch {
-            // fall through to user guidance
-          }
+      const shouldFallbackRedirect =
+        !isInIframe &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment' ||
+          code === 'auth/cancelled-popup-request' ||
+          code === 'auth/web-storage-unsupported' ||
+          code === 'auth/internal-error');
+
+      if (shouldFallbackRedirect) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch {
+          // fall through to user guidance
         }
+      }
+
+      if (code === 'auth/unauthorized-domain') {
         setAuthError(
           lang === 'ur'
-            ? 'موبائل/پریویو فریم میں گوگل پاپ اپ بلاک ہو رہا ہے۔ نیچے "الگ ٹیب میں کھولیں" پر کلک کریں اور وہاں لاگ ان کریں۔'
-            : 'Google popup was blocked inside this frame. Tap "Open in New Tab" below and sign in there.'
-        );
-      } else if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          lang === 'ur'
-            ? `یہ ڈومین (${window.location.hostname}) Firebase Authorized Domains میں شامل نہیں ہے۔ نیچے Firebase لنک سے اسے شامل کریں۔`
+            ? `یہ ڈومین (${window.location.hostname}) Firebase Authorized Domains میں شامل نہیں ہے۔ اسے Firebase Authentication سیٹنگز میں شامل کریں۔`
             : `Domain (${window.location.hostname}) is not in Firebase Authorized Domains. Add it in Firebase Authentication settings.`
         );
       } else if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
         // user closed popup intentionally
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError(
+          lang === 'ur'
+            ? 'اس فریم میں پاپ اپ بلاک ہے۔ نیچے "الگ ٹیب میں کھولیں" پر کلک کریں اور وہاں لاگ ان کریں۔'
+            : 'Google popup was blocked inside this frame. Tap "Open Admin Panel in New Tab" below and sign in there.'
+        );
       } else if (code === 'auth/network-request-failed') {
         setAuthError(
           lang === 'ur'
@@ -199,8 +230,8 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
       } else {
         setAuthError(
           lang === 'ur'
-            ? `گوگل لاگ ان مکمل نہیں ہو سکا (${code || 'error'})۔ الگ ٹیب میں کھول کر کوشش کریں۔`
-            : `Google sign-in failed (${code || 'error'}). Try opening Admin Panel in a new tab.`
+            ? `گوگل لاگ ان مکمل نہیں ہو سکا (${code || 'error'})۔ نیچے "Safari / موبائل لاگ ان" بٹن آزمائیں۔`
+            : `Google sign-in failed (${code || 'error'}). Please use the Safari / Mobile Redirect Sign-In button below.`
         );
       }
     } finally {
@@ -388,7 +419,7 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
       dir={lang === 'ur' ? 'rtl' : 'ltr'}
       className="fixed inset-0 z-[120] overflow-y-auto bg-[#06090e]/95 backdrop-blur-md"
     >
-      <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col px-3 py-4 sm:px-6 sm:py-6">
+      <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col px-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] sm:px-6 sm:py-6">
         {/* Top bar */}
         <div className="mb-4 flex items-center justify-between gap-2 border-b border-slate-800/90 pb-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -482,8 +513,22 @@ export const AdminKeyPanel: React.FC<AdminKeyPanelProps> = ({
                   : 'Sign in with Google'}
             </button>
 
+            {!isInIframe && (
+              <button
+                type="button"
+                onClick={handleRedirectSignIn}
+                disabled={isSigningIn}
+                className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/10 px-4 py-2.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/20 disabled:opacity-60"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                {lang === 'ur'
+                  ? 'Safari / iPhone ری ڈائریکٹ لاگ ان (بغیر پاپ اپ)'
+                  : 'Redirect Sign-In (iPhone / Safari — No Popup)'}
+              </button>
+            )}
+
             <a
-              href={`${originUrl}#admin`}
+              href={`${originUrl}admin`}
               target="_blank"
               rel="noopener noreferrer"
               className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900/90 px-4 py-2.5 text-xs font-semibold text-sky-300 transition hover:border-sky-400/60 hover:text-sky-200"

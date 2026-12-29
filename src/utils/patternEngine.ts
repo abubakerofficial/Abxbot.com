@@ -1060,13 +1060,13 @@ export function evaluateLivePattern(
     (bearScore > bullScore && microImpulse.state === 'CLEAN_BREAKOUT_DOWN');
   const isIntradayForexOrBtc = !isOtcMode && expirySeconds < 3600;
   const baseRequiredEdge = isOtcMode
-    ? consecutiveLosses >= 4
-      ? 18
+    ? consecutiveLosses >= 3
+      ? 20
       : expirySeconds <= 30
-        ? cleanBreakoutAligned ? 10 : 11
+        ? cleanBreakoutAligned ? 14 : 15
         : expirySeconds <= 60
-          ? cleanBreakoutAligned ? 11 : 12
-          : 14
+          ? cleanBreakoutAligned ? 15 : 16
+          : 18
     : consecutiveLosses >= 4
       ? 22
       : experienceBoost < 0
@@ -1077,7 +1077,7 @@ export function evaluateLivePattern(
             ? cleanBreakoutAligned ? 12 : 14
             : 16;
   const requiredEdge = isOtcMode
-    ? Math.max(10, baseRequiredEdge - chainEdgeRelief)
+    ? Math.max(14, baseRequiredEdge - chainEdgeRelief)
     : Math.max(isSwingHorizon ? 11 : 12, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const isCandidateUp = bullScore > bearScore;
@@ -1200,7 +1200,7 @@ export function evaluateLivePattern(
   const autoPlaybookBoost = !isOtcMode && ictSuite ? ictSuite.autoPlaybook.edgeAdjustment : 0;
   const adjustedEdge = Math.max(0, effectiveRawEdge + experienceBoost + sniperBoost + trapBoost + autoPlaybookBoost);
   const candidateChecks = Math.min(totalChecks, isCandidateUp ? bullChecks : bearChecks);
-  const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < (isOtcMode ? 22 : 26);
+  const blockedByIndecision = primary.name === 'Doji Indecision' && rawEdge < (isOtcMode ? 26 : 26);
   const blockedByLossShield = consecutiveLosses >= 4 && candidateChecks < 3;
 
   // 1-Second Spike Exhaustion & Chop Guard (active on ALL 5s/15s/30s/60s trades — OTC AND Forex!)
@@ -1229,7 +1229,11 @@ export function evaluateLivePattern(
   const sellingIntoOversoldTrap =
     !isCandidateUp &&
     (isOtcMode
-      ? technical.rsi14 <= 22
+      ? technical.rsi14 <= 27 ||
+        (posInRange <= 0.14 && technical.rsi14 <= 34) ||
+        (technical.bollingerLower > 0 &&
+          technical.currentPrice <= technical.bollingerLower * 1.0002 &&
+          technical.rsi14 <= 34)
       : technical.rsi14 <= 26 ||
         (posInRange <= 0.12 && technical.rsi14 <= 34) ||
         (technical.bollingerLower > 0 &&
@@ -1240,7 +1244,11 @@ export function evaluateLivePattern(
   const buyingIntoOverboughtTrap =
     isCandidateUp &&
     (isOtcMode
-      ? technical.rsi14 >= 78
+      ? technical.rsi14 >= 73 ||
+        (posInRange >= 0.86 && technical.rsi14 >= 66) ||
+        (technical.bollingerUpper > 0 &&
+          technical.currentPrice >= technical.bollingerUpper * 0.9998 &&
+          technical.rsi14 >= 66)
       : technical.rsi14 >= 74 ||
         (posInRange >= 0.88 && technical.rsi14 >= 66) ||
         (technical.bollingerUpper > 0 &&
@@ -1291,7 +1299,7 @@ export function evaluateLivePattern(
       candleScan &&
       candleScan.nextCandleBias === 'NEUTRAL' &&
       primary.bias === 'NEUTRAL' &&
-      rawEdge < (isOtcMode ? 12 : 14)
+      rawEdge < (isOtcMode ? 18 : 14)
   );
 
   // Outer-band anti-chase guard (blocks chasing giant climax spikes or extended outer-band candles in BOTH modes!)
@@ -1432,12 +1440,12 @@ export function evaluateLivePattern(
   const blockedByDeadRange = Boolean(
     recentCandles.length >= 16 &&
       bookBrain &&
-      bookBrain.adx < (isOtcMode ? 11 : 15) &&
+      bookBrain.adx < (isOtcMode ? 14 : 15) &&
       orderflow &&
       orderflow.orderflowBias !== (isCandidateUp ? 'UP' : 'DOWN') &&
       (!strategyConsensus || strategyConsensus.consensusBias !== (isCandidateUp ? 'UP' : 'DOWN'))
   );
-  const minOppOrderflowScore = isOtcMode ? 78 : 68;
+  const minOppOrderflowScore = isOtcMode ? 72 : 68;
   const blockedByOrderflowOpposition = Boolean(
     !hasVerifiedReversal &&
       orderflow &&
@@ -1445,7 +1453,7 @@ export function evaluateLivePattern(
       ((isCandidateUp && orderflow.orderflowBias === 'DOWN') ||
         (!isCandidateUp && orderflow.orderflowBias === 'UP'))
   );
-  const oppVoteMargin = isOtcMode ? 4 : 3;
+  const oppVoteMargin = isOtcMode ? 3 : 3;
   const blockedByStrategyOpposition = Boolean(
     !hasVerifiedReversal &&
       strategyConsensus &&
@@ -1458,9 +1466,11 @@ export function evaluateLivePattern(
       qPack &&
       ((isCandidateUp && qPack.exhaustionTrap === 'BULL_EXHAUSTION') ||
         (!isCandidateUp && qPack.exhaustionTrap === 'BEAR_EXHAUSTION') ||
+        (isCandidateUp && qPack.dominantBias === 'DOWN') ||
+        (!isCandidateUp && qPack.dominantBias === 'UP') ||
         (qPack.bodyDominanceOk === false &&
           !hasVerifiedReversal &&
-          rawEdge < 18))
+          rawEdge < 24))
   );
 
   // Full 7-Timeframe Top-Down Matrix Guard (Forex Real only — disabled in streamlined OTC so macro charts never cancel 1m binary setups).
@@ -1554,7 +1564,7 @@ export function evaluateLivePattern(
     !isSwingHorizon &&
       !playbookReversalOverride &&
       !(isOtcMode && expirySeconds < 15) &&
-      !(isOtcMode && rawEdge >= 16) &&
+      !(isOtcMode && rawEdge >= 22) &&
       recentCandles.length >= 4 &&
       closedCandle &&
       !hasVerifiedReversal &&
@@ -1692,7 +1702,7 @@ export function evaluateLivePattern(
   const chainScoreRelief = strongChainAlign ? 2 : 0;
   const coreScoreRelief = coreRelax ? 5 : isProCoreForex && corePillars && corePillars.alignedCount >= 2 ? 2 : 0;
   const minWeightedScore = isOtcMode
-    ? Math.max(54, (expirySeconds <= 30 ? 56 : expirySeconds <= 60 ? 58 : 60) - chainScoreRelief)
+    ? Math.max(58, (expirySeconds <= 30 ? 60 : expirySeconds <= 60 ? 62 : 64) - chainScoreRelief)
     : Math.max(
         52,
         (isSwingHorizon ? 63 : isIntradayForexOrBtc ? 58 : expirySeconds >= 300 ? 63 : 62) -
@@ -2360,7 +2370,7 @@ export function evaluateLivePattern(
     ? Math.min(89, Math.max(60, 56 + Math.round(adjustedEdge * 0.72)))
     : Math.min(89, Math.max(66, 59 + Math.round(adjustedEdge * 0.6)));
   const minConfirmedChecks = isOtcMode
-    ? consecutiveLosses >= 4
+    ? consecutiveLosses >= 3
       ? 4
       : 3
     : consecutiveLosses >= 4
@@ -2368,10 +2378,10 @@ export function evaluateLivePattern(
       : 3;
   const minConfirmedConfidence = isOtcMode
     ? expirySeconds <= 30
-      ? 65
+      ? 70
       : expirySeconds <= 60
-        ? 67
-        : 69
+        ? 72
+        : 74
     : isSwingHorizon
       ? 68
       : isScalpHorizon

@@ -82,3 +82,27 @@ test('assessFeedAndPairQuality enforces higher conviction and active candles on 
   assert.equal(highConv.tradable, true);
   assert.equal(highConv.reasonCode, 'OK');
 });
+
+test('assessFeedAndPairQuality blocks stepped OTC feeds when >=45% of recent candles are flat', () => {
+  const mixed = [
+    1.0801, 1.0801, 1.0802, 1.0802, 1.0803, 1.0803, 1.0804, 1.0804, 1.0805, 1.0805, 1.0806, 1.0806,
+  ].map((c, idx) => {
+    const isFlat = idx % 2 === 0;
+    return {
+      time: 1700000000 + idx * 60,
+      open: isFlat ? c : c - 0.0001,
+      high: isFlat ? c : c + 0.0001,
+      low: isFlat ? c : c - 0.0001,
+      close: c,
+      volume: 100,
+    };
+  });
+  const res = assessFeedAndPairQuality({
+    symbol: 'EURUSD_OTC',
+    source: 'live',
+    candles: mixed,
+    confidence: 85,
+  });
+  assert.equal(res.tradable, false);
+  assert.equal(res.reasonCode, 'DEAD_FLAT_CANDLES');
+});

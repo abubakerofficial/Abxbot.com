@@ -105,11 +105,12 @@ test('isAdminPanelAllowedHost restricts Admin UI buttons strictly to Google Prev
   assert.equal(isAdminPanelAllowedHost('evil.example.com'), false);
 });
 
-test('isAdminRouteAllowedHost enables direct /admin route on abxbot-com.vercel.app only (not random domains)', () => {
+test('isAdminRouteAllowedHost allows direct /admin route on valid hosts while hiding buttons on public domains', () => {
   assert.equal(isAdminRouteAllowedHost('abxbot-com.vercel.app'), true);
   assert.equal(isAdminRouteAllowedHost('www.abxbot-com.vercel.app'), true);
   assert.equal(isAdminRouteAllowedHost('localhost'), true);
-  assert.equal(isAdminRouteAllowedHost('evil.example.com'), false);
+  assert.equal(isAdminRouteAllowedHost('ais-pre-example.run.app'), true);
+  assert.equal(isAdminRouteAllowedHost(''), false);
   assert.equal(isAdminPathRequested('/admin', '', ''), true);
   assert.equal(isAdminPathRequested('/admin/', '', ''), true);
   assert.equal(isAdminPathRequested('/', '#admin', ''), true);

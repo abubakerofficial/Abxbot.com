@@ -664,19 +664,34 @@ export function evaluateQuotexOtcStrategies(params: {
         ? 'DOWN'
         : 'NEUTRAL';
 
-  // (B) Body Dominance / No-Doji Trap (filters spinning-top coin-flip bars)
-  const bodyDominanceOk = Boolean(c1 && c1BodyRatio >= 0.3 && c1Range >= atrEst * 0.35);
+  // (B) Body Dominance / No-Doji & Whipsaw Chop Trap (filters spinning-top & alternating coin-flip bars)
+  const isAlternatingSmallChop = (() => {
+    if (closed.length < 3 || !c1 || !c2) return false;
+    const c3 = closed[closed.length - 3];
+    const d1 = c1.close >= c1.open ? 1 : -1;
+    const d2 = c2.close >= c2.open ? 1 : -1;
+    const d3 = c3.close >= c3.open ? 1 : -1;
+    const isAlt = d1 !== d2 && d2 !== d3;
+    const r1 = Math.abs(c1.close - c1.open) / Math.max(c1.high - c1.low, 1e-9);
+    const r2 = Math.abs(c2.close - c2.open) / Math.max(c2.high - c2.low, 1e-9);
+    const r3 = Math.abs(c3.close - c3.open) / Math.max(c3.high - c3.low, 1e-9);
+    const avgRatio = (r1 + r2 + r3) / 3;
+    return isAlt && avgRatio < 0.45;
+  })();
+  const bodyDominanceOk = Boolean(
+    c1 && c1BodyRatio >= 0.35 && c1Range >= atrEst * 0.42 && !isAlternatingSmallChop
+  );
 
-  // (C) 3-Bar Momentum Exhaustion Guard (avoids chasing 3 huge stretched candles into snapback)
+  // (C) 3-Bar Momentum Exhaustion Guard (avoids chasing 3 stretched candles into snapback)
   let exhaustionTrap: 'BULL_EXHAUSTION' | 'BEAR_EXHAUSTION' | 'NONE' = 'NONE';
   if (closed.length >= 4 && c1 && c2) {
     const c3 = closed[closed.length - 3];
     const b1 = c1.close - c1.open;
     const b2 = c2.close - c2.open;
     const b3 = c3.close - c3.open;
-    if (b1 > 0 && b2 > 0 && b3 > 0 && b1 >= atrEst * 1.15 && technical.rsi14 >= 68) {
+    if (b1 > 0 && b2 > 0 && b3 > 0 && b1 >= atrEst * 1.05 && technical.rsi14 >= 66) {
       exhaustionTrap = 'BULL_EXHAUSTION';
-    } else if (b1 < 0 && b2 < 0 && b3 < 0 && Math.abs(b1) >= atrEst * 1.15 && technical.rsi14 <= 32) {
+    } else if (b1 < 0 && b2 < 0 && b3 < 0 && Math.abs(b1) >= atrEst * 1.05 && technical.rsi14 <= 34) {
       exhaustionTrap = 'BEAR_EXHAUSTION';
     }
   }
@@ -688,9 +703,11 @@ export function evaluateQuotexOtcStrategies(params: {
 
   // Strict multi-strategy consensus: 1 solitary strategy NEVER triggers dominant bias.
   const dominantBias: QuotexStrategySummary['dominantBias'] =
-    (bullCount >= 3 && bullCount >= bearCount + 2) || (bullCount >= 2 && bearCount === 0)
+    (bullCount >= 3 && bullCount >= bearCount + 2) ||
+    (bullCount >= 2 && bearCount === 0 && emaSlopeBias === 'UP')
       ? 'UP'
-      : (bearCount >= 3 && bearCount >= bullCount + 2) || (bearCount >= 2 && bullCount === 0)
+      : (bearCount >= 3 && bearCount >= bullCount + 2) ||
+          (bearCount >= 2 && bullCount === 0 && emaSlopeBias === 'DOWN')
         ? 'DOWN'
         : 'NEUTRAL';
 
