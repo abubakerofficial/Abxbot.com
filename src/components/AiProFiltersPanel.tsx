@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Sparkles,
   Target,
+  Users,
 } from 'lucide-react';
 import type {
   AISignal,
@@ -31,6 +32,7 @@ import {
   resolveAutoProConfig,
   saveAiProFiltersConfig,
 } from '../utils/aiProFilters';
+import { evaluateAnalystCouncil150 } from '../utils/analystCouncil';
 
 interface AiProFiltersPanelProps {
   symbol?: string;
@@ -158,6 +160,24 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
     newsPause,
     proReadiness,
   } = evaluation;
+
+  const council = React.useMemo(
+    () =>
+      evaluateAnalystCouncil150({
+        symbol,
+        timeframe,
+        expirySeconds,
+        livePattern,
+        candles,
+        currentPrice,
+        nowMs,
+        isOtcMode,
+        marketIntelligence,
+        multiHorizon,
+      }),
+    [symbol, timeframe, expirySeconds, livePattern, candles, currentPrice, nowMs, isOtcMode, marketIntelligence, multiHorizon]
+  );
+
   const isOtc = newsPause.isOtcIndependent;
 
   const statusToneClass =
@@ -243,6 +263,23 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
               {perceptron.score}% · {proReadiness.alignedCount}/{proReadiness.totalCount} TF
             </span>
           )}
+
+          {/* 150-Analyst Council Compact Badge */}
+          <span
+            data-testid="ai-pro-council-badge"
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[11px] font-bold tabular-nums whitespace-nowrap ${
+              council.riskVetoActive
+                ? 'border-red-500/65 bg-red-950/70 text-red-200'
+                : council.approved
+                  ? council.consensusDirection === 'BUY'
+                    ? 'border-emerald-400/65 bg-emerald-950/70 text-emerald-200'
+                    : 'border-red-400/65 bg-red-950/70 text-red-200'
+                  : 'border-slate-600 bg-slate-900/75 text-slate-200'
+            }`}
+          >
+            <Users className="w-3 h-3 shrink-0" />
+            150: {council.buyVotes}B / {council.sellVotes}S
+          </span>
 
           {/* Volatility Shield Compact Alert */}
           {activeConfig.volatilityShieldEnabled && volatilityShield.active && (
@@ -332,6 +369,104 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                   ? 'Auto-Pro آن کریں'
                   : 'Reset to Auto-Pro'}
             </button>
+          </div>
+
+          {/* 150-Analyst Backend Consensus Council (10 Desks × 15 Analysts + 41-Book Brain) */}
+          <div
+            data-testid="ai-pro-council-card"
+            className={`rounded-[4px] border p-2.5 space-y-2 ab-3d-tile ${
+              council.riskVetoActive
+                ? 'border-red-500/60 bg-red-950/25'
+                : council.approved
+                  ? council.consensusDirection === 'BUY'
+                    ? 'border-emerald-400/60 bg-emerald-950/25'
+                    : 'border-red-400/60 bg-red-950/25'
+                  : 'border-cyan-500/35 bg-[#061117]/90'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-mono text-[11.5px] font-bold text-cyan-100">
+                <Users className="w-4 h-4 text-cyan-300 shrink-0" />
+                <span>
+                  {lang === 'ur'
+                    ? '150 الگورتھمک اینالسٹ کونسل (41 کتابیں + بیک اینڈ)'
+                    : '150 Algorithmic Analyst Council (Backend + 41 Books)'}
+                </span>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-[3px] border font-mono text-[11px] font-bold tabular-nums ${
+                  council.riskVetoActive
+                    ? 'border-red-500/70 bg-red-950/80 text-red-200'
+                    : council.approved
+                      ? council.consensusDirection === 'BUY'
+                        ? 'border-emerald-400/70 bg-emerald-950/80 text-emerald-200'
+                        : 'border-red-400/70 bg-red-950/80 text-red-200'
+                      : 'border-amber-500/55 bg-amber-950/55 text-amber-200'
+                }`}
+              >
+                {lang === 'ur' ? council.statusLabelUr : council.statusLabelEn}
+              </span>
+            </div>
+
+            {/* Live 150-Vote Distribution Bar */}
+            <div className="space-y-1">
+              <div className="h-2.5 w-full rounded bg-slate-950 border border-slate-700/80 overflow-hidden flex">
+                <div
+                  className="h-full bg-emerald-400 transition-all duration-300"
+                  style={{ width: `${(council.buyVotes / council.totalAnalysts) * 100}%` }}
+                />
+                <div
+                  className="h-full bg-slate-600/80 transition-all duration-300"
+                  style={{ width: `${(council.waitVotes / council.totalAnalysts) * 100}%` }}
+                />
+                <div
+                  className="h-full bg-red-500 transition-all duration-300"
+                  style={{ width: `${(council.sellVotes / council.totalAnalysts) * 100}%` }}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums">
+                <span className="text-emerald-300 font-bold">BUY: {council.buyVotes}/150</span>
+                <span className="text-slate-300 font-semibold">WAIT: {council.waitVotes}/150</span>
+                <span className="text-red-300 font-bold">SELL: {council.sellVotes}/150</span>
+                <span className="text-cyan-200 font-semibold">
+                  Target: {council.requiredVotes}/150
+                </span>
+              </div>
+            </div>
+
+            {/* 10 Trading Desks Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+              {council.desks.map((desk) => {
+                const cls = desk.vetoActive
+                  ? 'border-red-500/60 bg-red-950/50 text-red-200'
+                  : desk.verdict === 'BUY'
+                    ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-200'
+                    : desk.verdict === 'SELL'
+                      ? 'border-red-500/45 bg-red-950/35 text-red-200'
+                      : 'border-slate-700/70 bg-slate-900/55 text-slate-300';
+                return (
+                  <div
+                    key={desk.id}
+                    className={`rounded-[3px] border px-1.5 py-1 font-mono ${cls}`}
+                  >
+                    <div className="text-[11px] font-bold truncate">
+                      {lang === 'ur' ? desk.labelUr : desk.labelEn}
+                    </div>
+                    <div className="text-[11px] tabular-nums opacity-90">
+                      {desk.vetoActive
+                        ? 'VETO'
+                        : `${desk.buy}B · ${desk.sell}S · ${desk.wait}W`}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {council.riskVetoReasonEn && (
+              <div className="text-[11px] font-mono text-red-200 bg-red-950/55 border border-red-500/40 rounded-[3px] px-2 py-1">
+                {lang === 'ur' ? council.riskVetoReasonUr : council.riskVetoReasonEn}
+              </div>
+            )}
           </div>
 
           {/* Live Multi-Timeframe Scanner Strip (1m → 5m → 10m → 15m → 1H → 1D → 2D) */}

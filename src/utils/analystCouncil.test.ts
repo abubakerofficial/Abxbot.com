@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  COUNCIL_TOTAL_ANALYSTS,
+  evaluateAnalystCouncil150,
+} from './analystCouncil.ts';
+import type { Candle, MarketIntelligenceReport, MultiHorizonReport } from '../types/trading.ts';
+import type { LivePatternReadout } from './patternEngine.ts';
+
+function makeAlignedMultiHorizon(bias: 'UP' | 'DOWN', zone: 'DISCOUNT' | 'PREMIUM' | 'EQUILIBRIUM'): MultiHorizonReport {
+  return {
+    horizons: [
+      { key: '1m', label: '1m', bias, changePct: bias === 'UP' ? 0.1 : -0.1, high: 1.09, low: 1.07 },
+      { key: '5m', label: '5m', bias, changePct: bias === 'UP' ? 0.2 : -0.2, high: 1.09, low: 1.07 },
+      { key: '15m', label: '15m', bias, changePct: bias === 'UP' ? 0.3 : -0.3, high: 1.09, low: 1.07 },
+      { key: '1h', label: '1H', bias, changePct: bias === 'UP' ? 0.5 : -0.5, high: 1.09, low: 1.07 },
+      { key: '1d', label: '1D', bias, changePct: bias === 'UP' ? 0.8 : -0.8, high: 1.09, low: 1.07 },
+      { key: '2d', label: '2D', bias, changePct: bias === 'UP' ? 1.2 : -1.2, high: 1.09, low: 1.07 },
+    ],
+    alignedCount: 6,
+    dominantDirection: bias,
+    pdh: 1.09,
+    pdl: 1.07,
+    high2d: 1.095,
+    low2d: 1.065,
+    zone,
+    sweep: bias === 'UP' ? 'BULL_SWEEP' : 'BEAR_SWEEP',
+    summaryEn: '',
+    summaryUr: '',
+  };
+}
+
+function makePattern(bias: 'UP' | 'DOWN'): LivePatternReadout {
+  return {
+    direction: bias,
+    confidence: 92,
+    patternName: 'Aligned Institutional Setup',
+    patternNameUr: 'مضبوط سیٹ اپ',
+    summaryEn: '',
+    summaryUr: '',
+    entryPrice: bias === 'UP' ? 1.073 : 1.087,
+    supportLevel: 1.07,
+    resistanceLevel: 1.09,
+    timeframe: '15m',
+    expirySeconds: 900,
+    trendLabelEn: 'Trend',
+    trendLabelUr: 'ٹرینڈ',
+    checksPassed: 8,
+    totalChecks: 8,
+    corePillars: {
+      profile: 'PRO_CORE',
+      pillars: [],
+      ema: { id: 'EMA', bias, strength: 90, detailEn: '', detailUr: '' },
+      rsi: { id: 'RSI', bias, strength: 88, detailEn: '', detailUr: '' },
+      ict: { id: 'ICT', bias, strength: 92, detailEn: '', detailUr: '' },
+      vwap: { id: 'VWAP', bias, strength: 86, detailEn: '', detailUr: '' },
+      vwapValue: 1.08,
+      bullCount: bias === 'UP' ? 4 : 0,
+      bearCount: bias === 'DOWN' ? 4 : 0,
+      alignedCount: 4,
+      direction: bias,
+      scoreBoost: 0,
+      relaxSecondaryFilters: false,
+      summaryEn: '',
+      summaryUr: '',
+    },
+    ictSuite: {
+      biasScore: bias === 'UP' ? 68 : -68,
+      concepts: [],
+    },
+    orderflow: {
+      buyPressurePct: bias === 'UP' ? 82 : 18,
+    },
+  } as unknown as LivePatternReadout;
+}
+
+function makeSteadyCandles(base = 1.073): Candle[] {
+  return Array.from({ length: 20 }, (_, i) => ({
+    time: 1_700_000_000 + i * 300,
+    open: base,
+    high: base + 0.0005,
+    low: base - 0.0003,
+    close: base + 0.0003,
+    volume: 120,
+  }));
+}
+
+test('evaluateAnalystCouncil150 always tallies exactly 150 analysts across 10 desks', () => {
+  const report = evaluateAnalystCouncil150({
+    symbol: 'EURUSD',
+    timeframe: '15m',
+    expirySeconds: 900,
+    livePattern: makePattern('UP'),
+    candles: makeSteadyCandles(1.073),
+    currentPrice: 1.073,
+    nowMs: Date.parse('2026-12-29T12:00:00Z'),
+    isOtcMode: false,
+    multiHorizon: makeAlignedMultiHorizon('UP', 'DISCOUNT'),
+  });
+
+  assert.equal(report.totalAnalysts, COUNCIL_TOTAL_ANALYSTS);
+  assert.equal(report.desks.length, 10);
+  assert.equal(report.buyVotes + report.sellVotes + report.waitVotes, 150);
+  assert.equal(report.approved, true);
+  assert.equal(report.consensusDirection, 'BUY');
+  assert.ok(report.buyVotes >= report.requiredVotes);
+});
+
+test('evaluateAnalystCouncil150 vetoes trades during active high-impact news pause', () => {
+  const nowMs = Date.parse('2026-12-29T12:00:00Z');
+  const mi = {
+    nextHighImpactEvent: {
+      title: 'US NFP',
+      country: 'USD',
+      impact: 'HIGH',
+      dateIso: '2026-12-29T12:04:00Z',
+      pktTimeLabel: '05:04 PM PKT',
+      minutesUntil: 4,
+      status: 'UPCOMING',
+      forecast: '200K',
+      previous: '180K',
+      eventBias: 'NEUTRAL',
+    },
+    upcomingCalendar: [],
+    recentCalendar: [],
+    economicCalendar: [],
+  } as unknown as MarketIntelligenceReport;
+
+  const report = evaluateAnalystCouncil150({
+    symbol: 'EURUSD',
+    timeframe: '15m',
+    expirySeconds: 900,
+    livePattern: makePattern('UP'),
+    candles: makeSteadyCandles(1.073),
+    currentPrice: 1.073,
+    nowMs,
+    isOtcMode: false,
+    marketIntelligence: mi,
+    multiHorizon: makeAlignedMultiHorizon('UP', 'DISCOUNT'),
+  });
+
+  assert.equal(report.riskVetoActive, true);
+  assert.equal(report.approved, false);
+  assert.equal(report.consensusDirection, 'WAIT');
+});
+
+test('evaluateAnalystCouncil150 blocks mixed/conflicting market setups from supermajority approval', () => {
+  const report = evaluateAnalystCouncil150({
+    symbol: 'XAUUSD',
+    timeframe: '5m',
+    expirySeconds: 300,
+    livePattern: makePattern('UP'),
+    candles: makeSteadyCandles(3000),
+    currentPrice: 3000,
+    nowMs: Date.parse('2026-12-29T12:00:00Z'),
+    isOtcMode: false,
+    multiHorizon: makeAlignedMultiHorizon('DOWN', 'EQUILIBRIUM'),
+  });
+
+  assert.equal(report.totalAnalysts, 150);
+  assert.equal(report.approved, false);
+  assert.equal(report.consensusDirection, 'WAIT');
+});

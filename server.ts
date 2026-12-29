@@ -35,6 +35,8 @@ import {
 } from './src/utils/regionFilter.ts';
 import { detectRequestGeo, getHeaderCountryCode } from './src/utils/serverGeo.ts';
 import { getCanonicalSyncSnapshot } from './src/utils/serverSync.ts';
+import { evaluateAnalystCouncil150 } from './src/utils/analystCouncil.ts';
+import { isOtcSymbol } from './src/utils/pairRadar.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -60,8 +62,8 @@ async function startServer() {
   app.use(express.json({ limit: '15mb' }));
   startBackgroundOtcRadarWorker();
 
-  const SERVER_APP_VERSION = 'v0.5.1';
-  const SERVER_BOOT_BUILD_ID = `v051-${new Date().toISOString()}`;
+  const SERVER_APP_VERSION = 'v0.5.2';
+  const SERVER_BOOT_BUILD_ID = `v052-${new Date().toISOString()}`;
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', app: 'AB Bot by Abubakar', version: SERVER_APP_VERSION });
@@ -138,17 +140,36 @@ async function startServer() {
         : normalizeCountryToRegionCode(getHeaderCountryCode(req));
 
     const snapshot = await getCanonicalSyncSnapshot(rawSymbol, tf, expiry, marketFilter);
+    const isOtcPair = marketFilter === 'otc' || isOtcSymbol(rawSymbol);
+    const snapCandles = Array.isArray(snapshot.candles) ? snapshot.candles : [];
+    const lastPrice =
+      typeof snapshot.currentPrice === 'number' && snapshot.currentPrice > 0
+        ? snapshot.currentPrice
+        : snapCandles[snapCandles.length - 1]?.close ?? 0;
+    const council150 = evaluateAnalystCouncil150({
+      symbol: rawSymbol,
+      timeframe: tf,
+      expirySeconds: expiry,
+      livePattern: snapshot.livePattern ?? null,
+      candles: snapCandles,
+      currentPrice: lastPrice,
+      nowMs: Date.now(),
+      isOtcMode: isOtcPair,
+      marketIntelligence: isOtcPair ? null : snapshot.marketIntelligence ?? null,
+      multiHorizon: null,
+    });
     if (marketFilter === 'forex' && regionCode !== 'GLOBAL') {
       const filteredRadar = filterRadarItemsForRegion(snapshot.radarItems, regionCode);
       res.json({
         ...snapshot,
+        council150,
         radarItems: filteredRadar,
         radarForexCount: filteredRadar.length,
         regionCode,
       });
       return;
     }
-    res.json({ ...snapshot, regionCode });
+    res.json({ ...snapshot, council150, regionCode });
   });
 
   app.get('/api/market/candles', async (req, res) => {

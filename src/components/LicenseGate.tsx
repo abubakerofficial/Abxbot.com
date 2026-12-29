@@ -538,7 +538,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
         <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
           <KeyRound className="h-6 w-6 animate-pulse" />
         </div>
-        <div className="text-sm font-semibold tracking-wide text-slate-200">AB Bot v0.5.1</div>
+        <div className="text-sm font-semibold tracking-wide text-slate-200">AB Bot v0.5.2</div>
         <div className="mt-1 text-xs text-slate-500">
           {lang === 'ur' ? 'لائسنس کی چیک ہو رہی ہے...' : 'Checking license access...'}
         </div>
@@ -601,7 +601,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
               >
                 <Lock className="h-7 w-7" />
               </button>
-              <h1 className="text-lg font-extrabold tracking-wide text-slate-100">AB Bot v0.5.1</h1>
+              <h1 className="text-lg font-extrabold tracking-wide text-slate-100">AB Bot v0.5.2</h1>
               <p className="mt-1 text-xs text-slate-400">
                 {lang === 'ur'
                   ? 'بوٹ آن کرنے کے لیے ایڈمن سے ملی ہوئی لائسنس کی درج کریں'
