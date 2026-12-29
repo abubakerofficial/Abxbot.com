@@ -2827,6 +2827,8 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
       <AiProFiltersPanel
         symbol={symbol}
         decimals={decimals}
+        timeframe={timeframe}
+        expirySeconds={expirySeconds}
         livePattern={livePattern}
         signal={signal}
         candles={candles}
@@ -2834,6 +2836,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         nowMs={nowMs}
         otcOnlyMode={otcOnlyMode}
         marketIntelligence={marketIntelligence}
+        multiHorizon={multiHorizon}
         lang={lang}
         defaultOpen={false}
       />

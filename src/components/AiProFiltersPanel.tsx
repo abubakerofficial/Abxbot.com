@@ -3,12 +3,15 @@ import {
   Activity,
   AlertTriangle,
   Brain,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Crosshair,
   Layers,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Target,
 } from 'lucide-react';
 import type {
@@ -16,6 +19,8 @@ import type {
   Candle,
   Language,
   MarketIntelligenceReport,
+  MultiHorizonReport,
+  Timeframe,
 } from '../types/trading';
 import type { LivePatternReadout } from '../utils/patternEngine';
 import { formatPrice } from '../utils/indicators';
@@ -23,12 +28,15 @@ import {
   type AiProFiltersConfig,
   evaluateAiProFiltersSuite,
   loadAiProFiltersConfig,
+  resolveAutoProConfig,
   saveAiProFiltersConfig,
 } from '../utils/aiProFilters';
 
 interface AiProFiltersPanelProps {
   symbol?: string;
   decimals: number;
+  timeframe?: Timeframe;
+  expirySeconds?: number;
   livePattern: LivePatternReadout | null;
   signal: AISignal | null;
   candles?: Candle[];
@@ -36,6 +44,7 @@ interface AiProFiltersPanelProps {
   nowMs: number;
   otcOnlyMode: boolean;
   marketIntelligence?: MarketIntelligenceReport | null;
+  multiHorizon?: MultiHorizonReport | null;
   lang: Language;
   defaultOpen?: boolean;
 }
@@ -72,6 +81,8 @@ const ToggleSwitch: React.FC<{
 export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
   symbol,
   decimals,
+  timeframe = '5m',
+  expirySeconds,
   livePattern,
   signal,
   candles,
@@ -79,40 +90,74 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
   nowMs,
   otcOnlyMode,
   marketIntelligence,
+  multiHorizon,
   lang,
   defaultOpen = false,
 }) => {
   const [open, setOpen] = React.useState(defaultOpen);
   const [config, setConfig] = React.useState<AiProFiltersConfig>(() => loadAiProFiltersConfig());
 
+  const isOtcMode = otcOnlyMode || livePattern?.operatingMode === 'otc';
+
   const updateConfig = React.useCallback(
     (patch: Partial<AiProFiltersConfig>) => {
       setConfig((prev) => {
-        const next = { ...prev, ...patch };
+        const autoBase = resolveAutoProConfig({ symbol, timeframe, isOtcMode });
+        const base = prev.autoPreset === 'CUSTOM' ? prev : autoBase;
+        const next: AiProFiltersConfig = { ...base, ...patch, autoPreset: 'CUSTOM' };
         saveAiProFiltersConfig(next);
         return next;
       });
     },
-    []
+    [symbol, timeframe, isOtcMode]
   );
+
+  const enableAutoPro = React.useCallback(() => {
+    const autoCfg = resolveAutoProConfig({ symbol, timeframe, isOtcMode });
+    setConfig(autoCfg);
+    saveAiProFiltersConfig(autoCfg);
+  }, [symbol, timeframe, isOtcMode]);
 
   const evaluation = React.useMemo(
     () =>
       evaluateAiProFiltersSuite({
         config,
         symbol,
+        timeframe,
+        expirySeconds,
         livePattern,
         signal,
         candles,
         currentPrice,
         nowMs,
-        isOtcMode: otcOnlyMode || livePattern?.operatingMode === 'otc',
+        isOtcMode,
         marketIntelligence,
+        multiHorizon,
       }),
-    [config, symbol, livePattern, signal, candles, currentPrice, nowMs, otcOnlyMode, marketIntelligence]
+    [
+      config,
+      symbol,
+      timeframe,
+      expirySeconds,
+      livePattern,
+      signal,
+      candles,
+      currentPrice,
+      nowMs,
+      isOtcMode,
+      marketIntelligence,
+      multiHorizon,
+    ]
   );
 
-  const { perceptron, recoveryZones, volatilityShield, newsPause } = evaluation;
+  const {
+    config: activeConfig,
+    perceptron,
+    recoveryZones,
+    volatilityShield,
+    newsPause,
+    proReadiness,
+  } = evaluation;
   const isOtc = newsPause.isOtcIndependent;
 
   const statusToneClass =
@@ -122,8 +167,17 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
         ? 'border-red-500/55 bg-red-950/60 text-red-200'
         : 'border-amber-500/55 bg-amber-950/55 text-amber-200';
 
+  const readinessToneClass =
+    proReadiness.status === 'A+ TRADE READY'
+      ? 'border-emerald-400/70 bg-emerald-950/70 text-emerald-200'
+      : proReadiness.status === 'HOLD — NEWS PAUSE' || proReadiness.status === 'HOLD — SPIKE SHIELD'
+        ? 'border-red-500/70 bg-red-950/75 text-red-200'
+        : proReadiness.status === 'SCANNING'
+          ? 'border-cyan-500/45 bg-cyan-950/45 text-cyan-200'
+          : 'border-amber-500/60 bg-amber-950/60 text-amber-200';
+
   const scoreBarColor =
-    perceptron.score >= config.confidenceThreshold
+    perceptron.score >= activeConfig.confidenceThreshold
       ? perceptron.direction === 'DOWN'
         ? 'bg-red-400'
         : 'bg-emerald-400'
@@ -133,7 +187,7 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
     <div
       data-testid="ai-pro-filters-panel"
       dir={lang === 'ur' ? 'rtl' : 'ltr'}
-      className={`cyber-panel cyber-hud rounded-[4px] border-t border-cyan-500/25 text-[11px] ${
+      className={`cyber-panel cyber-hud rounded-[4px] border-t border-cyan-500/30 text-[11px] ${
         lang === 'ur' ? 'urdu-text' : ''
       }`}
     >
@@ -151,18 +205,47 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
             AI Pro Filters (Signal Intelligence)
           </span>
 
+          {/* Auto-Pro active badge */}
+          <span
+            data-testid="ai-pro-mode-badge"
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[11px] font-bold whitespace-nowrap ${
+              proReadiness.autoModeActive
+                ? 'border-cyan-400/60 bg-cyan-950/60 text-cyan-200'
+                : 'border-slate-600 bg-slate-900/70 text-slate-300'
+            }`}
+          >
+            <Sparkles className="w-3 h-3 shrink-0" />
+            {proReadiness.autoModeActive ? 'AUTO-PRO' : 'CUSTOM'}
+          </span>
+
+          {/* A+ Readiness Badge */}
+          <span
+            data-testid="ai-pro-readiness-badge"
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[11px] font-bold whitespace-nowrap ${readinessToneClass}`}
+          >
+            {proReadiness.status === 'A+ TRADE READY' && (
+              <CheckCircle2 className="w-3 h-3 shrink-0" />
+            )}
+            {proReadiness.status}
+          </span>
+
+          {/* Timeframe → Trade duration match */}
+          <span className="px-1.5 py-0.5 rounded-[3px] border border-slate-700/80 bg-slate-900/65 text-slate-200 font-mono text-[11px] font-semibold whitespace-nowrap">
+            {proReadiness.timeframeMatchLabel}
+          </span>
+
           {/* Perceptron Confidence Compact Badge */}
-          {config.perceptronEnabled && (
+          {activeConfig.perceptronEnabled && (
             <span
               data-testid="ai-pro-confidence-badge"
               className={`px-1.5 py-0.5 rounded-[3px] border font-mono text-[11px] font-bold tabular-nums whitespace-nowrap ${statusToneClass}`}
             >
-              {perceptron.score}% · {perceptron.displayStatus}
+              {perceptron.score}% · {proReadiness.alignedCount}/{proReadiness.totalCount} TF
             </span>
           )}
 
           {/* Volatility Shield Compact Alert */}
-          {config.volatilityShieldEnabled && volatilityShield.active && (
+          {activeConfig.volatilityShieldEnabled && volatilityShield.active && (
             <span
               data-testid="ai-pro-volatility-badge"
               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border border-red-500/65 bg-red-950/75 text-red-200 font-mono text-[11px] font-bold whitespace-nowrap animate-pulse"
@@ -173,7 +256,7 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
           )}
 
           {/* Smart News Pause Compact Badge */}
-          {config.newsPauseEnabled && newsPause.active && (
+          {activeConfig.newsPauseEnabled && newsPause.active && (
             <span
               data-testid="ai-pro-news-pause-badge"
               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border border-amber-400/70 bg-amber-950/75 text-amber-200 font-mono text-[11px] font-bold tabular-nums whitespace-nowrap animate-pulse"
@@ -195,29 +278,156 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
             {open
               ? lang === 'ur'
                 ? 'چھپائیں'
-                : 'Hide Modules'
+                : 'Hide Details'
               : lang === 'ur'
-                ? 'ماڈیولز کھولیں'
-                : 'Configure Modules'}
+                ? 'زونز و تفصیل'
+                : 'Zones & Details'}
           </span>
           {open ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
         </div>
       </button>
 
-      {/* Expandable 4-Module Analytical Panel */}
+      {/* Expandable Auto-Pro Zone & Multi-Timeframe Intelligence Panel */}
       {open && (
         <div className="px-2 sm:px-4 pb-3 pt-2.5 border-t border-slate-800/80 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 bg-[#071117]/80 border border-slate-800/80 rounded-[4px] px-2.5 py-1.5">
-            <span className="font-mono text-cyan-200 font-semibold">
-              {lang === 'ur'
-                ? 'صرف سگنل اور تجزیہ — کوئی آٹو ٹریڈ نہیں'
-                : 'Signal & Analysis Level Only — No Auto-Execution'}
-            </span>
-            <span className="text-slate-400">
-              {lang === 'ur'
-                ? 'تمام موجودہ AB Bot فیچرز اور سٹریٹجیز مکمل محفوظ ہیں'
-                : 'All existing AB Bot strategies & controls remain intact'}
-            </span>
+          {/* Auto-Pro Banner + One-Click Reset */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-cyan-500/30 bg-[#07131a]/90 px-2.5 py-2">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] font-bold text-cyan-200">
+                <span>
+                  {lang === 'ur'
+                    ? proReadiness.actionHeadlineUr
+                    : proReadiness.actionHeadlineEn}
+                </span>
+                <span className="text-slate-400 font-semibold">
+                  ({proReadiness.autoModeLabel})
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-300">
+                {proReadiness.blockReasonEn
+                  ? lang === 'ur'
+                    ? proReadiness.blockReasonUr
+                    : proReadiness.blockReasonEn
+                  : lang === 'ur'
+                    ? 'سسٹم خودکار سیٹ ہے — جو ٹائم فریم چنیں گے (5m/10m/15m/1H) اسی کی ٹریڈ دے گا۔ کوئی آٹو ایگزیکیوشن نہیں۔'
+                    : 'Auto-tuned for Forex safety — matches your selected timeframe (5m/10m/15m/1H) automatically. Signal & analysis only.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="ai-pro-auto-btn"
+              onClick={enableAutoPro}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[3px] border font-mono text-[11px] font-bold cursor-pointer transition-colors shrink-0 ${
+                proReadiness.autoModeActive
+                  ? 'border-emerald-400/60 bg-emerald-950/60 text-emerald-200'
+                  : 'border-cyan-400/70 bg-cyan-600/30 text-cyan-100 hover:bg-cyan-500/40'
+              }`}
+            >
+              <Sparkles className="w-3 h-3 shrink-0" />
+              {proReadiness.autoModeActive
+                ? lang === 'ur'
+                  ? 'Auto-Pro فعال ہے'
+                  : 'Auto-Pro Active'
+                : lang === 'ur'
+                  ? 'Auto-Pro آن کریں'
+                  : 'Reset to Auto-Pro'}
+            </button>
+          </div>
+
+          {/* Live Multi-Timeframe Scanner Strip (1m → 5m → 10m → 15m → 1H → 1D → 2D) */}
+          <div
+            data-testid="ai-pro-mtf-strip"
+            className="rounded-[4px] border border-slate-700/70 bg-[#081219]/85 p-2 space-y-1.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+              <span className="font-bold text-slate-200">
+                {lang === 'ur'
+                  ? 'ملٹی ٹائم فریم کینڈل اسکین (1m تا 2D)'
+                  : 'Multi-Timeframe Candle Scan (1m → 2D)'}
+              </span>
+              <span className="text-cyan-200 font-bold tabular-nums">
+                {proReadiness.alignedCount}/{proReadiness.totalCount}{' '}
+                {lang === 'ur' ? 'متفق' : 'Aligned'} · {proReadiness.timeframeMatchLabel}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+              {proReadiness.timeframeStrip.map((item) => {
+                const cls =
+                  item.bias === 'UP'
+                    ? 'border-emerald-500/50 bg-emerald-950/45 text-emerald-200'
+                    : item.bias === 'DOWN'
+                      ? 'border-red-500/50 bg-red-950/45 text-red-200'
+                      : 'border-slate-700/70 bg-slate-900/60 text-slate-400';
+                return (
+                  <div
+                    key={item.label}
+                    className={`rounded-[3px] border px-1.5 py-1 text-center font-mono ${cls} ${
+                      item.aligned ? 'ring-1 ring-white/40' : ''
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold">{item.label}</div>
+                    <div className="text-[11px] font-semibold">
+                      {item.bias === 'UP' ? '▲ UP' : item.bias === 'DOWN' ? '▼ DN' : '—'}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Exact Zone Map (Demand / Supply / PDH / PDL / Current Zone) */}
+          <div
+            data-testid="ai-pro-zone-map"
+            className="rounded-[4px] border border-sky-500/30 bg-[#08131d]/85 p-2 space-y-1.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+              <span className="inline-flex items-center gap-1.5 font-bold text-sky-200">
+                <Crosshair className="w-3.5 h-3.5 shrink-0" />
+                {lang === 'ur' ? 'اہم زون میپ (یہاں سے مارکیٹ مڑ سکتی ہے)' : 'Exact Zone Map (Demand · Supply · Liquidity)'}
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded-[3px] border text-[11px] font-bold ${
+                  proReadiness.marketZone === 'DISCOUNT'
+                    ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200'
+                    : proReadiness.marketZone === 'PREMIUM'
+                      ? 'border-red-500/50 bg-red-950/50 text-red-200'
+                      : 'border-slate-600 bg-slate-900/60 text-slate-200'
+                }`}
+              >
+                {proReadiness.marketZone}
+                {proReadiness.sweep !== 'NONE' ? ` · ${proReadiness.sweep}` : ''}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono text-[11px]">
+              <div className="rounded-[3px] border border-emerald-500/30 bg-emerald-950/30 px-2 py-1">
+                <div className="text-emerald-300 font-semibold">Demand / Buy Zone</div>
+                <div className="text-white font-bold tabular-nums">
+                  {proReadiness.nearestDemandPrice
+                    ? formatPrice(proReadiness.nearestDemandPrice, decimals)
+                    : '—'}
+                </div>
+              </div>
+              <div className="rounded-[3px] border border-red-500/30 bg-red-950/30 px-2 py-1">
+                <div className="text-red-300 font-semibold">Supply / Sell Zone</div>
+                <div className="text-white font-bold tabular-nums">
+                  {proReadiness.nearestSupplyPrice
+                    ? formatPrice(proReadiness.nearestSupplyPrice, decimals)
+                    : '—'}
+                </div>
+              </div>
+              <div className="rounded-[3px] border border-slate-700/70 bg-slate-900/50 px-2 py-1">
+                <div className="text-slate-400 font-semibold">PDH (Prev Day High)</div>
+                <div className="text-slate-100 font-bold tabular-nums">
+                  {proReadiness.pdh ? formatPrice(proReadiness.pdh, decimals) : '—'}
+                </div>
+              </div>
+              <div className="rounded-[3px] border border-slate-700/70 bg-slate-900/50 px-2 py-1">
+                <div className="text-slate-400 font-semibold">PDL (Prev Day Low)</div>
+                <div className="text-slate-100 font-bold tabular-nums">
+                  {proReadiness.pdl ? formatPrice(proReadiness.pdl, decimals) : '—'}
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
@@ -243,8 +453,8 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                   </p>
                 </div>
                 <ToggleSwitch
-                  checked={config.perceptronEnabled}
-                  onChange={() => updateConfig({ perceptronEnabled: !config.perceptronEnabled })}
+                  checked={activeConfig.perceptronEnabled}
+                  onChange={() => updateConfig({ perceptronEnabled: !activeConfig.perceptronEnabled })}
                   label="Toggle Perceptron Confidence Score"
                   testId="toggle-perceptron"
                 />
@@ -268,9 +478,9 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                   />
                   <div
                     aria-hidden="true"
-                    title={`Threshold: ${config.confidenceThreshold}%`}
+                    title={`Threshold: ${activeConfig.confidenceThreshold}%`}
                     className="absolute top-0 bottom-0 w-[2px] bg-white/85"
-                    style={{ left: `${config.confidenceThreshold}%` }}
+                    style={{ left: `${activeConfig.confidenceThreshold}%` }}
                   />
                 </div>
 
@@ -281,7 +491,7 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                     className="text-[11px] text-slate-300 font-mono whitespace-nowrap shrink-0"
                   >
                     {lang === 'ur' ? 'کم از کم حد:' : 'Min Threshold:'}{' '}
-                    <strong className="text-cyan-200 tabular-nums">{config.confidenceThreshold}%</strong>
+                    <strong className="text-cyan-200 tabular-nums">{activeConfig.confidenceThreshold}%</strong>
                   </label>
                   <input
                     id="ai-pro-threshold-slider"
@@ -290,7 +500,7 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                     min={50}
                     max={95}
                     step={1}
-                    value={config.confidenceThreshold}
+                    value={activeConfig.confidenceThreshold}
                     onChange={(e) =>
                       updateConfig({ confidenceThreshold: Number(e.target.value) })
                     }
@@ -347,16 +557,16 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                   </p>
                 </div>
                 <ToggleSwitch
-                  checked={config.recoveryZonesEnabled}
+                  checked={activeConfig.recoveryZonesEnabled}
                   onChange={() =>
-                    updateConfig({ recoveryZonesEnabled: !config.recoveryZonesEnabled })
+                    updateConfig({ recoveryZonesEnabled: !activeConfig.recoveryZonesEnabled })
                   }
                   label="Toggle Smart Recovery Zones"
                   testId="toggle-recovery-zones"
                 />
               </div>
 
-              {!config.recoveryZonesEnabled ? (
+              {!activeConfig.recoveryZonesEnabled ? (
                 <div className="text-[11px] text-slate-400 rounded-[3px] border border-slate-800 bg-slate-950/50 px-2.5 py-2">
                   {lang === 'ur'
                     ? 'یہ ماڈیول بند ہے — آن کرنے پر تجزیاتی ریکوری زون لیول نظر آئیں گے۔'
@@ -410,7 +620,7 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
             <div
               data-testid="ai-pro-module-volatility"
               className={`rounded-[4px] border p-2.5 space-y-2 ${
-                config.volatilityShieldEnabled && volatilityShield.active
+                activeConfig.volatilityShieldEnabled && volatilityShield.active
                   ? 'border-red-500/60 bg-red-950/35'
                   : 'border-cyan-500/25 bg-[#08131a]/85'
               }`}
@@ -418,7 +628,7 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 font-mono text-[11.5px] font-bold text-cyan-200">
-                    {volatilityShield.active && config.volatilityShieldEnabled ? (
+                    {volatilityShield.active && activeConfig.volatilityShieldEnabled ? (
                       <ShieldAlert className="w-3.5 h-3.5 text-red-400 shrink-0" />
                     ) : (
                       <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -436,9 +646,9 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                   </p>
                 </div>
                 <ToggleSwitch
-                  checked={config.volatilityShieldEnabled}
+                  checked={activeConfig.volatilityShieldEnabled}
                   onChange={() =>
-                    updateConfig({ volatilityShieldEnabled: !config.volatilityShieldEnabled })
+                    updateConfig({ volatilityShieldEnabled: !activeConfig.volatilityShieldEnabled })
                   }
                   label="Toggle Volatility Crash Shield"
                   testId="toggle-volatility-shield"
@@ -472,7 +682,7 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
             <div
               data-testid="ai-pro-module-news-pause"
               className={`rounded-[4px] border p-2.5 space-y-2 ${
-                config.newsPauseEnabled && newsPause.active
+                activeConfig.newsPauseEnabled && newsPause.active
                   ? 'border-amber-400/65 bg-amber-950/35'
                   : 'border-cyan-500/25 bg-[#08131a]/85'
               }`}
@@ -493,13 +703,13 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                         ? 'کوٹیکس OTC موڈ — نیوز پاز سے مکمل آزاد'
                         : 'Quotex OTC Mode — independent & unaffected'
                       : lang === 'ur'
-                        ? `ہائی امپیکٹ نیوز سے ±${config.newsPauseWindowMins} منٹ قبل/بعد پاز`
-                        : `Auto-flags ±${config.newsPauseWindowMins}m before/after high-impact news`}
+                        ? `ہائی امپیکٹ نیوز سے ±${activeConfig.newsPauseWindowMins} منٹ قبل/بعد پاز`
+                        : `Auto-flags ±${activeConfig.newsPauseWindowMins}m before/after high-impact news`}
                   </p>
                 </div>
                 <ToggleSwitch
-                  checked={config.newsPauseEnabled}
-                  onChange={() => updateConfig({ newsPauseEnabled: !config.newsPauseEnabled })}
+                  checked={activeConfig.newsPauseEnabled}
+                  onChange={() => updateConfig({ newsPauseEnabled: !activeConfig.newsPauseEnabled })}
                   label="Toggle Smart News Pause Timer"
                   testId="toggle-news-pause"
                 />
@@ -516,7 +726,7 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                       type="button"
                       onClick={() => updateConfig({ newsPauseWindowMins: mins })}
                       className={`px-2 py-0.5 rounded-[3px] border font-mono text-[11px] font-bold cursor-pointer transition-colors ${
-                        config.newsPauseWindowMins === mins
+                        activeConfig.newsPauseWindowMins === mins
                           ? 'border-cyan-400/70 bg-cyan-500/25 text-cyan-100'
                           : 'border-slate-700 bg-slate-900/60 text-slate-400 hover:text-slate-200'
                       }`}

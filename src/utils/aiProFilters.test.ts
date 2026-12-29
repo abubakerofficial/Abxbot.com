@@ -230,3 +230,131 @@ test('evaluateSmartNewsPause triggers NEWS PAUSE inside 5-10m and ignores Quotex
   assert.equal(otcResult.phase, 'OTC_INDEPENDENT');
   assert.equal(otcResult.countdownText, null);
 });
+
+test('resolveAutoProConfig auto-tunes thresholds by asset class and timeframe', async () => {
+  const { resolveAutoProConfig } = await import('./aiProFilters.ts');
+  const gold5m = resolveAutoProConfig({ symbol: 'XAUUSD', timeframe: '5m', isOtcMode: false });
+  assert.equal(gold5m.autoPreset, 'AUTO_PRO');
+  assert.equal(gold5m.confidenceThreshold, 80);
+  assert.equal(gold5m.newsPauseWindowMins, 10);
+
+  const fx15m = resolveAutoProConfig({ symbol: 'EURUSD', timeframe: '15m', isOtcMode: false });
+  assert.equal(fx15m.confidenceThreshold, 75);
+
+  const fx5m = resolveAutoProConfig({ symbol: 'EURUSD', timeframe: '5m', isOtcMode: false });
+  assert.equal(fx5m.confidenceThreshold, 78);
+});
+
+test('evaluateAiProFiltersSuite blocks severe MTF conflict and Premium buy traps while passing A+ setups', async () => {
+  const { evaluateAiProFiltersSuite, DEFAULT_AI_PRO_FILTERS_CONFIG } = await import('./aiProFilters.ts');
+  const nowMs = Date.parse('2026-12-29T12:00:00Z');
+
+  // 1) Counter-trend BUY while 5m, 15m, 1H, 1D, 2D are ALL DOWN -> WAIT — MTF CONFLICT
+  const conflict = evaluateAiProFiltersSuite({
+    config: DEFAULT_AI_PRO_FILTERS_CONFIG,
+    symbol: 'EURUSD',
+    timeframe: '5m',
+    expirySeconds: 300,
+    livePattern: makePatternStub('UP', 90),
+    signal: null,
+    candles: makeNormalCandles(20, 1.08, 0.001),
+    currentPrice: 1.08,
+    nowMs,
+    isOtcMode: false,
+    multiHorizon: {
+      horizons: [
+        { key: '1m', label: '1m', bias: 'UP', changePct: 0.05, high: 1.09, low: 1.07 },
+        { key: '5m', label: '5m', bias: 'DOWN', changePct: -0.1, high: 1.09, low: 1.07 },
+        { key: '15m', label: '15m', bias: 'DOWN', changePct: -0.2, high: 1.09, low: 1.07 },
+        { key: '1h', label: '1H', bias: 'DOWN', changePct: -0.4, high: 1.09, low: 1.07 },
+        { key: '1d', label: '1D', bias: 'DOWN', changePct: -0.8, high: 1.09, low: 1.07 },
+        { key: '2d', label: '2D', bias: 'DOWN', changePct: -1.1, high: 1.09, low: 1.07 },
+      ],
+      alignedCount: 5,
+      dominantDirection: 'DOWN',
+      pdh: 1.09,
+      pdl: 1.07,
+      high2d: 1.095,
+      low2d: 1.065,
+      zone: 'EQUILIBRIUM',
+      sweep: 'NONE',
+      summaryEn: '',
+      summaryUr: '',
+    },
+  });
+  assert.equal(conflict.proReadiness.status, 'WAIT — MTF CONFLICT');
+  assert.equal(conflict.proReadiness.shouldBlockForexEntry, true);
+
+  // 2) Buying right at top of PREMIUM/PDH with no sweep -> WAIT — BAD ZONE
+  const topTrap = evaluateAiProFiltersSuite({
+    config: DEFAULT_AI_PRO_FILTERS_CONFIG,
+    symbol: 'EURUSD',
+    timeframe: '15m',
+    expirySeconds: 900,
+    livePattern: makePatternStub('UP', 90),
+    signal: null,
+    candles: makeNormalCandles(20, 1.088, 0.001),
+    currentPrice: 1.089,
+    nowMs,
+    isOtcMode: false,
+    multiHorizon: {
+      horizons: [
+        { key: '1m', label: '1m', bias: 'UP', changePct: 0.05, high: 1.09, low: 1.07 },
+        { key: '5m', label: '5m', bias: 'UP', changePct: 0.1, high: 1.09, low: 1.07 },
+        { key: '15m', label: '15m', bias: 'UP', changePct: 0.2, high: 1.09, low: 1.07 },
+        { key: '1h', label: '1H', bias: 'UP', changePct: 0.4, high: 1.09, low: 1.07 },
+        { key: '1d', label: '1D', bias: 'UP', changePct: 0.8, high: 1.09, low: 1.07 },
+        { key: '2d', label: '2D', bias: 'UP', changePct: 1.1, high: 1.09, low: 1.07 },
+      ],
+      alignedCount: 6,
+      dominantDirection: 'UP',
+      pdh: 1.09,
+      pdl: 1.07,
+      high2d: 1.095,
+      low2d: 1.065,
+      zone: 'PREMIUM',
+      sweep: 'NONE',
+      summaryEn: '',
+      summaryUr: '',
+    },
+  });
+  assert.equal(topTrap.proReadiness.status, 'WAIT — BAD ZONE');
+  assert.equal(topTrap.proReadiness.shouldBlockForexEntry, true);
+
+  // 3) Clean Discount BUY with aligned MTF -> A+ TRADE READY
+  const ready = evaluateAiProFiltersSuite({
+    config: DEFAULT_AI_PRO_FILTERS_CONFIG,
+    symbol: 'EURUSD',
+    timeframe: '10m',
+    expirySeconds: 600,
+    livePattern: makePatternStub('UP', 92),
+    signal: null,
+    candles: makeNormalCandles(20, 1.074, 0.001),
+    currentPrice: 1.074,
+    nowMs,
+    isOtcMode: false,
+    multiHorizon: {
+      horizons: [
+        { key: '1m', label: '1m', bias: 'UP', changePct: 0.05, high: 1.09, low: 1.07 },
+        { key: '5m', label: '5m', bias: 'UP', changePct: 0.1, high: 1.09, low: 1.07 },
+        { key: '15m', label: '15m', bias: 'UP', changePct: 0.2, high: 1.09, low: 1.07 },
+        { key: '1h', label: '1H', bias: 'UP', changePct: 0.4, high: 1.09, low: 1.07 },
+        { key: '1d', label: '1D', bias: 'UP', changePct: 0.8, high: 1.09, low: 1.07 },
+        { key: '2d', label: '2D', bias: 'UP', changePct: 1.1, high: 1.09, low: 1.07 },
+      ],
+      alignedCount: 6,
+      dominantDirection: 'UP',
+      pdh: 1.09,
+      pdl: 1.07,
+      high2d: 1.095,
+      low2d: 1.065,
+      zone: 'DISCOUNT',
+      sweep: 'BULL_SWEEP',
+      summaryEn: '',
+      summaryUr: '',
+    },
+  });
+  assert.equal(ready.proReadiness.status, 'A+ TRADE READY');
+  assert.equal(ready.proReadiness.shouldBlockForexEntry, false);
+  assert.equal(ready.proReadiness.timeframeMatchLabel, '10m → 10m Trade');
+});

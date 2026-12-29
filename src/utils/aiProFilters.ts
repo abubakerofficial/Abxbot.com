@@ -3,6 +3,8 @@ import type {
   Candle,
   ForexFactoryEvent,
   MarketIntelligenceReport,
+  MultiHorizonReport,
+  Timeframe,
 } from '../types/trading.ts';
 import type { LivePatternReadout } from './patternEngine.ts';
 import { getInstrumentPipSpec } from './forexRiskEngine.ts';
@@ -10,6 +12,7 @@ import { getInstrumentPipSpec } from './forexRiskEngine.ts';
 export const AI_PRO_FILTERS_STORAGE_KEY = 'ab_bot_ai_pro_filters_v1';
 
 export interface AiProFiltersConfig {
+  autoPreset?: 'AUTO_PRO' | 'CUSTOM';
   perceptronEnabled: boolean;
   confidenceThreshold: number; // default 75, clamped 50..95
   recoveryZonesEnabled: boolean;
@@ -19,6 +22,7 @@ export interface AiProFiltersConfig {
 }
 
 export const DEFAULT_AI_PRO_FILTERS_CONFIG: AiProFiltersConfig = {
+  autoPreset: 'AUTO_PRO',
   perceptronEnabled: true,
   confidenceThreshold: 75,
   recoveryZonesEnabled: true,
@@ -27,12 +31,55 @@ export const DEFAULT_AI_PRO_FILTERS_CONFIG: AiProFiltersConfig = {
   newsPauseWindowMins: 10,
 };
 
+/**
+ * Automatically chooses optimal pro-trader filter thresholds per asset class & timeframe
+ * so users never have to tune sliders manually.
+ */
+export function resolveAutoProConfig(input: {
+  symbol?: string;
+  timeframe?: Timeframe;
+  isOtcMode?: boolean;
+}): AiProFiltersConfig {
+  const sym = (input.symbol || '').toUpperCase();
+  const tf = input.timeframe ?? '5m';
+  const isVolatile =
+    sym.includes('XAU') ||
+    sym.includes('PAXG') ||
+    sym.includes('BTC') ||
+    sym.includes('ETH') ||
+    sym.includes('XAG');
+  const isFastScalp = tf === '1m' || tf === '2m' || tf === '5m';
+  const isSwing = tf === '1h' || tf === '2h' || tf === '4h' || tf === '1d';
+
+  let confidenceThreshold = 75;
+  if (input.isOtcMode) {
+    confidenceThreshold = 72;
+  } else if (isVolatile && isFastScalp) {
+    confidenceThreshold = 80;
+  } else if (isVolatile || isFastScalp) {
+    confidenceThreshold = 78;
+  } else if (isSwing) {
+    confidenceThreshold = 75;
+  }
+
+  return {
+    autoPreset: 'AUTO_PRO',
+    perceptronEnabled: true,
+    confidenceThreshold,
+    recoveryZonesEnabled: true,
+    volatilityShieldEnabled: true,
+    newsPauseEnabled: true,
+    newsPauseWindowMins: 10,
+  };
+}
+
 export function clampAiProFiltersConfig(
   raw: Partial<AiProFiltersConfig> | null | undefined
 ): AiProFiltersConfig {
   const threshold = Number(raw?.confidenceThreshold);
   const pauseMins = Number(raw?.newsPauseWindowMins);
   return {
+    autoPreset: raw?.autoPreset === 'CUSTOM' ? 'CUSTOM' : 'AUTO_PRO',
     perceptronEnabled:
       typeof raw?.perceptronEnabled === 'boolean'
         ? raw.perceptronEnabled
@@ -150,18 +197,61 @@ export interface SmartNewsPauseResult {
   adviceUr: string;
 }
 
+export interface ProReadinessTimeframeItem {
+  label: '1m' | '5m' | '10m' | '15m' | '1H' | '1D' | '2D';
+  bias: 'UP' | 'DOWN' | 'RANGE';
+  aligned: boolean;
+  opposes: boolean;
+}
+
+export type ProReadinessStatus =
+  | 'A+ TRADE READY'
+  | 'HOLD — NEWS PAUSE'
+  | 'HOLD — SPIKE SHIELD'
+  | 'WAIT — MTF CONFLICT'
+  | 'WAIT — BAD ZONE'
+  | 'WAIT — LOW CONFIDENCE'
+  | 'SCANNING';
+
+export interface ProReadinessReport {
+  status: ProReadinessStatus;
+  autoModeActive: boolean;
+  autoModeLabel: string;
+  timeframeMatchLabel: string;
+  shouldBlockForexEntry: boolean;
+  direction: 'UP' | 'DOWN' | 'NONE';
+  timeframeStrip: ProReadinessTimeframeItem[];
+  alignedCount: number;
+  opposingCount: number;
+  totalCount: number;
+  zoneStatus: 'STRONG_DEMAND' | 'STRONG_SUPPLY' | 'TRAP_PREMIUM' | 'TRAP_DISCOUNT' | 'NEUTRAL';
+  marketZone: 'DISCOUNT' | 'EQUILIBRIUM' | 'PREMIUM' | 'UNKNOWN';
+  sweep: 'BULL_SWEEP' | 'BEAR_SWEEP' | 'NONE';
+  nearestDemandPrice: number | null;
+  nearestSupplyPrice: number | null;
+  pdh: number | null;
+  pdl: number | null;
+  blockReasonEn: string | null;
+  blockReasonUr: string | null;
+  actionHeadlineEn: string;
+  actionHeadlineUr: string;
+}
+
 export interface AiProFiltersEvaluation {
   config: AiProFiltersConfig;
   perceptron: PerceptronConfidenceResult;
   recoveryZones: SmartRecoveryZonesResult;
   volatilityShield: VolatilityShieldResult;
   newsPause: SmartNewsPauseResult;
+  proReadiness: ProReadinessReport;
   anySafetyPauseActive: boolean;
 }
 
 export interface EvaluateAiProFiltersInput {
   config: AiProFiltersConfig;
   symbol?: string;
+  timeframe?: Timeframe;
+  expirySeconds?: number;
   livePattern: LivePatternReadout | null;
   signal: AISignal | null;
   candles?: Candle[];
@@ -169,6 +259,7 @@ export interface EvaluateAiProFiltersInput {
   nowMs: number;
   isOtcMode: boolean;
   marketIntelligence?: MarketIntelligenceReport | null;
+  multiHorizon?: MultiHorizonReport | null;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -808,10 +899,387 @@ export function evaluateSmartNewsPause(input: {
   };
 }
 
+function formatTfMatchLabel(timeframe?: Timeframe, expirySeconds?: number): string {
+  const tf = timeframe ?? '5m';
+  const tfText = tf === '1h' ? '1H' : tf === '2h' ? '2H' : tf === '4h' ? '4H' : tf === '1d' ? '1D' : tf;
+  if (!expirySeconds || !Number.isFinite(expirySeconds) || expirySeconds <= 0) {
+    return `${tfText} → ${tfText} Trade`;
+  }
+  const dur =
+    expirySeconds >= 86400
+      ? `${Math.round(expirySeconds / 86400)}D`
+      : expirySeconds >= 3600
+        ? `${Math.round(expirySeconds / 3600)}H`
+        : expirySeconds >= 60
+          ? `${Math.round(expirySeconds / 60)}m`
+          : `${Math.round(expirySeconds)}s`;
+  return `${tfText} → ${dur} Trade`;
+}
+
+function getHorizonBias(
+  mh: MultiHorizonReport | null | undefined,
+  key: '1m' | '5m' | '15m' | '1h' | '1d' | '2d'
+): 'UP' | 'DOWN' | 'RANGE' {
+  const found = mh?.horizons?.find((h) => h.key === key);
+  if (found) return found.bias;
+  const badgeMap: Record<string, string> = {
+    '1m': '1m',
+    '5m': '5m',
+    '15m': '15m',
+    '1h': '1H',
+    '1d': '1D',
+    '2d': '2D',
+  };
+  const badge = mh?.mtfBadges?.find((b) => b.label === badgeMap[key]);
+  return badge?.bias ?? 'RANGE';
+}
+
+/**
+ * 5) Multi-Timeframe (1m/5m/10m/15m/1H/1D/2D) + Exact Zone Precision Readiness Gate
+ * Automatically protects Forex entries from news whipsaws, spike crashes,
+ * buying into Premium tops / selling into Discount bottoms, and severe MTF conflict.
+ */
+export function evaluateMultiTimeframeZoneReadiness(input: {
+  config: AiProFiltersConfig;
+  activeDir: 'UP' | 'DOWN' | 'SKIP';
+  currentPrice: number;
+  timeframe?: Timeframe;
+  expirySeconds?: number;
+  isOtcMode: boolean;
+  livePattern: LivePatternReadout | null;
+  multiHorizon?: MultiHorizonReport | null;
+  perceptron: PerceptronConfidenceResult;
+  volatilityShield: VolatilityShieldResult;
+  newsPause: SmartNewsPauseResult;
+}): ProReadinessReport {
+  const {
+    config,
+    activeDir,
+    currentPrice,
+    timeframe,
+    expirySeconds,
+    isOtcMode,
+    livePattern,
+    multiHorizon,
+    perceptron,
+    volatilityShield,
+    newsPause,
+  } = input;
+
+  const autoModeActive = config.autoPreset !== 'CUSTOM';
+  const autoModeLabel = autoModeActive
+    ? `AUTO-PRO · ${config.confidenceThreshold}%${isOtcMode ? ' · OTC' : ` · ±${config.newsPauseWindowMins}m`}`
+    : `CUSTOM · ${config.confidenceThreshold}%`;
+  const timeframeMatchLabel = formatTfMatchLabel(timeframe, expirySeconds);
+
+  const b1m = getHorizonBias(multiHorizon, '1m');
+  const b5m = getHorizonBias(multiHorizon, '5m');
+  const b15m = getHorizonBias(multiHorizon, '15m');
+  // 10m blends 5m + 15m (agrees when aligned, otherwise leans 5m execution flow)
+  const b10m: 'UP' | 'DOWN' | 'RANGE' =
+    b5m === b15m ? b5m : b5m !== 'RANGE' && b15m === 'RANGE' ? b5m : b15m !== 'RANGE' && b5m === 'RANGE' ? b15m : 'RANGE';
+  const b1h = getHorizonBias(multiHorizon, '1h');
+  const b1d = getHorizonBias(multiHorizon, '1d');
+  const b2d = getHorizonBias(multiHorizon, '2d');
+
+  const dir: 'UP' | 'DOWN' | 'NONE' =
+    activeDir === 'UP' || activeDir === 'DOWN' ? activeDir : 'NONE';
+
+  const makeItem = (
+    label: ProReadinessTimeframeItem['label'],
+    bias: 'UP' | 'DOWN' | 'RANGE'
+  ): ProReadinessTimeframeItem => ({
+    label,
+    bias,
+    aligned: dir !== 'NONE' && bias === dir,
+    opposes: dir !== 'NONE' && bias !== 'RANGE' && bias !== dir,
+  });
+
+  const timeframeStrip: ProReadinessTimeframeItem[] = [
+    makeItem('1m', b1m),
+    makeItem('5m', b5m),
+    makeItem('10m', b10m),
+    makeItem('15m', b15m),
+    makeItem('1H', b1h),
+    makeItem('1D', b1d),
+    makeItem('2D', b2d),
+  ];
+
+  const alignedCount = timeframeStrip.filter((t) => t.aligned).length;
+  const opposingCount = timeframeStrip.filter((t) => t.opposes).length;
+  const totalCount = timeframeStrip.length;
+
+  const nearestDemandPrice =
+    livePattern?.samSeiden?.bestDemand?.proximalLine ??
+    livePattern?.ictSuite?.slr?.support ??
+    (multiHorizon?.pdl && multiHorizon.pdl > 0 ? multiHorizon.pdl : null);
+  const nearestSupplyPrice =
+    livePattern?.samSeiden?.bestSupply?.proximalLine ??
+    livePattern?.ictSuite?.slr?.resistance ??
+    (multiHorizon?.pdh && multiHorizon.pdh > 0 ? multiHorizon.pdh : null);
+
+  const pdh = multiHorizon?.pdh && multiHorizon.pdh > 0 ? multiHorizon.pdh : null;
+  const pdl = multiHorizon?.pdl && multiHorizon.pdl > 0 ? multiHorizon.pdl : null;
+  const marketZone: ProReadinessReport['marketZone'] =
+    multiHorizon?.zone ?? livePattern?.ictSuite?.slr?.zoneTag ?? 'UNKNOWN';
+  const sweep = multiHorizon?.sweep ?? 'NONE';
+
+  // Zone trap detection: avoid chasing buys at the very top of Premium or sells at the very bottom of Discount
+  let zoneStatus: ProReadinessReport['zoneStatus'] = 'NEUTRAL';
+  const daySpan = pdh && pdl && pdh > pdl ? pdh - pdl : 0;
+  const dayPos =
+    daySpan > 0 && currentPrice > 0 ? (currentPrice - pdl!) / daySpan : null;
+
+  const hasActiveDemand =
+    livePattern?.samSeiden?.activeZone?.type === 'DEMAND' || sweep === 'BULL_SWEEP';
+  const hasActiveSupply =
+    livePattern?.samSeiden?.activeZone?.type === 'SUPPLY' || sweep === 'BEAR_SWEEP';
+
+  if (dir === 'UP') {
+    if (hasActiveDemand || marketZone === 'DISCOUNT') {
+      zoneStatus = 'STRONG_DEMAND';
+    } else if (marketZone === 'PREMIUM' && dayPos !== null && dayPos >= 0.8) {
+      zoneStatus = 'TRAP_PREMIUM';
+    }
+  } else if (dir === 'DOWN') {
+    if (hasActiveSupply || marketZone === 'PREMIUM') {
+      zoneStatus = 'STRONG_SUPPLY';
+    } else if (marketZone === 'DISCOUNT' && dayPos !== null && dayPos <= 0.2) {
+      zoneStatus = 'TRAP_DISCOUNT';
+    }
+  }
+
+  // Severe MTF conflict: opposing macro (1D or 2D) AND at least 2 intraday TFs (5m/15m/1H)
+  const macroOpposes =
+    dir !== 'NONE' &&
+    ((b1d !== 'RANGE' && b1d !== dir) || (b2d !== 'RANGE' && b2d !== dir));
+  const intradayOpposesCount = [b5m, b15m, b1h].filter(
+    (b) => dir !== 'NONE' && b !== 'RANGE' && b !== dir
+  ).length;
+  const severeMtfConflict = macroOpposes && intradayOpposesCount >= 2;
+
+  const tfLabel = timeframeMatchLabel.split(' → ')[0];
+
+  if (!isOtcMode && config.newsPauseEnabled && newsPause.active) {
+    return {
+      status: 'HOLD — NEWS PAUSE',
+      autoModeActive,
+      autoModeLabel,
+      timeframeMatchLabel,
+      shouldBlockForexEntry: true,
+      direction: dir,
+      timeframeStrip,
+      alignedCount,
+      opposingCount,
+      totalCount,
+      zoneStatus,
+      marketZone,
+      sweep,
+      nearestDemandPrice,
+      nearestSupplyPrice,
+      pdh,
+      pdl,
+      blockReasonEn: `High-impact news pause active (${newsPause.countdownText ?? ''}). Waiting for safe volatility.`,
+      blockReasonUr: `ہائی امپیکٹ نیوز پاز فعال ہے (${newsPause.countdownText ?? ''}) — محفوظ موقع کا انتظار۔`,
+      actionHeadlineEn: 'Paused for High-Impact News',
+      actionHeadlineUr: 'نیوز کی وجہ سے انٹری عارضی طور پر رکی ہوئی ہے',
+    };
+  }
+
+  if (config.volatilityShieldEnabled && volatilityShield.active) {
+    return {
+      status: 'HOLD — SPIKE SHIELD',
+      autoModeActive,
+      autoModeLabel,
+      timeframeMatchLabel,
+      shouldBlockForexEntry: true,
+      direction: dir,
+      timeframeStrip,
+      alignedCount,
+      opposingCount,
+      totalCount,
+      zoneStatus,
+      marketZone,
+      sweep,
+      nearestDemandPrice,
+      nearestSupplyPrice,
+      pdh,
+      pdl,
+      blockReasonEn: `Spike Shield active (${volatilityShield.recentPeakRatio.toFixed(1)}x impulse candle). Avoiding whipsaw loss.`,
+      blockReasonUr: `اسپائک شیلڈ فعال (${volatilityShield.recentPeakRatio.toFixed(1)}x تیز کینڈل) — لاس سے بچنے کے لیے انتظار۔`,
+      actionHeadlineEn: 'Holding — Abnormal Candle Spike',
+      actionHeadlineUr: 'غیر معمولی تیز کینڈل — مستحکم ہونے دیں',
+    };
+  }
+
+  if (dir === 'NONE') {
+    return {
+      status: 'SCANNING',
+      autoModeActive,
+      autoModeLabel,
+      timeframeMatchLabel,
+      shouldBlockForexEntry: false,
+      direction: 'NONE',
+      timeframeStrip,
+      alignedCount,
+      opposingCount,
+      totalCount,
+      zoneStatus,
+      marketZone,
+      sweep,
+      nearestDemandPrice,
+      nearestSupplyPrice,
+      pdh,
+      pdl,
+      blockReasonEn: null,
+      blockReasonUr: null,
+      actionHeadlineEn: `Scanning ${tfLabel} + 1H/1D/2D Zones for clean A+ entry`,
+      actionHeadlineUr: `${tfLabel} اور 1H/1D/2D زونز کی لائیو اسکیننگ جاری ہے`,
+    };
+  }
+
+  if (severeMtfConflict) {
+    return {
+      status: 'WAIT — MTF CONFLICT',
+      autoModeActive,
+      autoModeLabel,
+      timeframeMatchLabel,
+      shouldBlockForexEntry: true,
+      direction: dir,
+      timeframeStrip,
+      alignedCount,
+      opposingCount,
+      totalCount,
+      zoneStatus,
+      marketZone,
+      sweep,
+      nearestDemandPrice,
+      nearestSupplyPrice,
+      pdh,
+      pdl,
+      blockReasonEn: `Blocked counter-trend ${dir === 'UP' ? 'BUY' : 'SELL'}: higher timeframes (${intradayOpposesCount} intraday + 1D/2D) oppose.`,
+      blockReasonUr: `الٹی ${dir === 'UP' ? 'بائے' : 'سیل'} ٹریڈ روک دی گئی: بڑے ٹائم فریم (1H/1D/2D) مخالف سمت میں ہیں۔`,
+      actionHeadlineEn: 'Waiting for Multi-Timeframe Alignment',
+      actionHeadlineUr: 'تمام ٹائم فریمز کے ایک رخ ہونے کا انتظار',
+    };
+  }
+
+  if (zoneStatus === 'TRAP_PREMIUM') {
+    return {
+      status: 'WAIT — BAD ZONE',
+      autoModeActive,
+      autoModeLabel,
+      timeframeMatchLabel,
+      shouldBlockForexEntry: true,
+      direction: dir,
+      timeframeStrip,
+      alignedCount,
+      opposingCount,
+      totalCount,
+      zoneStatus,
+      marketZone,
+      sweep,
+      nearestDemandPrice,
+      nearestSupplyPrice,
+      pdh,
+      pdl,
+      blockReasonEn: 'Avoiding BUY at top of Premium/PDH zone — waiting for Demand pullback.',
+      blockReasonUr: 'پریمیم ٹاپ / PDH پر بائے ٹریپ روک دیا گیا — ڈیمانڈ زون پل بیک کا انتظار۔',
+      actionHeadlineEn: 'Wait for Discount / Demand Zone',
+      actionHeadlineUr: 'ڈسکاؤنٹ / ڈیمانڈ زون کا انتظار کریں',
+    };
+  }
+
+  if (zoneStatus === 'TRAP_DISCOUNT') {
+    return {
+      status: 'WAIT — BAD ZONE',
+      autoModeActive,
+      autoModeLabel,
+      timeframeMatchLabel,
+      shouldBlockForexEntry: true,
+      direction: dir,
+      timeframeStrip,
+      alignedCount,
+      opposingCount,
+      totalCount,
+      zoneStatus,
+      marketZone,
+      sweep,
+      nearestDemandPrice,
+      nearestSupplyPrice,
+      pdh,
+      pdl,
+      blockReasonEn: 'Avoiding SELL at bottom of Discount/PDL zone — waiting for Supply retest.',
+      blockReasonUr: 'ڈسکاؤنٹ باٹم / PDL پر سیل ٹریپ روک دیا گیا — سپلائی زون ریٹیسٹ کا انتظار۔',
+      actionHeadlineEn: 'Wait for Premium / Supply Zone',
+      actionHeadlineUr: 'پریمیم / سپلائی زون کا انتظار کریں',
+    };
+  }
+
+  if (config.perceptronEnabled && !perceptron.meetsThreshold) {
+    return {
+      status: 'WAIT — LOW CONFIDENCE',
+      autoModeActive,
+      autoModeLabel,
+      timeframeMatchLabel,
+      shouldBlockForexEntry: true,
+      direction: dir,
+      timeframeStrip,
+      alignedCount,
+      opposingCount,
+      totalCount,
+      zoneStatus,
+      marketZone,
+      sweep,
+      nearestDemandPrice,
+      nearestSupplyPrice,
+      pdh,
+      pdl,
+      blockReasonEn: `Perceptron score ${perceptron.score}% is below ${config.confidenceThreshold}% Auto-Pro gate.`,
+      blockReasonUr: `Perceptron اسکور ${perceptron.score}% ہے (کم از کم حد ${config.confidenceThreshold}%)۔`,
+      actionHeadlineEn: `WAIT / LOW CONFIDENCE (${perceptron.score}%)`,
+      actionHeadlineUr: `انتظار / کم اعتماد (${perceptron.score}%)`,
+    };
+  }
+
+  return {
+    status: 'A+ TRADE READY',
+    autoModeActive,
+    autoModeLabel,
+    timeframeMatchLabel,
+    shouldBlockForexEntry: false,
+    direction: dir,
+    timeframeStrip,
+    alignedCount,
+    opposingCount,
+    totalCount,
+    zoneStatus,
+    marketZone,
+    sweep,
+    nearestDemandPrice,
+    nearestSupplyPrice,
+    pdh,
+    pdl,
+    blockReasonEn: null,
+    blockReasonUr: null,
+    actionHeadlineEn: `${dir === 'UP' ? 'BUY (LONG)' : 'SELL (SHORT)'} ${timeframeMatchLabel} · ${perceptron.score}% · ${alignedCount}/${totalCount} TFs`,
+    actionHeadlineUr: `${dir === 'UP' ? 'بائے (لانگ)' : 'سیل (شارٹ)'} ${timeframeMatchLabel} · ${perceptron.score}% · ${alignedCount}/${totalCount} ٹائم فریم`,
+  };
+}
+
 export function evaluateAiProFiltersSuite(
   input: EvaluateAiProFiltersInput
 ): AiProFiltersEvaluation {
-  const config = clampAiProFiltersConfig(input.config);
+  const clamped = clampAiProFiltersConfig(input.config);
+  const config =
+    clamped.autoPreset === 'CUSTOM'
+      ? clamped
+      : resolveAutoProConfig({
+          symbol: input.symbol,
+          timeframe: input.timeframe,
+          isOtcMode: input.isOtcMode,
+        });
+
   const perceptron = computePerceptronConfidence({
     livePattern: input.livePattern,
     signal: input.signal,
@@ -851,9 +1319,24 @@ export function evaluateAiProFiltersSuite(
     marketIntelligence: input.marketIntelligence,
   });
 
+  const proReadiness = evaluateMultiTimeframeZoneReadiness({
+    config,
+    activeDir,
+    currentPrice: input.currentPrice,
+    timeframe: input.timeframe,
+    expirySeconds: input.expirySeconds,
+    isOtcMode: input.isOtcMode,
+    livePattern: input.livePattern,
+    multiHorizon: input.multiHorizon,
+    perceptron,
+    volatilityShield,
+    newsPause,
+  });
+
   const anySafetyPauseActive =
     (config.volatilityShieldEnabled && volatilityShield.active) ||
-    (config.newsPauseEnabled && newsPause.active);
+    (config.newsPauseEnabled && newsPause.active) ||
+    proReadiness.shouldBlockForexEntry;
 
   return {
     config,
@@ -861,6 +1344,7 @@ export function evaluateAiProFiltersSuite(
     recoveryZones,
     volatilityShield,
     newsPause,
+    proReadiness,
     anySafetyPauseActive,
   };
 }

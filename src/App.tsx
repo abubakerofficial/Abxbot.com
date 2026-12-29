@@ -113,6 +113,10 @@ import {
   resolveInitialPcWindowMode,
 } from './utils/mobileLayout';
 import { analyzeMultiHorizons } from './utils/multiHorizonBrain';
+import {
+  evaluateAiProFiltersSuite,
+  loadAiProFiltersConfig,
+} from './utils/aiProFilters';
 import { parseSafeJsonText } from './utils/imagePrep';
 import {
   alignCandlesToBrokerSpot,
@@ -801,6 +805,8 @@ export default function App() {
     () => analyzeMultiHorizons(effectiveMtfBundle, candles, effectiveCurrentPrice),
     [effectiveMtfBundle, candles, effectiveCurrentPrice]
   );
+  const multiHorizonRef = useRef<typeof multiHorizonSnapshot>(multiHorizonSnapshot);
+  multiHorizonRef.current = multiHorizonSnapshot;
   const localMtfMatrix = useMemo(
     () => (effectiveMtfBundle ? analyzeMultiTimeframeMatrix(effectiveMtfBundle) : null),
     [effectiveMtfBundle]
@@ -838,6 +844,8 @@ export default function App() {
 
   const isStrictOtcActive = marketFilter === 'otc' || isOtcSymbol(selectedSymbol);
   const effectiveMarketIntelligence = isStrictOtcActive ? null : marketIntelligence;
+  const marketIntelRef = useRef<typeof effectiveMarketIntelligence>(effectiveMarketIntelligence);
+  marketIntelRef.current = effectiveMarketIntelligence;
   const effectiveSpreadGuard = isStrictOtcActive ? null : syncSpreadGuard;
   const effectiveCsmSmt = isStrictOtcActive ? null : syncCsmSmt;
   const effectiveExpirySeconds = forexOnlyMode ? timeframeToSeconds(timeframe) : expirySeconds;
@@ -2044,14 +2052,39 @@ export default function App() {
             snap.tradeCycle.locked &&
             (settledCycleIdsRef.current.has(snap.tradeCycle.locked.id) ||
               snap.tradeCycle.locked.expiresAt <= serverSyncedNow);
-          const nextCycle = incomingRejected
-            ? prevCycle
-            : reconcileActiveTradeCycle(
-                prevCycle,
-                snap.tradeCycle,
-                serverSyncedNow,
-                hasAnyExternalTrade
-              );
+          const incomingAutoProBlocked =
+            !isStrictOtcActive &&
+            forexOnlyMode &&
+            prevCycle.phase === 'WAITING' &&
+            (snap.tradeCycle.phase === 'PRE_ALERT' ||
+              snap.tradeCycle.phase === 'GET_READY' ||
+              snap.tradeCycle.phase === 'LOCKED') &&
+            evaluateAiProFiltersSuite({
+              config: loadAiProFiltersConfig(),
+              symbol: selectedSymbol,
+              timeframe,
+              expirySeconds: effectiveExpirySeconds,
+              livePattern: snap.livePattern ?? livePattern,
+              signal: null,
+              candles:
+                Array.isArray(snap.candles) && snap.candles.length > 0
+                  ? snap.candles
+                  : candlesRef.current,
+              currentPrice: getLatestLivePrice(),
+              nowMs: serverSyncedNow,
+              isOtcMode: false,
+              marketIntelligence: snap.marketIntelligence ?? marketIntelRef.current,
+              multiHorizon: multiHorizonRef.current,
+            }).proReadiness.shouldBlockForexEntry;
+          const nextCycle =
+            incomingRejected || incomingAutoProBlocked
+              ? prevCycle
+              : reconcileActiveTradeCycle(
+                  prevCycle,
+                  snap.tradeCycle,
+                  serverSyncedNow,
+                  hasAnyExternalTrade
+                );
           setTradeCycle(nextCycle);
 
           if (!snapIsOpen || !snapFeedQuality.tradable) {
@@ -3929,6 +3962,30 @@ export default function App() {
     if (!activeFeedQuality.tradable) return;
     const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
     const hasAnyExternalTrade = Boolean(anyActiveUserTrade);
+    const localAutoProBlocked =
+      !isStrictOtcActive &&
+      forexOnlyMode &&
+      tradeCycle.phase === 'WAITING' &&
+      livePattern &&
+      (livePattern.direction === 'UP' || livePattern.direction === 'DOWN') &&
+      evaluateAiProFiltersSuite({
+        config: loadAiProFiltersConfig(),
+        symbol: asset.symbol,
+        timeframe,
+        expirySeconds: effectiveExpirySeconds,
+        livePattern,
+        signal: null,
+        candles,
+        currentPrice: getLatestLivePrice(),
+        nowMs,
+        isOtcMode: false,
+        marketIntelligence: effectiveMarketIntelligence,
+        multiHorizon: multiHorizonSnapshot,
+      }).proReadiness.shouldBlockForexEntry;
+    const gatedPattern =
+      localAutoProBlocked && livePattern
+        ? { ...livePattern, direction: 'SKIP' as const }
+        : livePattern;
     const result = advanceTradeCycle({
       state: tradeCycle,
       asset: asset.displayName,
@@ -3936,7 +3993,7 @@ export default function App() {
       mode: forexOnlyMode ? 'forex' : 'binary',
       currentPrice: getLatestLivePrice(),
       latestCandleTime,
-      livePattern,
+      livePattern: gatedPattern,
       nowMs,
       hasExternalActiveTrade: hasAnyExternalTrade,
     });
