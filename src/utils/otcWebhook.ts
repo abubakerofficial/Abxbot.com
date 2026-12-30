@@ -38,11 +38,18 @@ export interface OtcWebhookDispatchResult {
   ok: boolean;
   status: OtcWebhookLogStatus;
   httpStatus?: number;
+  message?: string;
   error?: string;
 }
 
 export const OTC_WEBHOOK_STORAGE_KEY = 'ab_bot_otc_webhook_v1';
 export const OTC_WEBHOOK_LOGS_STORAGE_KEY = 'ab_bot_otc_webhook_logs_v1';
+export const DEFAULT_OTC_WEBHOOK_URL = '/api/otc_trade';
+export const LEGACY_TS_OTC_WEBHOOK_URL = '/api/otc-trade';
+const BUILTIN_OTC_ENDPOINTS = new Set<string>([
+  DEFAULT_OTC_WEBHOOK_URL,
+  LEGACY_TS_OTC_WEBHOOK_URL,
+]);
 export const OTC_WEBHOOK_DURATIONS: readonly OtcWebhookDuration[] = [
   '5s',
   '10s',
@@ -55,7 +62,7 @@ export const OTC_WEBHOOK_MAX_LOGS = 5;
 
 export const DEFAULT_OTC_WEBHOOK_SETTINGS: OtcWebhookSettings = {
   enabled: false,
-  url: '',
+  url: DEFAULT_OTC_WEBHOOK_URL,
   amount: 1,
   duration: '1m',
 };
@@ -126,6 +133,27 @@ function isIpLiteral(hostname: string): boolean {
   return false;
 }
 
+export function isBuiltinOtcTradeEndpoint(rawUrl: string): boolean {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (BUILTIN_OTC_ENDPOINTS.has(trimmed)) return true;
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        parsed.origin === window.location.origin &&
+        BUILTIN_OTC_ENDPOINTS.has(parsed.pathname) &&
+        !parsed.search &&
+        !parsed.hash
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export function validateWebhookUrl(rawUrl: string): {
   valid: boolean;
   normalized?: string;
@@ -135,14 +163,26 @@ export function validateWebhookUrl(rawUrl: string): {
   if (!trimmed) {
     return { valid: false, error: 'Backend Webhook URL is required.' };
   }
+  if (isBuiltinOtcTradeEndpoint(trimmed)) {
+    const normalizedPath = trimmed.includes(LEGACY_TS_OTC_WEBHOOK_URL)
+      ? LEGACY_TS_OTC_WEBHOOK_URL
+      : DEFAULT_OTC_WEBHOOK_URL;
+    return { valid: true, normalized: normalizedPath };
+  }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { valid: false, error: 'Enter a valid HTTPS URL (e.g. https://your-app.up.railway.app/trade).' };
+    return {
+      valid: false,
+      error: 'Use /api/otc_trade or a valid HTTPS URL (e.g. https://your-app.up.railway.app/trade).',
+    };
   }
   if (parsed.protocol !== 'https:') {
-    return { valid: false, error: 'Only HTTPS webhook URLs are allowed.' };
+    return {
+      valid: false,
+      error: 'Only HTTPS webhook URLs (or built-in /api/otc_trade) are allowed.',
+    };
   }
   if (parsed.username || parsed.password) {
     return { valid: false, error: 'Webhook URL must not contain embedded credentials.' };
@@ -218,9 +258,13 @@ export function loadOtcWebhookSettings(): OtcWebhookSettings {
     const raw = localStorage.getItem(OTC_WEBHOOK_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_OTC_WEBHOOK_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<OtcWebhookSettings>;
+    const savedUrl = typeof parsed.url === 'string' ? parsed.url.trim().slice(0, 300) : '';
     return {
       enabled: Boolean(parsed.enabled === true),
-      url: typeof parsed.url === 'string' ? parsed.url.slice(0, 300) : '',
+      url:
+        !savedUrl || savedUrl === LEGACY_TS_OTC_WEBHOOK_URL
+          ? DEFAULT_OTC_WEBHOOK_URL
+          : savedUrl,
       amount: normalizeWebhookAmount(parsed.amount),
       duration: normalizeWebhookDuration(parsed.duration),
     };
@@ -295,40 +339,60 @@ export async function dispatchOtcWebhook(params: {
   const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 7000);
 
   try {
-    const res = await fetch('/api/otc/webhook-dispatch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        targetUrl: check.normalized,
-        apiKey: params.secretKey?.trim() || undefined,
-        payload: params.payload,
-      }),
-    });
+    const isPing = 'type' in params.payload && params.payload.type === 'PING';
+    const trimmedKey = params.secretKey?.trim() || '';
+
+    const res = BUILTIN_OTC_ENDPOINTS.has(check.normalized)
+      ? await fetch(check.normalized, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(trimmedKey ? { 'x-api-key': trimmedKey } : {}),
+          },
+          signal: controller.signal,
+          body: JSON.stringify(params.payload),
+        })
+      : await fetch('/api/otc/webhook-dispatch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              targetUrl: check.normalized,
+              apiKey: trimmedKey || undefined,
+              payload: params.payload,
+            }),
+          });
+
     const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
-      status?: number;
+      status?: number | string;
+      message?: string;
       error?: string;
     };
-    if (res.ok && data.ok) {
-      const isPing = 'type' in params.payload && params.payload.type === 'PING';
+    const isOk =
+      res.ok &&
+      (data.ok === true ||
+        data.status === 'connected' ||
+        data.status === 'demo_received');
+    if (isOk) {
       return {
         ok: true,
         status: isPing ? 'Sent' : 'Demo Triggered',
-        httpStatus: data.status ?? res.status,
+        httpStatus: typeof data.status === 'number' ? data.status : res.status,
+        message: typeof data.message === 'string' ? data.message : undefined,
       };
     }
     return {
       ok: false,
       status: 'Error',
-      httpStatus: data.status ?? res.status,
-      error: data.error || `Backend returned HTTP ${data.status ?? res.status}`,
+      httpStatus: typeof data.status === 'number' ? data.status : res.status,
+      error: data.error || `Backend returned HTTP ${typeof data.status === 'number' ? data.status : res.status}`,
     };
   } catch (err) {
     const msg =
       err instanceof Error && err.name === 'AbortError'
         ? 'Backend request timed out (server may be asleep).'
-        : 'Could not reach webhook relay.';
+        : 'Could not reach webhook endpoint.';
     return { ok: false, status: 'Error', error: msg };
   } finally {
     clearTimeout(timer);

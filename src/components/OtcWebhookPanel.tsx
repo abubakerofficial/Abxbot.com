@@ -12,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  DEFAULT_OTC_WEBHOOK_URL,
   OTC_WEBHOOK_AMOUNT_PRESETS,
   OTC_WEBHOOK_DURATIONS,
   dispatchOtcWebhook,
@@ -113,9 +114,12 @@ export const OtcWebhookPanel: React.FC<OtcWebhookPanelProps> = ({
         payload: { type: 'PING' },
       });
       if (result.ok) {
+        const msg =
+          result.message ||
+          (result.httpStatus ? `HTTP ${result.httpStatus}` : 'Connected');
         setPingState({
           kind: 'connected',
-          detail: result.httpStatus ? `Connected (HTTP ${result.httpStatus})` : 'Connected',
+          detail: msg,
         });
         onAppendLog({
           id: `ping-${Date.now()}`,
@@ -124,7 +128,7 @@ export const OtcWebhookPanel: React.FC<OtcWebhookPanelProps> = ({
           action: 'PING',
           time: formatShortPktClock(),
           httpStatus: result.httpStatus,
-          detail: 'Connection verified',
+          detail: result.message || 'Connection verified',
         });
       } else {
         const msg = result.error || 'Connection failed.';
@@ -234,20 +238,37 @@ export const OtcWebhookPanel: React.FC<OtcWebhookPanelProps> = ({
           {/* URL & Optional Secret Auth Key */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <label className="block space-y-1">
-              <span className="flex items-center gap-1 text-[10px] font-semibold text-zinc-300">
-                <Link2 className="h-3 w-3 text-red-400" />
-                Backend Webhook URL
+              <span className="flex items-center justify-between gap-2 text-[10px] font-semibold text-zinc-300">
+                <span className="flex items-center gap-1">
+                  <Link2 className="h-3 w-3 text-red-400" />
+                  Backend Webhook URL
+                </span>
+                {settings.url.trim() !== DEFAULT_OTC_WEBHOOK_URL && (
+                  <button
+                    type="button"
+                    onClick={() => handleUrlChange(DEFAULT_OTC_WEBHOOK_URL)}
+                    className="text-[9px] font-mono text-red-300 hover:text-red-200 underline cursor-pointer"
+                  >
+                    Use /api/otc_trade
+                  </button>
+                )}
               </span>
               <input
-                type="url"
+                type="text"
+                inputMode="url"
                 value={settings.url}
                 onChange={(e) => handleUrlChange(e.target.value)}
-                placeholder="https://your-backend.up.railway.app/trade"
+                placeholder="/api/otc_trade"
                 autoComplete="off"
                 spellCheck={false}
                 className="w-full rounded border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:border-red-500/70 focus:outline-none font-mono"
               />
               {urlError && <span className="block text-[9px] text-red-400">{urlError}</span>}
+              {!urlError && settings.url.trim() === DEFAULT_OTC_WEBHOOK_URL && (
+                <span className="block text-[9px] text-emerald-400/85">
+                  Using built-in Vercel Python API ({DEFAULT_OTC_WEBHOOK_URL})
+                </span>
+              )}
             </label>
 
             <label className="block space-y-1">
@@ -342,7 +363,7 @@ export const OtcWebhookPanel: React.FC<OtcWebhookPanelProps> = ({
             {pingState.kind === 'connected' && (
               <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-400">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                Connected {pingState.detail !== 'Connected' ? `(${pingState.detail.replace(/^Connected\s*\(|\)$/g, '')})` : ''}
+                Connected — {pingState.detail}
               </span>
             )}
             {pingState.kind === 'failed' && (

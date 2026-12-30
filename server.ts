@@ -35,6 +35,7 @@ import {
 } from './src/utils/regionFilter.ts';
 import { detectRequestGeo, getHeaderCountryCode } from './src/utils/serverGeo.ts';
 import { getCanonicalSyncSnapshot } from './src/utils/serverSync.ts';
+import { execFile } from 'node:child_process';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { evaluateAnalystCouncil150 } from './src/utils/analystCouncil.ts';
 import { isOtcSymbol } from './src/utils/pairRadar.ts';
@@ -44,6 +45,7 @@ import {
   normalizeWebhookDuration,
   validateWebhookUrl,
 } from './src/utils/otcWebhook.ts';
+import otcTradeHandler from './api/otc-trade.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -118,6 +120,72 @@ async function startServer() {
       recordedAt: typeof body.recordedAt === 'number' ? body.recordedAt : undefined,
     });
     res.json({ ok: true, ...result });
+  });
+
+  app.all('/api/otc-trade', async (req, res) => {
+    await otcTradeHandler(
+      {
+        method: req.method,
+        body: req.body,
+        headers: req.headers as Record<string, string | string[] | undefined>,
+      },
+      res
+    );
+  });
+
+  app.all('/api/otc_trade', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+    const apiKeyHeader = req.headers['x-api-key'];
+    const apiKey = Array.isArray(apiKeyHeader)
+      ? String(apiKeyHeader[0] ?? '')
+      : typeof apiKeyHeader === 'string'
+        ? apiKeyHeader
+        : '';
+    const envelope = JSON.stringify({
+      method: req.method,
+      headers: apiKey ? { 'x-api-key': apiKey } : {},
+      body:
+        req.method === 'POST'
+          ? typeof req.body === 'string'
+            ? req.body
+            : JSON.stringify(req.body ?? {})
+          : '',
+    });
+    const pyScript = [
+      'import importlib.util, json, sys',
+      'spec = importlib.util.spec_from_file_location("otc_trade", sys.argv[1])',
+      'mod = importlib.util.module_from_spec(spec)',
+      'spec.loader.exec_module(mod)',
+      'env = json.loads(sys.stdin.read())',
+      'raw = env.get("body", "").encode("utf-8") if env.get("body") else b""',
+      'code, payload = mod.process_otc_trade_request(env.get("method", "GET"), env.get("headers", {}), raw)',
+      'print(json.dumps({"status": code, "payload": payload}))',
+    ].join('\n');
+    const scriptPath = path.join(__dirname, 'api', 'otc_trade.py');
+    const child = execFile(
+      'python3',
+      ['-c', pyScript, scriptPath],
+      { timeout: 5000, maxBuffer: 64 * 1024, env: process.env },
+      (err, stdout) => {
+        if (err) {
+          res.status(502).json({ ok: false, error: 'Python OTC handler error.' });
+          return;
+        }
+        try {
+          const lines = stdout.trim().split('\n');
+          const result = JSON.parse(lines[lines.length - 1] || '{}') as {
+            status?: number;
+            payload?: unknown;
+          };
+          res.status(typeof result.status === 'number' ? result.status : 502).json(
+            result.payload ?? { ok: false, error: 'Invalid Python response.' }
+          );
+        } catch {
+          res.status(502).json({ ok: false, error: 'Failed to parse Python OTC response.' });
+        }
+      }
+    );
+    child.stdin?.end(envelope);
   });
 
   app.post('/api/otc/webhook-dispatch', async (req, res) => {
