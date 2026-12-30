@@ -204,6 +204,7 @@ export function lockGeminiSignalCycle(
     phase: 'LOCKED',
     asset: signal.asset,
     expirySeconds,
+    mode: state.mode ?? (isOtcAsset ? 'binary' : 'forex'),
     preAlert: null,
     pending: null,
     locked: {
@@ -214,6 +215,7 @@ export function lockGeminiSignalCycle(
       lockedAt: nowMs,
       expirySeconds,
       expiresAt: nowMs + expirySeconds * 1000,
+      mode: state.mode ?? (isOtcAsset ? 'binary' : 'forex'),
       candleTime,
       confidence: signal.confidence,
       patternName: signal.patternDetected,
@@ -1028,15 +1030,44 @@ export function reconcileActiveTradeCycle(
     }
   }
 
-  // Reject ANY incoming LOCKED frame that is already expired or resurrects a recently settled trade
-  if (sameAsset && incoming.phase === 'LOCKED' && incoming.locked) {
-    if (incoming.locked.expiresAt <= nowMs) {
+  // Reject ANY incoming LOCKED frame that is already expired, malformed, half-elapsed (stale server cache!),
+  // or resurrects a recently settled trade so a 1m trade NEVER starts counting down from 30s.
+  if (incoming.phase === 'LOCKED' && incoming.locked) {
+    const incLocked = incoming.locked;
+    const totalDurationMs = incLocked.expirySeconds * 1000;
+    const hasValidDuration =
+      Number.isFinite(incLocked.expirySeconds) &&
+      incLocked.expirySeconds > 0 &&
+      Number.isFinite(incLocked.lockedAt) &&
+      Number.isFinite(incLocked.expiresAt) &&
+      incLocked.expiresAt > incLocked.lockedAt &&
+      Math.abs(incLocked.expiresAt - incLocked.lockedAt - totalDurationMs) <= 2500;
+
+    if (!hasValidDuration || incLocked.expiresAt <= nowMs) {
       return prev.phase === 'LOCKED' ? { ...prev, phase: 'WAITING', locked: null } : prev;
     }
-    if (prev.lastOutcome && prev.lastOutcome.asset === incoming.locked.asset) {
-      const isSameSettled = incoming.locked.id === prev.lastOutcome.id;
+
+    // If this client is NOT already tracking this exact lock, only accept a fresh lock near the start
+    // of its countdown (never jump into a 60s trade with only 30s left!).
+    const isAlreadySameLock =
+      prev.phase === 'LOCKED' && prev.locked?.id === incLocked.id;
+    if (!isAlreadySameLock) {
+      const maxFreshElapsedMs = Math.min(8000, Math.max(2500, Math.round(totalDurationMs * 0.15)));
+      const elapsedMs = nowMs - incLocked.lockedAt;
+      const remainingMs = incLocked.expiresAt - nowMs;
+      if (elapsedMs > maxFreshElapsedMs || remainingMs < totalDurationMs * 0.85) {
+        return prev;
+      }
+      // Also never let an incoming server lock mismatch the user's selected expiry duration
+      if (incLocked.expirySeconds !== prev.expirySeconds && prev.expirySeconds > 0) {
+        return prev;
+      }
+    }
+
+    if (sameAsset && prev.lastOutcome && prev.lastOutcome.asset === incLocked.asset) {
+      const isSameSettled = incLocked.id === prev.lastOutcome.id;
       const lockedTooSoonAfterSettle =
-        incoming.locked.lockedAt <= prev.lastOutcome.settledAt + 4000;
+        incLocked.lockedAt <= prev.lastOutcome.settledAt + 4000;
       const stalePreSettleLock =
         prev.phase === 'NEXT_READY' && nowMs < prev.nextReadyUntil + 8000;
       if (isSameSettled || lockedTooSoonAfterSettle || stalePreSettleLock) {

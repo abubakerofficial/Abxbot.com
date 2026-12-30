@@ -18,6 +18,9 @@ export function startBackgroundTicker(
   let worker: Worker | null = null;
   let blobUrl: string | null = null;
   let fallbackId: number | null = null;
+  let watchdogId: number | null = null;
+  let lastWorkerTickAt = Date.now();
+  const safeIntervalMs = Math.max(180, Math.floor(intervalMs));
 
   if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
     try {
@@ -31,19 +34,31 @@ export function startBackgroundTicker(
       blobUrl = URL.createObjectURL(blob);
       worker = new Worker(blobUrl);
       worker.onmessage = (ev) => {
-        const ts = typeof ev.data === 'number' ? ev.data : Date.now();
+        lastWorkerTickAt = Date.now();
+        const ts = typeof ev.data === 'number' ? ev.data : lastWorkerTickAt;
         onTick(ts);
+      };
+      worker.onerror = () => {
+        lastWorkerTickAt = 0;
       };
     } catch {
       worker = null;
     }
   }
 
-  // Fallback interval only when Blob workers are unavailable/restricted (never double-tick!)
+  // Fallback interval when Blob workers are unavailable/restricted, plus a silent-stall
+  // watchdog when a worker is created without throwing but never delivers messages.
   if (!worker) {
     fallbackId = window.setInterval(() => {
       onTick(Date.now());
-    }, Math.max(180, Math.floor(intervalMs)));
+    }, safeIntervalMs);
+  } else {
+    watchdogId = window.setInterval(() => {
+      const now = Date.now();
+      if (now - lastWorkerTickAt >= Math.max(900, safeIntervalMs * 2)) {
+        onTick(now);
+      }
+    }, Math.max(500, safeIntervalMs));
   }
 
   return {
@@ -67,6 +82,10 @@ export function startBackgroundTicker(
       if (fallbackId !== null) {
         window.clearInterval(fallbackId);
         fallbackId = null;
+      }
+      if (watchdogId !== null) {
+        window.clearInterval(watchdogId);
+        watchdogId = null;
       }
     },
   };

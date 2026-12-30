@@ -1978,12 +1978,22 @@ export default function App() {
 
         lastSyncOkAtRef.current = reqFinishedAt;
         if (snap.serverNowMs > 0) {
-          const rttHalf = Math.max(0, Math.round((reqFinishedAt - reqStartedAt) / 2));
-          const estimatedServerNow = snap.serverNowMs + rttHalf;
-          const rawOffset = estimatedServerNow - reqFinishedAt;
-          // Only apply clock correction if device clock genuinely differs from UTC server by >1.5s; prevents network latency lag
-          serverOffsetMsRef.current = Math.abs(rawOffset) > 1500 ? rawOffset : 0;
-          setNowMs(Date.now() + serverOffsetMsRef.current);
+          const rttMs = Math.max(0, reqFinishedAt - reqStartedAt);
+          if (rttMs <= 4000) {
+            const rttHalf = Math.round(rttMs / 2);
+            const estimatedServerNow = snap.serverNowMs + rttHalf;
+            const rawOffset = estimatedServerNow - reqFinishedAt;
+            // Clamp clock correction to ±15s and ignore tiny <1.5s jitter so a slow network response
+            // can never chop 30s off a running 1m countdown or freeze it at 60s.
+            const clampedOffset = Math.max(-15_000, Math.min(15_000, rawOffset));
+            serverOffsetMsRef.current = Math.abs(rawOffset) > 1500 ? clampedOffset : 0;
+            setNowMs((prev) => {
+              const candidate = Date.now() + serverOffsetMsRef.current;
+              return Math.abs(candidate - prev) > 10_000 && tradeCycleRef.current.phase === 'LOCKED'
+                ? prev
+                : candidate;
+            });
+          }
         }
 
         if (snap.marketStatus) {
@@ -2172,7 +2182,10 @@ export default function App() {
             nextCycle.locked &&
             lastLockedCycleIdRef.current !== nextCycle.locked.id &&
             !settledCycleIdsRef.current.has(nextCycle.locked.id) &&
-            nextCycle.locked.expiresAt > serverSyncedNow
+            nextCycle.locked.expirySeconds > 0 &&
+            nextCycle.locked.expiresAt > serverSyncedNow &&
+            serverSyncedNow - nextCycle.locked.lockedAt <=
+              Math.min(8000, Math.max(2500, Math.round(nextCycle.locked.expirySeconds * 1000 * 0.15)))
           ) {
             lastLockedCycleIdRef.current = nextCycle.locked.id;
             const lockedItem = nextCycle.locked;
@@ -2192,6 +2205,11 @@ export default function App() {
                   lockedItem.takeProfit
                 );
                 const savedLot = forexOnlyMode ? readSavedForexLotSize() : undefined;
+                const safeEntryTime =
+                  Number.isFinite(lockedItem.lockedAt) && lockedItem.lockedAt > 0
+                    ? lockedItem.lockedAt
+                    : serverSyncedNow;
+                const safeExpiryTime = safeEntryTime + lockedItem.expirySeconds * 1000;
                 const autoRecord: TradeRecord = {
                   id: autoId,
                   asset: lockedItem.asset || asset.displayName,
@@ -2201,9 +2219,9 @@ export default function App() {
                   stake: 50,
                   payoutRate: asset.payout,
                   entryPrice: autoEntry,
-                  entryTime: lockedItem.lockedAt || Date.now(),
+                  entryTime: safeEntryTime,
                   expirySeconds: lockedItem.expirySeconds,
-                  expiryTime: lockedItem.expiresAt || Date.now() + lockedItem.expirySeconds * 1000,
+                  expiryTime: safeExpiryTime,
                   outcome: 'ACTIVE',
                   profitLoss: 0,
                   patternName: lockedItem.patternName || 'Price Action Setup',
@@ -3400,6 +3418,34 @@ export default function App() {
 
   // Auto-settle active binary trades on expiry OR Forex BUY/SELL trades with TP1 Break-Even Profit-Lock + TP2 Runner
   useEffect(() => {
+    // Drop any corrupted auto-* ACTIVE trade (invalid/inverted timestamps) so a broken timer never hangs on screen
+    const hasCorruptedAuto = tradesRef.current.some(
+      (tr) =>
+        tr.outcome === 'ACTIVE' &&
+        tr.id.startsWith('auto-') &&
+        (!Number.isFinite(tr.expirySeconds) ||
+          tr.expirySeconds <= 0 ||
+          !Number.isFinite(tr.entryTime) ||
+          !Number.isFinite(tr.expiryTime) ||
+          tr.expiryTime <= tr.entryTime)
+    );
+    if (hasCorruptedAuto) {
+      setTrades((prev) =>
+        prev.filter(
+          (tr) =>
+            !(
+              tr.outcome === 'ACTIVE' &&
+              tr.id.startsWith('auto-') &&
+              (!Number.isFinite(tr.expirySeconds) ||
+                tr.expirySeconds <= 0 ||
+                !Number.isFinite(tr.entryTime) ||
+                !Number.isFinite(tr.expiryTime) ||
+                tr.expiryTime <= tr.entryTime)
+            )
+        )
+      );
+    }
+
     // Guard strictly so switching symbols mid-expiry never settles a trade against another pair's price
     const isSymbolFeedReady =
       loadedFeedRef.current.key.startsWith(`${selectedSymbol}:`) &&
@@ -4140,6 +4186,11 @@ export default function App() {
             lockedItem.takeProfit
           );
           const savedLot = forexOnlyMode ? readSavedForexLotSize() : undefined;
+          const safeEntryTime =
+            Number.isFinite(lockedItem.lockedAt) && lockedItem.lockedAt > 0
+              ? lockedItem.lockedAt
+              : nowMs;
+          const safeExpiryTime = safeEntryTime + lockedItem.expirySeconds * 1000;
           const autoRecord: TradeRecord = {
             id: autoId,
             asset: lockedItem.asset || asset.displayName,
@@ -4149,9 +4200,9 @@ export default function App() {
             stake: 50,
             payoutRate: asset.payout,
             entryPrice: autoEntry,
-            entryTime: lockedItem.lockedAt || Date.now(),
+            entryTime: safeEntryTime,
             expirySeconds: lockedItem.expirySeconds,
-            expiryTime: lockedItem.expiresAt || Date.now() + lockedItem.expirySeconds * 1000,
+            expiryTime: safeExpiryTime,
             outcome: 'ACTIVE',
             profitLoss: 0,
             patternName: lockedItem.patternName || 'Price Action Setup',
@@ -4506,6 +4557,11 @@ export default function App() {
               lockedItem.takeProfit
             );
             const savedLot = forexOnlyMode ? readSavedForexLotSize() : undefined;
+            const safeEntryTime =
+              Number.isFinite(lockedItem.lockedAt) && lockedItem.lockedAt > 0
+                ? lockedItem.lockedAt
+                : Date.now() + serverOffsetMsRef.current;
+            const safeExpiryTime = safeEntryTime + lockedItem.expirySeconds * 1000;
             const autoRecord: TradeRecord = {
               id: autoId,
               asset: lockedItem.asset || asset.displayName,
@@ -4515,9 +4571,9 @@ export default function App() {
               stake: 50,
               payoutRate: asset.payout,
               entryPrice: autoEntry,
-              entryTime: lockedItem.lockedAt || Date.now(),
+              entryTime: safeEntryTime,
               expirySeconds: lockedItem.expirySeconds,
-              expiryTime: lockedItem.expiresAt || Date.now() + lockedItem.expirySeconds * 1000,
+              expiryTime: safeExpiryTime,
               outcome: 'ACTIVE',
               profitLoss: 0,
               patternName: lockedItem.patternName || 'Price Action Setup',

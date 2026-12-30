@@ -2119,16 +2119,12 @@ export function evaluateLivePattern(
 
     const nextCandleForecastEn =
       candleScan && (candleOpposes || candleNeutralUnconfirmed)
-        ? candleScan.reasonEn
-        : primary.nextCandleEn ??
-          candleScan?.reasonEn ??
-          `Candlestick Book (${primary.name}): no high-probability next-${expiryLabel} edge yet (${wrongTradeRiskPct}% loss risk) — wait for clean confirmation.`;
+        ? `WAIT — No confirmed ${expiryLabel} trade yet (do not enter manually): ${candleScan.reasonEn}`
+        : `WAIT — No confirmed ${expiryLabel} trade yet (${wrongTradeRiskPct}% loss risk). Do not enter manually until a trade locks.`;
     const nextCandleForecastUr =
       candleScan && (candleOpposes || candleNeutralUnconfirmed)
-        ? candleScan.reasonUr
-        : primary.nextCandleUr ??
-          candleScan?.reasonUr ??
-          `کینڈل بک نالج (${primary.nameUr}): ابھی اگلی ${expiryLabelUr} کینڈل کی صاف کنفرمیشن نہیں (${wrongTradeRiskPct}% لاس کا خطرہ) — انتظار کریں۔`;
+        ? `انتظار — ابھی ${expiryLabelUr} کی کنفرم ٹریڈ نہیں (خود سے انٹری نہ لیں): ${candleScan.reasonUr}`
+        : `انتظار — ابھی ${expiryLabelUr} کی کنفرم ٹریڈ نہیں (${wrongTradeRiskPct}% لاس کا خطرہ)۔ ٹریڈ لاک ہونے تک خود سے انٹری نہ لیں۔`;
 
     const mtfConflictEn =
       blockedByMtfConflict && mtfMatrix
@@ -2465,18 +2461,20 @@ export function evaluateLivePattern(
       ? candleScan.reasonUr
       : undefined;
 
-  const nextCandleForecastEn =
-    (primary.bias !== 'NEUTRAL' ? primary.nextCandleEn : undefined) ??
-    directionalCandleForecastEn ??
-    (isUp
-      ? `${primary.name}: next ${expiryLabel} candle favors UP continuation with ${confidence}% book confluence.`
-      : `${primary.name}: next ${expiryLabel} candle favors DOWN continuation with ${confidence}% book confluence.`);
-  const nextCandleForecastUr =
-    (primary.bias !== 'NEUTRAL' ? primary.nextCandleUr : undefined) ??
-    directionalCandleForecastUr ??
-    (isUp
-      ? `${primary.nameUr}: اگلی ${expiryLabelUr} کینڈل اوپر (UP) جانے کے مضبوط بک آثار (${confidence}%)۔`
-      : `${primary.nameUr}: اگلی ${expiryLabelUr} کینڈل نیچے (DOWN) جانے کے مضبوط بک آثار (${confidence}%)۔`);
+  const nextCandleForecastEn = !isConfirmed
+    ? `WAIT — ${primary.name} is still forming (${confidence}%, not confirmed yet). Do not enter manually until trade locks.`
+    : (primary.bias !== 'NEUTRAL' ? primary.nextCandleEn : undefined) ??
+      directionalCandleForecastEn ??
+      (isUp
+        ? `${primary.name}: next ${expiryLabel} candle favors UP continuation with ${confidence}% book confluence.`
+        : `${primary.name}: next ${expiryLabel} candle favors DOWN continuation with ${confidence}% book confluence.`);
+  const nextCandleForecastUr = !isConfirmed
+    ? `انتظار — ${primary.nameUr} ابھی کنفرم نہیں ہوا (${confidence}%)۔ ٹریڈ لاک ہونے تک خود سے انٹری نہ لیں۔`
+    : (primary.bias !== 'NEUTRAL' ? primary.nextCandleUr : undefined) ??
+      directionalCandleForecastUr ??
+      (isUp
+        ? `${primary.nameUr}: اگلی ${expiryLabelUr} کینڈل اوپر (UP) جانے کے مضبوط بک آثار (${confidence}%)۔`
+        : `${primary.nameUr}: اگلی ${expiryLabelUr} کینڈل نیچے (DOWN) جانے کے مضبوط بک آثار (${confidence}%)۔`);
 
   // Smart Capped Risk Management (trimmed outlier-free ATR + realistic per-TF TP1 % cap — NEVER freak-wick fantasy targets!)
   const entryPrice = technical.currentPrice;

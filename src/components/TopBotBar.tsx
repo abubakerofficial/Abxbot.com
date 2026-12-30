@@ -567,12 +567,25 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
     typeof activeWrongRiskPct === 'number' &&
     (activeVerdictStatus === 'WRONG_TRADE' ||
       (signal && !scanError && signal.signal === 'SKIP' && activeWrongRiskPct >= 60));
-  const activeNextCandleUr =
-    (signal && !scanError ? signal.nextCandleForecastUr : undefined) ??
-    livePattern?.nextCandleForecastUr;
-  const activeNextCandleEn =
-    (signal && !scanError ? signal.nextCandleForecastEn : undefined) ??
-    livePattern?.nextCandleForecastEn;
+  const isDirectionalConfirmedForForecast = Boolean(
+    (cyclePhase === 'LOCKED' && lockedCall) ||
+      (signal && !scanError && signal.signal !== 'SKIP' && signal.shouldTrade) ||
+      (livePattern && livePattern.confirmed && livePattern.direction !== 'SKIP')
+  );
+  const activeNextCandleUr = isDirectionalConfirmedForForecast
+    ? (signal && !scanError ? signal.nextCandleForecastUr : undefined) ??
+      livePattern?.nextCandleForecastUr
+    : lang === 'ur'
+      ? livePattern?.nextCandleForecastUr?.startsWith('انتظار')
+        ? livePattern.nextCandleForecastUr
+        : 'انتظار — ابھی کنفرم ٹریڈ نہیں۔ ٹریڈ لاک ہونے تک خود سے انٹری نہ لیں۔'
+      : undefined;
+  const activeNextCandleEn = isDirectionalConfirmedForForecast
+    ? (signal && !scanError ? signal.nextCandleForecastEn : undefined) ??
+      livePattern?.nextCandleForecastEn
+    : livePattern?.nextCandleForecastEn?.startsWith('WAIT')
+      ? livePattern.nextCandleForecastEn
+      : 'WAIT — No confirmed trade yet. Do not enter manually until a trade locks.';
   const activeTradeSetup =
     cyclePhase === 'LOCKED' &&
     lockedCall &&
@@ -2562,15 +2575,11 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                     <span className="inline-block w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse shrink-0" />
                     <strong className="font-mono">
                       {lang === 'ur' ? 'لائیو مارکیٹ AI:' : 'LIVE AI:'}{' '}
-                      {livePattern.direction === 'UP'
+                      {livePattern.confirmed && livePattern.direction === 'UP'
                         ? '▲ UP'
-                        : livePattern.direction === 'DOWN'
+                        : livePattern.confirmed && livePattern.direction === 'DOWN'
                           ? '▼ DOWN'
-                          : livePattern.corePillars?.direction === 'UP'
-                            ? '▲ UP (LEAN)'
-                            : livePattern.corePillars?.direction === 'DOWN'
-                              ? '▼ DOWN (LEAN)'
-                              : '• SCAN'}
+                          : '• WAIT'}
                     </strong>
                     <span>
                       {lang === 'ur' ? livePattern.reasonUr : livePattern.reasonEn}

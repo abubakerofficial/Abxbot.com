@@ -6,7 +6,10 @@ import {
   formatCycleHeadline,
   getCycleThresholds,
   lockConfirmedRadarCycle,
+  lockGeminiSignalCycle,
+  reconcileActiveTradeCycle,
   startNewTradeCycle,
+  type TradeCycleState,
 } from './tradeCycle';
 import type { LivePatternReadout } from './patternEngine';
 
@@ -1069,6 +1072,132 @@ test('OTC fast GET_READY aborts immediately when price snaps sharply against ent
   });
   assert.equal(aborted.nextState.phase, 'WAITING');
   assert.equal(aborted.newlyLocked, null);
+});
+
+test('reconcileActiveTradeCycle rejects stale half-elapsed server LOCKED frames (never starts 1m trade at 30s) and accepts fresh matching locks', () => {
+  const t0 = 1_700_000_000_000;
+  const waitingOtc = createInitialTradeCycle('EUR/USD (OTC)', 60, t0, 'binary');
+
+  // Server locked 30 seconds ago -> only 30s remaining on a 60s trade! Must be REJECTED.
+  const staleServerLock: TradeCycleState = {
+    ...createInitialTradeCycle('EUR/USD (OTC)', 60, t0 - 30_000, 'binary'),
+    phase: 'LOCKED',
+    locked: {
+      id: 'cyc-stale-60',
+      asset: 'EUR/USD (OTC)',
+      direction: 'UP',
+      entryPrice: 1.0842,
+      lockedAt: t0 - 30_000,
+      expirySeconds: 60,
+      expiresAt: t0 + 30_000,
+      candleTime: 1000,
+      confidence: 78,
+      patternName: 'Bullish Engulfing',
+      patternNameUr: 'بلش اینگلفنگ',
+      checksPassed: 5,
+      totalChecks: 6,
+      reasonEn: 'Confirmed UP',
+      reasonUr: 'کنفرم اپ',
+      experienceNoteEn: 'Test',
+      experienceNoteUr: 'ٹیسٹ',
+      source: 'engine',
+      mode: 'binary',
+    },
+  };
+  const rejectedStale = reconcileActiveTradeCycle(waitingOtc, staleServerLock, t0);
+  assert.equal(rejectedStale.phase, 'WAITING');
+  assert.equal(rejectedStale.locked, null);
+
+  // Fresh lock (2s elapsed, 58s left on a 60s trade) -> ACCEPTED with exact full duration!
+  const freshServerLock: TradeCycleState = {
+    ...staleServerLock,
+    locked: {
+      ...staleServerLock.locked!,
+      id: 'cyc-fresh-60',
+      lockedAt: t0 - 2_000,
+      expiresAt: t0 + 58_000,
+    },
+  };
+  const acceptedFresh = reconcileActiveTradeCycle(waitingOtc, freshServerLock, t0);
+  assert.equal(acceptedFresh.phase, 'LOCKED');
+  assert.equal(acceptedFresh.locked!.expiresAt - acceptedFresh.locked!.lockedAt, 60_000);
+
+  // Mismatched duration (server sends 300s lock while user selected 60s) -> REJECTED.
+  const wrongDurationLock: TradeCycleState = {
+    ...createInitialTradeCycle('EUR/USD (OTC)', 300, t0 - 1_000, 'binary'),
+    phase: 'LOCKED',
+    locked: {
+      ...staleServerLock.locked!,
+      id: 'cyc-wrong-300',
+      lockedAt: t0 - 1_000,
+      expirySeconds: 300,
+      expiresAt: t0 + 299_000,
+    },
+  };
+  const rejectedDuration = reconcileActiveTradeCycle(waitingOtc, wrongDurationLock, t0);
+  assert.equal(rejectedDuration.phase, 'WAITING');
+
+  // Forex stale 15m lock (5 minutes elapsed) -> REJECTED on fresh WAITING client.
+  const waitingForex = createInitialTradeCycle('XAU/USD (Gold)', 900, t0, 'forex');
+  const staleForexLock: TradeCycleState = {
+    ...createInitialTradeCycle('XAU/USD (Gold)', 900, t0 - 300_000, 'forex'),
+    phase: 'LOCKED',
+    locked: {
+      ...staleServerLock.locked!,
+      id: 'cyc-fx-stale',
+      asset: 'XAU/USD (Gold)',
+      lockedAt: t0 - 300_000,
+      expirySeconds: 900,
+      expiresAt: t0 + 600_000,
+      mode: 'forex',
+    },
+  };
+  const rejectedFx = reconcileActiveTradeCycle(waitingForex, staleForexLock, t0);
+  assert.equal(rejectedFx.phase, 'WAITING');
+
+  // Malformed duration (expiresAt - lockedAt doesn't match expirySeconds * 1000) -> REJECTED.
+  const malformedLock: TradeCycleState = {
+    ...waitingOtc,
+    phase: 'LOCKED',
+    locked: {
+      ...staleServerLock.locked!,
+      id: 'cyc-malformed',
+      lockedAt: t0 - 500,
+      expirySeconds: 60,
+      expiresAt: t0 + 29_500,
+    },
+  };
+  const rejectedMalformed = reconcileActiveTradeCycle(waitingOtc, malformedLock, t0);
+  assert.equal(rejectedMalformed.phase, 'WAITING');
+});
+
+test('lockGeminiSignalCycle preserves forex mode and full duration timestamps', () => {
+  const t0 = 1_700_000_000_000;
+  const fxWait = createInitialTradeCycle('XAU/USD (Gold)', 900, t0, 'forex');
+  const lockedFx = lockGeminiSignalCycle(
+    fxWait,
+    {
+      asset: 'XAU/USD (Gold)',
+      signal: 'UP',
+      shouldTrade: true,
+      confidence: 82,
+      patternDetected: 'BOS + FVG',
+      suggestedExpiry: '15m',
+      recommendedMinutes: 15,
+      summaryEn: 'Clean Forex buy',
+      summaryUr: 'صاف فوریکس بائے',
+      experienceNote: 'Aligned',
+      weightedScore: 76,
+    } as any,
+    3530.5,
+    900,
+    1000,
+    t0
+  );
+  assert.equal(lockedFx.phase, 'LOCKED');
+  assert.equal(lockedFx.mode, 'forex');
+  assert.equal(lockedFx.locked?.mode, 'forex');
+  assert.equal(lockedFx.locked!.expiresAt - lockedFx.locked!.lockedAt, 900_000);
 });
 
 

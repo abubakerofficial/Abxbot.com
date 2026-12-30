@@ -915,3 +915,52 @@ test('formatPktChartTime formats UTC timestamps strictly in PKT (UTC+5) 12-hour 
   // 07:30 UTC => 12:30 PM PKT (noon edge case)
   assert.equal(formatPktChartTime(Date.UTC(2026, 11, 18, 7, 30, 0), '1m', false), '12:30 PM');
 });
+
+test('SKIP outcome never emits misleading directional next-candle UP/DOWN forecast text', () => {
+  const tech = makeTechnical({
+    currentPrice: 1.277,
+    ema9: 1.2775,
+    ema21: 1.2782,
+    ema50: 1.279,
+    rsi14: 19,
+    macdHistogram: -0.0002,
+    bollingerUpper: 1.2795,
+    bollingerMiddle: 1.278,
+    bollingerLower: 1.2768,
+    atr14: 0.0007,
+    supportLevel: 1.2769,
+    resistanceLevel: 1.2796,
+    trend: 'DOWNTREND',
+    patterns: [
+      {
+        name: 'Bearish Engulfing',
+        nameUr: 'بیرش اینگلفنگ',
+        bias: 'BEARISH',
+        bookReference: 'Bulkowski',
+        strength: 72,
+        nextCandleEn: 'Bearish Engulfing: next 1m candle favors DOWN',
+        nextCandleUr: 'بیرش اینگلفنگ: اگلی 1 منٹ کینڈل ڈاؤن جائے گی',
+      },
+    ],
+  });
+  const res = evaluateLivePattern(
+    tech,
+    'GBP/USD (OTC)',
+    '1m',
+    [],
+    60,
+    [],
+    [],
+    'DOWNTREND',
+    null,
+    null,
+    Date.UTC(2026, 11, 18, 21, 20, 0),
+    undefined,
+    { operatingMode: 'otc' }
+  );
+  assert.ok(res);
+  assert.equal(res.direction, 'SKIP');
+  assert.match(res.nextCandleForecastEn ?? '', /^WAIT/i);
+  assert.doesNotMatch(res.nextCandleForecastEn ?? '', /favors\s+(UP|DOWN)/i);
+  assert.match(res.nextCandleForecastUr ?? '', /^انتظار/);
+});

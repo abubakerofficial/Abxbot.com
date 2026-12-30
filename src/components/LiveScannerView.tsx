@@ -1297,13 +1297,7 @@ export const LiveScannerView: React.FC<LiveScannerViewProps> = ({
                 const liveDir: 'UP' | 'DOWN' | 'WAIT' =
                   livePattern?.confirmed && (livePattern.direction === 'UP' || livePattern.direction === 'DOWN')
                     ? livePattern.direction
-                    : livePattern?.corePillars?.direction === 'UP' || livePattern?.corePillars?.direction === 'DOWN'
-                      ? livePattern.corePillars.direction
-                      : technical.trend === 'UPTREND'
-                        ? 'UP'
-                        : technical.trend === 'DOWNTREND'
-                          ? 'DOWN'
-                          : 'WAIT';
+                    : 'WAIT';
                 const planDir = chartBlueprint.plan.direction;
                 const liveOpposesPlan =
                   (planDir === 'UP' && liveDir === 'DOWN') ||
