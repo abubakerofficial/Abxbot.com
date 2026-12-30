@@ -1061,12 +1061,12 @@ export function evaluateLivePattern(
   const isIntradayForexOrBtc = !isOtcMode && expirySeconds < 3600;
   const baseRequiredEdge = isOtcMode
     ? consecutiveLosses >= 3
-      ? 20
+      ? 19
       : expirySeconds <= 30
-        ? cleanBreakoutAligned ? 14 : 15
+        ? cleanBreakoutAligned ? 12 : 13
         : expirySeconds <= 60
-          ? cleanBreakoutAligned ? 15 : 16
-          : 18
+          ? cleanBreakoutAligned ? 13 : 14
+          : 16
     : consecutiveLosses >= 4
       ? 22
       : experienceBoost < 0
@@ -1077,7 +1077,7 @@ export function evaluateLivePattern(
             ? cleanBreakoutAligned ? 12 : 14
             : 16;
   const requiredEdge = isOtcMode
-    ? Math.max(14, baseRequiredEdge - chainEdgeRelief)
+    ? Math.max(12, baseRequiredEdge - chainEdgeRelief)
     : Math.max(isSwingHorizon ? 11 : 12, baseRequiredEdge - chainEdgeRelief + sessionContext.minEdgeAdjust);
   const rawEdge = Math.abs(bullScore - bearScore);
   const isCandidateUp = bullScore > bearScore;
@@ -1285,6 +1285,7 @@ export function evaluateLivePattern(
   const playbookReversalOverride =
     timeframePlaybook.setupId !== 'NONE' &&
     timeframePlaybook.setupId !== 'CONTINUATION_PULLBACK' &&
+    !(isOtcMode && timeframePlaybook.setupId === 'STREAK_EXHAUSTION_FADE') &&
     ((isCandidateUp && timeframePlaybook.bias === 'UP') ||
       (!isCandidateUp && timeframePlaybook.bias === 'DOWN'));
   const candleOpposes = Boolean(
@@ -1724,7 +1725,7 @@ export function evaluateLivePattern(
   const chainScoreRelief = strongChainAlign ? 2 : 0;
   const coreScoreRelief = coreRelax ? 2 : isProCoreForex && corePillars && corePillars.alignedCount >= 2 ? 1 : 0;
   const minWeightedScore = isOtcMode
-    ? Math.max(58, (expirySeconds <= 30 ? 60 : expirySeconds <= 60 ? 62 : 64) - chainScoreRelief)
+    ? Math.max(57, (expirySeconds <= 30 ? 59 : expirySeconds <= 60 ? 61 : 63) - chainScoreRelief)
     : Math.max(
         52,
         (isSwingHorizon ? 63 : isIntradayForexOrBtc ? 58 : expirySeconds >= 300 ? 63 : 62) -
@@ -2302,14 +2303,27 @@ export function evaluateLivePattern(
       !blockedByIntelligenceConflict &&
       !blockedByOrderflowOpposition &&
       !blockedByStrategyOpposition &&
+      !blockedByPlaybookChase &&
+      !blockedByEma21Stretch &&
+      !(isOtcMode && (blockedByOtcAntiTrap || blockedByTrap)) &&
       weightedConsensus.score >=
-        (isOtcMode ? Math.max(42, minWeightedScore - 6) : Math.max(60, minWeightedScore - 5)) &&
-      candidateChecks >= 2 &&
-      rawEdge >= (isOtcMode ? 7 : 13) &&
-      preAlertConf >= (isOtcMode ? 52 : 60) &&
+        (isOtcMode ? minWeightedScore : Math.max(60, minWeightedScore - 5)) &&
+      candidateChecks >= (isOtcMode ? 3 : 2) &&
+      rawEdge >= (isOtcMode ? 11 : 13) &&
+      preAlertConf >= 60 &&
       (!bookBrain || (!bookBrain.veto && !bookStrongOpposition));
     const earlyDir: 'UP' | 'DOWN' = isCandidateUp ? 'UP' : 'DOWN';
-    const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 11 : 15;
+    const leadSeconds = isOtcMode
+      ? expirySeconds <= 15
+        ? 3
+        : expirySeconds <= 30
+          ? 4
+          : 6
+      : expirySeconds <= 15
+        ? 7
+        : expirySeconds <= 30
+          ? 11
+          : 15;
 
     return {
       direction: 'SKIP',
@@ -2408,10 +2422,10 @@ export function evaluateLivePattern(
       : 3;
   const minConfirmedConfidence = isOtcMode
     ? expirySeconds <= 30
-      ? 70
+      ? 65
       : expirySeconds <= 60
-        ? 72
-        : 74
+        ? 67
+        : 69
     : isSwingHorizon
       ? 68
       : isScalpHorizon

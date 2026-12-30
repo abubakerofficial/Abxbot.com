@@ -175,3 +175,45 @@ test('Quotex OTC enforces candle-reading barbwire/chop safety guard and blocks n
   assert.equal(lp.confirmed, false);
   assert.equal(lp.direction, 'SKIP');
 });
+
+test('Quotex OTC playbook does not invert healthy mid-RSI 3-bar uptrend into counter-trend SELL', () => {
+  const bars = makeFlatSeries(25, 1.1);
+  let p = bars[bars.length - 1].close;
+  let t = bars[bars.length - 1].time;
+  for (let i = 0; i < 3; i++) {
+    t += 60;
+    const open = p;
+    const close = Number((open + 0.00018).toFixed(5));
+    bars.push({
+      time: t,
+      open,
+      high: Number((close + 0.00004).toFixed(5)),
+      low: Number((open - 0.00003).toFixed(5)),
+      close,
+      volume: 140,
+    });
+    p = close;
+  }
+  bars.push({
+    time: t + 60,
+    open: p,
+    high: Number((p + 0.00006).toFixed(5)),
+    low: Number((p - 0.00003).toFixed(5)),
+    close: Number((p + 0.00003).toFixed(5)),
+    volume: 105,
+  });
+
+  const tech = computeTechnicalSummary(bars);
+  tech.rsi14 = 60; // Healthy bullish momentum, NOT exhaustion!
+  const res = evaluateTimeframePlaybook({
+    candles: bars,
+    technical: tech,
+    timeframe: '1m',
+    expirySeconds: 60,
+    isOtcMode: true,
+  });
+
+  assert.equal(res.bias, 'NEUTRAL');
+  assert.equal(res.chaseBlockDirection, null);
+});
+

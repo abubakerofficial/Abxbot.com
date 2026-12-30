@@ -385,18 +385,20 @@ export function evaluateAnalystCouncil150(
 
   // When multiHorizon bundle is null (Quotex OTC or fast server sync), derive real live slopes
   // directly from the candle array so NONE of the 10 desks ever vote blind!
+  // On fast OTC, use responsive windows (instead of stale 90-140 bar slopes) so macro desks stop
+  // creating fake infighting against fresh 5s-60s / 2m-10m OTC trends.
   const b1m = hasRealMh ? biasToScore(getMhBias(mh, '1m')) : windowSlopeScore(input.candles, 4);
-  const b5m = hasRealMh ? biasToScore(getMhBias(mh, '5m')) : windowSlopeScore(input.candles, 10);
-  const b15m = hasRealMh ? biasToScore(getMhBias(mh, '15m')) : windowSlopeScore(input.candles, 22);
+  const b5m = hasRealMh ? biasToScore(getMhBias(mh, '5m')) : windowSlopeScore(input.candles, input.isOtcMode ? 7 : 10);
+  const b15m = hasRealMh ? biasToScore(getMhBias(mh, '15m')) : windowSlopeScore(input.candles, input.isOtcMode ? 12 : 22);
   const b10m =
     hasRealMh
       ? b5m !== 0 && b15m !== 0
         ? (b5m + b15m) / 2
         : b5m || b15m
-      : windowSlopeScore(input.candles, 15);
-  const b1h = hasRealMh ? biasToScore(getMhBias(mh, '1h')) : windowSlopeScore(input.candles, 45);
-  const b1d = hasRealMh ? biasToScore(getMhBias(mh, '1d')) : windowSlopeScore(input.candles, 90);
-  const b2d = hasRealMh ? biasToScore(getMhBias(mh, '2d')) : windowSlopeScore(input.candles, 140);
+      : windowSlopeScore(input.candles, input.isOtcMode ? 9 : 15);
+  const b1h = hasRealMh ? biasToScore(getMhBias(mh, '1h')) : windowSlopeScore(input.candles, input.isOtcMode ? 18 : 45);
+  const b1d = hasRealMh ? biasToScore(getMhBias(mh, '1d')) : windowSlopeScore(input.candles, input.isOtcMode ? 28 : 90);
+  const b2d = hasRealMh ? biasToScore(getMhBias(mh, '2d')) : windowSlopeScore(input.candles, input.isOtcMode ? 40 : 140);
   const macroAvg = (b1d + b2d) / 2;
 
   // Latest candle micro impulse for 1m desk responsiveness

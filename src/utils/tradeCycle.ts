@@ -107,10 +107,10 @@ export const GET_READY_VERIFY_MS = 1500;
 export function getCycleThresholds(expirySeconds: number, isOtc: boolean) {
   if (isOtc) {
     return {
-      minWeightedScore: expirySeconds <= 30 ? 61 : expirySeconds <= 60 ? 63 : 65,
+      minWeightedScore: expirySeconds <= 30 ? 59 : expirySeconds <= 60 ? 61 : 63,
       minConfidence: expirySeconds <= 30 ? 65 : expirySeconds <= 60 ? 67 : 69,
       minChecks: 3,
-      verifyMs: expirySeconds <= 30 ? 280 : expirySeconds <= 60 ? 400 : 650,
+      verifyMs: expirySeconds <= 30 ? 220 : expirySeconds <= 60 ? 320 : 450,
     };
   }
   if (expirySeconds >= 3600) {
@@ -564,8 +564,17 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     const weightedScoreOk =
       typeof livePattern?.weightedConsensus?.score !== 'number' ||
       livePattern.weightedConsensus.score >= minWeightedScore;
+    // Fast OTC anti-slip guard: abort immediately if live price snapped sharply against entry direction during verify
+    const adverseMovePct =
+      isOtcLive && state.pending.initialPrice > 0
+        ? state.pending.direction === 'UP'
+          ? (state.pending.initialPrice - currentPrice) / state.pending.initialPrice
+          : (currentPrice - state.pending.initialPrice) / state.pending.initialPrice
+        : 0;
+    const antiSlipOk = !(isOtcLive && expirySeconds <= 60 && adverseMovePct >= 0.0008);
     const stillValid = Boolean(
       currentPrice > 0 &&
+        antiSlipOk &&
         livePattern &&
         !livePattern.cooldownStatus?.active &&
         livePattern.direction === state.pending.direction &&
@@ -760,15 +769,18 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     }
   }
 
-  // Stage 1A: PRE_ALERT — 5s to 20s early heads-up BEFORE the setup confirms & locks!
+  // Stage 1A: PRE_ALERT — crisp 2-6s heads-up for OTC (no 20s stuck "COMING SOON"!), 5-20s for Forex
   const activePre = livePattern?.preAlert;
   if (state.phase === 'PRE_ALERT' && state.preAlert) {
+    const staleGraceMs = isOtcLive ? 1000 : 4000;
     const stillLeaningSameWay = Boolean(
       currentPrice > 0 &&
         activePre &&
         activePre.direction === state.preAlert.direction &&
+        livePattern?.tradeVerdictStatus !== 'WRONG_TRADE' &&
+        (!isOtcLive || (livePattern?.checksPassed ?? 0) >= 3) &&
         !livePattern?.bookBrain?.veto &&
-        nowMs <= state.preAlert.targetEntryAt + 4000
+        nowMs <= state.preAlert.targetEntryAt + staleGraceMs
     );
 
     if (!stillLeaningSameWay) {
@@ -800,7 +812,8 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
   const preWeightedOk =
     typeof livePattern?.weightedConsensus?.score !== 'number' ||
     livePattern.weightedConsensus.score >=
-      (isOtcLive ? Math.max(42, minWeightedScore - 6) : Math.max(60, minWeightedScore - 5));
+      (isOtcLive ? minWeightedScore : Math.max(60, minWeightedScore - 5));
+  const minPreChecks = isOtcLive ? 3 : 2;
   if (
     state.phase === 'WAITING' &&
     currentPrice > 0 &&
@@ -808,11 +821,13 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     activePre &&
     preWeightedOk &&
     livePattern.tradeVerdictStatus !== 'WRONG_TRADE' &&
-    livePattern.checksPassed >= 2 &&
+    livePattern.checksPassed >= minPreChecks &&
     !livePattern.bookBrain?.veto &&
-    nowMs - state.waitStartedAt >= 300
+    nowMs - state.waitStartedAt >= (isOtcLive ? 180 : 300)
   ) {
-    const leadSec = Math.min(20, Math.max(5, activePre.leadSeconds));
+    const leadSec = isOtcLive
+      ? Math.min(6, Math.max(2, activePre.leadSeconds))
+      : Math.min(20, Math.max(5, activePre.leadSeconds));
     const preSetup: PreAlertSetup = {
       direction: activePre.direction,
       startedAt: nowMs,

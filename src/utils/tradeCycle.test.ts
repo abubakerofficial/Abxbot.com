@@ -927,7 +927,7 @@ test('expired 1m trade settles cleanly and NEVER jumps back to ~19s from stale s
 test('getCycleThresholds and lockConfirmedRadarCycle reliably lock clicked confirmed alerts', () => {
   const otc60 = getCycleThresholds(60, true);
   assert.equal(otc60.minConfidence, 67);
-  assert.equal(otc60.minWeightedScore, 63);
+  assert.equal(otc60.minWeightedScore, 61);
   assert.equal(otc60.minChecks, 3);
 
   const t0 = 1_700_000_000_000;
@@ -969,4 +969,106 @@ test('getCycleThresholds and lockConfirmedRadarCycle reliably lock clicked confi
   assert.equal(duplicate.locked?.direction, 'UP');
   assert.equal(duplicate.locked?.entryPrice, 1.0842);
 });
+
+test('OTC PRE_ALERT rejects loose <3-check noise, caps lead window at 6s, and expires promptly without hanging', () => {
+  const t0 = 1_700_000_000_000;
+  const init = createInitialTradeCycle('EUR/USD (OTC)', 30, t0);
+
+  const weakOtcPre: LivePatternReadout = {
+    ...makeConfirmedPattern('UP', 30),
+    operatingMode: 'otc',
+    direction: 'SKIP',
+    confirmed: false,
+    grade: 'WAIT',
+    checksPassed: 2,
+    confidence: 58,
+    preAlert: {
+      direction: 'UP',
+      leadSeconds: 15,
+      confidence: 58,
+      headlineEn: 'INCOMING',
+      headlineUr: 'تیار رہیں',
+    },
+  };
+  const rejected = advanceTradeCycle({
+    state: init,
+    asset: 'EUR/USD (OTC)',
+    expirySeconds: 30,
+    currentPrice: 1.0842,
+    latestCandleTime: 1000,
+    livePattern: weakOtcPre,
+    nowMs: t0 + 500,
+  });
+  assert.equal(rejected.nextState.phase, 'WAITING');
+
+  const validOtcPre: LivePatternReadout = {
+    ...weakOtcPre,
+    checksPassed: 3,
+    confidence: 63,
+    preAlert: {
+      direction: 'UP',
+      leadSeconds: 15,
+      confidence: 63,
+      headlineEn: 'INCOMING',
+      headlineUr: 'تیار رہیں',
+    },
+  };
+  const accepted = advanceTradeCycle({
+    state: init,
+    asset: 'EUR/USD (OTC)',
+    expirySeconds: 30,
+    currentPrice: 1.0842,
+    latestCandleTime: 1000,
+    livePattern: validOtcPre,
+    nowMs: t0 + 500,
+  });
+  assert.equal(accepted.nextState.phase, 'PRE_ALERT');
+  assert.equal(accepted.enteredPreAlert?.leadSeconds, 6);
+
+  // Must drop back to WAITING shortly after 6s + 1s grace instead of hanging 20+ seconds
+  const expired = advanceTradeCycle({
+    state: accepted.nextState,
+    asset: 'EUR/USD (OTC)',
+    expirySeconds: 30,
+    currentPrice: 1.0842,
+    latestCandleTime: 1000,
+    livePattern: validOtcPre,
+    nowMs: t0 + 8000,
+  });
+  assert.equal(expired.nextState.phase, 'WAITING');
+});
+
+test('OTC fast GET_READY aborts immediately when price snaps sharply against entry direction', () => {
+  const t0 = 1_700_000_000_000;
+  const init = createInitialTradeCycle('GBP/USD (OTC)', 30, t0);
+  const otcConfirmed: LivePatternReadout = {
+    ...makeConfirmedPattern('UP', 30),
+    operatingMode: 'otc',
+    confidence: 70,
+  };
+  const ready = advanceTradeCycle({
+    state: init,
+    asset: 'GBP/USD (OTC)',
+    expirySeconds: 30,
+    currentPrice: 1.2500,
+    latestCandleTime: 1000,
+    livePattern: otcConfirmed,
+    nowMs: t0 + 400,
+  });
+  assert.equal(ready.nextState.phase, 'GET_READY');
+
+  // Price dumps >0.08% against UP during verify window -> must abort to WAITING!
+  const aborted = advanceTradeCycle({
+    state: ready.nextState,
+    asset: 'GBP/USD (OTC)',
+    expirySeconds: 30,
+    currentPrice: 1.2485,
+    latestCandleTime: 1000,
+    livePattern: otcConfirmed,
+    nowMs: t0 + 700,
+  });
+  assert.equal(aborted.nextState.phase, 'WAITING');
+  assert.equal(aborted.newlyLocked, null);
+});
+
 

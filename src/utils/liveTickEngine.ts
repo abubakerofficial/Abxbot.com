@@ -109,7 +109,8 @@ export function generateSubSecondOtcTick(
   const tSec = nowMs / 1000;
   const elapsedFrac = Math.min(1, Math.max(0.02, (tSec - last.time) / Math.max(1, stepSeconds)));
 
-  // Distinct harmonic cadence per market type (smooth realistic micro-noise, not violent 1.5s sine reversals)
+  // Distinct harmonic cadence per market type (OTC stays anchored smoothly to closed-bar momentum
+  // instead of violent sine-wave reversals that trigger mistimed peak/trough entries).
   const microWave = isForexSpot
     ? Math.sin(tSec * 2.1 + seed * 0.19) * 0.45 +
       Math.cos(tSec * 4.4 + seed * 0.43) * 0.35 +
@@ -118,16 +119,23 @@ export function generateSubSecondOtcTick(
       ? Math.sin(tSec * 1.4 + seed * 0.19) * 0.50 +
         Math.cos(tSec * 3.1 + seed * 0.43) * 0.32 +
         Math.sin(tSec * 5.8 + seed * 0.71) * 0.18
-      : Math.sin(tSec * 0.85 + seed * 0.19) * 0.55 +
-        Math.cos(tSec * 1.9 + seed * 0.43) * 0.30 +
-        Math.sin(tSec * 3.7 + seed * 0.71) * 0.15;
+      : Math.sin(tSec * 0.85 + seed * 0.19) * 0.50 +
+        Math.cos(tSec * 1.9 + seed * 0.43) * 0.28 +
+        Math.sin(tSec * 3.7 + seed * 0.71) * 0.14 +
+        Math.sin(tSec * 6.4 + seed * 0.91) * 0.08;
 
   // Anchor deterministically to invariant forming-bar open + prior closed impulse (never stateful random walk)
+  const closedBodyImpulse = prev.close - prev.open;
+  const openStepImpulse = last.open - prev.open;
+  const blendedImpulse =
+    !isForexSpot && !isCryptoMarket
+      ? closedBodyImpulse * 0.65 + openStepImpulse * 0.35
+      : openStepImpulse;
   const driftBias = Math.max(
-    -baseRange * 1.05,
-    Math.min(baseRange * 1.05, (last.open - prev.open) * (isCryptoMarket ? 0.52 : 0.58))
+    -baseRange * 1.0,
+    Math.min(baseRange * 1.0, blendedImpulse * (isCryptoMarket ? 0.52 : isForexSpot ? 0.58 : 0.62))
   );
-  const ampScale = isForexSpot ? 0.34 : isCryptoMarket ? 0.42 : 0.24;
+  const ampScale = isForexSpot ? 0.34 : isCryptoMarket ? 0.42 : 0.14;
   const amplitude = Math.max(baseRange * ampScale, minStep * (isForexSpot ? 5 : 4));
   const rawNext = last.open + driftBias * elapsedFrac + microWave * amplitude;
 

@@ -58,13 +58,15 @@ export function evaluateTimeframePlaybook(params: {
 }): TimeframePlaybookResult {
   const { candles, technical, timeframe, expirySeconds, isOtcMode } = params;
   const bucket: TimeframePlaybookResult['timeframeBucket'] =
-    isOtcMode || timeframe === '1m' || expirySeconds <= 90
+    timeframe === '1m' || expirySeconds <= 90
       ? '1m'
       : timeframe === '5m' || expirySeconds <= 360
         ? '5m'
         : timeframe === '10m' || expirySeconds <= 900
           ? '10m'
-          : 'SWING';
+          : isOtcMode
+            ? '5m'
+            : 'SWING';
 
   const neutral: TimeframePlaybookResult = {
     timeframeBucket: bucket,
@@ -109,29 +111,35 @@ export function evaluateTimeframePlaybook(params: {
   const bullEmaStack = e9 > e21 && e21 > e50 && e50 > 0;
   const bearEmaStack = e9 < e21 && e21 < e50 && e50 > 0;
 
-  // Anti-chase detection: never chase outer-band euphoria or climax spikes in the same direction
+  // Anti-chase detection: only block genuinely overextended outer-band euphoria or climax spikes
+  // (never penalize healthy trending OTC breakout candles with RSI 55-64).
+  const chaseRsiHigh = isOtcMode ? 66 : 63;
+  const chaseRsiLow = isOtcMode ? 34 : 37;
+  const climaxMult = isOtcMode ? 1.9 : 1.5;
   let chaseBlockDirection: 'UP' | 'DOWN' | null = null;
   if (
-    (zScore >= 1.75 && rsi >= 62 && isBull1) ||
-    (isBull1 && body >= avgRange * 1.3 && zScore >= 1.35) ||
-    (isBull1 && isBull2 && isBull3 && zScore >= 1.4 && rsi >= 60)
+    (zScore >= 1.8 && rsi >= chaseRsiHigh && isBull1) ||
+    (isBull1 && body >= avgRange * climaxMult && zScore >= 1.65 && rsi >= (isOtcMode ? 62 : 58)) ||
+    (isBull1 && isBull2 && isBull3 && zScore >= 1.55 && rsi >= chaseRsiHigh)
   ) {
     chaseBlockDirection = 'UP';
   } else if (
-    (zScore <= -1.75 && rsi <= 38 && isBear1) ||
-    (isBear1 && body >= avgRange * 1.3 && zScore <= -1.35) ||
-    (isBear1 && isBear2 && isBear3 && zScore <= -1.4 && rsi <= 40)
+    (zScore <= -1.8 && rsi <= chaseRsiLow && isBear1) ||
+    (isBear1 && body >= avgRange * climaxMult && zScore <= -1.65 && rsi <= (isOtcMode ? 38 : 42)) ||
+    (isBear1 && isBear2 && isBear3 && zScore <= -1.55 && rsi <= chaseRsiLow)
   ) {
     chaseBlockDirection = 'DOWN';
   }
 
-  // 1) BB ±1.85σ + RSI exhaustion snapback (strongest empirical edge on 1m/OTC & 5m)
-  if (zScore >= 1.85 && rsi >= 60 && (isBull1 || c1.high > bb.mean + 1.9 * bb.std)) {
+  // 1) BB ±1.85σ + RSI genuine exhaustion snapback (avoid fading healthy mid-RSI trends!)
+  const snapRsiHigh = isOtcMode ? 66 : 62;
+  const snapRsiLow = isOtcMode ? 34 : 38;
+  if (zScore >= 1.85 && rsi >= snapRsiHigh && (isBull1 || c1.high > bb.mean + 1.9 * bb.std)) {
     return {
       timeframeBucket: bucket,
       setupId: 'BB_EXTREME_SNAPBACK',
       bias: 'DOWN',
-      scoreBoost: bucket === '1m' ? 24 : 18,
+      scoreBoost: bucket === '1m' ? 22 : 18,
       chaseBlockDirection: 'UP',
       overridesSoftMtfLag: true,
       labelEn: `${bucket.toUpperCase()} BB Upper Snapback SELL`,
@@ -140,12 +148,12 @@ export function evaluateTimeframePlaybook(params: {
       reasonUr: `قیمت اوسط سے +${zScore.toFixed(2)}σ اوپر کھنچ چکی ہے (RSI ${rsi.toFixed(0)}) — اب نیچے واپسی (SELL) مضبوط ہے۔`,
     };
   }
-  if (zScore <= -1.85 && rsi <= 40 && (isBear1 || c1.low < bb.mean - 1.9 * bb.std)) {
+  if (zScore <= -1.85 && rsi <= snapRsiLow && (isBear1 || c1.low < bb.mean - 1.9 * bb.std)) {
     return {
       timeframeBucket: bucket,
       setupId: 'BB_EXTREME_SNAPBACK',
       bias: 'UP',
-      scoreBoost: bucket === '1m' ? 24 : 18,
+      scoreBoost: bucket === '1m' ? 22 : 18,
       chaseBlockDirection: 'DOWN',
       overridesSoftMtfLag: true,
       labelEn: `${bucket.toUpperCase()} BB Lower Snapback BUY`,
@@ -155,13 +163,19 @@ export function evaluateTimeframePlaybook(params: {
     };
   }
 
-  // 2) Giant Climax Spike Fade (big body >=1.3x avg range outside BB ±1.4σ snaps back next bar)
-  if (isBull1 && body >= avgRange * 1.3 && body / range >= 0.58 && zScore >= 1.4 && rsi >= 56) {
+  // 2) Giant Climax Spike Fade (only true oversized climax spikes outside BB ±1.65σ)
+  if (
+    isBull1 &&
+    body >= avgRange * climaxMult &&
+    body / range >= 0.58 &&
+    zScore >= 1.65 &&
+    rsi >= (isOtcMode ? 64 : 58)
+  ) {
     return {
       timeframeBucket: bucket,
       setupId: 'CLIMAX_SPIKE_FADE',
       bias: 'DOWN',
-      scoreBoost: bucket === '1m' ? 22 : 16,
+      scoreBoost: bucket === '1m' ? 20 : 16,
       chaseBlockDirection: 'UP',
       overridesSoftMtfLag: true,
       labelEn: `${bucket.toUpperCase()} Bull Climax Fade SELL`,
@@ -170,12 +184,18 @@ export function evaluateTimeframePlaybook(params: {
       reasonUr: `اچانک بڑی سبز کینڈل (${(body / avgRange).toFixed(1)}x) بہت اوپر نکل گئی — واپسی SELL کا مضبوط امکان ہے۔`,
     };
   }
-  if (isBear1 && body >= avgRange * 1.3 && body / range >= 0.58 && zScore <= -1.4 && rsi <= 44) {
+  if (
+    isBear1 &&
+    body >= avgRange * climaxMult &&
+    body / range >= 0.58 &&
+    zScore <= -1.65 &&
+    rsi <= (isOtcMode ? 36 : 42)
+  ) {
     return {
       timeframeBucket: bucket,
       setupId: 'CLIMAX_SPIKE_FADE',
       bias: 'UP',
-      scoreBoost: bucket === '1m' ? 22 : 16,
+      scoreBoost: bucket === '1m' ? 20 : 16,
       chaseBlockDirection: 'DOWN',
       overridesSoftMtfLag: true,
       labelEn: `${bucket.toUpperCase()} Bear Climax Fade BUY`,
@@ -185,13 +205,13 @@ export function evaluateTimeframePlaybook(params: {
     };
   }
 
-  // 3) 3-Candle Exhaustion Streak Fade near outer band
-  if (isBull1 && isBull2 && isBull3 && zScore >= 1.25 && rsi >= 58) {
+  // 3) 3-Candle Exhaustion Streak Fade near outer band (only when RSI is genuinely stretched)
+  if (isBull1 && isBull2 && isBull3 && zScore >= 1.45 && rsi >= (isOtcMode ? 64 : 60)) {
     return {
       timeframeBucket: bucket,
       setupId: 'STREAK_EXHAUSTION_FADE',
       bias: 'DOWN',
-      scoreBoost: bucket === '1m' ? 19 : 15,
+      scoreBoost: bucket === '1m' ? 16 : 14,
       chaseBlockDirection: 'UP',
       overridesSoftMtfLag: false,
       labelEn: `${bucket.toUpperCase()} 3-Bar Exhaustion SELL`,
@@ -200,12 +220,12 @@ export function evaluateTimeframePlaybook(params: {
       reasonUr: `لگاتار 3 سبز کینڈلز کے بعد خریدار تھک گئے ہیں (RSI ${rsi.toFixed(0)}) — مختصر واپسی SELL۔`,
     };
   }
-  if (isBear1 && isBear2 && isBear3 && zScore <= -1.25 && rsi <= 42) {
+  if (isBear1 && isBear2 && isBear3 && zScore <= -1.45 && rsi <= (isOtcMode ? 38 : 40)) {
     return {
       timeframeBucket: bucket,
       setupId: 'STREAK_EXHAUSTION_FADE',
       bias: 'UP',
-      scoreBoost: bucket === '1m' ? 19 : 15,
+      scoreBoost: bucket === '1m' ? 16 : 14,
       chaseBlockDirection: 'DOWN',
       overridesSoftMtfLag: false,
       labelEn: `${bucket.toUpperCase()} 3-Bar Exhaustion BUY`,

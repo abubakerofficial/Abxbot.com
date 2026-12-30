@@ -549,8 +549,11 @@ export async function scanQuotexWatchlist(
           decimals: asset.decimals,
           upcomingStatus: quickConfirmed
             ? 'READY'
-            : quickReadout.direction !== 'SKIP' ||
-                (quickReadout.checksPassed >= 3 && quickReadout.confidence >= 60)
+            : quickReadout.direction !== 'SKIP' &&
+                quickReadout.tradeVerdictStatus !== 'WRONG_TRADE' &&
+                !quickReadout.bookBrain?.veto &&
+                quickReadout.checksPassed >= 3 &&
+                quickReadout.confidence >= minRadarConfidence - 3
               ? 'INCOMING'
               : 'WAIT',
           isClosed: false,
@@ -628,8 +631,11 @@ export async function scanQuotexWatchlist(
           ? 'WAIT'
           : verifiedConfirmed
             ? 'READY'
-            : verified.direction !== 'SKIP' ||
-                (verified.checksPassed >= 3 && effectiveConfidence >= 60)
+            : verified.direction !== 'SKIP' &&
+                verified.tradeVerdictStatus !== 'WRONG_TRADE' &&
+                !verified.bookBrain?.veto &&
+                verified.checksPassed >= 3 &&
+                effectiveConfidence >= minRadarConfidence - 3
               ? 'INCOMING'
               : 'WAIT',
         isClosed: false,
