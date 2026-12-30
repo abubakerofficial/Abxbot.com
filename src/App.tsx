@@ -5233,7 +5233,7 @@ export default function App() {
                   {t(lang, 'brandName')}
                 </span>
                 <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[8.5px] font-mono font-extrabold leading-none">
-                  v0.5.2
+                  v0.5.3
                 </span>
               </div>
               <div className="text-[9.5px] text-emerald-300/80 leading-none mt-0.5 font-mono truncate">
@@ -5309,12 +5309,15 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean Single-Row Top Header (solid obsidian — zero scroll blur lag on PC Chrome) */}
-        <header className="h-13 sm:h-14 sticky top-0 z-30 flex items-center justify-between gap-2 px-2.5 sm:px-6 border-b border-emerald-500/20 bg-[#04070b] overflow-hidden">
+        <header className="h-13 sm:h-14 sticky top-0 z-30 relative flex items-center justify-between gap-2 px-2.5 sm:px-6 border-b border-emerald-500/30 bg-[#03060a] overflow-hidden">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] overflow-hidden">
+            <div className="ab-laser-line h-full w-1/3 bg-gradient-to-r from-transparent via-[#00f59b] to-transparent" />
+          </div>
           <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0 shrink-0">
             <span className="ab-hacker-dp w-8 h-8 shrink-0 inline-block lg:hidden">
               <img
                 src={abHackerDp}
-                alt="AB Bot v0.5.2"
+                alt="AB Bot v0.5.3"
                 className="w-full h-full object-cover"
               />
             </span>
@@ -5325,7 +5328,7 @@ export default function App() {
               AB Bot by Abubakar
             </span>
             <span className="hidden sm:inline ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[10px] font-mono font-extrabold whitespace-nowrap shrink-0">
-              v0.5.2
+              v0.5.3
             </span>
             <span className="text-slate-600 hidden md:inline" aria-hidden="true">
               /

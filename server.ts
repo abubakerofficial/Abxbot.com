@@ -62,8 +62,8 @@ async function startServer() {
   app.use(express.json({ limit: '15mb' }));
   startBackgroundOtcRadarWorker();
 
-  const SERVER_APP_VERSION = 'v0.5.2';
-  const SERVER_BOOT_BUILD_ID = `v052-${new Date().toISOString()}`;
+  const SERVER_APP_VERSION = 'v0.5.3';
+  const SERVER_BOOT_BUILD_ID = `v053-${new Date().toISOString()}`;
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', app: 'AB Bot by Abubakar', version: SERVER_APP_VERSION });

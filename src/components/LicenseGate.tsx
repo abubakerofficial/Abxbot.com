@@ -538,7 +538,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
         <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
           <KeyRound className="h-6 w-6 animate-pulse" />
         </div>
-        <div className="text-sm font-semibold tracking-wide text-slate-200">AB Bot v0.5.2</div>
+        <div className="text-sm font-semibold tracking-wide text-slate-200">AB Bot v0.5.3</div>
         <div className="mt-1 text-xs text-slate-500">
           {lang === 'ur' ? 'لائسنس کی چیک ہو رہی ہے...' : 'Checking license access...'}
         </div>
@@ -563,15 +563,18 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
           />
         </>
       ) : (
-        <div className="relative flex min-h-screen w-full flex-col overflow-hidden bg-[#06090e] px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] text-slate-100">
-          <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_20%,rgba(16,185,129,0.12),transparent_55%)]" />
+        <div className="ab-hacker-bg relative flex min-h-screen w-full flex-col overflow-hidden bg-[#020508] px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] text-slate-100">
+          <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_75%_50%_at_50%_28%,rgba(0,245,155,0.14),rgba(34,211,238,0.06)_42%,rgba(2,5,8,0.94)_78%)]" />
+          <div className="pointer-events-none fixed inset-x-0 top-0 h-[2px] overflow-hidden">
+            <div className="ab-laser-line h-full w-1/2 bg-gradient-to-r from-transparent via-[#00f59b] to-transparent" />
+          </div>
 
           {/* Safe-area top controls — visible Admin Panel button ONLY inside AI Studio Google Preview / local dev */}
           <div className="relative z-10 flex w-full items-center justify-end gap-2 pb-4">
             <button
               type="button"
               onClick={toggleLang}
-              className="rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:border-slate-500"
+              className="cyber-btn-metal rounded-[4px] px-3 py-1.5 text-[11px] font-bold tracking-wider text-cyan-200 cursor-pointer"
             >
               {lang === 'ur' ? 'EN' : 'اردو'}
             </button>
@@ -579,7 +582,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
               <button
                 type="button"
                 onClick={() => setAdminOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:border-emerald-500/60"
+                className="cyber-btn-cyan inline-flex items-center gap-1.5 rounded-[4px] px-3 py-1.5 text-[11px] font-bold tracking-wider cursor-pointer"
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
                 {lang === 'ur' ? 'ایڈمن پینل' : 'Admin Panel'}
@@ -590,19 +593,30 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
           <div className="relative z-10 flex flex-1 items-center justify-center">
           <div
             dir={lang === 'ur' ? 'rtl' : 'ltr'}
-            className="w-full max-w-md rounded-2xl border border-slate-800/90 bg-[#0b1019] p-6 shadow-2xl"
+            className="ab-vault-3d cyber-hud relative w-full max-w-md overflow-hidden rounded-[6px] border border-[#00f59b]/35 bg-[linear-gradient(155deg,#0d1b22_0%,#050b10_58%,#020508_100%)] p-6 sm:p-7 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_32px_rgba(0,245,155,0.12)]"
           >
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px] overflow-hidden">
+              <div className="ab-laser-line h-full w-2/3 bg-gradient-to-r from-transparent via-[#22d3ee] to-transparent" />
+            </div>
+
             <div className="mb-5 flex flex-col items-center text-center">
               <button
                 type="button"
                 onClick={handleSecretLockTap}
-                className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 shadow-lg shadow-emerald-500/10 active:scale-95"
+                className="ab-icon-core mb-3.5 flex h-16 w-16 items-center justify-center rounded-[6px] border-2 border-[#00f59b]/70 bg-[radial-gradient(circle_at_center,rgba(0,245,155,0.28),rgba(4,12,16,0.95))] text-[#00f59b] shadow-[0_0_26px_rgba(0,245,155,0.35),inset_0_0_16px_rgba(0,245,155,0.2)] transition-transform active:scale-95 cursor-pointer"
                 aria-label="AB Bot Lock"
               >
-                <Lock className="h-7 w-7" />
+                <Lock className="h-8 w-8 drop-shadow-[0_0_8px_rgba(0,245,155,0.8)]" />
               </button>
-              <h1 className="text-lg font-extrabold tracking-wide text-slate-100">AB Bot v0.5.2</h1>
-              <p className="mt-1 text-xs text-slate-400">
+              <div className="flex items-center gap-2">
+                <h1 className="font-mono text-xl font-black tracking-[0.08em] text-[#eafff5] drop-shadow-[0_0_10px_rgba(0,245,155,0.35)]">
+                  AB BOT
+                </h1>
+                <span className="ab-v05-badge rounded-[3px] px-1.5 py-0.5 font-mono text-[10.5px] font-black tracking-wider">
+                  v0.5.3
+                </span>
+              </div>
+              <p className="mt-1.5 text-xs font-medium text-cyan-100/75">
                 {lang === 'ur'
                   ? 'بوٹ آن کرنے کے لیے ایڈمن سے ملی ہوئی لائسنس کی درج کریں'
                   : 'Enter your Admin-issued license key to unlock the trading desk'}
@@ -610,16 +624,16 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
             </div>
 
             {errorMsg && (
-              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-center text-xs font-medium text-rose-200">
+              <div className="mb-4 rounded-[4px] border border-[#ff3b5c]/65 bg-[#ff3b5c]/15 px-3.5 py-2.5 text-center text-xs font-semibold text-rose-200 shadow-[0_0_16px_rgba(255,59,92,0.2)]">
                 {errorMsg}
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+            <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
               <div>
                 <label
                   htmlFor="ab-license-key-input"
-                  className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                  className="mb-1.5 block font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-cyan-300/90"
                 >
                   {lang === 'ur' ? 'لائسنس کی' : 'License Key'}
                 </label>
@@ -633,14 +647,14 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
                   value={inputKey}
                   onChange={(e) => setInputKey(normalizeLicenseKey(e.target.value))}
                   placeholder="AB-XXXX-XXXX-XXXX-XXXX"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-3 text-center font-mono text-sm font-bold tracking-wider text-emerald-200 placeholder:text-slate-600 outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-500/20"
+                  className="w-full rounded-[4px] border border-[#22d3ee]/45 bg-[#02060a] px-3.5 py-3 text-center font-mono text-sm font-extrabold tracking-[0.14em] text-[#7dffca] placeholder:text-slate-600 outline-none shadow-[inset_0_2px_10px_rgba(0,0,0,0.85)] transition focus:border-[#00f59b] focus:shadow-[0_0_18px_rgba(0,245,155,0.28),inset_0_2px_10px_rgba(0,0,0,0.85)]"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={isSubmitting || !inputKey.trim()}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-extrabold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                className="cyber-btn-green flex w-full items-center justify-center gap-2 rounded-[4px] px-4 py-3 font-mono text-sm font-black uppercase tracking-[0.1em] transition disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
               >
                 <KeyRound className="h-4 w-4" />
                 {isSubmitting
