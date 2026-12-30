@@ -484,26 +484,122 @@ html.ab-mobile-device .text-\[10px\] {
 }
 
 /* =========================================================
-   ELITE BLACK-OPS CYBER-HACKER 3D LAYER (v0.5.3)
-   GPU-only transforms · Zero blur bloat · Ice-cool mobile
+   ELITE BLACK-OPS CYBER-HACKER 3D ENGINE (v0.5.4)
+   Real CSS 3D Floor + Spinning Wireframe Cube + Crimson/Emerald Contrast
+   Pure GPU compositor transforms · Zero blur bloat · Smooth 60fps
    ========================================================= */
 .ab-hacker-bg {
-  background-color: #020508;
+  background-color: #020306;
   background-image:
-    linear-gradient(rgba(0, 245, 155, 0.055) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(34, 211, 238, 0.055) 1px, transparent 1px),
-    radial-gradient(ellipse 80% 55% at 50% 0%, rgba(0, 245, 155, 0.14), transparent 62%);
-  background-size: 28px 28px, 28px 28px, 100% 100%;
+    radial-gradient(ellipse 90% 55% at 50% 10%, rgba(0, 255, 156, 0.16), rgba(255, 36, 78, 0.08) 48%, rgba(2, 3, 6, 0.98) 82%);
 }
 
+/* Live 3D Perspective Scrolling Grid Floor (visible on BOTH desktop & mobile!) */
+.ab-3d-floor-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  perspective: 420px;
+}
+
+.ab-3d-floor {
+  position: absolute;
+  left: -50%;
+  right: -50%;
+  bottom: -14%;
+  height: 76%;
+  transform-origin: 50% 100%;
+  transform: rotateX(66deg);
+  background-image:
+    linear-gradient(rgba(0, 255, 156, 0.52) 1.5px, transparent 1.5px),
+    linear-gradient(90deg, rgba(255, 42, 85, 0.42) 1.5px, transparent 1.5px);
+  background-size: 48px 48px;
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.96) 0%, rgba(0, 0, 0, 0.72) 52%, transparent 98%);
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.96) 0%, rgba(0, 0, 0, 0.72) 52%, transparent 98%);
+  animation: ab-floor-glide 6.5s linear infinite;
+  will-change: transform;
+}
+
+@keyframes ab-floor-glide {
+  0% {
+    transform: rotateX(68deg) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: rotateX(68deg) translate3d(0, 46px, 0);
+  }
+}
+
+/* Real 3D Rotating Holographic Wireframe Cube (GPU preserve-3d) */
+.ab-holo-stage {
+  perspective: 520px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ab-holo-cube {
+  position: relative;
+  width: var(--cube-size, 48px);
+  height: var(--cube-size, 48px);
+  transform-style: preserve-3d;
+  animation: ab-cube-spin 9s linear infinite;
+  will-change: transform;
+}
+
+.ab-holo-cube--mini {
+  --cube-size: 22px;
+  animation-duration: 7.5s;
+}
+
+@keyframes ab-cube-spin {
+  0% {
+    transform: rotateX(-24deg) rotateY(0deg) rotateZ(0deg);
+  }
+  100% {
+    transform: rotateX(336deg) rotateY(360deg) rotateZ(0deg);
+  }
+}
+
+.ab-holo-face {
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid rgba(0, 255, 156, 0.78);
+  background: linear-gradient(135deg, rgba(0, 255, 156, 0.14), rgba(255, 42, 85, 0.08));
+  box-shadow: inset 0 0 10px rgba(0, 255, 156, 0.3), 0 0 12px rgba(0, 255, 156, 0.28);
+}
+
+.ab-holo-face--front  { transform: translateZ(calc(var(--cube-size, 48px) / 2)); }
+.ab-holo-face--back   { transform: rotateY(180deg) translateZ(calc(var(--cube-size, 48px) / 2)); border-color: rgba(255, 42, 85, 0.75); }
+.ab-holo-face--right  { transform: rotateY(90deg) translateZ(calc(var(--cube-size, 48px) / 2)); border-color: rgba(34, 211, 238, 0.75); }
+.ab-holo-face--left   { transform: rotateY(-90deg) translateZ(calc(var(--cube-size, 48px) / 2)); border-color: rgba(255, 42, 85, 0.72); }
+.ab-holo-face--top    { transform: rotateX(90deg) translateZ(calc(var(--cube-size, 48px) / 2)); }
+.ab-holo-face--bottom { transform: rotateX(-90deg) translateZ(calc(var(--cube-size, 48px) / 2)); border-color: rgba(34, 211, 238, 0.72); }
+
+/* Aggressive Obsidian + Crimson + Neon Emerald Beveled Panels */
 .cyber-panel,
 .ab-card {
-  background: linear-gradient(155deg, rgba(13, 27, 36, 0.97) 0%, rgba(4, 9, 13, 0.99) 100%) !important;
-  border-color: rgba(34, 211, 238, 0.34) !important;
+  background: linear-gradient(155deg, rgba(14, 18, 24, 0.96) 0%, rgba(4, 6, 9, 0.99) 100%) !important;
+  border-color: rgba(0, 255, 156, 0.36) !important;
   box-shadow:
-    inset 0 1px 0 rgba(0, 245, 155, 0.2),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.85),
-    0 8px 22px rgba(0, 0, 0, 0.65) !important;
+    inset 0 1px 0 rgba(0, 255, 156, 0.24),
+    inset 0 -1px 0 rgba(255, 42, 85, 0.14),
+    0 10px 26px rgba(0, 0, 0, 0.72) !important;
+}
+
+/* Sharp crimson/emerald danger accent brackets */
+.ab-vault-3d::before,
+.cyber-hud::before {
+  border-top-color: #00ff9c !important;
+  border-left-color: #00ff9c !important;
+  box-shadow: -3px -3px 12px rgba(0, 255, 156, 0.58) !important;
+}
+.ab-vault-3d::after,
+.cyber-hud::after {
+  border-bottom-color: #ff2a55 !important;
+  border-right-color: #ff2a55 !important;
+  box-shadow: 3px 3px 12px rgba(255, 42, 85, 0.52) !important;
 }
 
 /* Razor-crisp icons across dark hacker cards & navigation */
@@ -513,10 +609,10 @@ header svg,
 aside svg,
 .ab-vault-3d svg {
   shape-rendering: geometricPrecision;
-  stroke-width: 2.15;
+  stroke-width: 2.2;
 }
 
-/* Subtle GPU-only laser scan sweep (transform only — zero repaints) */
+/* GPU-only neon laser scan sweep (emerald -> crimson -> cyan) */
 @keyframes ab-laser-sweep {
   0% {
     transform: translate3d(-120%, 0, 0);
@@ -527,79 +623,65 @@ aside svg,
 }
 
 .ab-laser-line {
-  animation: ab-laser-sweep 4.2s linear infinite;
+  animation: ab-laser-sweep 3.4s linear infinite;
   will-change: transform;
 }
 
-/* Tactile 3D vault & tile lift (desktop pointer only — zero mobile GPU churn) */
+/* Subtle floating 3D vault breathe (works gently on desktop & mobile!) */
+@keyframes ab-vault-float {
+  0%, 100% {
+    transform: perspective(1000px) rotateX(1.2deg) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: perspective(1000px) rotateX(-0.6deg) translate3d(0, -5px, 0);
+  }
+}
+
+.ab-vault-3d {
+  animation: ab-vault-float 5.5s ease-in-out infinite;
+  transform-style: preserve-3d;
+  border-color: rgba(0, 255, 156, 0.5) !important;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.9),
+    0 0 36px rgba(0, 255, 156, 0.18),
+    inset 0 1px 0 rgba(0, 255, 156, 0.32),
+    inset 0 -1px 0 rgba(255, 42, 85, 0.25) !important;
+}
+
+/* Tactile 3D tile lift on desktop hover */
 @media (hover: hover) and (pointer: fine) {
-  .ab-vault-3d {
-    transform: perspective(1100px) rotateX(0.6deg) translateZ(0);
-    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease, border-color 0.25s ease;
-    will-change: transform;
-  }
-  .ab-vault-3d:hover {
-    transform: perspective(1100px) rotateX(0deg) translateY(-3px) translateZ(6px);
-    border-color: rgba(0, 245, 155, 0.6) !important;
-    box-shadow:
-      0 30px 70px rgba(0, 0, 0, 0.9),
-      0 0 42px rgba(0, 245, 155, 0.22) !important;
-  }
   .ab-3d-tile {
     transform: perspective(900px) translateZ(0);
     transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
     will-change: transform;
   }
   .ab-3d-tile:hover {
-    transform: perspective(900px) translateY(-2px) rotateX(1.2deg) translateZ(4px);
+    transform: perspective(900px) translateY(-2px) rotateX(1.4deg) translateZ(5px);
     box-shadow:
-      0 10px 26px rgba(0, 0, 0, 0.68),
-      0 0 18px rgba(0, 245, 155, 0.2);
-  }
-  .cyber-hud:hover::before {
-    box-shadow: -3px -3px 14px rgba(0, 229, 255, 0.72);
-  }
-  .cyber-hud:hover::after {
-    box-shadow: 3px 3px 14px rgba(0, 255, 156, 0.65);
+      0 12px 28px rgba(0, 0, 0, 0.72),
+      0 0 20px rgba(0, 255, 156, 0.24);
   }
 }
 
 .ab-v05-badge {
-  background: linear-gradient(135deg, rgba(0, 245, 155, 0.24) 0%, rgba(34, 211, 238, 0.24) 100%);
-  border: 1px solid rgba(0, 245, 155, 0.62);
-  color: #c8ffe7;
-  text-shadow: 0 0 9px rgba(0, 245, 155, 0.55);
+  background: linear-gradient(135deg, rgba(0, 255, 156, 0.26) 0%, rgba(255, 42, 85, 0.22) 100%);
+  border: 1px solid rgba(0, 255, 156, 0.72);
+  color: #dcffef;
+  text-shadow: 0 0 10px rgba(0, 255, 156, 0.65);
 }
 
-/* Ice-cool mobile safeguard: freeze continuous laser & 3D hover transforms on phones */
-html.ab-mobile-device .ab-laser-line {
-  animation: none !important;
-  display: none !important;
-}
-html.ab-mobile-device .ab-3d-tile,
-html.ab-mobile-device .ab-vault-3d {
-  transform: none !important;
-  will-change: auto !important;
-  transition: none !important;
-}
-html.ab-mobile-device .cyber-panel,
-html.ab-mobile-device .ab-card {
-  box-shadow: inset 0 1px 0 rgba(0, 245, 155, 0.14), 0 3px 10px rgba(0, 0, 0, 0.5) !important;
-}
+/* Mobile stays ice-cool: keep the lightweight GPU 3D cube & floor running smoothly at slower speed, zero heavy shadows */
 @media (max-width: 768px) {
-  .ab-laser-line {
-    animation: none !important;
-    display: none !important;
+  .ab-3d-floor {
+    animation-duration: 9s;
+    opacity: 0.7;
   }
-  .ab-3d-tile,
   .ab-vault-3d {
-    transform: none !important;
-    will-change: auto !important;
-    transition: none !important;
+    animation-duration: 7s;
   }
   .cyber-panel,
   .ab-card {
-    box-shadow: inset 0 1px 0 rgba(0, 245, 155, 0.14), 0 3px 10px rgba(0, 0, 0, 0.5) !important;
+    box-shadow: inset 0 1px 0 rgba(0, 255, 156, 0.16), 0 4px 12px rgba(0, 0, 0, 0.55) !important;
   }
 }
 

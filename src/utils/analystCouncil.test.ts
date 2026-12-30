@@ -161,3 +161,33 @@ test('evaluateAnalystCouncil150 blocks mixed/conflicting market setups from supe
   assert.equal(report.approved, false);
   assert.equal(report.consensusDirection, 'WAIT');
 });
+
+test('evaluateAnalystCouncil150 returns 150 unique individual analyst profiles with 41-book knowledge and tradePlan outlook', () => {
+  const report = evaluateAnalystCouncil150({
+    symbol: 'EURUSD',
+    timeframe: '15m',
+    expirySeconds: 900,
+    livePattern: makePattern('UP'),
+    candles: makeSteadyCandles(1.073),
+    currentPrice: 1.073,
+    nowMs: Date.parse('2026-12-29T12:00:00Z'),
+    isOtcMode: false,
+    multiHorizon: makeAlignedMultiHorizon('UP', 'DISCOUNT'),
+    includeRoster: true,
+  });
+
+  assert.equal(report.booksPerAnalyst, 41);
+  assert.ok(report.avgExperienceYears >= 15 && report.avgExperienceYears <= 30);
+  assert.equal(report.tradePlan.action, 'BUY NOW');
+  assert.equal(report.tradePlan.grade, 'A+');
+  assert.ok(report.tradePlan.outlookEn.length > 0 && report.tradePlan.outlookUr.length > 0);
+  assert.equal(report.analysts?.length, 150);
+  const ids = new Set(report.analysts!.map((a) => a.id));
+  assert.equal(ids.size, 150);
+  for (const a of report.analysts!) {
+    assert.ok(a.experienceYears >= 10 && a.experienceYears <= 34);
+    assert.equal(a.booksLoaded, 41);
+    assert.ok(a.specialty.length > 0);
+    assert.ok(a.bookRef.length > 0);
+  }
+});

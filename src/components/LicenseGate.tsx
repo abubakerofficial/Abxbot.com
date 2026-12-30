@@ -538,7 +538,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
         <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
           <KeyRound className="h-6 w-6 animate-pulse" />
         </div>
-        <div className="text-sm font-semibold tracking-wide text-slate-200">AB Bot v0.5.3</div>
+        <div className="text-sm font-semibold tracking-wide text-slate-200">AB Bot v0.5.4</div>
         <div className="mt-1 text-xs text-slate-500">
           {lang === 'ur' ? 'لائسنس کی چیک ہو رہی ہے...' : 'Checking license access...'}
         </div>
@@ -563,10 +563,13 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
           />
         </>
       ) : (
-        <div className="ab-hacker-bg relative flex min-h-screen w-full flex-col overflow-hidden bg-[#020508] px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] text-slate-100">
-          <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_75%_50%_at_50%_28%,rgba(0,245,155,0.14),rgba(34,211,238,0.06)_42%,rgba(2,5,8,0.94)_78%)]" />
-          <div className="pointer-events-none fixed inset-x-0 top-0 h-[2px] overflow-hidden">
-            <div className="ab-laser-line h-full w-1/2 bg-gradient-to-r from-transparent via-[#00f59b] to-transparent" />
+        <div className="ab-hacker-bg relative flex min-h-screen w-full flex-col overflow-hidden bg-[#020306] px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] text-slate-100">
+          <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_82%_56%_at_50%_22%,rgba(0,255,156,0.20),rgba(255,42,85,0.12)_48%,rgba(2,3,6,0.62)_84%)]" />
+          <div className="ab-3d-floor-wrap" aria-hidden="true">
+            <div className="ab-3d-floor" />
+          </div>
+          <div className="pointer-events-none fixed inset-x-0 top-0 h-[2px] overflow-hidden z-10">
+            <div className="ab-laser-line h-full w-1/2 bg-gradient-to-r from-transparent via-[#00ff9c] to-transparent" />
           </div>
 
           {/* Safe-area top controls — visible Admin Panel button ONLY inside AI Studio Google Preview / local dev */}
@@ -593,30 +596,47 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
           <div className="relative z-10 flex flex-1 items-center justify-center">
           <div
             dir={lang === 'ur' ? 'rtl' : 'ltr'}
-            className="ab-vault-3d cyber-hud relative w-full max-w-md overflow-hidden rounded-[6px] border border-[#00f59b]/35 bg-[linear-gradient(155deg,#0d1b22_0%,#050b10_58%,#020508_100%)] p-6 sm:p-7 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_32px_rgba(0,245,155,0.12)]"
+            className="ab-vault-3d cyber-hud relative w-full max-w-md rounded-[6px] border border-[#00ff9c]/45 bg-[linear-gradient(155deg,rgba(12,24,30,0.94)_0%,rgba(5,9,14,0.96)_58%,rgba(2,4,7,0.97)_100%)] p-6 sm:p-7 shadow-[0_24px_60px_rgba(0,0,0,0.85),0_0_36px_rgba(0,255,156,0.16)]"
           >
-            <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px] overflow-hidden">
-              <div className="ab-laser-line h-full w-2/3 bg-gradient-to-r from-transparent via-[#22d3ee] to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px] overflow-hidden rounded-t-[6px]">
+              <div className="ab-laser-line h-full w-2/3 bg-gradient-to-r from-transparent via-[#00ff9c] to-transparent" />
             </div>
 
             <div className="mb-5 flex flex-col items-center text-center">
-              <button
-                type="button"
-                onClick={handleSecretLockTap}
-                className="ab-icon-core mb-3.5 flex h-16 w-16 items-center justify-center rounded-[6px] border-2 border-[#00f59b]/70 bg-[radial-gradient(circle_at_center,rgba(0,245,155,0.28),rgba(4,12,16,0.95))] text-[#00f59b] shadow-[0_0_26px_rgba(0,245,155,0.35),inset_0_0_16px_rgba(0,245,155,0.2)] transition-transform active:scale-95 cursor-pointer"
-                aria-label="AB Bot Lock"
-              >
-                <Lock className="h-8 w-8 drop-shadow-[0_0_8px_rgba(0,245,155,0.8)]" />
-              </button>
+              <div className="ab-holo-stage relative mb-4 h-24 w-24">
+                <div
+                  className="ab-holo-cube pointer-events-none"
+                  style={{ '--cube-size': '70px' } as React.CSSProperties}
+                  aria-hidden="true"
+                >
+                  <div className="ab-holo-face ab-holo-face--front" />
+                  <div className="ab-holo-face ab-holo-face--back" />
+                  <div className="ab-holo-face ab-holo-face--right" />
+                  <div className="ab-holo-face ab-holo-face--left" />
+                  <div className="ab-holo-face ab-holo-face--top" />
+                  <div className="ab-holo-face ab-holo-face--bottom" />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSecretLockTap}
+                  className="ab-icon-core absolute inset-0 m-auto z-10 flex h-11 w-11 items-center justify-center rounded-[6px] border-2 border-[#00ff9c]/85 bg-[radial-gradient(circle_at_center,rgba(0,255,156,0.38),rgba(4,10,14,0.94))] text-[#00ff9c] shadow-[0_0_24px_rgba(0,255,156,0.55),inset_0_0_14px_rgba(0,255,156,0.32)] transition-transform active:scale-95 cursor-pointer"
+                  aria-label="AB Bot Lock"
+                >
+                  <Lock className="h-5 w-5 drop-shadow-[0_0_8px_rgba(0,255,156,0.95)]" />
+                </button>
+              </div>
               <div className="flex items-center gap-2">
-                <h1 className="font-mono text-xl font-black tracking-[0.08em] text-[#eafff5] drop-shadow-[0_0_10px_rgba(0,245,155,0.35)]">
+                <h1 className="font-mono text-xl font-black tracking-[0.08em] text-[#eafff5] drop-shadow-[0_0_10px_rgba(0,255,156,0.45)]">
                   AB BOT
                 </h1>
                 <span className="ab-v05-badge rounded-[3px] px-1.5 py-0.5 font-mono text-[10.5px] font-black tracking-wider">
-                  v0.5.3
+                  v0.5.4
                 </span>
               </div>
-              <p className="mt-1.5 text-xs font-medium text-cyan-100/75">
+              <div className="mt-2 inline-flex items-center gap-1.5 rounded-[3px] border border-[#ff2a55]/55 bg-[#ff2a55]/14 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-[#ffc4d1] shadow-[0_0_14px_rgba(255,42,85,0.22)]">
+                BLACK-OPS · 150 ANALYSTS · 41 BOOKS
+              </div>
+              <p className="mt-2 text-xs font-medium text-cyan-100/75">
                 {lang === 'ur'
                   ? 'بوٹ آن کرنے کے لیے ایڈمن سے ملی ہوئی لائسنس کی درج کریں'
                   : 'Enter your Admin-issued license key to unlock the trading desk'}

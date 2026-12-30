@@ -97,6 +97,8 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
   defaultOpen = false,
 }) => {
   const [open, setOpen] = React.useState(defaultOpen);
+  const [showRoster, setShowRoster] = React.useState(false);
+  const [rosterFilter, setRosterFilter] = React.useState<'ALL' | 'BUY' | 'SELL' | 'WAIT'>('ALL');
   const [config, setConfig] = React.useState<AiProFiltersConfig>(() => loadAiProFiltersConfig());
 
   const isOtcMode = otcOnlyMode || livePattern?.operatingMode === 'otc';
@@ -174,9 +176,16 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
         isOtcMode,
         marketIntelligence,
         multiHorizon,
+        includeRoster: showRoster,
       }),
-    [symbol, timeframe, expirySeconds, livePattern, candles, currentPrice, nowMs, isOtcMode, marketIntelligence, multiHorizon]
+    [symbol, timeframe, expirySeconds, livePattern, candles, currentPrice, nowMs, isOtcMode, marketIntelligence, multiHorizon, showRoster]
   );
+
+  const filteredRoster = React.useMemo(() => {
+    if (!showRoster || !council.analysts) return [];
+    if (rosterFilter === 'ALL') return council.analysts;
+    return council.analysts.filter((a) => a.vote === rosterFilter);
+  }, [showRoster, council.analysts, rosterFilter]);
 
   const isOtc = newsPause.isOtcIndependent;
 
@@ -462,9 +471,142 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
               })}
             </div>
 
+            {/* Live Forward Market Outlook & Active Trade Setup */}
+            <div
+              data-testid="ai-pro-council-outlook"
+              className={`rounded-[4px] border px-2.5 py-2 space-y-1 font-mono ${
+                council.tradePlan.action === 'BUY NOW'
+                  ? 'border-emerald-400/70 bg-emerald-950/45 text-emerald-100'
+                  : council.tradePlan.action === 'SELL NOW'
+                    ? 'border-red-400/70 bg-red-950/45 text-red-100'
+                    : council.tradePlan.action === 'HOLD (RISK VETO)'
+                      ? 'border-red-500/65 bg-red-950/55 text-red-200'
+                      : 'border-cyan-500/40 bg-[#07141d]/95 text-cyan-100'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                  <span className="px-1.5 py-0.5 rounded-[3px] border border-white/25 bg-black/35 text-[10.5px]">
+                    {council.tradePlan.action}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-[3px] border border-cyan-400/50 bg-cyan-950/60 text-cyan-200 text-[10.5px]">
+                    GRADE {council.tradePlan.grade}
+                  </span>
+                  <span className="text-slate-300 font-semibold text-[10.5px]">
+                    {council.booksPerAnalyst}/{council.booksPerAnalyst} Books · Avg {council.avgExperienceYears}Y Exp
+                  </span>
+                </div>
+                {council.tradePlan.entryZonePrice !== null && (
+                  <span className="text-[11px] font-bold text-amber-200 tabular-nums">
+                    {lang === 'ur' ? 'اہم لیول:' : 'Key Level:'}{' '}
+                    {formatPrice(council.tradePlan.entryZonePrice, decimals)}
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] leading-relaxed opacity-95">
+                {lang === 'ur' ? council.tradePlan.outlookUr : council.tradePlan.outlookEn}
+              </div>
+              <div className="text-[10.5px] text-slate-300">
+                {lang === 'ur' ? council.tradePlan.nextStepUr : council.tradePlan.nextStepEn}
+              </div>
+            </div>
+
             {council.riskVetoReasonEn && (
               <div className="text-[11px] font-mono text-red-200 bg-red-950/55 border border-red-500/40 rounded-[3px] px-2 py-1">
                 {lang === 'ur' ? council.riskVetoReasonUr : council.riskVetoReasonEn}
+              </div>
+            )}
+
+            {/* Expandable Individual 150-Analyst Roster */}
+            <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80">
+              <button
+                type="button"
+                data-testid="ai-pro-council-roster-toggle"
+                onClick={() => setShowRoster((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[3px] border border-cyan-500/50 bg-cyan-950/50 hover:bg-cyan-900/60 font-mono text-[11px] font-bold text-cyan-100 cursor-pointer transition-colors"
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                {showRoster
+                  ? lang === 'ur'
+                    ? '150 اینالسٹس چھپائیں'
+                    : 'Hide All 150 Analysts'
+                  : lang === 'ur'
+                    ? 'تمام 150 اینالسٹس اور تجربہ دیکھیں'
+                    : 'View All 150 Analysts & Experience'}
+                {showRoster ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+
+              {showRoster && (
+                <div className="flex items-center gap-1 font-mono text-[10.5px]">
+                  {(['ALL', 'BUY', 'SELL', 'WAIT'] as const).map((tab) => {
+                    const count =
+                      tab === 'ALL'
+                        ? council.totalAnalysts
+                        : tab === 'BUY'
+                          ? council.buyVotes
+                          : tab === 'SELL'
+                            ? council.sellVotes
+                            : council.waitVotes;
+                    return (
+                      <button
+                        key={tab}
+                        type="button"
+                        onClick={() => setRosterFilter(tab)}
+                        className={`px-2 py-0.5 rounded-[3px] border font-bold cursor-pointer transition-colors tabular-nums ${
+                          rosterFilter === tab
+                            ? tab === 'BUY'
+                              ? 'border-emerald-400 bg-emerald-950/75 text-emerald-200'
+                              : tab === 'SELL'
+                                ? 'border-red-400 bg-red-950/75 text-red-200'
+                                : 'border-cyan-400 bg-cyan-950/75 text-cyan-100'
+                            : 'border-slate-700 bg-slate-900/70 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {tab} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {showRoster && (
+              <div
+                data-testid="ai-pro-council-roster-grid"
+                className="max-h-[260px] overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5"
+              >
+                {filteredRoster.map((a) => {
+                  const vCls =
+                    a.vote === 'BUY'
+                      ? 'border-emerald-500/45 bg-emerald-950/30 text-emerald-200'
+                      : a.vote === 'SELL'
+                        ? 'border-red-500/45 bg-red-950/30 text-red-200'
+                        : 'border-slate-700/75 bg-slate-900/55 text-slate-300';
+                  return (
+                    <div
+                      key={a.id}
+                      className={`rounded-[3px] border px-2 py-1.5 font-mono text-[10.5px] space-y-0.5 ${vCls}`}
+                    >
+                      <div className="flex items-center justify-between gap-1 font-bold">
+                        <span className="truncate">
+                          {a.id} · {a.codename}
+                        </span>
+                        <span className="shrink-0 tabular-nums">
+                          {a.vote} {a.confidencePct}%
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1 text-[10px] opacity-90">
+                        <span className="truncate">{a.specialty}</span>
+                        <span className="shrink-0 font-bold text-cyan-200 tabular-nums">
+                          {a.experienceYears}Y · {a.booksLoaded}B
+                        </span>
+                      </div>
+                      <div className="text-[10px] opacity-75 truncate">
+                        Focus: {a.bookRef}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

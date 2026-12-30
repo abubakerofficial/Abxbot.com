@@ -6,8 +6,11 @@ import React from 'react';
  */
 export const GlobeVideoBackground: React.FC = () => {
   return (
-    <div className="sellix-bg-stage" aria-hidden="true">
+    <div className="sellix-bg-stage ab-hacker-bg" aria-hidden="true">
       <div className="sellix-bg-scrim" />
+      <div className="ab-3d-floor-wrap opacity-50">
+        <div className="ab-3d-floor" />
+      </div>
     </div>
   );
 };

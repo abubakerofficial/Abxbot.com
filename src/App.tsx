@@ -5233,7 +5233,7 @@ export default function App() {
                   {t(lang, 'brandName')}
                 </span>
                 <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[8.5px] font-mono font-extrabold leading-none">
-                  v0.5.3
+                  v0.5.4
                 </span>
               </div>
               <div className="text-[9.5px] text-emerald-300/80 leading-none mt-0.5 font-mono truncate">
@@ -5317,9 +5317,19 @@ export default function App() {
             <span className="ab-hacker-dp w-8 h-8 shrink-0 inline-block lg:hidden">
               <img
                 src={abHackerDp}
-                alt="AB Bot v0.5.3"
+                alt="AB Bot v0.5.4"
                 className="w-full h-full object-cover"
               />
+            </span>
+            <span className="ab-holo-stage shrink-0 mr-0.5" aria-hidden="true">
+              <span className="ab-holo-cube ab-holo-cube--mini inline-block">
+                <span className="ab-holo-face ab-holo-face--front" />
+                <span className="ab-holo-face ab-holo-face--back" />
+                <span className="ab-holo-face ab-holo-face--right" />
+                <span className="ab-holo-face ab-holo-face--left" />
+                <span className="ab-holo-face ab-holo-face--top" />
+                <span className="ab-holo-face ab-holo-face--bottom" />
+              </span>
             </span>
             <span className="sm:hidden font-bold font-display text-[13px] text-slate-100 whitespace-nowrap shrink-0">
               AB Bot
@@ -5328,7 +5338,7 @@ export default function App() {
               AB Bot by Abubakar
             </span>
             <span className="hidden sm:inline ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[10px] font-mono font-extrabold whitespace-nowrap shrink-0">
-              v0.5.3
+              v0.5.4
             </span>
             <span className="text-slate-600 hidden md:inline" aria-hidden="true">
               /
