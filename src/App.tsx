@@ -2078,8 +2078,6 @@ export default function App() {
               multiHorizon: multiHorizonRef.current,
             }).proReadiness.shouldBlockForexEntry;
           const incomingCouncilBlocked =
-            !isStrictOtcActive &&
-            forexOnlyMode &&
             prevCycle.phase === 'WAITING' &&
             (snap.tradeCycle.phase === 'PRE_ALERT' ||
               snap.tradeCycle.phase === 'GET_READY' ||
@@ -2095,10 +2093,14 @@ export default function App() {
                   : candlesRef.current,
               currentPrice: getLatestLivePrice(),
               nowMs: serverSyncedNow,
-              isOtcMode: false,
-              marketIntelligence: snap.marketIntelligence ?? marketIntelRef.current,
-              multiHorizon: multiHorizonRef.current,
-            }).approved;
+              isOtcMode: isStrictOtcActive || !forexOnlyMode,
+              marketIntelligence:
+                isStrictOtcActive || !forexOnlyMode
+                  ? null
+                  : snap.marketIntelligence ?? marketIntelRef.current,
+              multiHorizon:
+                isStrictOtcActive || !forexOnlyMode ? null : multiHorizonRef.current,
+            }).ownerDecision.approved;
           const nextCycle =
             incomingRejected || incomingAutoProBlocked || incomingCouncilBlocked
               ? prevCycle
@@ -4006,8 +4008,6 @@ export default function App() {
         multiHorizon: multiHorizonSnapshot,
       }).proReadiness.shouldBlockForexEntry;
     const localCouncilBlocked =
-      !isStrictOtcActive &&
-      forexOnlyMode &&
       tradeCycle.phase === 'WAITING' &&
       livePattern &&
       (livePattern.direction === 'UP' || livePattern.direction === 'DOWN') &&
@@ -4019,10 +4019,12 @@ export default function App() {
         candles,
         currentPrice: getLatestLivePrice(),
         nowMs,
-        isOtcMode: false,
-        marketIntelligence: effectiveMarketIntelligence,
-        multiHorizon: multiHorizonSnapshot,
-      }).approved;
+        isOtcMode: isStrictOtcActive || !forexOnlyMode,
+        marketIntelligence:
+          isStrictOtcActive || !forexOnlyMode ? null : effectiveMarketIntelligence,
+        multiHorizon:
+          isStrictOtcActive || !forexOnlyMode ? null : multiHorizonSnapshot,
+      }).ownerDecision.approved;
     const gatedPattern =
       (localAutoProBlocked || localCouncilBlocked) && livePattern
         ? { ...livePattern, direction: 'SKIP' as const }
@@ -5233,7 +5235,7 @@ export default function App() {
                   {t(lang, 'brandName')}
                 </span>
                 <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[8.5px] font-mono font-extrabold leading-none">
-                  v0.5.4
+                  v0.5.5
                 </span>
               </div>
               <div className="text-[9.5px] text-emerald-300/80 leading-none mt-0.5 font-mono truncate">
@@ -5317,7 +5319,7 @@ export default function App() {
             <span className="ab-hacker-dp w-8 h-8 shrink-0 inline-block lg:hidden">
               <img
                 src={abHackerDp}
-                alt="AB Bot v0.5.4"
+                alt="AB Bot v0.5.5"
                 className="w-full h-full object-cover"
               />
             </span>
@@ -5338,7 +5340,7 @@ export default function App() {
               AB Bot by Abubakar
             </span>
             <span className="hidden sm:inline ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[10px] font-mono font-extrabold whitespace-nowrap shrink-0">
-              v0.5.4
+              v0.5.5
             </span>
             <span className="text-slate-600 hidden md:inline" aria-hidden="true">
               /

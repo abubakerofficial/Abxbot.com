@@ -1228,12 +1228,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   />
                 </span>
                 <span className="sm:hidden inline-flex items-center gap-1">
-                  <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[9px] font-extrabold">v0.5.4</span>
+                  <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[9px] font-extrabold">v0.5.5</span>
                   <span>{assetName} · {forexOnlyMode ? timeframe.toUpperCase() : expiryLabel.toUpperCase()}</span>
                 </span>
                 <span className="hidden sm:inline-flex items-center gap-1.5">
                   <span className="font-bold text-slate-100">AB Bot</span>
-                  <span className="ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[9.5px] font-extrabold">v0.5.4</span>
+                  <span className="ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[9.5px] font-extrabold">v0.5.5</span>
                   <span>· {assetName} ·{' '}
                   {effectiveHeroActive
                     ? forexOnlyMode

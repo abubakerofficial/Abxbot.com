@@ -273,21 +273,32 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
             </span>
           )}
 
-          {/* 150-Analyst Council Compact Badge */}
+          {/* Chief Owner + 150-Analyst Council Compact Badge */}
           <span
             data-testid="ai-pro-council-badge"
             className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[11px] font-bold tabular-nums whitespace-nowrap ${
-              council.riskVetoActive
-                ? 'border-red-500/65 bg-red-950/70 text-red-200'
-                : council.approved
-                  ? council.consensusDirection === 'BUY'
-                    ? 'border-emerald-400/65 bg-emerald-950/70 text-emerald-200'
-                    : 'border-red-400/65 bg-red-950/70 text-red-200'
-                  : 'border-slate-600 bg-slate-900/75 text-slate-200'
+              council.ownerDecision.verdict === 'HOLD — FIGHTING' ||
+              council.ownerDecision.verdict === 'HOLD — TOO LATE'
+                ? 'border-amber-400/75 bg-amber-950/75 text-amber-200'
+                : council.riskVetoActive
+                  ? 'border-red-500/65 bg-red-950/70 text-red-200'
+                  : council.ownerDecision.approved
+                    ? council.ownerDecision.direction === 'BUY'
+                      ? 'border-emerald-400/65 bg-emerald-950/70 text-emerald-200'
+                      : 'border-red-400/65 bg-red-950/70 text-red-200'
+                    : 'border-slate-600 bg-slate-900/75 text-slate-200'
             }`}
           >
             <Users className="w-3 h-3 shrink-0" />
-            150: {council.buyVotes}B / {council.sellVotes}S
+            {council.ownerDecision.verdict === 'CONFIRM BUY'
+              ? `OWNER BUY · ${council.buyVotes}B`
+              : council.ownerDecision.verdict === 'CONFIRM SELL'
+                ? `OWNER SELL · ${council.sellVotes}S`
+                : council.ownerDecision.verdict === 'HOLD — FIGHTING'
+                  ? `FIGHTING ${council.ownerDecision.conflictPct}%`
+                  : council.ownerDecision.verdict === 'HOLD — TOO LATE'
+                    ? `LATE ${council.ownerDecision.stretchRatio}x`
+                    : `150: ${council.buyVotes}B / ${council.sellVotes}S`}
           </span>
 
           {/* Volatility Shield Compact Alert */}
@@ -417,7 +428,61 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
               </span>
             </div>
 
-            {/* Live 150-Vote Distribution Bar */}
+            {/* TIER 2: Chief Owner / Master Arbitrator Command Card */}
+            <div
+              data-testid="ai-pro-chief-owner-card"
+              className={`rounded-[4px] border-2 px-2.5 py-2 space-y-1.5 font-mono ${
+                council.ownerDecision.verdict === 'CONFIRM BUY'
+                  ? 'border-emerald-400/80 bg-emerald-950/55 text-emerald-100'
+                  : council.ownerDecision.verdict === 'CONFIRM SELL'
+                    ? 'border-red-400/80 bg-red-950/55 text-red-100'
+                    : council.ownerDecision.verdict === 'HOLD — FIGHTING' ||
+                        council.ownerDecision.verdict === 'HOLD — TOO LATE'
+                      ? 'border-amber-400/75 bg-amber-950/45 text-amber-100'
+                      : council.ownerDecision.verdict === 'HOLD — RISK VETO'
+                        ? 'border-red-500/75 bg-red-950/55 text-red-200'
+                        : 'border-cyan-400/55 bg-[#061520] text-cyan-100'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11.5px] font-black tracking-wide">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>
+                    {lang === 'ur'
+                      ? council.ownerDecision.headlineUr
+                      : council.ownerDecision.headlineEn}
+                  </span>
+                </div>
+                <span className="px-1.5 py-0.5 rounded-[3px] border border-white/25 bg-black/40 text-[10px] font-bold">
+                  {council.ownerDecision.balanceStatus} · {council.ownerDecision.timingStatus.replace('_', ' ')}
+                </span>
+              </div>
+              <div className="text-[11px] opacity-95">
+                {lang === 'ur'
+                  ? council.ownerDecision.orderUr
+                  : council.ownerDecision.orderEn}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-0.5">
+                {council.ownerDecision.checks.map((chk) => (
+                  <div
+                    key={chk.id}
+                    className={`rounded-[3px] border px-1.5 py-1 text-[10.5px] flex items-center justify-between gap-1 ${
+                      chk.passed
+                        ? 'border-emerald-400/50 bg-emerald-950/45 text-emerald-200'
+                        : 'border-red-400/55 bg-red-950/45 text-red-200'
+                    }`}
+                  >
+                    <span className="font-bold truncate">
+                      {chk.passed ? '✓ ' : '✗ '}
+                      {lang === 'ur' ? chk.labelUr : chk.labelEn}
+                    </span>
+                    <span className="opacity-90 shrink-0 tabular-nums">{chk.detail}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* TIER 1: 150-Analyst Test & Report Team Distribution Bar */}
             <div className="space-y-1">
               <div className="h-2.5 w-full rounded bg-slate-950 border border-slate-700/80 overflow-hidden flex">
                 <div

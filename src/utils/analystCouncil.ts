@@ -59,6 +59,37 @@ export interface AnalystTradePlan {
   nextStepUr: string;
 }
 
+export type OwnerVerdict =
+  | 'CONFIRM BUY'
+  | 'CONFIRM SELL'
+  | 'HOLD — FIGHTING'
+  | 'HOLD — TOO LATE'
+  | 'HOLD — RISK VETO'
+  | 'SCANNING';
+
+export interface OwnerAuditCheck {
+  id: 'ALIGNED' | 'NO_CONFLICT' | 'FRESH_TIMING' | 'RISK_SAFE';
+  labelEn: string;
+  labelUr: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ChiefOwnerDecision {
+  verdict: OwnerVerdict;
+  direction: CouncilVote;
+  approved: boolean;
+  conflictPct: number;
+  balanceStatus: 'ALIGNED' | 'MINOR_SPLIT' | 'INFIGHTING';
+  timingStatus: 'EARLY_FRESH' | 'OPTIMAL' | 'LATE_CHASE';
+  stretchRatio: number;
+  headlineEn: string;
+  headlineUr: string;
+  orderEn: string;
+  orderUr: string;
+  checks: OwnerAuditCheck[];
+}
+
 export interface AnalystCouncilReport {
   totalAnalysts: number;
   booksPerAnalyst: number;
@@ -77,6 +108,7 @@ export interface AnalystCouncilReport {
   approved: boolean;
   statusLabelEn: string;
   statusLabelUr: string;
+  ownerDecision: ChiefOwnerDecision;
   tradePlan: AnalystTradePlan;
   desks: CouncilDeskSummary[];
   analysts?: AnalystProfileVote[];
@@ -174,6 +206,55 @@ function getMhBias(
     '2d': '2D',
   };
   return mh?.mtfBadges?.find((b) => b.label === badgeMap[key])?.bias ?? 'RANGE';
+}
+
+function windowSlopeScore(candles: Candle[] | undefined, lookback: number): number {
+  if (!candles || candles.length < 4) return 0;
+  const n = Math.min(candles.length, lookback);
+  const start = candles[candles.length - n];
+  const end = candles[candles.length - 1];
+  const slice = candles.slice(candles.length - n);
+  let sumRange = 0;
+  for (let i = 0; i < slice.length; i += 1) {
+    sumRange += Math.max(slice[i].high - slice[i].low, 0);
+  }
+  const avgRange = Math.max(sumRange / Math.max(1, slice.length), Math.abs(end.close) * 0.00005, 1e-9);
+  const netMove = end.close - start.open;
+  const norm = netMove / (avgRange * Math.sqrt(n) * 0.9);
+  if (Math.abs(norm) < 0.18) return 0;
+  return Math.max(-1, Math.min(1, norm));
+}
+
+function computeCandleStretchAudit(candles: Candle[] | undefined, candidateDir: CouncilVote): {
+  stretchRatio: number;
+  twoBarRunRatio: number;
+  isLateChase: boolean;
+  isFreshEarly: boolean;
+} {
+  if (!candles || candles.length < 12) {
+    return { stretchRatio: 1, twoBarRunRatio: 1, isLateChase: false, isFreshEarly: true };
+  }
+  const recent = candles.slice(-20);
+  const prevRanges = recent
+    .slice(0, -1)
+    .map((c) => Math.max(c.high - c.low, 1e-9))
+    .sort((a, b) => a - b);
+  const medianRange = prevRanges[Math.floor(prevRanges.length / 2)] ?? 1e-9;
+  const last = recent[recent.length - 1];
+  const prev = recent[recent.length - 2];
+
+  const lastBody = Math.abs(last.close - last.open);
+  const stretchRatio = Number((lastBody / Math.max(medianRange, 1e-9)).toFixed(2));
+  const twoBarMove = Math.abs(last.close - prev.open);
+  const twoBarRunRatio = Number((twoBarMove / Math.max(medianRange, 1e-9)).toFixed(2));
+
+  const lastMoveDir: CouncilVote =
+    last.close > last.open ? 'BUY' : last.close < last.open ? 'SELL' : 'WAIT';
+  const chasingSameWay = candidateDir === 'WAIT' || lastMoveDir === candidateDir;
+  const isLateChase = chasingSameWay && (stretchRatio >= 1.9 || twoBarRunRatio >= 2.85);
+  const isFreshEarly = !isLateChase && stretchRatio <= 1.35 && twoBarRunRatio <= 2.1;
+
+  return { stretchRatio, twoBarRunRatio, isLateChase, isFreshEarly };
 }
 
 function voteDesk(
@@ -293,13 +374,22 @@ export function evaluateAnalystCouncil150(
 
   const mh = input.multiHorizon;
   const lp = input.livePattern;
-  const b1m = biasToScore(getMhBias(mh, '1m'));
-  const b5m = biasToScore(getMhBias(mh, '5m'));
-  const b15m = biasToScore(getMhBias(mh, '15m'));
-  const b10m = b5m !== 0 && b15m !== 0 ? (b5m + b15m) / 2 : b5m || b15m;
-  const b1h = biasToScore(getMhBias(mh, '1h'));
-  const b1d = biasToScore(getMhBias(mh, '1d'));
-  const b2d = biasToScore(getMhBias(mh, '2d'));
+  const hasRealMh = Boolean(mh && ((mh.horizons?.length ?? 0) > 0 || (mh.mtfBadges?.length ?? 0) > 0));
+
+  // When multiHorizon bundle is null (Quotex OTC or fast server sync), derive real live slopes
+  // directly from the candle array so NONE of the 10 desks ever vote blind!
+  const b1m = hasRealMh ? biasToScore(getMhBias(mh, '1m')) : windowSlopeScore(input.candles, 4);
+  const b5m = hasRealMh ? biasToScore(getMhBias(mh, '5m')) : windowSlopeScore(input.candles, 10);
+  const b15m = hasRealMh ? biasToScore(getMhBias(mh, '15m')) : windowSlopeScore(input.candles, 22);
+  const b10m =
+    hasRealMh
+      ? b5m !== 0 && b15m !== 0
+        ? (b5m + b15m) / 2
+        : b5m || b15m
+      : windowSlopeScore(input.candles, 15);
+  const b1h = hasRealMh ? biasToScore(getMhBias(mh, '1h')) : windowSlopeScore(input.candles, 45);
+  const b1d = hasRealMh ? biasToScore(getMhBias(mh, '1d')) : windowSlopeScore(input.candles, 90);
+  const b2d = hasRealMh ? biasToScore(getMhBias(mh, '2d')) : windowSlopeScore(input.candles, 140);
   const macroAvg = (b1d + b2d) / 2;
 
   // Latest candle micro impulse for 1m desk responsiveness
@@ -413,33 +503,158 @@ export function evaluateAnalystCouncil150(
     sym.includes('XAU') || sym.includes('PAXG') || sym.includes('BTC') || sym.includes('ETH');
   const isFast =
     input.timeframe === '1m' || input.timeframe === '2m' || input.timeframe === '5m';
-  // Require supermajority consensus (112/150 = 75% on fast/volatile, 105/150 = 70% on majors/swings)
-  const requiredVotes = isVolatile || isFast ? 112 : 105;
 
-  let consensusDirection: CouncilVote = 'WAIT';
+  // Balanced mode-aware quorum so OTC stays TIMELY (not late!) while Forex stays strictly institutional
+  const requiredVotes = input.isOtcMode
+    ? (input.expirySeconds ?? 60) <= 30
+      ? 72
+      : 78
+    : isVolatile || isFast
+      ? 98
+      : 96;
+  const maxOpposingAllowed = input.isOtcMode ? 14 : 18;
+  const maxConflictPctAllowed = input.isOtcMode ? 22 : 24;
+
+  // Compute exact infighting / conflict rate among directional analysts
+  const totalDirectional = buyVotes + sellVotes;
+  let candidateDirection: CouncilVote = 'WAIT';
   let winningVotes = waitVotes;
   let opposingVotes = 0;
 
   if (buyVotes >= sellVotes && buyVotes > 0) {
+    candidateDirection = 'BUY';
     winningVotes = buyVotes;
     opposingVotes = sellVotes;
-    if (buyVotes >= requiredVotes && opposingVotes <= 24 && !riskVetoActive) {
-      consensusDirection = 'BUY';
-    }
   } else if (sellVotes > buyVotes) {
+    candidateDirection = 'SELL';
     winningVotes = sellVotes;
     opposingVotes = buyVotes;
-    if (sellVotes >= requiredVotes && opposingVotes <= 24 && !riskVetoActive) {
-      consensusDirection = 'SELL';
-    }
   }
 
+  const conflictPct =
+    totalDirectional > 0 ? Math.round((opposingVotes / totalDirectional) * 100) : 0;
+  const hasInfighting =
+    totalDirectional >= 30 && (opposingVotes > maxOpposingAllowed || conflictPct > maxConflictPctAllowed);
+  const balanceStatus: ChiefOwnerDecision['balanceStatus'] = hasInfighting
+    ? 'INFIGHTING'
+    : opposingVotes >= 10 || conflictPct >= 14
+      ? 'MINOR_SPLIT'
+      : 'ALIGNED';
+
+  // Anti-Late / Exhaustion Chase Audit (STOPS late losing entries after candle already moved!)
+  const stretch = computeCandleStretchAudit(input.candles, candidateDirection);
+  const timingStatus: ChiefOwnerDecision['timingStatus'] = stretch.isLateChase
+    ? 'LATE_CHASE'
+    : stretch.isFreshEarly
+      ? 'EARLY_FRESH'
+      : 'OPTIMAL';
+
+  // Tier 2: Chief Owner / Master Arbitrator reviews ALL 4 audits before confirming ANY trade!
+  const councilQuorumPassed = candidateDirection !== 'WAIT' && winningVotes >= requiredVotes;
+  const noConflictPassed = !hasInfighting;
+  const freshTimingPassed = !stretch.isLateChase;
+  const riskSafePassed = !riskVetoActive;
+
+  const ownerApproved =
+    councilQuorumPassed && noConflictPassed && freshTimingPassed && riskSafePassed;
+
+  const consensusDirection: CouncilVote = ownerApproved ? candidateDirection : 'WAIT';
   const agreementPct = Math.round((winningVotes / Math.max(1, totalAnalysts)) * 100);
-  const approved = consensusDirection !== 'WAIT' && !riskVetoActive;
+  const approved = ownerApproved;
+
+  let ownerVerdict: OwnerVerdict = 'SCANNING';
+  let ownerHeadlineEn = '';
+  let ownerHeadlineUr = '';
+  let ownerOrderEn = '';
+  let ownerOrderUr = '';
+
+  if (riskVetoActive) {
+    ownerVerdict = 'HOLD — RISK VETO';
+    ownerHeadlineEn = 'CHIEF OWNER: BLOCKED (RISK VETO)';
+    ownerHeadlineUr = 'چیف اونر: ٹریڈ روکی گئی (رسک/اسپائک/نیوز ویٹو)';
+    ownerOrderEn =
+      riskVetoReasonEn || 'Risk Desk flagged unsafe market conditions — protect capital.';
+    ownerOrderUr =
+      riskVetoReasonUr || 'رسک ڈیسک نے خطرناک مارکیٹ کی رپورٹ دی — کیپیٹل بچائیں۔';
+  } else if (hasInfighting) {
+    ownerVerdict = 'HOLD — FIGHTING';
+    ownerHeadlineEn = `CHIEF OWNER: BLOCKED (CONFLICT ${conflictPct}%)`;
+    ownerHeadlineUr = `چیف اونر: روکا گیا (اینالسٹس آپس میں لڑ رہے ہیں ${conflictPct}%)`;
+    ownerOrderEn = `Analysts disagree (${buyVotes} BUY vs ${sellVotes} SELL). Owner blocks mixed trades.`;
+    ownerOrderUr = `150 اینالسٹس ایک بات پر متفق نہیں (${buyVotes} بائے بمقابلہ ${sellVotes} سیل)۔ اونر نے متضاد ٹریڈ روک دی۔`;
+  } else if (stretch.isLateChase && candidateDirection !== 'WAIT') {
+    ownerVerdict = 'HOLD — TOO LATE';
+    ownerHeadlineEn = `CHIEF OWNER: WAIT PULLBACK (LATE ${stretch.stretchRatio}x)`;
+    ownerHeadlineUr = `چیف اونر: لیٹ اینٹری روکی گئی (${stretch.stretchRatio}x کینڈل نکل چکی)`;
+    ownerOrderEn = `Candle already stretched ${stretch.stretchRatio}x median — Owner refuses to chase late.`;
+    ownerOrderUr = `کینڈل پہلے ہی زیادہ نکل چکی ہے — اونر لیٹ ٹریڈ نہیں لگوائے گا، ری ٹیسٹ/پل بیک کا انتظار کریں۔`;
+  } else if (ownerApproved && candidateDirection === 'BUY') {
+    ownerVerdict = 'CONFIRM BUY';
+    ownerHeadlineEn = `CHIEF OWNER: CONFIRM BUY (${winningVotes}/150 · ${conflictPct}% conflict)`;
+    ownerHeadlineUr = `چیف اونر: بائے (BUY) کنفرم (${winningVotes}/150 · تضاد صرف ${conflictPct}%)`;
+    ownerOrderEn = `All 4 owner checks passed (${timingStatus.replace('_', ' ')}). Clean aligned BUY report.`;
+    ownerOrderUr = `اونر کے چاروں چیکس پاس ہو گئے — بروقت اور متفق بائے (BUY) سیٹ اپ کنفرم ہے۔`;
+  } else if (ownerApproved && candidateDirection === 'SELL') {
+    ownerVerdict = 'CONFIRM SELL';
+    ownerHeadlineEn = `CHIEF OWNER: CONFIRM SELL (${winningVotes}/150 · ${conflictPct}% conflict)`;
+    ownerHeadlineUr = `چیف اونر: سیل (SELL) کنفرم (${winningVotes}/150 · تضاد صرف ${conflictPct}%)`;
+    ownerOrderEn = `All 4 owner checks passed (${timingStatus.replace('_', ' ')}). Clean aligned SELL report.`;
+    ownerOrderUr = `اونر کے چاروں چیکس پاس ہو گئے — بروقت اور متفق سیل (SELL) سیٹ اپ کنفرم ہے۔`;
+  } else {
+    ownerVerdict = 'SCANNING';
+    ownerHeadlineEn = `CHIEF OWNER: SCANNING (${winningVotes}/${requiredVotes} needed)`;
+    ownerHeadlineUr = `چیف اونر: اسکین جاری (${winningVotes}/${requiredVotes} متفق ووٹ درکار)`;
+    ownerOrderEn = `Reports incoming (${buyVotes}B / ${sellVotes}S / ${waitVotes}W) — waiting for fresh balanced confirmation.`;
+    ownerOrderUr = `اینالسٹس کی رپورٹس آ رہی ہیں (${buyVotes} بائے / ${sellVotes} سیل) — اونر تازہ اور متوازن کنفرمیشن کا انتظار کر رہا ہے۔`;
+  }
+
+  const ownerDecision: ChiefOwnerDecision = {
+    verdict: ownerVerdict,
+    direction: consensusDirection,
+    approved: ownerApproved,
+    conflictPct,
+    balanceStatus,
+    timingStatus,
+    stretchRatio: stretch.stretchRatio,
+    headlineEn: ownerHeadlineEn,
+    headlineUr: ownerHeadlineUr,
+    orderEn: ownerOrderEn,
+    orderUr: ownerOrderUr,
+    checks: [
+      {
+        id: 'ALIGNED',
+        labelEn: 'Quorum',
+        labelUr: 'اتفاق',
+        passed: councilQuorumPassed,
+        detail: `${winningVotes}/${requiredVotes}`,
+      },
+      {
+        id: 'NO_CONFLICT',
+        labelEn: 'No Fighting',
+        labelUr: 'بغیر لڑائی',
+        passed: noConflictPassed,
+        detail: `${conflictPct}% conflict`,
+      },
+      {
+        id: 'FRESH_TIMING',
+        labelEn: 'Fresh Entry',
+        labelUr: 'بروقت اینٹری',
+        passed: freshTimingPassed,
+        detail: `${stretch.stretchRatio}x bar`,
+      },
+      {
+        id: 'RISK_SAFE',
+        labelEn: 'Risk Safe',
+        labelUr: 'رسک محفوظ',
+        passed: riskSafePassed,
+        detail: riskSafePassed ? 'CLEAR' : 'VETO',
+      },
+    ],
+  };
 
   // Always compute live forward market outlook & actionable trade plan
-  const leanBuy = buyVotes > sellVotes && buyVotes - sellVotes >= 12;
-  const leanSell = sellVotes > buyVotes && sellVotes - buyVotes >= 12;
+  const leanBuy = !hasInfighting && buyVotes > sellVotes && buyVotes - sellVotes >= 10;
+  const leanSell = !hasInfighting && sellVotes > buyVotes && sellVotes - buyVotes >= 10;
   const demandRef = suite.proReadiness.nearestDemandPrice ?? mh?.pdl ?? null;
   const supplyRef = suite.proReadiness.nearestSupplyPrice ?? mh?.pdh ?? null;
   const tfLabel = (input.timeframe || '5m').toUpperCase();
@@ -525,16 +740,24 @@ export function evaluateAnalystCouncil150(
     };
   }
 
-  const statusLabelEn = riskVetoActive
-    ? `RISK VETO · ${buyVotes}B/${sellVotes}S/${waitVotes}W`
-    : approved
-      ? `COUNCIL ${consensusDirection} · ${winningVotes}/${totalAnalysts} (${agreementPct}%)`
-      : `SCANNING · ${winningVotes}/${totalAnalysts} (Need ${requiredVotes})`;
-  const statusLabelUr = riskVetoActive
-    ? `رسک ویٹو · انتظار (${buyVotes} بائے / ${sellVotes} سیل)`
-    : approved
-      ? `کونسل ${consensusDirection === 'BUY' ? 'بائے' : 'سیل'} کنفرم · ${winningVotes}/${totalAnalysts} (${agreementPct}%)`
-      : `اسکین جاری · ${winningVotes}/${totalAnalysts} (ضرورت ${requiredVotes})`;
+  const statusLabelEn = ownerVerdict === 'HOLD — FIGHTING'
+    ? `FIGHTING · ${buyVotes}B/${sellVotes}S (${conflictPct}%)`
+    : ownerVerdict === 'HOLD — TOO LATE'
+      ? `TOO LATE · ${stretch.stretchRatio}x STRETCH`
+      : riskVetoActive
+        ? `RISK VETO · ${buyVotes}B/${sellVotes}S/${waitVotes}W`
+        : approved
+          ? `OWNER ${consensusDirection} · ${winningVotes}/${totalAnalysts} (${agreementPct}%)`
+          : `SCANNING · ${winningVotes}/${totalAnalysts} (Need ${requiredVotes})`;
+  const statusLabelUr = ownerVerdict === 'HOLD — FIGHTING'
+    ? `لڑائی جاری · ${buyVotes} بائے / ${sellVotes} سیل`
+    : ownerVerdict === 'HOLD — TOO LATE'
+      ? `لیٹ اینٹری روکی گئی · پل بیک انتظار`
+      : riskVetoActive
+        ? `رسک ویٹو · انتظار (${buyVotes} بائے / ${sellVotes} سیل)`
+        : approved
+          ? `اونر ${consensusDirection === 'BUY' ? 'بائے' : 'سیل'} کنفرم · ${winningVotes}/${totalAnalysts}`
+          : `اسکین جاری · ${winningVotes}/${totalAnalysts} (ضرورت ${requiredVotes})`;
 
   return {
     totalAnalysts,
@@ -554,6 +777,7 @@ export function evaluateAnalystCouncil150(
     approved,
     statusLabelEn,
     statusLabelUr,
+    ownerDecision,
     tradePlan,
     desks,
     analysts: roster,

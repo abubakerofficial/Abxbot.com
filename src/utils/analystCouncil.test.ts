@@ -191,3 +191,93 @@ test('evaluateAnalystCouncil150 returns 150 unique individual analyst profiles w
     assert.ok(a.bookRef.length > 0);
   }
 });
+
+test('Chief Owner blocks mixed/fighting analyst reports with HOLD — FIGHTING', () => {
+  const report = evaluateAnalystCouncil150({
+    symbol: 'EURUSD_OTC',
+    timeframe: '1m',
+    expirySeconds: 60,
+    livePattern: makePattern('UP'),
+    candles: makeSteadyCandles(1.073),
+    currentPrice: 1.073,
+    nowMs: Date.parse('2026-12-29T12:00:00Z'),
+    isOtcMode: true,
+    multiHorizon: makeAlignedMultiHorizon('DOWN', 'EQUILIBRIUM'),
+  });
+
+  assert.equal(report.approved, false);
+  assert.equal(report.ownerDecision.approved, false);
+  assert.ok(
+    report.ownerDecision.verdict === 'HOLD — FIGHTING' ||
+      report.ownerDecision.verdict === 'SCANNING'
+  );
+  assert.ok(report.ownerDecision.conflictPct > 0);
+});
+
+test('Chief Owner blocks late exhaustion chase candles with HOLD — TOO LATE', () => {
+  const candles = makeSteadyCandles(1.073);
+  // Two consecutive 1.5x UP candles = realistic late-chase run (no violent spike, yet chasing late!)
+  candles[candles.length - 2] = {
+    time: 1_700_000_000 + 19 * 60,
+    open: 1.073,
+    high: 1.0742,
+    low: 1.07298,
+    close: 1.07418,
+    volume: 160,
+  };
+  candles[candles.length - 1] = {
+    time: 1_700_000_000 + 20 * 60,
+    open: 1.07418,
+    high: 1.07542,
+    low: 1.07416,
+    close: 1.07538,
+    volume: 170,
+  };
+  const report = evaluateAnalystCouncil150({
+    symbol: 'EURUSD_OTC',
+    timeframe: '1m',
+    expirySeconds: 60,
+    livePattern: makePattern('UP'),
+    candles,
+    currentPrice: 1.07495,
+    nowMs: Date.parse('2026-12-29T12:00:00Z'),
+    isOtcMode: true,
+    multiHorizon: makeAlignedMultiHorizon('UP', 'DISCOUNT'),
+  });
+
+  assert.equal(report.approved, false);
+  assert.equal(report.ownerDecision.verdict, 'HOLD — TOO LATE');
+  assert.equal(report.ownerDecision.timingStatus, 'LATE_CHASE');
+});
+
+test('Chief Owner approves fresh aligned Quotex OTC setup fast using live candle slopes (multiHorizon null)', () => {
+  // Smooth healthy ascending OTC candles (no late spike!)
+  const candles: Candle[] = Array.from({ length: 60 }, (_, i) => {
+    const base = 1.08 + i * 0.00018;
+    return {
+      time: 1_700_000_000 + i * 60,
+      open: base,
+      high: base + 0.00028,
+      low: base - 0.00008,
+      close: base + 0.00022,
+      volume: 140,
+    };
+  });
+  const report = evaluateAnalystCouncil150({
+    symbol: 'EURUSD_OTC',
+    timeframe: '1m',
+    expirySeconds: 30,
+    livePattern: makePattern('UP'),
+    candles,
+    currentPrice: candles[candles.length - 1].close,
+    nowMs: Date.parse('2026-12-29T12:00:00Z'),
+    isOtcMode: true,
+    multiHorizon: null,
+  });
+
+  assert.equal(report.totalAnalysts, 150);
+  assert.equal(report.approved, true);
+  assert.equal(report.ownerDecision.verdict, 'CONFIRM BUY');
+  assert.equal(report.ownerDecision.timingStatus, 'EARLY_FRESH');
+  assert.equal(report.ownerDecision.balanceStatus, 'ALIGNED');
+});
