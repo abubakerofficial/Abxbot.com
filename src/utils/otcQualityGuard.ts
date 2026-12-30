@@ -58,6 +58,8 @@ export const TIGHT_CROSS_FX_SYMBOLS = new Set<string>([
   'EURCAD_OTC',
   'EURGBP',
   'EURGBP_OTC',
+  'GBPCAD',
+  'GBPCAD_OTC',
 ]);
 
 export type FeedQualityReasonCode =

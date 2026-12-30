@@ -540,21 +540,21 @@ export function evaluateAnalystCouncil150(
   const isFast =
     input.timeframe === '1m' || input.timeframe === '2m' || input.timeframe === '5m';
 
-  // Decisive, balanced quorum tuned for 1m/2m/5m/10m/15m on OTC, Forex, Gold, BTC, and News Breakouts
-  // (prevents endless waiting while still blocking infighting and counter-spike entries!)
+  // Decisive, balanced quorum tuned for 30s/1m/2m/5m/10m/15m on OTC, Forex, Gold, BTC, and News Breakouts
+  // (prevents endless waiting on PC/mobile while still blocking infighting and counter-spike entries!)
   const requiredVotes = input.isOtcMode
     ? (input.expirySeconds ?? 60) <= 60
-      ? 66
-      : 70
+      ? 62
+      : 66
     : isNewsBreakoutActive
-      ? 72
+      ? 68
       : isFast
-        ? 76
+        ? 68
         : isVolatile
-          ? 78
-          : 80;
-  const maxOpposingAllowed = input.isOtcMode ? 24 : 26;
-  const maxConflictPctAllowed = 28;
+          ? 70
+          : 72;
+  const maxOpposingAllowed = input.isOtcMode ? 26 : 28;
+  const maxConflictPctAllowed = 30;
 
   // Compute exact infighting / conflict rate among directional analysts
   const totalDirectional = buyVotes + sellVotes;

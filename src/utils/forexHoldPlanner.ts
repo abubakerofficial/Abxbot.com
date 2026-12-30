@@ -307,16 +307,16 @@ export function evaluateForexHoldPlan(input: ForexHoldPlannerInput): ForexHoldPl
     : (ema21 - currentPrice) / safeAtr;
 
   // Detect Ending Point Exhaustion:
-  // 1) Already inside final 0.45 ATR of resistance (for UP) / support (for DOWN) while >= 78% extended
-  // 2) Or climax 3-bar stretch > 2.55 ATR from EMA21
-  // 3) Or extreme RSI >= 74 (BUY) / <= 26 (SELL) inside top/bottom 18% of range
+  // 1) Already inside final 0.28 ATR of resistance (for UP) / support (for DOWN) while >= 88% extended
+  // 2) Or climax 3-bar stretch >= 3.0 ATR from EMA21 (or single runaway >= 3.8 ATR)
+  // 3) Or extreme RSI >= 78 (BUY) / <= 22 (SELL) inside top/bottom 12% of range
   const atMajorWall =
-    hasValidWall && distToWall >= 0 && distToWall <= safeAtr * 0.45 && moveExtensionPct >= 78;
-  const rsiWarm = isCandidateUp ? rsi14 >= 68 : rsi14 <= 32;
-  const climaxStretch = (threeImpulse && rsiWarm && stretchEma >= 2.25) || (rsiWarm && stretchEma >= 3.2);
+    hasValidWall && distToWall >= 0 && distToWall <= safeAtr * 0.28 && moveExtensionPct >= 88;
+  const rsiWarm = isCandidateUp ? rsi14 >= 69 : rsi14 <= 31;
+  const climaxStretch = (threeImpulse && rsiWarm && stretchEma >= 3.0) || (rsiWarm && stretchEma >= 3.8);
   const rsiExhausted =
-    (isCandidateUp && rsi14 >= 74 && moveExtensionPct >= 82) ||
-    (!isCandidateUp && rsi14 <= 26 && moveExtensionPct >= 82);
+    (isCandidateUp && rsi14 >= 78 && moveExtensionPct >= 88) ||
+    (!isCandidateUp && rsi14 <= 22 && moveExtensionPct >= 88);
 
   const endingPointTrap = Boolean(atMajorWall || climaxStretch || rsiExhausted);
 

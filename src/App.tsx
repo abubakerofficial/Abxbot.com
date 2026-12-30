@@ -2084,56 +2084,42 @@ export default function App() {
             snap.tradeCycle.locked &&
             (settledCycleIdsRef.current.has(snap.tradeCycle.locked.id) ||
               snap.tradeCycle.locked.expiresAt <= serverSyncedNow);
-          const incomingAutoProBlocked =
-            !isStrictOtcActive &&
-            forexOnlyMode &&
+          const incomingCouncilReport =
             prevCycle.phase === 'WAITING' &&
             (snap.tradeCycle.phase === 'PRE_ALERT' ||
               snap.tradeCycle.phase === 'GET_READY' ||
-              snap.tradeCycle.phase === 'LOCKED') &&
-            evaluateAiProFiltersSuite({
-              config: loadAiProFiltersConfig(),
-              symbol: selectedSymbol,
-              timeframe,
-              expirySeconds: effectiveExpirySeconds,
-              livePattern: snap.livePattern ?? livePattern,
-              signal: null,
-              candles:
-                Array.isArray(snap.candles) && snap.candles.length > 0
-                  ? snap.candles
-                  : candlesRef.current,
-              currentPrice: getLatestLivePrice(),
-              nowMs: serverSyncedNow,
-              isOtcMode: false,
-              marketIntelligence: snap.marketIntelligence ?? marketIntelRef.current,
-              multiHorizon: multiHorizonRef.current,
-            }).proReadiness.shouldBlockForexEntry;
-          const incomingCouncilBlocked =
-            prevCycle.phase === 'WAITING' &&
-            (snap.tradeCycle.phase === 'PRE_ALERT' ||
-              snap.tradeCycle.phase === 'GET_READY' ||
-              snap.tradeCycle.phase === 'LOCKED') &&
-            !evaluateAnalystCouncil150({
-              symbol: selectedSymbol,
-              timeframe,
-              expirySeconds: effectiveExpirySeconds,
-              livePattern: snap.livePattern ?? livePattern,
-              candles:
-                Array.isArray(snap.candles) && snap.candles.length > 0
-                  ? snap.candles
-                  : candlesRef.current,
-              currentPrice: getLatestLivePrice(),
-              nowMs: serverSyncedNow,
-              isOtcMode: isStrictOtcActive || !forexOnlyMode,
-              marketIntelligence:
-                isStrictOtcActive || !forexOnlyMode
-                  ? null
-                  : snap.marketIntelligence ?? marketIntelRef.current,
-              multiHorizon:
-                isStrictOtcActive || !forexOnlyMode ? null : multiHorizonRef.current,
-            }).ownerDecision.approved;
+              snap.tradeCycle.phase === 'LOCKED')
+              ? evaluateAnalystCouncil150({
+                  symbol: selectedSymbol,
+                  timeframe,
+                  expirySeconds: effectiveExpirySeconds,
+                  livePattern: snap.livePattern ?? livePattern,
+                  candles:
+                    Array.isArray(snap.candles) && snap.candles.length > 0
+                      ? snap.candles
+                      : candlesRef.current,
+                  currentPrice: getLatestLivePrice(),
+                  nowMs: serverSyncedNow,
+                  isOtcMode: isStrictOtcActive || !forexOnlyMode,
+                  marketIntelligence:
+                    isStrictOtcActive || !forexOnlyMode
+                      ? null
+                      : snap.marketIntelligence ?? marketIntelRef.current,
+                  multiHorizon:
+                    isStrictOtcActive || !forexOnlyMode ? null : multiHorizonRef.current,
+                })
+              : null;
+          // Only veto incoming confirmed server transitions on real safety risks (risk veto, infighting, late chase)
+          // so desktop/PC browsers never silently drop valid trades over a 1-2 vote stale client cache delta.
+          const incomingCouncilBlocked = Boolean(
+            incomingCouncilReport &&
+              !incomingCouncilReport.ownerDecision.approved &&
+              (incomingCouncilReport.riskVetoActive ||
+                incomingCouncilReport.ownerDecision.balanceStatus === 'INFIGHTING' ||
+                incomingCouncilReport.ownerDecision.timingStatus === 'LATE_CHASE')
+          );
           const nextCycle =
-            incomingRejected || incomingAutoProBlocked || incomingCouncilBlocked
+            incomingRejected || incomingCouncilBlocked
               ? prevCycle
               : reconcileActiveTradeCycle(
                   prevCycle,
@@ -4007,7 +3993,21 @@ export default function App() {
   // Paused while inside Connect Quotex view so mismatched reference-chart alerts never conflict with live Quotex scans.
   useEffect(() => {
     if (activeView === 'quotex') return;
-    if (!isFastOtcMode && Date.now() - lastSyncOkAtRef.current < 4500) return;
+    // Always run local engine for fast OTC (<=60s), AND whenever the local chart detects a confirmed setup
+    // while tradeCycle is still WAITING (prevents PC/laptop browsers from stalling on tickless server WAITING frames!).
+    const hasConfirmedLocalTrigger = Boolean(
+      tradeCycle.phase === 'WAITING' &&
+        livePattern &&
+        livePattern.confirmed &&
+        (livePattern.direction === 'UP' || livePattern.direction === 'DOWN')
+    );
+    if (
+      !isFastOtcMode &&
+      !hasConfirmedLocalTrigger &&
+      Date.now() - lastSyncOkAtRef.current < 4500
+    ) {
+      return;
+    }
     if (!marketStatus.isOpen) return;
     const activeFeedQuality = assessFeedAndPairQuality({
       symbol: asset.symbol,
@@ -4038,24 +4038,32 @@ export default function App() {
         marketIntelligence: effectiveMarketIntelligence,
         multiHorizon: multiHorizonSnapshot,
       }).proReadiness.shouldBlockForexEntry;
-    const localCouncilBlocked =
+    const localCouncilReport =
       tradeCycle.phase === 'WAITING' &&
       livePattern &&
-      (livePattern.direction === 'UP' || livePattern.direction === 'DOWN') &&
-      !evaluateAnalystCouncil150({
-        symbol: asset.symbol,
-        timeframe,
-        expirySeconds: effectiveExpirySeconds,
-        livePattern,
-        candles,
-        currentPrice: getLatestLivePrice(),
-        nowMs,
-        isOtcMode: isStrictOtcActive || !forexOnlyMode,
-        marketIntelligence:
-          isStrictOtcActive || !forexOnlyMode ? null : effectiveMarketIntelligence,
-        multiHorizon:
-          isStrictOtcActive || !forexOnlyMode ? null : multiHorizonSnapshot,
-      }).ownerDecision.approved;
+      (livePattern.direction === 'UP' || livePattern.direction === 'DOWN')
+        ? evaluateAnalystCouncil150({
+            symbol: asset.symbol,
+            timeframe,
+            expirySeconds: effectiveExpirySeconds,
+            livePattern,
+            candles,
+            currentPrice: getLatestLivePrice(),
+            nowMs,
+            isOtcMode: isStrictOtcActive || !forexOnlyMode,
+            marketIntelligence:
+              isStrictOtcActive || !forexOnlyMode ? null : effectiveMarketIntelligence,
+            multiHorizon:
+              isStrictOtcActive || !forexOnlyMode ? null : multiHorizonSnapshot,
+          })
+        : null;
+    const localCouncilBlocked = Boolean(
+      localCouncilReport &&
+        !localCouncilReport.ownerDecision.approved &&
+        (localCouncilReport.riskVetoActive ||
+          localCouncilReport.ownerDecision.balanceStatus === 'INFIGHTING' ||
+          localCouncilReport.ownerDecision.timingStatus === 'LATE_CHASE')
+    );
     const gatedPattern =
       (localAutoProBlocked || localCouncilBlocked) && livePattern
         ? { ...livePattern, direction: 'SKIP' as const }

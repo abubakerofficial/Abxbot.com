@@ -1319,12 +1319,15 @@ export function evaluateLivePattern(
   );
   const atrVal = technical.atr14 ?? 0;
   const distFromEma21 = atrVal > 0 ? (technical.currentPrice - technical.ema21) / atrVal : 0;
-  const emaStretchLimit = coreRelax ? 1.65 : 1.2;
+  const emaStretchLimit = isOtcMode ? (coreRelax ? 1.85 : 1.55) : coreRelax ? 2.6 : 2.1;
+  const rsiSupportsStretchBlock = isCandidateUp ? technical.rsi14 >= 64 : technical.rsi14 <= 36;
+  const extremeRunawayStretch = Math.abs(distFromEma21) >= 5.2;
   const blockedByEma21Stretch = Boolean(
     recentCandles.length >= 25 &&
       !playbookReversalOverride &&
       !hasAlignedHighImpactNews &&
       atrVal > 0 &&
+      (rsiSupportsStretchBlock || extremeRunawayStretch) &&
       ((isCandidateUp && distFromEma21 >= emaStretchLimit) ||
         (!isCandidateUp && distFromEma21 <= -emaStretchLimit))
   );
@@ -1346,7 +1349,8 @@ export function evaluateLivePattern(
       timeframePlaybook.setupId === 'NONE' &&
       !hasRealReversalProof &&
       bookBrain?.playbookId !== 'SR_FLIP_RETEST' &&
-      bookBrain?.playbookId !== 'FVG_INSTITUTIONAL_FLOW'
+      bookBrain?.playbookId !== 'FVG_INSTITUTIONAL_FLOW' &&
+      !(effectiveRawEdge >= 18 && candidateChecks >= 4)
   );
 
   // Institutional Book Brain Veto:
@@ -1441,7 +1445,7 @@ export function evaluateLivePattern(
   const blockedByDeadRange = Boolean(
     recentCandles.length >= 16 &&
       bookBrain &&
-      bookBrain.adx < (isOtcMode ? 14 : 15) &&
+      bookBrain.adx < (isOtcMode ? 12 : 12) &&
       orderflow &&
       orderflow.orderflowBias !== (isCandidateUp ? 'UP' : 'DOWN') &&
       (!strategyConsensus || strategyConsensus.consensusBias !== (isCandidateUp ? 'UP' : 'DOWN'))
@@ -1650,7 +1654,9 @@ export function evaluateLivePattern(
   const blockedByAutoAccumulation = Boolean(
     !isOtcMode &&
       ictSuite?.autoPlaybook?.vetoesEntry &&
-      !newsTradeActiveDir
+      !newsTradeActiveDir &&
+      !coreRelax &&
+      !(effectiveRawEdge >= 18 && candidateChecks >= 4)
   );
 
   // Sam Seiden Demand/Supply Wall Guard:
@@ -1884,10 +1890,14 @@ export function evaluateLivePattern(
         ? qPack.antiTrapNoteEn
         : !coreRelax && blockedByDeadRange
           ? `Flat chop ADX ${bookBrain?.adx ?? 0}`
-          : sellingIntoOversoldTrap
-            ? `Oversold RSI ${technical.rsi14.toFixed(0)}`
-            : buyingIntoOverboughtTrap
-              ? `Overbought RSI ${technical.rsi14.toFixed(0)}`
+          : sellingIntoMacroFloor
+            ? `30d Floor (${macroRangePct}%)`
+            : buyingIntoMacroCeiling
+              ? `30d Ceiling (${macroRangePct}%)`
+              : sellingIntoOversoldTrap
+                ? `Oversold RSI ${technical.rsi14.toFixed(0)}`
+                : buyingIntoOverboughtTrap
+                  ? `Overbought RSI ${technical.rsi14.toFixed(0)}`
               : lowerTfReversal.blocked
                 ? `1m Reversal Guard active`
                 : bookVetoTriggered && bookBrain
@@ -2178,8 +2188,10 @@ export function evaluateLivePattern(
                   : `Supply Zone Guard: ${assetName} is right below fresh Supply — refusing to BUY into resistance.`
               : blockedBySmartMoneyTrap && smartMoneyTrap?.activeTrap
                 ? `${smartMoneyTrap.activeTrap.titleEn}: ${smartMoneyTrap.activeTrap.reasonEn}`
-                : blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
-                  ? forexHoldPlan.endingPointReasonEn
+              : blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
+                ? forexHoldPlan.endingPointReasonEn
+                : blockedByEma21Stretch
+                  ? `EMA21 Stretch Guard: ${assetName} is ${Math.abs(distFromEma21).toFixed(1)}× ATR away from EMA21 (RSI ${technical.rsi14.toFixed(0)}) — wait for pullback.`
               : bookVetoTriggered && bookBrain
       ? bookBrain.vetoReasonEn
       : mtfConflictEn
@@ -2571,7 +2583,19 @@ export function evaluateLivePattern(
     ? `نیوز ${isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ · فکسڈ مارجن، SL اور TP نہیں لگایا گیا — چھوٹا لاٹ رکھیں اور موو پوری ہونے پر مینوئل بند کریں`
     : `${isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)'} ٹریڈ لیں · محفوظ ٹارگٹ TP1 ${moveDeltaStr} (${expiryLabelUr} / ${projectedPktWindow}) پر بند کریں (TP2/TP3 اضافی ٹارگٹ)`;
 
-  const leadSeconds = expirySeconds <= 15 ? 7 : expirySeconds <= 30 ? 10 : 15;
+  const leadSeconds = isConfirmed
+    ? 0
+    : isOtcMode
+      ? expirySeconds <= 15
+        ? 3
+        : expirySeconds <= 30
+          ? 4
+          : 6
+      : expirySeconds <= 15
+        ? 7
+        : expirySeconds <= 30
+          ? 10
+          : 15;
   const dirLabelUr = isUp ? 'اپ (UP)' : 'ڈاؤن (DOWN)';
   const isOtcPairName = /\bOTC\b|\(OTC\)/i.test(assetName);
   const preAlertObj = {

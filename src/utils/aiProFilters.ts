@@ -1082,14 +1082,14 @@ export function evaluateMultiTimeframeZoneReadiness(input: {
     }
   }
 
-  // Severe MTF conflict: opposing macro (1D or 2D) AND at least 2 intraday TFs (5m/15m/1H)
+  // Severe MTF conflict: opposing macro (1D or 2D), >=2 intraday TFs opposing, AND weak (<2) aligned support
   const macroOpposes =
     dir !== 'NONE' &&
     ((b1d !== 'RANGE' && b1d !== dir) || (b2d !== 'RANGE' && b2d !== dir));
   const intradayOpposesCount = [b5m, b15m, b1h].filter(
     (b) => dir !== 'NONE' && b !== 'RANGE' && b !== dir
   ).length;
-  const severeMtfConflict = macroOpposes && intradayOpposesCount >= 2;
+  const severeMtfConflict = macroOpposes && intradayOpposesCount >= 2 && alignedCount < 2;
 
   const tfLabel = timeframeMatchLabel.split(' → ')[0];
 
