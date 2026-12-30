@@ -39,8 +39,6 @@ import type { ChartFeedTelemetry } from './CandlestickChart';
 import { AiProFiltersPanel } from './AiProFiltersPanel';
 import { FilterTransparencyPanel } from './FilterTransparencyPanel';
 import { ForexSlTpGuideCard } from './ForexSlTpGuideCard';
-import { OtcWebhookPanel } from './OtcWebhookPanel';
-import type { OtcWebhookLogEntry, OtcWebhookSettings } from '../utils/otcWebhook';
 import { computeForexTradeGuide } from '../utils/forexTradeGuide';
 import { formatFeedBadgeInfo } from '../utils/exnessBridge';
 import { matchGoldNewsItem } from '../utils/goldNewsEngine';
@@ -78,10 +76,12 @@ const EXPIRY_HORIZONS = [
   { label: '1m', seconds: 60 },
   { label: '2m', seconds: 120 },
   { label: '5m', seconds: 300 },
+  { label: '10m', seconds: 600 },
 ];
 
 const FOREX_TOP_TIMEFRAMES: ReadonlyArray<{ tf: Timeframe; label: string }> = [
   { tf: '1m', label: '1m' },
+  { tf: '2m', label: '2m' },
   { tf: '5m', label: '5m' },
   { tf: '10m', label: '10m' },
   { tf: '15m', label: '15m' },
@@ -175,12 +175,6 @@ interface TopBotBarProps {
   forexEngineProfile?: import('../utils/forexEngineProfile').ForexEngineProfile;
   onChangeForexEngineProfile?: (profile: import('../utils/forexEngineProfile').ForexEngineProfile) => void;
   candles?: Candle[];
-  otcWebhookSettings?: OtcWebhookSettings;
-  otcWebhookSecretKey?: string;
-  otcWebhookLogs?: OtcWebhookLogEntry[];
-  onChangeOtcWebhookSettings?: (next: OtcWebhookSettings) => void;
-  onChangeOtcWebhookSecretKey?: (next: string) => void;
-  onAppendOtcWebhookLog?: (entry: OtcWebhookLogEntry) => void;
   lang: Language;
 }
 
@@ -239,12 +233,6 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   forexEngineProfile = 'PRO_CORE',
   onChangeForexEngineProfile,
   candles,
-  otcWebhookSettings,
-  otcWebhookSecretKey = '',
-  otcWebhookLogs = [],
-  onChangeOtcWebhookSettings,
-  onChangeOtcWebhookSecretKey,
-  onAppendOtcWebhookLog,
   lang,
 }) => {
   const [mobileDetailsOpen, setMobileDetailsOpen] = React.useState(false);
@@ -2868,23 +2856,6 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         lang={lang}
         defaultOpen={false}
       />
-
-      {/* Experimental OTC Auto-Trade Webhook Connector (Strictly Quotex OTC Mode) */}
-      {otcOnlyMode &&
-        otcWebhookSettings &&
-        onChangeOtcWebhookSettings &&
-        onChangeOtcWebhookSecretKey &&
-        onAppendOtcWebhookLog && (
-          <OtcWebhookPanel
-            settings={otcWebhookSettings}
-            secretKey={otcWebhookSecretKey}
-            logs={otcWebhookLogs}
-            onChangeSettings={onChangeOtcWebhookSettings}
-            onChangeSecretKey={onChangeOtcWebhookSecretKey}
-            onAppendLog={onAppendOtcWebhookLog}
-            defaultOpen={false}
-          />
-        )}
     </section>
   );
 };

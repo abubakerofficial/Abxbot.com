@@ -263,17 +263,20 @@ async function refreshCanonicalSyncSnapshot(
           ? '1h'
           : effectiveHorizonSec >= 900
             ? '15m'
-            : effectiveHorizonSec >= 300
-              ? '5m'
-              : effectiveHorizonSec >= 120
-                ? '2m'
-                : '1m';
+            : effectiveHorizonSec >= 600
+              ? '10m'
+              : effectiveHorizonSec >= 300
+                ? '5m'
+                : effectiveHorizonSec >= 120
+                  ? '2m'
+                  : '1m';
+      const mtfBundleKey = expiryMatchedTf === '10m' ? '5m' : expiryMatchedTf;
       const analysisCandles =
         cycleMode !== 'forex' &&
         timeframe !== expiryMatchedTf &&
-        mtfBundle?.[expiryMatchedTf] &&
-        mtfBundle[expiryMatchedTf]!.length >= 16
-          ? mtfBundle[expiryMatchedTf]!
+        mtfBundle?.[mtfBundleKey] &&
+        mtfBundle[mtfBundleKey]!.length >= 16
+          ? mtfBundle[mtfBundleKey]!
           : candles;
       const analysisTf: Timeframe = analysisCandles === candles ? timeframe : expiryMatchedTf;
       const analysisTechnical =

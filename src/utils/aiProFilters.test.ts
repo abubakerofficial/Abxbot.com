@@ -235,14 +235,45 @@ test('resolveAutoProConfig auto-tunes thresholds by asset class and timeframe', 
   const { resolveAutoProConfig } = await import('./aiProFilters.ts');
   const gold5m = resolveAutoProConfig({ symbol: 'XAUUSD', timeframe: '5m', isOtcMode: false });
   assert.equal(gold5m.autoPreset, 'AUTO_PRO');
-  assert.equal(gold5m.confidenceThreshold, 80);
-  assert.equal(gold5m.newsPauseWindowMins, 10);
+  assert.equal(gold5m.confidenceThreshold, 68);
+  assert.equal(gold5m.newsPauseWindowMins, 5);
 
   const fx15m = resolveAutoProConfig({ symbol: 'EURUSD', timeframe: '15m', isOtcMode: false });
-  assert.equal(fx15m.confidenceThreshold, 75);
+  assert.equal(fx15m.confidenceThreshold, 66);
 
   const fx5m = resolveAutoProConfig({ symbol: 'EURUSD', timeframe: '5m', isOtcMode: false });
-  assert.equal(fx5m.confidenceThreshold, 78);
+  assert.equal(fx5m.confidenceThreshold, 67);
+});
+
+test('evaluateSmartNewsPause unlocks POST_NEWS_BREAKOUT after 90s release whipsaw window', () => {
+  const nowMs = Date.parse('2026-12-29T12:03:00Z');
+  const mi = {
+    nextHighImpactEvent: {
+      title: 'US CPI m/m',
+      country: 'USD',
+      impact: 'HIGH',
+      dateIso: '2026-12-29T12:00:00Z',
+      pktTimeLabel: '05:00 PM PKT',
+      minutesUntil: -3,
+      status: 'RELEASED',
+      forecast: '0.3%',
+      previous: '0.2%',
+      eventBias: 'BULLISH',
+    },
+    upcomingCalendar: [],
+    recentCalendar: [],
+    economicCalendar: [],
+  } as unknown as MarketIntelligenceReport;
+
+  const res = evaluateSmartNewsPause({
+    isOtcMode: false,
+    windowMins: 5,
+    nowMs,
+    marketIntelligence: mi,
+  });
+  assert.equal(res.active, false);
+  assert.equal(res.phase, 'POST_NEWS_BREAKOUT');
+  assert.equal(res.statusLabel, 'NEWS BREAKOUT');
 });
 
 test('evaluateAiProFiltersSuite blocks severe MTF conflict and Premium buy traps while passing A+ setups', async () => {

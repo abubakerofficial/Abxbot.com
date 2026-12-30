@@ -91,17 +91,6 @@ import {
   type OtcSelfCorrectionState,
 } from './utils/otcSelfCorrect';
 import {
-  appendOtcWebhookLog,
-  buildOtcWebhookPayload,
-  dispatchOtcWebhook,
-  formatShortPktClock,
-  loadOtcWebhookLogs,
-  loadOtcWebhookSettings,
-  saveOtcWebhookSettings,
-  type OtcWebhookLogEntry,
-  type OtcWebhookSettings,
-} from './utils/otcWebhook';
-import {
   evaluateLivePattern,
   formatExpiryLabel,
   timeframeToSeconds,
@@ -498,8 +487,7 @@ export default function App() {
   const [timeframe, setTimeframe] = useState<Timeframe>(() => {
     const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
     if (sharedUrlInit.timeframe) {
-      if (mode === 'otc' && !['1m', '2m', '5m'].includes(sharedUrlInit.timeframe)) return '1m';
-      if (mode === 'forex' && sharedUrlInit.timeframe === '2m') return '15m';
+      if (mode === 'otc' && !['1m', '2m', '5m', '10m'].includes(sharedUrlInit.timeframe)) return '1m';
       return sharedUrlInit.timeframe;
     }
     return mode === 'forex' ? '15m' : '1m';
@@ -507,7 +495,7 @@ export default function App() {
   const [expirySeconds, setExpirySeconds] = useState<number>(() => {
     const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
     const raw = sharedUrlInit.expirySeconds ?? (mode === 'forex' ? 900 : 60);
-    if (mode !== 'forex' && ![5, 10, 30, 60, 120, 300].includes(raw)) return 60;
+    if (mode !== 'forex' && ![5, 10, 30, 60, 120, 300, 600].includes(raw)) return 60;
     if (mode === 'forex' && raw < 60) return 900;
     return raw;
   });
@@ -543,29 +531,6 @@ export default function App() {
     },
     []
   );
-  // Experimental Quotex OTC Webhook state (OFF by default; secretKey strictly in React memory only)
-  const [otcWebhookSettings, setOtcWebhookSettings] = useState<OtcWebhookSettings>(
-    loadOtcWebhookSettings
-  );
-  const [otcWebhookSecretKey, setOtcWebhookSecretKey] = useState<string>('');
-  const [otcWebhookLogs, setOtcWebhookLogs] = useState<OtcWebhookLogEntry[]>(
-    loadOtcWebhookLogs
-  );
-  const dispatchedWebhookIdsRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    saveOtcWebhookSettings(otcWebhookSettings);
-  }, [otcWebhookSettings]);
-  const handleAppendOtcWebhookLog = useCallback((entry: OtcWebhookLogEntry) => {
-    setOtcWebhookLogs((prev) => appendOtcWebhookLog(prev, entry));
-  }, []);
-  const maybeDispatchOtcWebhookRef = useRef<
-    (lockedItem: {
-      id: string;
-      asset: string;
-      direction: 'UP' | 'DOWN';
-      confidence?: number;
-    }) => void
-  >(() => {});
   const [cooldownUnlockedAt, setCooldownUnlockedAt] = useState<number>(() => {
     try {
       localStorage.removeItem(STORAGE_COOLDOWN_UNLOCK_KEY);
@@ -864,54 +829,6 @@ export default function App() {
   );
 
   const isStrictOtcActive = marketFilter === 'otc' || isOtcSymbol(selectedSymbol);
-  maybeDispatchOtcWebhookRef.current = (lockedItem) => {
-    try {
-      if (!isStrictOtcActive || !otcWebhookSettings.enabled) return;
-      const targetUrl = otcWebhookSettings.url.trim();
-      if (!targetUrl) return;
-      if (!lockedItem.id || dispatchedWebhookIdsRef.current.has(lockedItem.id)) return;
-      dispatchedWebhookIdsRef.current.add(lockedItem.id);
-      if (dispatchedWebhookIdsRef.current.size > 150) {
-        const oldest = dispatchedWebhookIdsRef.current.values().next().value;
-        if (oldest) dispatchedWebhookIdsRef.current.delete(oldest);
-      }
-      const payload = buildOtcWebhookPayload({
-        pair: lockedItem.asset || asset.displayName,
-        direction: lockedItem.direction,
-        amount: otcWebhookSettings.amount,
-        duration: otcWebhookSettings.duration,
-        confidence: lockedItem.confidence ?? 0,
-      });
-      void dispatchOtcWebhook({
-        url: targetUrl,
-        secretKey: otcWebhookSecretKey,
-        payload,
-      })
-        .then((result) => {
-          handleAppendOtcWebhookLog({
-            id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            status: result.ok ? 'Demo Triggered' : 'Error',
-            pair: payload.pair,
-            action: payload.action,
-            time: formatShortPktClock(),
-            httpStatus: result.httpStatus,
-            detail: result.ok ? `${payload.amount}$ / ${payload.duration}` : result.error,
-          });
-        })
-        .catch(() => {
-          handleAppendOtcWebhookLog({
-            id: `sig-err-${Date.now()}`,
-            status: 'Error',
-            pair: payload.pair,
-            action: payload.action,
-            time: formatShortPktClock(),
-            detail: 'Webhook dispatch failed safely.',
-          });
-        });
-    } catch {
-      // Never let experimental webhook issues interrupt AB Bot signal flow
-    }
-  };
   const effectiveMarketIntelligence = isStrictOtcActive ? null : marketIntelligence;
   const marketIntelRef = useRef<typeof effectiveMarketIntelligence>(effectiveMarketIntelligence);
   marketIntelRef.current = effectiveMarketIntelligence;
@@ -921,10 +838,10 @@ export default function App() {
   const effectiveExpirySeconds = forexOnlyMode
     ? tfMatchedSeconds
     : isStrictOtcActive
-      ? expirySeconds > 300
+      ? expirySeconds > 600
         ? 60
         : expirySeconds
-      : expirySeconds > Math.max(300, tfMatchedSeconds)
+      : expirySeconds > Math.max(600, tfMatchedSeconds)
         ? tfMatchedSeconds
         : expirySeconds;
   // Fast Quotex OTC (5s / 10s / 30s / 1m) runs strictly on the live local 120ms tick buffer — zero 4s server lag!
@@ -938,18 +855,21 @@ export default function App() {
           ? '1h'
           : effectiveExpirySeconds >= 900
             ? '15m'
-            : effectiveExpirySeconds >= 300
-              ? '5m'
-              : effectiveExpirySeconds >= 120
-                ? '2m'
-                : '1m';
+            : effectiveExpirySeconds >= 600
+              ? '10m'
+              : effectiveExpirySeconds >= 300
+                ? '5m'
+                : effectiveExpirySeconds >= 120
+                  ? '2m'
+                  : '1m';
+  const mtfBundleKey = expiryMatchedTf === '10m' ? '5m' : expiryMatchedTf;
   const analysisCandles =
     !forexOnlyMode &&
     !isStrictOtcActive &&
     timeframe !== expiryMatchedTf &&
-    effectiveMtfBundle?.[expiryMatchedTf] &&
-    effectiveMtfBundle[expiryMatchedTf]!.length >= 16
-      ? effectiveMtfBundle[expiryMatchedTf]!
+    effectiveMtfBundle?.[mtfBundleKey] &&
+    effectiveMtfBundle[mtfBundleKey]!.length >= 16
+      ? effectiveMtfBundle[mtfBundleKey]!
       : candles;
   const analysisTf = analysisCandles === candles ? timeframe : expiryMatchedTf;
   const analysisTechnical = useMemo(
@@ -1582,12 +1502,11 @@ export default function App() {
     if (licensedScope === 'OTC') {
       if (marketFilter !== 'otc') setMarketFilter('otc');
       if (!isOtcSymbol(selectedSymbol)) setSelectedSymbol(resolveOtcPairSymbol(selectedSymbol));
-      if (!['1m', '2m', '5m'].includes(timeframe)) setTimeframe('1m');
-      if (![5, 10, 30, 60, 120, 300].includes(expirySeconds)) setExpirySeconds(60);
+      if (!['1m', '2m', '5m', '10m'].includes(timeframe)) setTimeframe('1m');
+      if (![5, 10, 30, 60, 120, 300, 600].includes(expirySeconds)) setExpirySeconds(60);
     } else if (licensedScope === 'FOREX') {
       if (marketFilter !== 'forex') setMarketFilter('forex');
       if (isOtcSymbol(selectedSymbol)) setSelectedSymbol(resolveForexPairSymbol(selectedSymbol, Date.now()));
-      if (timeframe === '2m') setTimeframe('15m');
       if (expirySeconds < 60) setExpirySeconds(900);
     }
   }, [licensedScope, marketFilter, selectedSymbol, timeframe, expirySeconds]);
@@ -1598,8 +1517,8 @@ export default function App() {
       const next: MarketFilterMode = prev === 'otc' ? 'all' : 'otc';
       if (next === 'otc') {
         setSelectedSymbol((curr) => resolveOtcPairSymbol(curr));
-        setTimeframe((tf) => (['1m', '2m', '5m'].includes(tf) ? tf : '1m'));
-        setExpirySeconds((sec) => ([5, 10, 30, 60, 120, 300].includes(sec) ? sec : 60));
+        setTimeframe((tf) => (['1m', '2m', '5m', '10m'].includes(tf) ? tf : '1m'));
+        setExpirySeconds((sec) => ([5, 10, 30, 60, 120, 300, 600].includes(sec) ? sec : 60));
       }
       return next;
     });
@@ -1611,7 +1530,6 @@ export default function App() {
       const next: MarketFilterMode = prev === 'forex' ? 'all' : 'forex';
       if (next === 'forex') {
         setSelectedSymbol((curr) => resolveForexPairSymbol(curr, Date.now()));
-        setTimeframe((tf) => (tf === '2m' ? '15m' : tf));
         setExpirySeconds((sec) => (sec >= 60 ? sec : 900));
       } else {
         setTimeframe((tf) => (tf === '4h' ? '1h' : tf));
@@ -1625,16 +1543,16 @@ export default function App() {
       setTimeframe(nextTf);
       const nextSec = timeframeToSeconds(nextTf);
       const effectiveNextSec = isStrictOtcActive
-        ? Math.min(300, Math.max(5, expirySeconds > 300 ? Math.min(300, nextSec) : expirySeconds))
+        ? Math.min(600, Math.max(5, expirySeconds > 600 ? Math.min(600, nextSec) : expirySeconds))
         : nextSec;
       if (isStrictOtcActive) {
-        setExpirySeconds((curr) => (curr > 300 ? Math.min(300, nextSec) : curr));
+        setExpirySeconds((curr) => (curr > 600 ? Math.min(600, nextSec) : curr));
       } else {
         // Always lock trade duration to the selected timeframe (1m -> 60s, 15m -> 900s, never stale 1D!)
         setExpirySeconds(nextSec);
       }
       // Clear mismatched oversized auto-* ACTIVE ghost timers when switching to a shorter timeframe
-      const maxAllowedActiveSec = Math.max(300, Math.round(effectiveNextSec * 1.6));
+      const maxAllowedActiveSec = Math.max(600, Math.round(effectiveNextSec * 1.6));
       setTrades((prev) => {
         const hasOversized = prev.some(
           (tr) =>
@@ -2272,7 +2190,6 @@ export default function App() {
           ) {
             lastLockedCycleIdRef.current = nextCycle.locked.id;
             const lockedItem = nextCycle.locked;
-            maybeDispatchOtcWebhookRef.current(lockedItem);
             const autoId = `auto-${lockedItem.id}`;
             if (
               !autoPlacedCycleIdsRef.current.has(lockedItem.id) &&
@@ -3994,7 +3911,6 @@ export default function App() {
       const lockedItem = nextLockedState.locked;
       setTradeCycle(nextLockedState);
       lastLockedCycleIdRef.current = lockedItem.id;
-      maybeDispatchOtcWebhookRef.current(lockedItem);
       const autoId = `auto-${lockedItem.id}`;
       if (!autoPlacedCycleIdsRef.current.has(lockedItem.id)) {
         autoPlacedCycleIdsRef.current.add(lockedItem.id);
@@ -4528,9 +4444,6 @@ export default function App() {
             Date.now()
           );
           setTradeCycle(lockedState);
-          if (lockedState.phase === 'LOCKED' && lockedState.locked) {
-            maybeDispatchOtcWebhookRef.current(lockedState.locked);
-          }
           if (!isAuto || localSignal.signal !== 'SKIP') {
             playSignalSoundAndVoice(localSignal, lang, voiceAlerts, {
               manual: !isAuto,
@@ -4570,7 +4483,6 @@ export default function App() {
       if (triggeredNewLock && lockedState.locked) {
         lastLockedCycleIdRef.current = lockedState.locked.id;
         const lockedItem = lockedState.locked;
-        maybeDispatchOtcWebhookRef.current(lockedItem);
         const autoId = `auto-${lockedItem.id}`;
         if (
           !autoPlacedCycleIdsRef.current.has(lockedItem.id) &&
@@ -5583,12 +5495,6 @@ export default function App() {
               forexEngineProfile={forexEngineProfile}
               onChangeForexEngineProfile={handleChangeForexEngineProfile}
               candles={candles}
-              otcWebhookSettings={otcWebhookSettings}
-              otcWebhookSecretKey={otcWebhookSecretKey}
-              otcWebhookLogs={otcWebhookLogs}
-              onChangeOtcWebhookSettings={setOtcWebhookSettings}
-              onChangeOtcWebhookSecretKey={setOtcWebhookSecretKey}
-              onAppendOtcWebhookLog={handleAppendOtcWebhookLog}
               lang={lang}
             />
           )}

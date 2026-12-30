@@ -1,3 +1,0 @@
-# AB Bot by Abubakar — Vercel Python Runtime dependencies
-# /api/otc_trade.py uses Python's built-in standard library (http.server, json, hmac, hashlib, os)
-# so no external packages are required for fast, zero-bloat Vercel serverless deployments.

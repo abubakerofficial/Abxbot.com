@@ -51,15 +51,15 @@ export function resolveAutoProConfig(input: {
   const isFastScalp = tf === '1m' || tf === '2m' || tf === '5m';
   const isSwing = tf === '1h' || tf === '2h' || tf === '4h' || tf === '1d';
 
-  let confidenceThreshold = 75;
+  let confidenceThreshold = 66;
   if (input.isOtcMode) {
-    confidenceThreshold = 72;
+    confidenceThreshold = 65;
   } else if (isVolatile && isFastScalp) {
-    confidenceThreshold = 80;
+    confidenceThreshold = 68;
   } else if (isVolatile || isFastScalp) {
-    confidenceThreshold = 78;
+    confidenceThreshold = 67;
   } else if (isSwing) {
-    confidenceThreshold = 75;
+    confidenceThreshold = 66;
   }
 
   return {
@@ -69,7 +69,7 @@ export function resolveAutoProConfig(input: {
     recoveryZonesEnabled: true,
     volatilityShieldEnabled: true,
     newsPauseEnabled: true,
-    newsPauseWindowMins: 10,
+    newsPauseWindowMins: 5,
   };
 }
 
@@ -185,7 +185,13 @@ export interface VolatilityShieldResult {
 export interface SmartNewsPauseResult {
   active: boolean;
   isOtcIndependent: boolean;
-  phase: 'OTC_INDEPENDENT' | 'PRE_NEWS_PAUSE' | 'POST_NEWS_PAUSE' | 'UPCOMING_WATCH' | 'CLEAR';
+  phase:
+    | 'OTC_INDEPENDENT'
+    | 'PRE_NEWS_PAUSE'
+    | 'POST_NEWS_PAUSE'
+    | 'POST_NEWS_BREAKOUT'
+    | 'UPCOMING_WATCH'
+    | 'CLEAR';
   statusLabel: string;
   windowMins: number;
   countdownText: string | null;
@@ -701,8 +707,9 @@ export function evaluateVolatilityCrashShield(input: {
   const sym = (input.symbol || '').toUpperCase();
   const isGold = sym.includes('XAU') || sym.includes('PAXG');
   const isBtc = sym.includes('BTC');
-  const spikeThreshold = isGold ? 2.6 : isBtc ? 2.8 : 3.0;
-  const elevatedThreshold = isGold ? 1.85 : isBtc ? 1.95 : 2.1;
+  // Allow clean strong momentum / news breakout candles (2.5x–3.8x); only freeze freak flash-crashes
+  const spikeThreshold = isGold ? 4.0 : isBtc ? 4.2 : 4.4;
+  const elevatedThreshold = isGold ? 2.1 : isBtc ? 2.2 : 2.4;
 
   // Baseline excludes the latest 2 candles so a sudden crash bar doesn't skew its own median
   const baselineSlice = candles.slice(Math.max(0, candles.length - 26), Math.max(0, candles.length - 2));
@@ -829,35 +836,61 @@ export function evaluateSmartNewsPause(input: {
   }
 
   const windowSec = windowMins * 60;
-  // Find any HIGH-impact event inside [-windowSec, +windowSec]
-  const inWindow = highImpactEvents
-    .filter((item) => Math.abs(item.deltaSec) <= windowSec)
+  const postWhipsawPauseSec = 90; // Pause only first 90s after release for spread/whipsaw safety
+  const postBreakoutWindowSec = 15 * 60; // Trade confirmed post-news breakouts from +90s to +15m
+
+  // Find any HIGH-impact event inside [-postWhipsawPauseSec, +windowSec]
+  const inPauseWindow = highImpactEvents
+    .filter((item) => item.deltaSec >= -postWhipsawPauseSec && item.deltaSec <= windowSec)
     .sort((a, b) => Math.abs(a.deltaSec) - Math.abs(b.deltaSec))[0];
 
-  if (inWindow) {
-    const isPre = inWindow.deltaSec >= 0;
+  if (inPauseWindow) {
+    const isPre = inPauseWindow.deltaSec >= 0;
     const remainingSec = isPre
-      ? inWindow.deltaSec + windowSec // wait until post-news clears or show direct countdown to release
-      : windowSec - Math.abs(inWindow.deltaSec);
-    const displaySec = isPre ? inWindow.deltaSec : remainingSec;
-    const minsDelta = Number((inWindow.deltaSec / 60).toFixed(1));
+      ? inPauseWindow.deltaSec
+      : postWhipsawPauseSec - Math.abs(inPauseWindow.deltaSec);
+    const minsDelta = Number((inPauseWindow.deltaSec / 60).toFixed(1));
     return {
       active: true,
       isOtcIndependent: false,
       phase: isPre ? 'PRE_NEWS_PAUSE' : 'POST_NEWS_PAUSE',
       statusLabel: 'NEWS PAUSE',
       windowMins,
-      countdownText: formatMmSs(displaySec),
+      countdownText: formatMmSs(remainingSec),
       minutesDelta: minsDelta,
-      eventTitle: inWindow.ev.title,
-      country: inWindow.ev.country,
-      pktTimeLabel: inWindow.ev.pktTimeLabel ?? null,
+      eventTitle: inPauseWindow.ev.title,
+      country: inPauseWindow.ev.country,
+      pktTimeLabel: inPauseWindow.ev.pktTimeLabel ?? null,
       adviceEn: isPre
-        ? `High-impact ${inWindow.ev.country} news in ${formatMmSs(inWindow.deltaSec)} (±${windowMins}m pause window).`
-        : `Post-news cooldown active for ${inWindow.ev.country} event (${formatMmSs(remainingSec)} left).`,
+        ? `High-impact ${inPauseWindow.ev.country} news in ${formatMmSs(inPauseWindow.deltaSec)} (wait until +90s post-release).`
+        : `Release whipsaw guard for ${inPauseWindow.ev.country} news (${formatMmSs(remainingSec)} until breakout entries unlock).`,
       adviceUr: isPre
-        ? `${inWindow.ev.country} ہائی امپیکٹ نیوز ${formatMmSs(inWindow.deltaSec)} میں (±${windowMins} منٹ پاز)۔`
-        : `${inWindow.ev.country} نیوز کے بعد کول ڈاؤن جاری (${formatMmSs(remainingSec)} باقی)۔`,
+        ? `${inPauseWindow.ev.country} ہائی امپیکٹ نیوز ${formatMmSs(inPauseWindow.deltaSec)} میں (ریلیز کے 90 سیکنڈ بعد بریک آؤٹ انٹری کھلے گی)۔`
+        : `${inPauseWindow.ev.country} نیوز اسپائک سیٹل ہو رہی ہے (${formatMmSs(remainingSec)} بعد بریک آؤٹ ٹریڈ کھلے گی)۔`,
+    };
+  }
+
+  // Post-news breakout window (+90s to +15m AFTER release): allow confirmed momentum trades!
+  const inBreakoutWindow = highImpactEvents
+    .filter((item) => item.deltaSec < -postWhipsawPauseSec && item.deltaSec >= -postBreakoutWindowSec)
+    .sort((a, b) => b.deltaSec - a.deltaSec)[0];
+
+  if (inBreakoutWindow) {
+    const elapsedSec = Math.abs(inBreakoutWindow.deltaSec);
+    const leftSec = Math.max(0, postBreakoutWindowSec - elapsedSec);
+    return {
+      active: false,
+      isOtcIndependent: false,
+      phase: 'POST_NEWS_BREAKOUT',
+      statusLabel: 'NEWS BREAKOUT',
+      windowMins,
+      countdownText: formatMmSs(leftSec),
+      minutesDelta: Number((inBreakoutWindow.deltaSec / 60).toFixed(1)),
+      eventTitle: inBreakoutWindow.ev.title,
+      country: inBreakoutWindow.ev.country,
+      pktTimeLabel: inBreakoutWindow.ev.pktTimeLabel ?? null,
+      adviceEn: `${inBreakoutWindow.ev.country} news released ${formatMmSs(elapsedSec)} ago — confirmed breakout entries UNLOCKED.`,
+      adviceUr: `${inBreakoutWindow.ev.country} نیوز آ چکی ہے — اب تصدیق شدہ بریک آؤٹ ٹریڈز آن ہیں۔`,
     };
   }
 

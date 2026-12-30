@@ -256,8 +256,8 @@ function computeCandleStretchAudit(candles: Candle[] | undefined, candidateDir: 
   const lastMoveDir: CouncilVote =
     last.close > last.open ? 'BUY' : last.close < last.open ? 'SELL' : 'WAIT';
   const chasingSameWay = candidateDir === 'WAIT' || lastMoveDir === candidateDir;
-  const isLateChase = chasingSameWay && (stretchRatio >= 1.9 || twoBarRunRatio >= 2.85);
-  const isFreshEarly = !isLateChase && stretchRatio <= 1.35 && twoBarRunRatio <= 2.1;
+  const isLateChase = chasingSameWay && (stretchRatio >= 2.45 || twoBarRunRatio >= 2.85);
+  const isFreshEarly = !isLateChase && stretchRatio <= 1.5 && twoBarRunRatio <= 2.25;
 
   return { stretchRatio, twoBarRunRatio, isLateChase, isFreshEarly };
 }
@@ -284,21 +284,23 @@ function voteDesk(
     let vote: CouncilVote = 'WAIT';
     let confidencePct = 42;
     if (!riskBlocked) {
-      // Each analyst inside the desk has a deterministic unique weighting profile (no Math.random!)
-      // and cross-references the full 41-book MBBS knowledge base.
+      // Each analyst inside the desk has a deterministic unique weighting profile & experience tier (10Y..34Y)
+      // and cross-references the full 43-book MBBS knowledge base.
+      const expYears = 10 + ((deskOffset * 3 + i * 7) % 25);
+      const expFactor = expYears >= 25 ? 1.12 : expYears >= 18 ? 1.04 : 0.96;
       const ratio = i / Math.max(1, count - 1); // 0..1 across conservative -> momentum profiles
-      const wPrimary = 0.50 + ratio * 0.22; // 0.50..0.72
-      const wSecondary = 0.26 - ratio * 0.10; // 0.26..0.16
-      const wMacro = 0.22 - ratio * 0.08; // 0.22..0.14
-      const wBooks = 0.14; // shared 41-book cross-check for every profile
-      const threshold = 0.24 + (1 - Math.abs(ratio - 0.5) * 1.4) * 0.16; // realistic dispersion
+      const wPrimary = (0.54 + ratio * 0.20) * expFactor;
+      const wSecondary = (0.26 - ratio * 0.08) * expFactor;
+      const wMacro = (0.18 - ratio * 0.06);
+      const wBooks = 0.16 * expFactor; // shared 43-book cross-check weighted by experience
+      const threshold = 0.20 + (1 - Math.abs(ratio - 0.5) * 1.3) * 0.14; // balanced decisive voting
 
       const composite =
         primaryScore * wPrimary +
         secondaryScore * wSecondary +
         macroScore * wMacro +
         bookKnowledgeScore * wBooks;
-      confidencePct = Math.round(Math.max(25, Math.min(98, 50 + Math.abs(composite) * 46)));
+      confidencePct = Math.round(Math.max(25, Math.min(98, 52 + Math.abs(composite) * 44)));
 
       if (composite >= threshold) vote = 'BUY';
       else if (composite <= -threshold) vote = 'SELL';
@@ -458,12 +460,15 @@ export function evaluateAnalystCouncil150(
     timeframe: input.timeframe ?? '15m',
   });
 
-  // Hard Risk Desk Veto (News Pause ONLY on real Forex/Exness/Gold/BTC; OTC remains independent!)
+  // Hard Risk Desk Veto (only during pre-news/release whipsaw, freak flash-crashes, or extreme trap zones!)
+  // During POST_NEWS_BREAKOUT (+90s to +15m after news release), Risk Desk unlocks confirmed breakout trades.
+  const isNewsBreakoutActive = !input.isOtcMode && suite.newsPause.phase === 'POST_NEWS_BREAKOUT';
   const newsVeto = !input.isOtcMode && suite.newsPause.active;
   const spikeVeto = suite.volatilityShield.active;
   const zoneTrapVeto =
-    suite.proReadiness.zoneStatus === 'TRAP_PREMIUM' ||
-    suite.proReadiness.zoneStatus === 'TRAP_DISCOUNT';
+    !isNewsBreakoutActive &&
+    (suite.proReadiness.zoneStatus === 'TRAP_PREMIUM' ||
+      suite.proReadiness.zoneStatus === 'TRAP_DISCOUNT');
   const riskVetoActive = newsVeto || spikeVeto || zoneTrapVeto;
 
   const riskVetoReasonEn = newsVeto
@@ -481,6 +486,11 @@ export function evaluateAnalystCouncil150(
         ? suite.proReadiness.blockReasonUr
         : null;
 
+  // Dynamic news/breakout boost so Risk & News desk actively votes WITH confirmed post-news momentum
+  const newsBreakoutScore = isNewsBreakoutActive
+    ? (patScore !== 0 ? patScore : candleMicro) * 1.15
+    : patScore;
+
   const roster: AnalystProfileVote[] | undefined = input.includeRoster ? [] : undefined;
   const desks: CouncilDeskSummary[] = [
     voteDesk('SCALP_1M', '1m Scalping Desk', '1m اسکیلپنگ ڈیسک', 15, 0, b1m || candleMicro, patScore, b5m, bookScore, spikeVeto, roster),
@@ -492,7 +502,19 @@ export function evaluateAnalystCouncil150(
     voteDesk('ICT_SMC', 'ICT / SMC Desk', 'ICT / SMC ڈیسک', 15, 90, ictScore, bookScore, b1h, bookScore, false, roster),
     voteDesk('ZONES_SD', 'Supply & Demand Desk', 'ڈیمانڈ و سپلائی ڈیسک', 15, 105, zoneScore, ictScore, bookScore, bookScore, zoneTrapVeto, roster),
     voteDesk('ORDERFLOW', '43-Book & AI Desk', '43 کتابیں و AI ڈیسک', 15, 120, (bookScore + percScore) / 2, ofScore, patScore, bookScore, false, roster),
-    voteDesk('RISK_NEWS', 'Risk & News Desk', 'رسک اور نیوز ڈیسک', 15, 135, patScore, macroAvg, bookScore, bookScore, riskVetoActive, roster),
+    voteDesk(
+      'RISK_NEWS',
+      isNewsBreakoutActive ? 'News Breakout Desk' : 'Risk & News Desk',
+      isNewsBreakoutActive ? 'نیوز بریک آؤٹ ڈیسک' : 'رسک اور نیوز ڈیسک',
+      15,
+      135,
+      newsBreakoutScore,
+      isNewsBreakoutActive ? candleMicro : macroAvg,
+      bookScore,
+      bookScore,
+      riskVetoActive,
+      roster
+    ),
   ];
 
   const buyVotes = desks.reduce((s, d) => s + d.buy, 0);
@@ -516,16 +538,21 @@ export function evaluateAnalystCouncil150(
   const isFast =
     input.timeframe === '1m' || input.timeframe === '2m' || input.timeframe === '5m';
 
-  // Balanced mode-aware quorum so OTC stays TIMELY (not late!) while Forex stays strictly institutional
+  // Decisive, balanced quorum tuned for 1m/2m/5m/10m/15m on OTC, Forex, Gold, BTC, and News Breakouts
+  // (prevents endless waiting while still blocking infighting and counter-spike entries!)
   const requiredVotes = input.isOtcMode
-    ? (input.expirySeconds ?? 60) <= 30
+    ? (input.expirySeconds ?? 60) <= 60
+      ? 66
+      : 70
+    : isNewsBreakoutActive
       ? 72
-      : 78
-    : isVolatile || isFast
-      ? 98
-      : 96;
-  const maxOpposingAllowed = input.isOtcMode ? 14 : 18;
-  const maxConflictPctAllowed = input.isOtcMode ? 22 : 24;
+      : isFast
+        ? 76
+        : isVolatile
+          ? 78
+          : 80;
+  const maxOpposingAllowed = input.isOtcMode ? 24 : 26;
+  const maxConflictPctAllowed = 28;
 
   // Compute exact infighting / conflict rate among directional analysts
   const totalDirectional = buyVotes + sellVotes;
@@ -549,7 +576,7 @@ export function evaluateAnalystCouncil150(
     totalDirectional >= 30 && (opposingVotes > maxOpposingAllowed || conflictPct > maxConflictPctAllowed);
   const balanceStatus: ChiefOwnerDecision['balanceStatus'] = hasInfighting
     ? 'INFIGHTING'
-    : opposingVotes >= 10 || conflictPct >= 14
+    : opposingVotes >= 14 || conflictPct >= 18
       ? 'MINOR_SPLIT'
       : 'ALIGNED';
 
@@ -566,17 +593,18 @@ export function evaluateAnalystCouncil150(
     (candidateDirection === 'SELL' && spikeRadar.blocksSell) ||
     (candidateDirection === 'BUY' && spikeRadar.blocksBuy);
 
-  // MTF Alignment Guard (prevents 0/7 TF · OWNER SELL contradictions seen in real mobile photo!)
+  // MTF Alignment Guard (prevents severe counter-trend entries without choking 1m/2m/10m setups!)
   const mtfDisagreementBlocked = Boolean(
     hasRealMh &&
+      !isNewsBreakoutActive &&
       suite.proReadiness.totalCount >= 4 &&
-      suite.proReadiness.alignedCount < (input.isOtcMode ? 2 : 3)
+      suite.proReadiness.alignedCount < 2
   );
 
   // Tier 2: Chief Owner / Master Arbitrator reviews ALL audits before confirming ANY trade!
   const councilQuorumPassed = candidateDirection !== 'WAIT' && winningVotes >= requiredVotes;
   const noConflictPassed = !hasInfighting;
-  const freshTimingPassed = !stretch.isLateChase;
+  const freshTimingPassed = !stretch.isLateChase || isNewsBreakoutActive;
   const riskSafePassed = !riskVetoActive && !counterSpikeBlocked && !mtfDisagreementBlocked;
 
   const ownerApproved =
