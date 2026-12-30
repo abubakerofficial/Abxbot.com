@@ -38,10 +38,10 @@ function makeBullTech(): TechnicalSummary {
   };
 }
 
-test('TRADING_BOOKS library contains all 41 institutional MBBS books with unique IDs', () => {
-  assert.equal(TRADING_BOOKS.length, 41);
+test('TRADING_BOOKS library contains all 43 institutional MBBS books with unique IDs', () => {
+  assert.equal(TRADING_BOOKS.length, 43);
   const uniqueIds = new Set(TRADING_BOOKS.map((b) => b.id));
-  assert.equal(uniqueIds.size, 41);
+  assert.equal(uniqueIds.size, 43);
   assert.ok(TRADING_BOOKS.some((b) => b.id === 'donnelly-alpha-trader'));
   assert.ok(TRADING_BOOKS.some((b) => b.id === 'chan-quantitative'));
   assert.ok(TRADING_BOOKS.some((b) => b.id === 'oneil-canslim'));
@@ -180,9 +180,11 @@ test('buildVoiceAnnouncement announces Well, start trade now! on locked ENTRY in
   assert.match(urOtc, /Well, start trade now!/i);
 });
 
-test('BOOK_EXECUTION_MODULE_MAP maps all 41/41 TRADING_BOOKS to executable TypeScript modules', async () => {
+test('BOOK_EXECUTION_MODULE_MAP maps all 43/43 TRADING_BOOKS to executable TypeScript modules', async () => {
   const { BOOK_EXECUTION_MODULE_MAP } = await import('./fortyBookEngine');
-  assert.equal(Object.keys(BOOK_EXECUTION_MODULE_MAP).length, 41);
+  assert.equal(Object.keys(BOOK_EXECUTION_MODULE_MAP).length, 43);
+  assert.ok(TRADING_BOOKS.some((b) => b.id === 'lo-adaptive-markets'));
+  assert.ok(TRADING_BOOKS.some((b) => b.id === 'peterson-investors-brain'));
   for (const book of TRADING_BOOKS) {
     assert.ok(
       BOOK_EXECUTION_MODULE_MAP[book.id] && BOOK_EXECUTION_MODULE_MAP[book.id].length > 5,
@@ -234,9 +236,9 @@ test('evaluateFortyBookKnowledge detects Kangaroo Tail, Z-Score mean reversion, 
     isCandidateUp: true,
   });
 
-  assert.equal(report.totalLibraryBooks, 41);
-  assert.equal(report.mappedBooksCount, 41);
-  assert.equal(report.checks.length, 8);
+  assert.equal(report.totalLibraryBooks, 43);
+  assert.equal(report.mappedBooksCount, 43);
+  assert.equal(report.checks.length, 10);
   const kangaroo = report.checks.find((c) => c.bookId === 'nekritin-naked-forex');
   assert.equal(kangaroo?.status, 'PASS');
   assert.equal(kangaroo?.bias, 'UP');
@@ -307,8 +309,8 @@ test('evaluateFortyBookKnowledge detects Kangaroo Tail, Z-Score mean reversion, 
     undefined,
     { operatingMode: 'forex' }
   );
-  assert.equal(readout?.fortyBookAudit?.mappedBooksCount, 41);
-  assert.equal(readout?.fortyBookAudit?.checks.length, 8);
+  assert.equal(readout?.fortyBookAudit?.mappedBooksCount, 43);
+  assert.equal(readout?.fortyBookAudit?.checks.length, 10);
   assert.equal(readout?.samSeiden?.bookNumber, 41);
 });
 

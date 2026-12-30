@@ -337,6 +337,33 @@ export const ForexSlTpGuideCard: React.FC<ForexSlTpGuideCardProps> = ({
           </span>
         )}
       </div>
+
+      {(() => {
+        let acctBal = 100;
+        try {
+          const sb = Number(localStorage.getItem('ab_bot_fx_balance_usd'));
+          if (Number.isFinite(sb) && sb >= 20) acctBal = sb;
+        } catch {
+          // ignore
+        }
+        const riskPct = guide.slUsd !== null ? (guide.slUsd / Math.max(20, acctBal)) * 100 : 0;
+        if (guide.slUsd === null || riskPct <= 5.5) return null;
+        return (
+          <div
+            data-testid="forex-high-risk-warning"
+            className={`px-2 py-1 rounded bg-red-950/75 border border-red-400/75 text-red-100 text-[9.5px] sm:text-[10px] font-bold flex items-center gap-1.5 ${
+              isUr ? 'urdu-text' : ''
+            }`}
+          >
+            <ShieldAlert className="w-3.5 h-3.5 text-red-300 shrink-0" />
+            <span>
+              {isUr
+                ? `خطرہ: اس SL کا نقصان $${guide.slUsd.toFixed(2)} ہے (${riskPct.toFixed(0)}% آف $${acctBal} اکاؤنٹ) — لاٹ سائز 0.01L رکھیں یا ٹریڈ چھوڑ دیں!`
+                : `HIGH RISK: SL loss is $${guide.slUsd.toFixed(2)} (${riskPct.toFixed(0)}% of $${acctBal} balance) — drop to 0.01L or skip trade!`}
+            </span>
+          </div>
+        );
+      })()}
     </div>
   );
 };

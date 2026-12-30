@@ -1590,8 +1590,8 @@ export async function analyzeNewsTradeWithGoogleSearch(params: {
         'Never chase the first news spike wick. Wait for a closed candle confirming direction and keep SL strictly locked.',
       psychologyNoteUr:
         'نیوز کے پہلے تیز اسپائک پر جلد بازی نہ کریں۔ بند کینڈل کی کنفرمیشن کے بعد SL کے ساتھ انٹری لیں۔',
-      bookBasisEn: '41-Book News & Liquidity Protocol: Trade post-release displacement + FVG/S&R alignment.',
-      bookBasisUr: '41 کتابوں کا نیوز اصول: ریلیز کے بعد واضح کینڈل اور سپورٹ/ریزسٹنس کنفرمیشن پر ٹریڈ کریں۔',
+      bookBasisEn: '43-Book News & Liquidity Protocol: Trade post-release displacement + FVG/S&R alignment.',
+      bookBasisUr: '43 کتابوں کا نیوز اصول: ریلیز کے بعد واضح کینڈل اور سپورٹ/ریزسٹنس کنفرمیشن پر ٹریڈ کریں۔',
       newsSummaryEn: reasonEn,
       newsSummaryUr: reasonUr,
       upcomingCatalysts: defaultUpcomingList,

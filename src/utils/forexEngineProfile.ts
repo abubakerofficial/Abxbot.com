@@ -388,7 +388,7 @@ export function evaluateSmartNewsPhase(
         : 'نارمل لائیو ٹریڈنگ · نیوز فلٹر بند',
       psychologyNoteEn: nextLabel
         ? 'Filter only turns on 15m before news & turns off 5m after. EMA, RSI, ICT, VWAP & Brain trading normally.'
-        : 'No high-impact news within 15m. EMA, RSI, ICT, VWAP & 41-Book Brain running normally.',
+        : 'No high-impact news within 15m. EMA, RSI, ICT, VWAP & 43-Book Brain running normally.',
       psychologyNoteUr: nextLabel
         ? 'نیوز فلٹر صرف نیوز سے 15 منٹ پہلے آن ہو گا اور 5 منٹ بعد خود بند ہو جائے گا۔ ابھی نارمل ٹریڈنگ جاری ہے۔'
         : 'قریب 15 منٹ میں کوئی بڑی نیوز نہیں — EMA، RSI، ICT، VWAP اور برین نارمل ٹریڈ دے رہے ہیں۔',

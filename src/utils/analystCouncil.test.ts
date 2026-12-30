@@ -162,7 +162,7 @@ test('evaluateAnalystCouncil150 blocks mixed/conflicting market setups from supe
   assert.equal(report.consensusDirection, 'WAIT');
 });
 
-test('evaluateAnalystCouncil150 returns 150 unique individual analyst profiles with 41-book knowledge and tradePlan outlook', () => {
+test('evaluateAnalystCouncil150 returns 150 unique individual analyst profiles with 43-book knowledge and tradePlan outlook', () => {
   const report = evaluateAnalystCouncil150({
     symbol: 'EURUSD',
     timeframe: '15m',
@@ -176,7 +176,7 @@ test('evaluateAnalystCouncil150 returns 150 unique individual analyst profiles w
     includeRoster: true,
   });
 
-  assert.equal(report.booksPerAnalyst, 41);
+  assert.equal(report.booksPerAnalyst, 43);
   assert.ok(report.avgExperienceYears >= 15 && report.avgExperienceYears <= 30);
   assert.equal(report.tradePlan.action, 'BUY NOW');
   assert.equal(report.tradePlan.grade, 'A+');
@@ -186,7 +186,7 @@ test('evaluateAnalystCouncil150 returns 150 unique individual analyst profiles w
   assert.equal(ids.size, 150);
   for (const a of report.analysts!) {
     assert.ok(a.experienceYears >= 10 && a.experienceYears <= 34);
-    assert.equal(a.booksLoaded, 41);
+    assert.equal(a.booksLoaded, 43);
     assert.ok(a.specialty.length > 0);
     assert.ok(a.bookRef.length > 0);
   }
@@ -280,4 +280,43 @@ test('Chief Owner approves fresh aligned Quotex OTC setup fast using live candle
   assert.equal(report.ownerDecision.verdict, 'CONFIRM BUY');
   assert.equal(report.ownerDecision.timingStatus, 'EARLY_FRESH');
   assert.equal(report.ownerDecision.balanceStatus, 'ALIGNED');
+});
+
+test('Chief Owner blocks SELL during a vertical UP spike (like XAU/USD 3525 -> 3537)', () => {
+  const base = makeSteadyCandles(3525);
+  const spiked = [
+    ...base.slice(0, -2),
+    { ...base[base.length - 2], open: 3526, high: 3531.5, low: 3525.8, close: 3531.2 },
+    { ...base[base.length - 1], open: 3531.2, high: 3537.4, low: 3531.0, close: 3537.2 },
+  ];
+  const report = evaluateAnalystCouncil150({
+    symbol: 'XAUUSD',
+    timeframe: '15m',
+    expirySeconds: 900,
+    livePattern: makePattern('DOWN'),
+    candles: spiked,
+    currentPrice: 3537.2,
+    nowMs: Date.parse('2026-12-30T13:52:00Z'),
+    isOtcMode: false,
+    multiHorizon: makeAlignedMultiHorizon('DOWN', 'PREMIUM'),
+  });
+  assert.equal(report.spikeRadar.status, 'ACTIVE_SPIKE_UP');
+  assert.equal(report.spikeRadar.blocksSell, true);
+  assert.equal(report.ownerDecision.approved, false);
+});
+
+test('computeSmartForexPipPlan strictly caps Gold 15m SL even with abnormal spread', async () => {
+  const { computeSmartForexPipPlan } = await import('./forexRiskEngine.ts');
+  const plan = computeSmartForexPipPlan({
+    symbol: 'XAU/USD (Gold)',
+    decimals: 3,
+    timeframe: '15m',
+    entryPrice: 3540.61,
+    direction: 'DOWN',
+    atr14: 18,
+    selectedLotSize: 0.01,
+    liveSpreadPips: 217.2,
+  });
+  assert.ok(plan.slPips <= 62, `Expected Gold 15m SL <= 62p, got ${plan.slPips}`);
+  assert.ok(plan.slUsd <= 6.21, `Expected Gold 15m SL USD <= $6.21, got $${plan.slUsd}`);
 });

@@ -709,6 +709,42 @@ export const TRADING_BOOKS: TradingBook[] = [
     ],
     signalBiasNote: 'Favor fresh RBR/DBR Demand and DBD/RBD Supply bases with explosive departure and proximal/distal risk framing.',
   },
+  {
+    id: 'lo-adaptive-markets',
+    title: 'Adaptive Markets',
+    author: 'Andrew W. Lo',
+    year: 2017,
+    category: 'Technical Analysis',
+    corePhilosophyEn:
+      'Markets evolve like living ecosystems — fixed static rules fail when volatility regimes shift. Adapt risk, confirmation thresholds, and trade duration continuously to the live market efficiency ratio and regime stability.',
+    corePhilosophyUr:
+      'مارکیٹ ایک زندہ ماحول کی طرح مسلسل بدلتی ہے — پرانے جامد اصول نئے ریجیم یا اسپائک میں ناکام ہو جاتے ہیں۔ ہمیشہ لائیو رفتار (Efficiency Ratio) اور وولٹیلیٹی دیکھ کر رسک اور دورانیہ تبدیل کریں (دولت مند بننے کے نئے راز)۔',
+    keyRules: [
+      'Measure Kaufman/Lo Efficiency Ratio (net move ÷ total path) before trusting trend continuation.',
+      'In low-efficiency choppy regimes (ER <= 0.22), cut risk or WAIT instead of forcing trades.',
+      'Switch dynamically between breakout continuation (high ER) and strict capital preservation during regime shocks.',
+      'Match trade holding duration strictly to the active timeframe volatility ecology.',
+    ],
+    signalBiasNote: 'Adapt signal conviction and risk sizing dynamically to live efficiency ratio and volatility regime shifts.',
+  },
+  {
+    id: 'peterson-investors-brain',
+    title: "Inside the Investor's Brain",
+    author: 'Richard L. Peterson',
+    year: 2007,
+    category: 'Psychology',
+    corePhilosophyEn:
+      'Neurofinance shows that fear, panic selling, FOMO euphoria spikes, and loss-aversion chasing create predictable crowd exhaustion traps. Control emotional impulses, respect hard per-trade risk caps, and avoid chasing vertical greed/fear candles.',
+    corePhilosophyUr:
+      'نیورو فنانس کے مطابق خوف، لالچ، پینک سیلنگ اور FOMO اسپائکس پر عام ٹریڈرز جذبات میں غلط ٹریڈ لگا کر اکاؤنٹ واش کر دیتے ہیں۔ سخت رسک حد رکھیں اور انتہائی جذباتی اسپائک کینڈل کے پیچھے نہ بھاگیں (انویسٹر کیسے سوچتا ہے؟)۔',
+    keyRules: [
+      'Never chase vertical euphoria green spikes or panic red flushes after 3+ stretched bars.',
+      'Wait for emotional exhaustion wicks and structural reclaim before reversing against herd momentum.',
+      'Enforce strict hard dollar risk caps (never risk 50–75% of a $100 account on one SL).',
+      'Pause briefly after sharp losses to prevent revenge over-leveraging.',
+    ],
+    signalBiasNote: 'Detect crowd fear/euphoria exhaustion traps, block FOMO chasing, and enforce strict small-account risk discipline.',
+  },
 ];
 
 export const DEFAULT_ACTIVE_BOOK_IDS = TRADING_BOOKS.map((b) => b.id);

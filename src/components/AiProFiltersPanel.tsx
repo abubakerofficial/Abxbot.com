@@ -301,6 +301,23 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                     : `150: ${council.buyVotes}B / ${council.sellVotes}S`}
           </span>
 
+          {/* Live Spike Radar Compact Pill */}
+          {council.spikeRadar.status !== 'NORMAL' && (
+            <span
+              data-testid="ai-pro-spike-radar-badge"
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[11px] font-bold tabular-nums whitespace-nowrap ${
+                council.spikeRadar.status === 'ACTIVE_SPIKE_UP'
+                  ? 'border-emerald-400/80 bg-emerald-950/80 text-emerald-200 animate-pulse'
+                  : council.spikeRadar.status === 'ACTIVE_SPIKE_DOWN'
+                    ? 'border-red-400/80 bg-red-950/80 text-red-200 animate-pulse'
+                    : 'border-amber-400/80 bg-amber-950/80 text-amber-200 animate-pulse'
+              }`}
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              {council.spikeRadar.headlineEn}
+            </span>
+          )}
+
           {/* Volatility Shield Compact Alert */}
           {activeConfig.volatilityShieldEnabled && volatilityShield.active && (
             <span
@@ -391,7 +408,7 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
             </button>
           </div>
 
-          {/* 150-Analyst Backend Consensus Council (10 Desks × 15 Analysts + 41-Book Brain) */}
+          {/* 150-Analyst Backend Consensus Council (10 Desks × 15 Analysts + 43-Book Brain) */}
           <div
             data-testid="ai-pro-council-card"
             className={`rounded-[4px] border p-2.5 space-y-2 ab-3d-tile ${
@@ -409,8 +426,8 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                 <Users className="w-4 h-4 text-cyan-300 shrink-0" />
                 <span>
                   {lang === 'ur'
-                    ? '150 الگورتھمک اینالسٹ کونسل (41 کتابیں + بیک اینڈ)'
-                    : '150 Algorithmic Analyst Council (Backend + 41 Books)'}
+                    ? '150 الگورتھمک اینالسٹ کونسل (43 کتابیں + بیک اینڈ)'
+                    : '150 Algorithmic Analyst Council (Backend + 43 Books)'}
                 </span>
               </div>
               <span
@@ -425,6 +442,32 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                 }`}
               >
                 {lang === 'ur' ? council.statusLabelUr : council.statusLabelEn}
+              </span>
+            </div>
+
+            {/* Live Spike Radar & Expected Price-Range Forecast */}
+            <div
+              data-testid="ai-pro-spike-radar-card"
+              className={`rounded-[4px] border px-2.5 py-1.5 font-mono text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                council.spikeRadar.status === 'ACTIVE_SPIKE_UP'
+                  ? 'border-emerald-400/70 bg-emerald-950/45 text-emerald-100'
+                  : council.spikeRadar.status === 'ACTIVE_SPIKE_DOWN'
+                    ? 'border-red-400/70 bg-red-950/45 text-red-100'
+                    : council.spikeRadar.status === 'COILING_PRE_SPIKE'
+                      ? 'border-amber-400/70 bg-amber-950/40 text-amber-100'
+                      : 'border-slate-700/70 bg-slate-900/50 text-slate-300'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="font-bold">
+                  {lang === 'ur' ? council.spikeRadar.headlineUr : council.spikeRadar.headlineEn}
+                </div>
+                <div className="text-[10px] opacity-90">
+                  {lang === 'ur' ? council.spikeRadar.actionNoteUr : council.spikeRadar.actionNoteEn}
+                </div>
+              </div>
+              <span className="px-1.5 py-0.5 rounded-[3px] border border-white/20 bg-black/40 text-[10px] font-bold shrink-0">
+                {council.spikeRadar.windowLabelEn} · {council.spikeRadar.intensityPct}%
               </span>
             </div>
 

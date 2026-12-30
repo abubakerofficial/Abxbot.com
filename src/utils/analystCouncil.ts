@@ -9,9 +9,13 @@ import {
   evaluateAiProFiltersSuite,
   resolveAutoProConfig,
 } from './aiProFilters.ts';
+import {
+  evaluateSpikeRadar,
+  type SpikeRadarReport,
+} from './spikeRadar.ts';
 
 export const COUNCIL_TOTAL_ANALYSTS = 150;
-export const COUNCIL_BOOKS_LOADED = 41;
+export const COUNCIL_BOOKS_LOADED = 43;
 
 export type CouncilVote = 'BUY' | 'SELL' | 'WAIT';
 
@@ -109,6 +113,7 @@ export interface AnalystCouncilReport {
   statusLabelEn: string;
   statusLabelUr: string;
   ownerDecision: ChiefOwnerDecision;
+  spikeRadar: SpikeRadarReport;
   tradePlan: AnalystTradePlan;
   desks: CouncilDeskSummary[];
   analysts?: AnalystProfileVote[];
@@ -175,8 +180,8 @@ const DESK_PROFILES: Record<
   },
   ORDERFLOW: {
     prefix: 'BKX',
-    specialties: ['41-Book Blend', 'Perceptron AI', 'Volume Spread', 'Imbalance Tape', 'Divergence'],
-    bookRefs: ['41-Book MBBS', 'Kaufman Adaptive', 'Williams VSA'],
+    specialties: ['43-Book Blend', 'Adaptive ER', 'Neurofinance', 'Volume Spread', 'Divergence'],
+    bookRefs: ['43-Book MBBS', 'Adaptive Markets', "Investor's Brain"],
   },
   RISK_NEWS: {
     prefix: 'RSK',
@@ -446,6 +451,13 @@ export function evaluateAnalystCouncil150(
         ? -(suite.perceptron.score / 100)
         : 0;
 
+  // Live Spike Radar & Expected Price-Range Predictor (scoped to selected timeframe!)
+  const spikeRadar = evaluateSpikeRadar({
+    candles: input.candles,
+    currentPrice: input.currentPrice,
+    timeframe: input.timeframe ?? '15m',
+  });
+
   // Hard Risk Desk Veto (News Pause ONLY on real Forex/Exness/Gold/BTC; OTC remains independent!)
   const newsVeto = !input.isOtcMode && suite.newsPause.active;
   const spikeVeto = suite.volatilityShield.active;
@@ -479,7 +491,7 @@ export function evaluateAnalystCouncil150(
     voteDesk('MACRO_1D_2D', '1D/2D Macro Desk', '1D/2D میکرو ڈیسک', 15, 75, macroAvg || b1h, b1h, zoneScore, bookScore, false, roster),
     voteDesk('ICT_SMC', 'ICT / SMC Desk', 'ICT / SMC ڈیسک', 15, 90, ictScore, bookScore, b1h, bookScore, false, roster),
     voteDesk('ZONES_SD', 'Supply & Demand Desk', 'ڈیمانڈ و سپلائی ڈیسک', 15, 105, zoneScore, ictScore, bookScore, bookScore, zoneTrapVeto, roster),
-    voteDesk('ORDERFLOW', '41-Book & AI Desk', '41 کتابیں و AI ڈیسک', 15, 120, (bookScore + percScore) / 2, ofScore, patScore, bookScore, false, roster),
+    voteDesk('ORDERFLOW', '43-Book & AI Desk', '43 کتابیں و AI ڈیسک', 15, 120, (bookScore + percScore) / 2, ofScore, patScore, bookScore, false, roster),
     voteDesk('RISK_NEWS', 'Risk & News Desk', 'رسک اور نیوز ڈیسک', 15, 135, patScore, macroAvg, bookScore, bookScore, riskVetoActive, roster),
   ];
 
@@ -549,11 +561,23 @@ export function evaluateAnalystCouncil150(
       ? 'EARLY_FRESH'
       : 'OPTIMAL';
 
-  // Tier 2: Chief Owner / Master Arbitrator reviews ALL 4 audits before confirming ANY trade!
+  // Counter-Spike Hard Block (NEVER call SELL while price spikes UP, NEVER call BUY while price crashes DOWN!)
+  const counterSpikeBlocked =
+    (candidateDirection === 'SELL' && spikeRadar.blocksSell) ||
+    (candidateDirection === 'BUY' && spikeRadar.blocksBuy);
+
+  // MTF Alignment Guard (prevents 0/7 TF · OWNER SELL contradictions seen in real mobile photo!)
+  const mtfDisagreementBlocked = Boolean(
+    hasRealMh &&
+      suite.proReadiness.totalCount >= 4 &&
+      suite.proReadiness.alignedCount < (input.isOtcMode ? 2 : 3)
+  );
+
+  // Tier 2: Chief Owner / Master Arbitrator reviews ALL audits before confirming ANY trade!
   const councilQuorumPassed = candidateDirection !== 'WAIT' && winningVotes >= requiredVotes;
   const noConflictPassed = !hasInfighting;
   const freshTimingPassed = !stretch.isLateChase;
-  const riskSafePassed = !riskVetoActive;
+  const riskSafePassed = !riskVetoActive && !counterSpikeBlocked && !mtfDisagreementBlocked;
 
   const ownerApproved =
     councilQuorumPassed && noConflictPassed && freshTimingPassed && riskSafePassed;
@@ -576,6 +600,18 @@ export function evaluateAnalystCouncil150(
       riskVetoReasonEn || 'Risk Desk flagged unsafe market conditions — protect capital.';
     ownerOrderUr =
       riskVetoReasonUr || 'رسک ڈیسک نے خطرناک مارکیٹ کی رپورٹ دی — کیپیٹل بچائیں۔';
+  } else if (counterSpikeBlocked) {
+    ownerVerdict = 'HOLD — RISK VETO';
+    ownerHeadlineEn = `CHIEF OWNER: BLOCKED COUNTER-SPIKE (${spikeRadar.direction})`;
+    ownerHeadlineUr = `چیف اونر: الٹی ٹریڈ روکی گئی (${spikeRadar.direction === 'UP' ? 'اوپر اسپائک' : 'نیچے اسپائک'})`;
+    ownerOrderEn = spikeRadar.actionNoteEn;
+    ownerOrderUr = spikeRadar.actionNoteUr;
+  } else if (mtfDisagreementBlocked) {
+    ownerVerdict = 'HOLD — FIGHTING';
+    ownerHeadlineEn = `CHIEF OWNER: BLOCKED (${suite.proReadiness.alignedCount}/${suite.proReadiness.totalCount} TF ALIGNED)`;
+    ownerHeadlineUr = `چیف اونر: روکا گیا (ٹائم فریم متفق نہیں: ${suite.proReadiness.alignedCount}/${suite.proReadiness.totalCount})`;
+    ownerOrderEn = `Only ${suite.proReadiness.alignedCount}/${suite.proReadiness.totalCount} timeframes agree — wait for multi-TF alignment.`;
+    ownerOrderUr = `صرف ${suite.proReadiness.alignedCount}/${suite.proReadiness.totalCount} ٹائم فریم متفق ہیں — الٹی ٹریڈ روک دی گئی۔`;
   } else if (hasInfighting) {
     ownerVerdict = 'HOLD — FIGHTING';
     ownerHeadlineEn = `CHIEF OWNER: BLOCKED (CONFLICT ${conflictPct}%)`;
@@ -590,21 +626,21 @@ export function evaluateAnalystCouncil150(
     ownerOrderUr = `کینڈل پہلے ہی زیادہ نکل چکی ہے — اونر لیٹ ٹریڈ نہیں لگوائے گا، ری ٹیسٹ/پل بیک کا انتظار کریں۔`;
   } else if (ownerApproved && candidateDirection === 'BUY') {
     ownerVerdict = 'CONFIRM BUY';
-    ownerHeadlineEn = `CHIEF OWNER: CONFIRM BUY (${winningVotes}/150 · ${conflictPct}% conflict)`;
-    ownerHeadlineUr = `چیف اونر: بائے (BUY) کنفرم (${winningVotes}/150 · تضاد صرف ${conflictPct}%)`;
-    ownerOrderEn = `All 4 owner checks passed (${timingStatus.replace('_', ' ')}). Clean aligned BUY report.`;
-    ownerOrderUr = `اونر کے چاروں چیکس پاس ہو گئے — بروقت اور متفق بائے (BUY) سیٹ اپ کنفرم ہے۔`;
+    ownerHeadlineEn = `CHIEF OWNER: CONFIRM BUY (${winningVotes}/150 · ${spikeRadar.windowLabelEn})`;
+    ownerHeadlineUr = `چیف اونر: بائے (BUY) کنفرم (${winningVotes}/150 · ${spikeRadar.windowLabelUr})`;
+    ownerOrderEn = `All checks passed (${timingStatus.replace('_', ' ')}). Target horizon: ${spikeRadar.windowLabelEn}.`;
+    ownerOrderUr = `اونر کے تمام چیکس پاس — بائے (BUY) سیٹ اپ کنفرم (${spikeRadar.windowLabelUr})۔`;
   } else if (ownerApproved && candidateDirection === 'SELL') {
     ownerVerdict = 'CONFIRM SELL';
-    ownerHeadlineEn = `CHIEF OWNER: CONFIRM SELL (${winningVotes}/150 · ${conflictPct}% conflict)`;
-    ownerHeadlineUr = `چیف اونر: سیل (SELL) کنفرم (${winningVotes}/150 · تضاد صرف ${conflictPct}%)`;
-    ownerOrderEn = `All 4 owner checks passed (${timingStatus.replace('_', ' ')}). Clean aligned SELL report.`;
-    ownerOrderUr = `اونر کے چاروں چیکس پاس ہو گئے — بروقت اور متفق سیل (SELL) سیٹ اپ کنفرم ہے۔`;
+    ownerHeadlineEn = `CHIEF OWNER: CONFIRM SELL (${winningVotes}/150 · ${spikeRadar.windowLabelEn})`;
+    ownerHeadlineUr = `چیف اونر: سیل (SELL) کنفرم (${winningVotes}/150 · ${spikeRadar.windowLabelUr})`;
+    ownerOrderEn = `All checks passed (${timingStatus.replace('_', ' ')}). Target horizon: ${spikeRadar.windowLabelEn}.`;
+    ownerOrderUr = `اونر کے تمام چیکس پاس — سیل (SELL) سیٹ اپ کنفرم (${spikeRadar.windowLabelUr})۔`;
   } else {
     ownerVerdict = 'SCANNING';
     ownerHeadlineEn = `CHIEF OWNER: SCANNING (${winningVotes}/${requiredVotes} needed)`;
     ownerHeadlineUr = `چیف اونر: اسکین جاری (${winningVotes}/${requiredVotes} متفق ووٹ درکار)`;
-    ownerOrderEn = `Reports incoming (${buyVotes}B / ${sellVotes}S / ${waitVotes}W) — waiting for fresh balanced confirmation.`;
+    ownerOrderEn = `Reports incoming (${buyVotes}B / ${sellVotes}S / ${waitVotes}W) — waiting for fresh aligned confirmation.`;
     ownerOrderUr = `اینالسٹس کی رپورٹس آ رہی ہیں (${buyVotes} بائے / ${sellVotes} سیل) — اونر تازہ اور متوازن کنفرمیشن کا انتظار کر رہا ہے۔`;
   }
 
@@ -625,8 +661,10 @@ export function evaluateAnalystCouncil150(
         id: 'ALIGNED',
         labelEn: 'Quorum',
         labelUr: 'اتفاق',
-        passed: councilQuorumPassed,
-        detail: `${winningVotes}/${requiredVotes}`,
+        passed: councilQuorumPassed && !mtfDisagreementBlocked,
+        detail: mtfDisagreementBlocked
+          ? `${suite.proReadiness.alignedCount}/${suite.proReadiness.totalCount} TF`
+          : `${winningVotes}/${requiredVotes}`,
       },
       {
         id: 'NO_CONFLICT',
@@ -644,10 +682,16 @@ export function evaluateAnalystCouncil150(
       },
       {
         id: 'RISK_SAFE',
-        labelEn: 'Risk Safe',
-        labelUr: 'رسک محفوظ',
+        labelEn: 'Spike/Risk',
+        labelUr: 'اسپائک/رسک',
         passed: riskSafePassed,
-        detail: riskSafePassed ? 'CLEAR' : 'VETO',
+        detail: counterSpikeBlocked
+          ? 'SPIKE BLK'
+          : mtfDisagreementBlocked
+            ? 'TF BLOCK'
+            : riskVetoActive
+              ? 'VETO'
+              : 'CLEAR',
       },
     ],
   };
@@ -681,20 +725,20 @@ export function evaluateAnalystCouncil150(
       action: 'BUY NOW',
       grade: 'A+',
       entryZonePrice: input.currentPrice > 0 ? input.currentPrice : demandRef,
-      outlookEn: `Strong bullish confluence (${winningVotes}/150 votes, ${booksTag}) — buyers control structure in ${zoneLabel} zone.`,
-      outlookUr: `مضبوط اپ (BUY) اتفاق رائے (${winningVotes}/150 ووٹ، 41/41 کتابیں) — ${zoneLabel} زون میں خریدار مضبوط ہیں۔`,
-      nextStepEn: `Use chart SL/TP for ${tfLabel} setup. Never risk above safe lot size.`,
-      nextStepUr: `${tfLabel} چارٹ کے مطابق SL/TP استعمال کریں۔ سیف لوٹ سائز رکھیں (100% گارنٹی کسی مارکیٹ میں نہیں ہوتی)۔`,
+      outlookEn: `Strong bullish confluence (${winningVotes}/150 votes, ${booksTag}) — ${tfLabel} target ${spikeRadar.windowLabelEn} in ${zoneLabel} zone.`,
+      outlookUr: `مضبوط اپ (BUY) اتفاق رائے (${winningVotes}/150 ووٹ، 43/43 کتابیں) — ${tfLabel} ٹارگٹ ${spikeRadar.windowLabelUr}۔`,
+      nextStepEn: `Use chart SL/TP for ${tfLabel} setup (${spikeRadar.windowLabelEn}). Never risk above safe lot size.`,
+      nextStepUr: `${tfLabel} چارٹ کے مطابق SL/TP استعمال کریں (${spikeRadar.windowLabelUr})۔ سیف لوٹ سائز رکھیں۔`,
     };
   } else if (approved && consensusDirection === 'SELL') {
     tradePlan = {
       action: 'SELL NOW',
       grade: 'A+',
       entryZonePrice: input.currentPrice > 0 ? input.currentPrice : supplyRef,
-      outlookEn: `Strong bearish confluence (${winningVotes}/150 votes, ${booksTag}) — sellers control structure in ${zoneLabel} zone.`,
-      outlookUr: `مضبوط ڈاؤن (SELL) اتفاق رائے (${winningVotes}/150 ووٹ، 41/41 کتابیں) — ${zoneLabel} زون میں بیچنے والے مضبوط ہیں۔`,
-      nextStepEn: `Use chart SL/TP for ${tfLabel} setup. Never risk above safe lot size.`,
-      nextStepUr: `${tfLabel} چارٹ کے مطابق SL/TP استعمال کریں۔ سیف لوٹ سائز رکھیں (100% گارنٹی کسی مارکیٹ میں نہیں ہوتی)۔`,
+      outlookEn: `Strong bearish confluence (${winningVotes}/150 votes, ${booksTag}) — ${tfLabel} target ${spikeRadar.windowLabelEn} in ${zoneLabel} zone.`,
+      outlookUr: `مضبوط ڈاؤن (SELL) اتفاق رائے (${winningVotes}/150 ووٹ، 43/43 کتابیں) — ${tfLabel} ٹارگٹ ${spikeRadar.windowLabelUr}۔`,
+      nextStepEn: `Use chart SL/TP for ${tfLabel} setup (${spikeRadar.windowLabelEn}). Never risk above safe lot size.`,
+      nextStepUr: `${tfLabel} چارٹ کے مطابق SL/TP استعمال کریں (${spikeRadar.windowLabelUr})۔ سیف لوٹ سائز رکھیں۔`,
     };
   } else if (leanBuy) {
     const gap = Math.max(1, requiredVotes - buyVotes);
@@ -778,6 +822,7 @@ export function evaluateAnalystCouncil150(
     statusLabelEn,
     statusLabelUr,
     ownerDecision,
+    spikeRadar,
     tradePlan,
     desks,
     analysts: roster,

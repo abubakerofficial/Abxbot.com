@@ -901,13 +901,13 @@ export function evaluateLivePattern(
   if (fortyBookAudit.bullBoost > 0) {
     bullScore += Math.min(10, fortyBookAudit.bullBoost);
     bullReasons.push(
-      fortyBookAudit.activeSignalsEn[0] ?? `41-Book MBBS +${Math.min(10, fortyBookAudit.bullBoost)}`
+      fortyBookAudit.activeSignalsEn[0] ?? `43-Book MBBS +${Math.min(10, fortyBookAudit.bullBoost)}`
     );
   }
   if (fortyBookAudit.bearBoost > 0) {
     bearScore += Math.min(10, fortyBookAudit.bearBoost);
     bearReasons.push(
-      fortyBookAudit.activeSignalsEn[0] ?? `41-Book MBBS +${Math.min(10, fortyBookAudit.bearBoost)}`
+      fortyBookAudit.activeSignalsEn[0] ?? `43-Book MBBS +${Math.min(10, fortyBookAudit.bearBoost)}`
     );
   }
   if (samSeiden && samSeiden.bullBoost !== 0) {
@@ -1764,12 +1764,12 @@ export function evaluateLivePattern(
     },
     {
       id: 'weighted',
-      labelEn: `41-Book MBBS Score`,
-      labelUr: `41 کتابوں کا MBBS اسکور`,
+      labelEn: `43-Book MBBS Score`,
+      labelUr: `43 کتابوں کا MBBS اسکور`,
       status: blockedByWeightedThreshold ? 'WAIT' : 'PASS',
       detailEn: `${weightedConsensus.score}/100 (min ${minWeightedScore}) · ${weightedConsensus.tier}`,
       detailUr: `${weightedConsensus.score}/100 (حد ${minWeightedScore}) · ${weightedConsensus.tier}`,
-      sourceNote: `${fortyBookAudit.mappedBooksCount}/${fortyBookAudit.totalLibraryBooks} Live · ${weightedConsensus.dominantBooks.slice(0, 2).join(', ') || '41 Books Active'}`,
+      sourceNote: `${fortyBookAudit.mappedBooksCount}/${fortyBookAudit.totalLibraryBooks} Live · ${weightedConsensus.dominantBooks.slice(0, 2).join(', ') || '43 Books Active'}`,
     },
     {
       id: 'chain-1m-1h',

@@ -255,9 +255,20 @@ export function buildV05MarketIntel(input: V05MarketIntelInput): V05MarketIntel 
         ? nowMs
         : nextCandleMs;
 
+  const maxHoldForTfSec =
+    expirySeconds <= 120
+      ? Math.max(60, expirySeconds * 3)
+      : expirySeconds <= 600
+        ? expirySeconds * 2
+        : expirySeconds <= 1800
+          ? Math.round(expirySeconds * 1.67)
+          : expirySeconds <= 3600
+            ? expirySeconds * 2
+            : Math.min(172800, expirySeconds * 2);
+
   const holdDurationSec =
     livePattern?.forexHoldPlan && livePattern.forexHoldPlan.estimatedHoldMinutes > 0 && !isOtc
-      ? Math.max(expirySeconds, livePattern.forexHoldPlan.estimatedHoldMinutes * 60)
+      ? Math.min(maxHoldForTfSec, Math.max(expirySeconds, livePattern.forexHoldPlan.estimatedHoldMinutes * 60))
       : Math.max(5, expirySeconds);
 
   const effectiveExitMs =

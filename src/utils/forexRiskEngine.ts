@@ -410,9 +410,10 @@ export function computeSmartForexPipPlan(input: ForexPipPlanInput): ForexPipPlan
   const swingMinSlFloor = tfSwingFactor > 0 ? Math.max(spec.minSlPips, maxSafeSl * tfSwingFactor) : spec.minSlPips;
 
   const rawSlPips = rawSlDistance / spec.pipSize;
-  const effectiveMinSlPips = Math.max(swingMinSlFloor, spreadFloorPips);
-  const wasSlCapped = rawSlPips > maxSafeSl;
-  const clampedSlPips = Math.max(effectiveMinSlPips, Math.min(maxSafeSl, rawSlPips));
+  const cappedSpreadFloorPips = Math.min(spreadFloorPips, maxSafeSl * 0.45);
+  const effectiveMinSlPips = Math.min(maxSafeSl, Math.max(swingMinSlFloor, cappedSpreadFloorPips));
+  const wasSlCapped = rawSlPips > maxSafeSl || spreadFloorPips > maxSafeSl * 0.45;
+  const clampedSlPips = Math.max(spec.minSlPips > maxSafeSl ? maxSafeSl : effectiveMinSlPips, Math.min(maxSafeSl, rawSlPips));
   const slDistance = clampedSlPips * spec.pipSize;
 
   // Strategy + 40-Book + 0-100 Weighted Score confluence determines TP1/TP2/TP3 targets

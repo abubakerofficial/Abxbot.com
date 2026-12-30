@@ -369,16 +369,22 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
   } = input;
   const activeMode: 'binary' | 'forex' = input.mode ?? state.mode ?? 'binary';
 
-  // Protect active LOCKED trades on the same asset from transient mode/expiry mismatches
-  // so running trades NEVER stop mid-trade before expiry or TP/SL completes.
+  // Protect active LOCKED trades on the same asset from transient mode/expiry jitter,
+  // but NEVER trap a user switching from 1D -> 15m/1m inside an old multi-hour/day timer!
+  const lockedFitsSelectedTf = Boolean(
+    state.locked &&
+      !(state.locked.expirySeconds >= 14400 && expirySeconds <= 1800) &&
+      !(state.locked.expirySeconds >= 3600 && expirySeconds <= 120)
+  );
   const hasRunningSameAssetLock = Boolean(
     state.phase === 'LOCKED' &&
       state.locked &&
       state.asset === asset &&
+      lockedFitsSelectedTf &&
       nowMs < state.locked.expiresAt
   );
 
-  // Reset cleanly if user switched asset pair, or (when idle) switched mode/horizon
+  // Reset cleanly if user switched asset pair, timeframe horizon, or mode
   if (
     state.asset !== asset ||
     (!hasRunningSameAssetLock &&

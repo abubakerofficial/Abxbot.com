@@ -39,6 +39,8 @@ import type { ChartFeedTelemetry } from './CandlestickChart';
 import { AiProFiltersPanel } from './AiProFiltersPanel';
 import { FilterTransparencyPanel } from './FilterTransparencyPanel';
 import { ForexSlTpGuideCard } from './ForexSlTpGuideCard';
+import { OtcWebhookPanel } from './OtcWebhookPanel';
+import type { OtcWebhookLogEntry, OtcWebhookSettings } from '../utils/otcWebhook';
 import { computeForexTradeGuide } from '../utils/forexTradeGuide';
 import { formatFeedBadgeInfo } from '../utils/exnessBridge';
 import { matchGoldNewsItem } from '../utils/goldNewsEngine';
@@ -104,6 +106,20 @@ function formatPktTime(epochMs: number): string {
   }
 }
 
+function formatPktTimeWithRef(epochMs: number, refMs: number): string {
+  try {
+    const dayFmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Karachi',
+      month: 'short',
+      day: '2-digit',
+    });
+    const sameDay = dayFmt.format(new Date(epochMs)) === dayFmt.format(new Date(refMs));
+    return sameDay ? formatPktTime(epochMs) : `${dayFmt.format(new Date(epochMs))} ${formatPktTime(epochMs)}`;
+  } catch {
+    return formatPktTime(epochMs);
+  }
+}
+
 interface TopBotBarProps {
   symbol?: string;
   assetName: string;
@@ -159,6 +175,12 @@ interface TopBotBarProps {
   forexEngineProfile?: import('../utils/forexEngineProfile').ForexEngineProfile;
   onChangeForexEngineProfile?: (profile: import('../utils/forexEngineProfile').ForexEngineProfile) => void;
   candles?: Candle[];
+  otcWebhookSettings?: OtcWebhookSettings;
+  otcWebhookSecretKey?: string;
+  otcWebhookLogs?: OtcWebhookLogEntry[];
+  onChangeOtcWebhookSettings?: (next: OtcWebhookSettings) => void;
+  onChangeOtcWebhookSecretKey?: (next: string) => void;
+  onAppendOtcWebhookLog?: (entry: OtcWebhookLogEntry) => void;
   lang: Language;
 }
 
@@ -217,6 +239,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   forexEngineProfile = 'PRO_CORE',
   onChangeForexEngineProfile,
   candles,
+  otcWebhookSettings,
+  otcWebhookSecretKey = '',
+  otcWebhookLogs = [],
+  onChangeOtcWebhookSettings,
+  onChangeOtcWebhookSecretKey,
+  onAppendOtcWebhookLog,
   lang,
 }) => {
   const [mobileDetailsOpen, setMobileDetailsOpen] = React.useState(false);
@@ -1228,12 +1256,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   />
                 </span>
                 <span className="sm:hidden inline-flex items-center gap-1">
-                  <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[9px] font-extrabold">v0.5.6</span>
+                  <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[9px] font-extrabold">v0.5.7</span>
                   <span>{assetName} · {forexOnlyMode ? timeframe.toUpperCase() : expiryLabel.toUpperCase()}</span>
                 </span>
                 <span className="hidden sm:inline-flex items-center gap-1.5">
                   <span className="font-bold text-slate-100">AB Bot</span>
-                  <span className="ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[9.5px] font-extrabold">v0.5.6</span>
+                  <span className="ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[9.5px] font-extrabold">v0.5.7</span>
                   <span>· {assetName} ·{' '}
                   {effectiveHeroActive
                     ? forexOnlyMode
@@ -1460,14 +1488,14 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                     </span>
                     <strong className="text-white">{formatPrice(entryVal, decimals)}</strong>
                     <span className="text-slate-400 text-[9.5px] sm:text-[10px]">
-                      ({formatPktTime(startMs)})
+                      ({formatPktTimeWithRef(startMs, nowMs)})
                     </span>
                   </span>
                   <span className="inline-flex items-center gap-1 text-slate-200">
                     <span className="text-amber-300 font-bold">
                       {lang === 'ur' ? 'اینڈ (EXIT):' : 'END:'}
                     </span>
-                    <strong className="text-amber-200">{formatPktTime(endMs)}</strong>
+                    <strong className="text-amber-200">{formatPktTimeWithRef(endMs, startMs)}</strong>
                     <span className="px-1 py-0.2 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold text-[9.5px]">
                       {leftSec}s
                     </span>
@@ -2840,6 +2868,23 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         lang={lang}
         defaultOpen={false}
       />
+
+      {/* Experimental OTC Auto-Trade Webhook Connector (Strictly Quotex OTC Mode) */}
+      {otcOnlyMode &&
+        otcWebhookSettings &&
+        onChangeOtcWebhookSettings &&
+        onChangeOtcWebhookSecretKey &&
+        onAppendOtcWebhookLog && (
+          <OtcWebhookPanel
+            settings={otcWebhookSettings}
+            secretKey={otcWebhookSecretKey}
+            logs={otcWebhookLogs}
+            onChangeSettings={onChangeOtcWebhookSettings}
+            onChangeSecretKey={onChangeOtcWebhookSecretKey}
+            onAppendLog={onAppendOtcWebhookLog}
+            defaultOpen={false}
+          />
+        )}
     </section>
   );
 };

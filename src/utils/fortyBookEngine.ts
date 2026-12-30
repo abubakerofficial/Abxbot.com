@@ -78,6 +78,8 @@ export const BOOK_EXECUTION_MODULE_MAP: Record<string, string> = {
   'beggs-price-action': 'fortyBookEngine.ts (trapped-trader failure test)',
   'schwager-new-wizards': 'fortyBookEngine.ts (volatility-to-horizon fit check)',
   'seiden-supply-demand': 'samSeidenZoneEngine.ts (RBR/DBR/DBD/RBD fresh base zones & proximal/distal SL)',
+  'lo-adaptive-markets': 'fortyBookEngine.ts + spikeRadar.ts (Efficiency Ratio regime adaptation)',
+  'peterson-investors-brain': 'fortyBookEngine.ts + spikeRadar.ts (euphoria/panic trap & FOMO chase guard)',
 };
 
 function medianOf(values: number[]): number {
@@ -517,6 +519,109 @@ export function evaluateFortyBookKnowledge(params: {
       status: 'PASS',
       detailEn: `${params.timeframe.toUpperCase()} avg range ${medianRangePct.toFixed(3)}% fits ${expirySeconds >= 60 ? `${Math.round(expirySeconds / 60)}m` : `${expirySeconds}s`}`,
       detailUr: `${params.timeframe.toUpperCase()} رینج ${medianRangePct.toFixed(3)}% ٹارگٹ کے مطابق`,
+      weight: 0,
+    });
+  }
+
+  // 9. Andrew W. Lo — Adaptive Markets (Efficiency Ratio Regime Adaptation)
+  const erSlice = candles.slice(-15);
+  const erNet = Math.abs(erSlice[erSlice.length - 1].close - erSlice[0].close);
+  let erPath = 0;
+  for (let i = 1; i < erSlice.length; i += 1) {
+    erPath += Math.abs(erSlice[i].close - erSlice[i - 1].close);
+  }
+  const efficiencyRatio = erPath > 1e-9 ? Number((erNet / erPath).toFixed(2)) : 0;
+  const erDir: 'UP' | 'DOWN' = erSlice[erSlice.length - 1].close >= erSlice[0].close ? 'UP' : 'DOWN';
+  if (efficiencyRatio >= 0.50) {
+    if (erDir === 'UP') { bullBoost += 5; bullChecks++; } else { bearBoost += 5; bearChecks++; }
+    checks.push({
+      bookId: 'lo-adaptive-markets',
+      bookTitle: 'Adaptive Markets',
+      author: 'Andrew W. Lo',
+      ruleNameEn: 'Adaptive Efficiency Regime',
+      ruleNameUr: 'ایڈاپٹیو ایفیشینسی ریجیم',
+      bias: erDir,
+      status: 'PASS',
+      detailEn: `Clean trending regime (ER ${efficiencyRatio}) favors ${erDir}`,
+      detailUr: `صاف ٹرینڈ ریجیم (ER ${efficiencyRatio}) — ${erDir} مضبوط`,
+      weight: 5,
+    });
+  } else if (efficiencyRatio <= 0.22) {
+    checks.push({
+      bookId: 'lo-adaptive-markets',
+      bookTitle: 'Adaptive Markets',
+      author: 'Andrew W. Lo',
+      ruleNameEn: 'Choppy Regime Guard',
+      ruleNameUr: 'چوپی مارکیٹ گارڈ',
+      bias: 'NEUTRAL',
+      status: 'BLOCK',
+      detailEn: `Noisy shifting regime (ER ${efficiencyRatio}) — cut risk / wait`,
+      detailUr: `غیر مستحکم چوپی مارکیٹ (ER ${efficiencyRatio}) — رسک کم کریں یا انتظار کریں`,
+      weight: 0,
+    });
+  } else {
+    checks.push({
+      bookId: 'lo-adaptive-markets',
+      bookTitle: 'Adaptive Markets',
+      author: 'Andrew W. Lo',
+      ruleNameEn: 'Adaptive Efficiency Regime',
+      ruleNameUr: 'ایڈاپٹیو ایفیشینسی ریجیم',
+      bias: 'NEUTRAL',
+      status: 'NEUTRAL',
+      detailEn: `Mixed regime (ER ${efficiencyRatio}) — require extra confluence`,
+      detailUr: `مکس ریجیم (ER ${efficiencyRatio}) — اضافی کنفرمیشن لیں`,
+      weight: 0,
+    });
+  }
+
+  // 10. Richard L. Peterson — Inside the Investor's Brain (Crowd Euphoria / Panic Trap Filter)
+  const last3 = candles.slice(-3);
+  const all3Green = last3.length === 3 && last3.every((c) => c.close > c.open);
+  const all3Red = last3.length === 3 && last3.every((c) => c.close < c.open);
+  const lastUpperWick = last.high - Math.max(last.open, last.close);
+  const lastLowerWick = Math.min(last.open, last.close) - last.low;
+  const euphoriaExhaust = all3Green && zScore20 >= 1.75 && lastUpperWick >= lastRange * 0.28;
+  const panicExhaust = all3Red && zScore20 <= -1.75 && lastLowerWick >= lastRange * 0.28;
+  const fomoUpSpike = all3Green && zScore20 >= 2.1 && lastRange >= medianRange * 1.4;
+  const panicDownFlush = all3Red && zScore20 <= -2.1 && lastRange >= medianRange * 1.4;
+
+  if (euphoriaExhaust || fomoUpSpike) {
+    checks.push({
+      bookId: 'peterson-investors-brain',
+      bookTitle: "Inside the Investor's Brain",
+      author: 'Richard L. Peterson',
+      ruleNameEn: 'FOMO Euphoria Shield',
+      ruleNameUr: 'FOMO لالچ/یوفوریا شیلڈ',
+      bias: 'NEUTRAL',
+      status: 'BLOCK',
+      detailEn: `Crowd euphoria spike (3 green, Z +${zScore20}) — do NOT chase BUY top`,
+      detailUr: `ہجوم کا لالچ/اسپائک (3 سبز، Z +${zScore20}) — ٹاپ پر BUY نہ لگائیں`,
+      weight: 0,
+    });
+  } else if (panicExhaust || panicDownFlush) {
+    checks.push({
+      bookId: 'peterson-investors-brain',
+      bookTitle: "Inside the Investor's Brain",
+      author: 'Richard L. Peterson',
+      ruleNameEn: 'Panic Flush Shield',
+      ruleNameUr: 'پینک سیلنگ شیلڈ',
+      bias: 'NEUTRAL',
+      status: 'BLOCK',
+      detailEn: `Crowd panic drop (3 red, Z ${zScore20}) — do NOT chase SELL bottom`,
+      detailUr: `پینک سیلنگ ڈراپ (3 سرخ، Z ${zScore20}) — باٹم پر SELL نہ لگائیں`,
+      weight: 0,
+    });
+  } else {
+    checks.push({
+      bookId: 'peterson-investors-brain',
+      bookTitle: "Inside the Investor's Brain",
+      author: 'Richard L. Peterson',
+      ruleNameEn: 'Behavioral Calm Check',
+      ruleNameUr: 'جذباتی توازن چیک',
+      bias: 'NEUTRAL',
+      status: 'PASS',
+      detailEn: `Balanced crowd emotion (Z ${zScore20 >= 0 ? `+${zScore20}` : zScore20})`,
+      detailUr: `متوازن مارکیٹ نفسیات (Z ${zScore20 >= 0 ? `+${zScore20}` : zScore20})`,
       weight: 0,
     });
   }

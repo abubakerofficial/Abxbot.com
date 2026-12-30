@@ -302,7 +302,7 @@ export const NewsAlertPanel: React.FC<NewsAlertPanelProps> = ({
                     <span>
                       {isUr
                         ? 'گوگل سرچ + برین + کتابیں: نیوز ٹریڈ اینالائزر'
-                        : 'Google Search + Psychology + 41-Book News Trade'}
+                        : 'Google Search + Psychology + 43-Book News Trade'}
                     </span>
                   </div>
                   <p className={`text-[10.5px] text-slate-300 mt-0.5 ${isUr ? 'urdu-text' : ''}`}>
