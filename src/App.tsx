@@ -459,33 +459,13 @@ export default function App() {
   const [pcWindowMode, setPcWindowMode] = useState<boolean>(loadSavedPcWindow);
   const effectivePcWindowMode = isRealPhone ? false : pcWindowMode;
 
-  // Keep mobile-only CSS flags and forced Desktop Site zoom synced on resize/rotation
+  // Keep mobile-only CSS flags synced and ensure no stale destructive CSS zoom ever clips mobile views
   useEffect(() => {
-    if (!isRealPhone || typeof document === 'undefined' || typeof window === 'undefined') return;
-    const syncZoom = () => {
-      const rootEl = document.documentElement;
-      rootEl.classList.add('ab-mobile-device');
-      const zoom = computeMobileViewportZoom(
-        window.innerWidth,
-        window.screen?.width,
-        window.screen?.height,
-        true
-      );
-      if (zoom > 1.02) {
-        rootEl.style.setProperty('--ab-mobile-zoom', String(zoom));
-        rootEl.classList.add('ab-mobile-forced-zoom');
-      } else {
-        rootEl.style.removeProperty('--ab-mobile-zoom');
-        rootEl.classList.remove('ab-mobile-forced-zoom');
-      }
-    };
-    syncZoom();
-    window.addEventListener('resize', syncZoom);
-    window.addEventListener('orientationchange', syncZoom);
-    return () => {
-      window.removeEventListener('resize', syncZoom);
-      window.removeEventListener('orientationchange', syncZoom);
-    };
+    if (!isRealPhone || typeof document === 'undefined') return;
+    const rootEl = document.documentElement;
+    rootEl.classList.add('ab-mobile-device');
+    rootEl.style.removeProperty('--ab-mobile-zoom');
+    rootEl.classList.remove('ab-mobile-forced-zoom');
   }, [isRealPhone]);
   const [selectedSymbol, setSelectedSymbol] = useState<string>(() => {
     const mode = sharedUrlInit.marketFilter ?? loadSavedMarketFilter();
@@ -849,7 +829,16 @@ export default function App() {
   marketIntelRef.current = effectiveMarketIntelligence;
   const effectiveSpreadGuard = isStrictOtcActive ? null : syncSpreadGuard;
   const effectiveCsmSmt = isStrictOtcActive ? null : syncCsmSmt;
-  const effectiveExpirySeconds = forexOnlyMode ? timeframeToSeconds(timeframe) : expirySeconds;
+  const tfMatchedSeconds = timeframeToSeconds(timeframe);
+  const effectiveExpirySeconds = forexOnlyMode
+    ? tfMatchedSeconds
+    : isStrictOtcActive
+      ? expirySeconds > 300
+        ? 60
+        : expirySeconds
+      : expirySeconds > Math.max(300, tfMatchedSeconds)
+        ? tfMatchedSeconds
+        : expirySeconds;
   // Fast Quotex OTC (5s / 10s / 30s / 1m) runs strictly on the live local 120ms tick buffer — zero 4s server lag!
   const isFastOtcMode = isStrictOtcActive && effectiveExpirySeconds <= 60;
   const expiryMatchedTf: Timeframe =
@@ -1542,6 +1531,20 @@ export default function App() {
       return next;
     });
   }, [licensedScope]);
+
+  const handleSelectTimeframe = useCallback(
+    (nextTf: Timeframe) => {
+      setTimeframe(nextTf);
+      const nextSec = timeframeToSeconds(nextTf);
+      if (isStrictOtcActive) {
+        setExpirySeconds((curr) => (curr > 300 ? Math.min(300, nextSec) : curr));
+      } else {
+        // Always lock trade duration to the selected timeframe (1m -> 60s, never stale 1D!)
+        setExpirySeconds(nextSec);
+      }
+    },
+    [isStrictOtcActive]
+  );
 
   useEffect(() => {
     try {
@@ -5235,7 +5238,7 @@ export default function App() {
                   {t(lang, 'brandName')}
                 </span>
                 <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[8.5px] font-mono font-extrabold leading-none">
-                  v0.5.5
+                  v0.5.6
                 </span>
               </div>
               <div className="text-[9.5px] text-emerald-300/80 leading-none mt-0.5 font-mono truncate">
@@ -5319,7 +5322,7 @@ export default function App() {
             <span className="ab-hacker-dp w-8 h-8 shrink-0 inline-block lg:hidden">
               <img
                 src={abHackerDp}
-                alt="AB Bot v0.5.5"
+                alt="AB Bot v0.5.6"
                 className="w-full h-full object-cover"
               />
             </span>
@@ -5340,7 +5343,7 @@ export default function App() {
               AB Bot by Abubakar
             </span>
             <span className="hidden sm:inline ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[10px] font-mono font-extrabold whitespace-nowrap shrink-0">
-              v0.5.5
+              v0.5.6
             </span>
             <span className="text-slate-600 hidden md:inline" aria-hidden="true">
               /
@@ -5414,7 +5417,7 @@ export default function App() {
               assetName={asset.displayName}
               decimals={asset.decimals}
               timeframe={timeframe}
-              onSelectTimeframe={setTimeframe}
+              onSelectTimeframe={handleSelectTimeframe}
               expirySeconds={effectiveExpirySeconds}
               onSelectExpiry={setExpirySeconds}
               signal={activeDisplaySignal}
@@ -5473,7 +5476,7 @@ export default function App() {
               asset={asset}
               onSelectAsset={handleSelectAsset}
               timeframe={timeframe}
-              onSelectTimeframe={setTimeframe}
+              onSelectTimeframe={handleSelectTimeframe}
               expirySeconds={expirySeconds}
               onSelectExpiry={setExpirySeconds}
               candles={candles}
@@ -5529,7 +5532,7 @@ export default function App() {
               selectedSymbol={selectedSymbol}
               onSelectAsset={handleSelectAsset}
               timeframe={timeframe}
-              onSelectTimeframe={setTimeframe}
+              onSelectTimeframe={handleSelectTimeframe}
               expirySeconds={expirySeconds}
               onSelectExpiry={setExpirySeconds}
               currentPrice={effectiveCurrentPrice}

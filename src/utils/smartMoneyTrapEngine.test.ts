@@ -93,3 +93,27 @@ test('identifies BUYERS_ACTIVE demand impulse cleanly without false trap', () =>
   assert.equal(report.longHorizonDirection, 'UP');
   assert.ok(report.scoreBoost > 0);
 });
+
+test('keeps 1m timeframe forecast strictly inside 1-3m (never jumps to 30m or 1-day)', () => {
+  const candles: Candle[] = [];
+  for (let i = 0; i < 22; i += 1) {
+    const open = 100 + i * 0.45;
+    candles.push(makeBar(i * 60, open, open + 0.7, open - 0.15, open + 0.55, 130));
+  }
+
+  const report = evaluateSmartMoneyTraps({
+    candles,
+    currentPrice: candles[candles.length - 1].close,
+    ema21: 106,
+    atr14: 0.9,
+    adx: 28,
+    expirySeconds: 60,
+    isCandidateUp: true,
+  });
+
+  assert.ok(
+    report.longHorizonMinutes >= 1 && report.longHorizonMinutes <= 3,
+    `Expected 1m forecast between 1 and 3 minutes, got ${report.longHorizonMinutes}`
+  );
+  assert.doesNotMatch(report.longHorizonDurationEn, /d|h/i);
+});

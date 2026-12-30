@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -26,13 +26,8 @@
           if (isPhone) {
             var rootEl = document.documentElement;
             rootEl.classList.add('ab-mobile-device');
-            var vw = window.innerWidth || 0;
-            if (vw > 540) {
-              var targetW = Math.max(360, Math.min(430, minDim < 9999 ? minDim : 390));
-              var z = Math.max(1, Math.min(2.75, Math.round((vw / targetW) * 100) / 100));
-              rootEl.style.setProperty('--ab-mobile-zoom', String(z));
-              rootEl.classList.add('ab-mobile-forced-zoom');
-            }
+            rootEl.style.removeProperty('--ab-mobile-zoom');
+            rootEl.classList.remove('ab-mobile-forced-zoom');
           }
         } catch (e) {}
       })();

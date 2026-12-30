@@ -30,27 +30,17 @@ export function detectRealPhoneDevice(env: DeviceEnvInfo): boolean {
 }
 
 /**
- * Computes a zoom scale factor ONLY when a real phone browser forces a wide
- * desktop-like layout viewport (e.g. 980px "Desktop site" mode on a 360px Infinix screen).
- * Returns 1 on normal mobile viewports (<= 540px) and on all desktop/laptop browsers.
+ * Keeps mobile browsers at clean 1:1 responsive CSS scale.
+ * Applying CSS `body { zoom: >2 }` on forced wide viewports clips half the screen
+ * and breaks touch hit-targets; responsive layout handles all widths cleanly.
  */
 export function computeMobileViewportZoom(
-  viewportWidth?: number,
-  screenWidth?: number,
-  screenHeight?: number,
-  isPhone?: boolean
+  _viewportWidth?: number,
+  _screenWidth?: number,
+  _screenHeight?: number,
+  _isPhone?: boolean
 ): number {
-  if (!isPhone) return 1;
-  if (typeof viewportWidth !== 'number' || !Number.isFinite(viewportWidth) || viewportWidth <= 540) {
-    return 1;
-  }
-  const hasScreen =
-    typeof screenWidth === 'number' && Number.isFinite(screenWidth) && screenWidth > 0 &&
-    typeof screenHeight === 'number' && Number.isFinite(screenHeight) && screenHeight > 0;
-  const minDim = hasScreen ? Math.min(screenWidth, screenHeight) : 390;
-  const targetWidth = Math.max(360, Math.min(430, minDim));
-  const rawZoom = viewportWidth / targetWidth;
-  return Math.max(1, Math.min(2.75, Math.round(rawZoom * 100) / 100));
+  return 1;
 }
 
 /**

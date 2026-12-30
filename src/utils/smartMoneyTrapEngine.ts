@@ -402,21 +402,27 @@ export function evaluateSmartMoneyTraps(input: SmartMoneyTrapInput): SmartMoneyT
     longHorizonDirection = 'SIDEWAYS';
   }
 
-  // Estimate realistic long-horizon duration
-  const tfMins = Math.max(5, Math.round(expirySeconds / 60));
+  // Estimate realistic horizon STRICTLY aligned to the user's selected timeframe (never show ~1d+ on 1m!)
+  const rawTfMins = Math.max(1, Math.round(expirySeconds / 60));
   const conviction = Math.min(1, Math.abs(dirScore) / 6.5);
-  const baseHorizon =
-    tfMins >= 240
-      ? tfMins * 2
-      : tfMins >= 60
-        ? Math.max(120, tfMins * 2)
-        : tfMins >= 15
-          ? Math.max(60, Math.round(tfMins * 3))
-          : Math.max(30, Math.round(tfMins * 4));
-  const scaledMinutes = Math.round(
-    (baseHorizon * (0.85 + conviction * 0.65) * (adx >= 25 ? 1.2 : 1)) / 15
-  ) * 15;
-  const longHorizonMinutes = Math.max(30, Math.min(1440, scaledMinutes));
+  let longHorizonMinutes: number;
+  if (rawTfMins >= 240) {
+    const base = rawTfMins * 2;
+    const scaled = Math.round((base * (0.85 + conviction * 0.65) * (adx >= 25 ? 1.2 : 1)) / 30) * 30;
+    longHorizonMinutes = Math.max(rawTfMins, Math.min(1440, scaled));
+  } else if (rawTfMins >= 60) {
+    const base = Math.max(120, rawTfMins * 2);
+    const scaled = Math.round((base * (0.85 + conviction * 0.65) * (adx >= 25 ? 1.2 : 1)) / 15) * 15;
+    longHorizonMinutes = Math.max(rawTfMins, Math.min(240, scaled));
+  } else if (rawTfMins >= 15) {
+    const base = rawTfMins * 2;
+    longHorizonMinutes = Math.max(rawTfMins, Math.min(rawTfMins * 3, Math.round(base * (0.9 + conviction * 0.35))));
+  } else if (rawTfMins >= 5) {
+    longHorizonMinutes = Math.max(rawTfMins, Math.min(rawTfMins * 3, Math.round(rawTfMins * (1.2 + conviction * 0.8))));
+  } else {
+    // 1m–2m timeframe: strictly keep forecast inside 1m..6m window!
+    longHorizonMinutes = Math.max(rawTfMins, Math.min(rawTfMins <= 1 ? 3 : 6, Math.round(rawTfMins * (1.2 + conviction * 1.2))));
+  }
   const longHorizonDurationEn = formatHoldMinutesEn(longHorizonMinutes);
   const longHorizonDurationUr = formatHoldMinutesUr(longHorizonMinutes);
 

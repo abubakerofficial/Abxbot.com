@@ -430,9 +430,14 @@ html.ab-mobile-device .ab-sltp-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
 }
 
-html.ab-mobile-device.ab-mobile-forced-zoom body {
-  zoom: var(--ab-mobile-zoom, 1);
+html.ab-mobile-device,
+html.ab-mobile-device body,
+html.ab-mobile-device #root {
+  width: 100%;
+  max-width: 100vw;
   overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 html.ab-mobile-device .text-\[8\.5px\],
@@ -447,10 +452,11 @@ html.ab-mobile-device .text-\[10px\] {
   line-height: 1.35 !important;
 }
 
-@media (max-width: 639px) {
+@media (max-width: 768px) {
   html,
   body,
   #root {
+    width: 100%;
     max-width: 100vw;
     overflow-x: clip;
   }

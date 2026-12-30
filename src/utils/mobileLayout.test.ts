@@ -51,11 +51,10 @@ test('detectRealPhoneDevice catches Infinix Note 9 Pro even in Desktop Site 980p
   );
 });
 
-test('computeMobileViewportZoom scales up forced 980px desktop-site viewport on phones only', () => {
+test('computeMobileViewportZoom keeps phones and desktops at clean 1:1 scale (no half-screen clipping)', () => {
   assert.equal(computeMobileViewportZoom(360, 360, 800, true), 1);
   assert.equal(computeMobileViewportZoom(1440, 1440, 900, false), 1);
-  const zoom = computeMobileViewportZoom(980, 393, 873, true);
-  assert.ok(zoom >= 2.2 && zoom <= 2.6, `expected ~2.49 zoom for 980px phone viewport, got ${zoom}`);
+  assert.equal(computeMobileViewportZoom(980, 393, 873, true), 1);
 });
 
 test('isPhoneViewportWidth distinguishes phone widths cleanly', () => {
