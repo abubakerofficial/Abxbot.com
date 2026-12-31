@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.9';
+export const APP_VERSION = 'v0.5.10';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Strict OTC-only strategies, USD/JPY & CAD/CHF last-second reversal guard, balanced 150-analyst voting (no idle middle WAIT), and live cross-pair trade timer.';
+  'Fixed GET_READY notification loop so confirmed trades lock properly, honest radar signal alerts, and clear Ref Feed -> Live Quotex Scan workflow.';
 export const APP_UPDATE_NOTE_UR =
-  'او ٹی سی پیئرز میں صرف او ٹی سی سٹریٹجیز، USD/JPY اور CAD/CHF آخری سیکنڈ ریورسل گارڈ، 150 اینالسٹ کی متوازن ووٹنگ اور پیئر بدلنے پر لائیو ٹائمر۔';
+  'نوٹیفکیشن آنے کے بعد ٹریڈ لاک نہ ہونے والا مسئلہ حل، واضح سگنل الرٹ، اور اصلی لائیو Quotex گراف کے لیے اسکین شارٹ کٹ۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();

@@ -151,6 +151,7 @@ interface TopBotBarProps {
   nowMs: number;
   onManualSettle: (tradeId: string, outcome: 'PROFIT' | 'LOSS') => void;
   onLaunchFloatBar: () => void;
+  onOpenQuotexScan?: () => void;
   recommendedPair?: PairRadarItem | null;
   otherPairAlerts?: PairRadarItem[];
   radarItems?: PairRadarItem[];
@@ -211,6 +212,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   nowMs,
   onManualSettle,
   onLaunchFloatBar,
+  onOpenQuotexScan,
   recommendedPair,
   otherPairAlerts,
   radarItems,
@@ -739,6 +741,23 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
               </span>
             );
           })()}
+          {(otcOnlyMode || /\(OTC\)|_OTC/i.test(assetName)) && onOpenQuotexScan && (
+            <button
+              type="button"
+              data-testid="top-quotex-ref-notice"
+              onClick={onOpenQuotexScan}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] bg-amber-950/70 border border-amber-400/50 text-amber-200 hover:bg-amber-900/70 font-mono text-[9px] sm:text-[10px] font-bold cursor-pointer whitespace-nowrap"
+              title={
+                lang === 'ur'
+                  ? 'Quotex OTC کا پرائیویٹ چارٹ بلاک ہوتا ہے — اصل لائیو Quotex گراف اسکین کرنے کے لیے کلک کریں'
+                  : 'Quotex blocks direct OTC iframe/API — tap to scan your real live Quotex screen'
+              }
+            >
+              <span>
+                {lang === 'ur' ? 'ریفرنس فیڈ · لائیو Quotex اسکین' : 'Ref Feed · Scan Live Quotex'}
+              </span>
+            </button>
+          )}
 
           {/* Always-visible Live Horizon Pulse Strip (OTC: 1s|1m|2m|5m, Forex: 1s|1m|5m|15m|20m|30m|1H) */}
           <div

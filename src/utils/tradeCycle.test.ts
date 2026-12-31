@@ -1200,4 +1200,48 @@ test('lockGeminiSignalCycle preserves forex mode and full duration timestamps', 
   assert.equal(lockedFx.locked!.expiresAt - lockedFx.locked!.lockedAt, 900_000);
 });
 
+test('confirmed setup with raw minor bookBrain.veto locks cleanly instead of looping GET_READY -> WAITING', () => {
+  const t0 = 1_700_000_000_000;
+  const init = createInitialTradeCycle('USD/JPY (OTC)', 60, t0, 'binary');
+  const confirmedWithMinorVeto = {
+    ...makeConfirmedPattern('UP', 60),
+    operatingMode: 'otc' as const,
+    checksPassed: 5,
+    totalChecks: 6,
+    confidence: 78,
+    bookBrain: {
+      veto: true,
+      vetoDirection: 'BOTH' as const,
+      vetoReasonEn: 'Minor barbwire',
+      vetoReasonUr: 'ہلکی بارب وائر',
+    },
+  } as unknown as LivePatternReadout;
+
+  const ready = advanceTradeCycle({
+    state: init,
+    asset: 'USD/JPY (OTC)',
+    expirySeconds: 60,
+    mode: 'binary',
+    currentPrice: 153.20,
+    latestCandleTime: 1000,
+    livePattern: confirmedWithMinorVeto,
+    nowMs: t0 + 300,
+  });
+  assert.equal(ready.nextState.phase, 'GET_READY');
+
+  const locked = advanceTradeCycle({
+    state: ready.nextState,
+    asset: 'USD/JPY (OTC)',
+    expirySeconds: 60,
+    mode: 'binary',
+    currentPrice: 153.21,
+    latestCandleTime: 1000,
+    livePattern: confirmedWithMinorVeto,
+    nowMs: t0 + 2000,
+  });
+  assert.equal(locked.nextState.phase, 'LOCKED');
+  assert.ok(locked.newlyLocked !== null);
+  assert.equal(locked.newlyLocked?.direction, 'UP');
+});
+
 

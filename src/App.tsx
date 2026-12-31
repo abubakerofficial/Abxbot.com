@@ -1254,18 +1254,19 @@ export default function App() {
     if (now - lastSentAt < 45_000) return;
     lastRadarNotifMapRef.current.set(dedupeKey, now);
     const isOtcPair = isOtcSymbol(confirmedOther.symbol);
-    const preCopy = buildPreEntryAlertCopy({
-      assetName: confirmedOther.displayName,
-      direction: confirmedOther.direction,
-      confidence: confirmedOther.confidence,
-      secondsAway: 1,
-      marketMode: isOtcPair ? 'otc' : 'forex',
-      lang,
-      vipTier: getVipPriorityTier(confirmedOther.symbol),
-    });
+    const dirWord = confirmedOther.direction === 'UP' ? 'UP (BUY ▲)' : 'DOWN (SELL ▼)';
+    const modeTag = isOtcPair ? 'OTC' : 'FOREX';
+    const title =
+      lang === 'ur'
+        ? `${modeTag} سگنل تیار: ${confirmedOther.displayName} ${dirWord}`
+        : `${modeTag} Signal Ready: ${confirmedOther.displayName} ${dirWord}`;
+    const body =
+      lang === 'ur'
+        ? `کنفرمیشن ${confirmedOther.confidence}% — ایپ میں کھول کر چیک اور لاک کریں۔`
+        : `${confirmedOther.confidence}% confirmation — tap to open pair & confirm entry.`;
     void sendLockScreenTradeNotification({
-      title: preCopy.title,
-      body: preCopy.body,
+      title,
+      body,
       tag: `ab-bot-radar-${confirmedOther.symbol}-${confirmedOther.direction}`,
       urgent: true,
     });
@@ -3994,7 +3995,7 @@ export default function App() {
     if (livePattern) {
       if (
         livePattern.cooldownStatus?.active ||
-        livePattern.bookBrain?.veto ||
+        (!livePattern.confirmed && livePattern.bookBrain?.veto) ||
         livePattern.tradeVerdictStatus === 'WRONG_TRADE' ||
         (livePattern.direction !== 'SKIP' && livePattern.direction !== pending.direction)
       ) {
@@ -5680,6 +5681,7 @@ export default function App() {
               nowMs={nowMs}
               onManualSettle={handleManualSettle}
               onLaunchFloatBar={() => handleLaunchFloatBar(false)}
+              onOpenQuotexScan={() => setActiveView('quotex')}
               recommendedPair={recommendedRadarItem}
               otherPairAlerts={otherPairAlerts}
               radarItems={effectiveRadarItems}

@@ -537,6 +537,17 @@ export const QuotexOverlayView: React.FC<QuotexOverlayViewProps> = ({
         </div>
       )}
 
+      {/* Honest Quotex OTC Feed Notice */}
+      <div
+        data-testid="quotex-feed-honesty-banner"
+        dir={lang === 'ur' ? 'rtl' : 'ltr'}
+        className={`border border-amber-500/45 rounded-2xl bg-amber-950/30 px-4 py-3 text-xs text-amber-100 leading-relaxed ${lang === 'ur' ? 'urdu-text' : ''}`}
+      >
+        {lang === 'ur'
+          ? 'اہم بات: Quotex اپنا لائیو OTC گراف کسی دوسری ویب سائٹ کے اندر iframe یا API میں چلانے کی اجازت نہیں دیتا، اس لیے ایپ کا نارمل OTC چارٹ ریفرنس فیڈ ہوتا ہے (1:1 Quotex نہیں)۔ اصلی لائیو Quotex گراف پر کام کرنے کے لیے نیچے سے Screen Share / Camera یا Floating PiP بوٹ استعمال کریں۔'
+          : 'Important: Quotex blocks embedding its private live OTC chart (no public OTC API or iframe allowed), so the desk OTC chart uses a public reference feed — not 1:1 Quotex candles. To read your real live Quotex OTC graph directly, use Screen Share, Camera, or Float Bot Over Quotex below.'}
+      </div>
+
       {/* Mode Switch Header: Mobile Floating Mode vs Desktop Tab Scan */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
