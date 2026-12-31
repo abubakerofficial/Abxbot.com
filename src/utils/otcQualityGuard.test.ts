@@ -148,3 +148,42 @@ test('assessFeedAndPairQuality guards EURCAD_OTC and EURGBP against stepped low-
   assert.equal(highOtcCross.tradable, true);
   assert.equal(highOtcCross.reasonCode, 'OK');
 });
+
+test('CADCHF_OTC is protected as tight cross and detectOtcLastSecondReversal blocks opposing wicks & sudden flips', async () => {
+  const { detectOtcLastSecondReversal, isTightCrossFxSymbol, isJpyOtcSymbol } = await import(
+    './otcQualityGuard.ts'
+  );
+  assert.equal(isTightCrossFxSymbol('CADCHF_OTC'), true);
+  assert.equal(isTightCrossFxSymbol('CHFCAD_OTC'), true);
+  assert.equal(isJpyOtcSymbol('USDJPY_OTC'), true);
+  assert.equal(isJpyOtcSymbol('USDJPY'), false);
+
+  const lowCadChf = assessFeedAndPairQuality({
+    symbol: 'CADCHF_OTC',
+    source: 'live',
+    candles: makeCandles([
+      0.6331, 0.6333, 0.6332, 0.6335, 0.6337, 0.6336, 0.6339, 0.6341, 0.6340, 0.6343, 0.6345, 0.6344,
+    ]),
+    confidence: 70,
+  });
+  assert.equal(lowCadChf.tradable, false);
+  assert.equal(lowCadChf.reasonCode, 'EXOTIC_LOW_CONVICTION');
+
+  // Heavy upper wick opposing UP entry
+  const upperWickBar: Candle[] = [
+    { time: 100, open: 153.20, high: 153.26, low: 153.19, close: 153.25, volume: 100 },
+    { time: 160, open: 153.25, high: 153.40, low: 153.24, close: 153.27, volume: 110 },
+  ];
+  const wickRes = detectOtcLastSecondReversal(upperWickBar, 'UP');
+  assert.equal(wickRes.blocked, true);
+  assert.equal(wickRes.reasonCode, 'OPPOSING_WICK_REJECTION');
+
+  // Sudden red engulfing flip opposing UP entry
+  const flipBars: Candle[] = [
+    { time: 100, open: 153.20, high: 153.26, low: 153.19, close: 153.25, volume: 100 },
+    { time: 160, open: 153.25, high: 153.26, low: 153.18, close: 153.19, volume: 130 },
+  ];
+  const flipRes = detectOtcLastSecondReversal(flipBars, 'UP');
+  assert.equal(flipRes.blocked, true);
+  assert.equal(flipRes.reasonCode, 'LAST_CANDLE_FLIP');
+});

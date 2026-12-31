@@ -213,7 +213,7 @@ function getMhBias(
   return mh?.mtfBadges?.find((b) => b.label === badgeMap[key])?.bias ?? 'RANGE';
 }
 
-function windowSlopeScore(candles: Candle[] | undefined, lookback: number): number {
+function windowSlopeScore(candles: Candle[] | undefined, lookback: number, minDeadband = 0.14): number {
   if (!candles || candles.length < 4) return 0;
   const n = Math.min(candles.length, lookback);
   const start = candles[candles.length - n];
@@ -226,8 +226,56 @@ function windowSlopeScore(candles: Candle[] | undefined, lookback: number): numb
   const avgRange = Math.max(sumRange / Math.max(1, slice.length), Math.abs(end.close) * 0.00005, 1e-9);
   const netMove = end.close - start.open;
   const norm = netMove / (avgRange * Math.sqrt(n) * 0.9);
-  if (Math.abs(norm) < 0.18) return 0;
+  if (Math.abs(norm) < minDeadband) return 0;
   return Math.max(-1, Math.min(1, norm));
+}
+
+function computeOtcCandleSignals(candles: Candle[] | undefined): {
+  wickScore: number;
+  bodyFlowScore: number;
+  rangeZoneScore: number;
+} {
+  if (!candles || candles.length < 4) {
+    return { wickScore: 0, bodyFlowScore: 0, rangeZoneScore: 0 };
+  }
+  const recent = candles.slice(-24);
+  const last = recent[recent.length - 1];
+  const span = Math.max(last.high - last.low, 1e-9);
+  const upperWick = Math.max(0, last.high - Math.max(last.open, last.close));
+  const lowerWick = Math.max(0, Math.min(last.open, last.close) - last.low);
+  // Lower wick rejection favors UP (+), upper wick rejection favors DOWN (-)
+  const wickScore = Math.max(-1, Math.min(1, ((lowerWick - upperWick) / span) * 1.6));
+
+  // Recent 5-candle body dominance (pure OTC micro-orderflow)
+  const flowSlice = recent.slice(-5);
+  let bullBody = 0;
+  let bearBody = 0;
+  for (let i = 0; i < flowSlice.length; i += 1) {
+    const diff = flowSlice[i].close - flowSlice[i].open;
+    if (diff > 0) bullBody += diff;
+    else bearBody += Math.abs(diff);
+  }
+  const totalBody = bullBody + bearBody;
+  const bodyFlowScore = totalBody > 0 ? Math.max(-1, Math.min(1, (bullBody - bearBody) / totalBody)) : 0;
+
+  // OTC local range bounce/breakout score (replaces missing Forex PDH/PDL macro zone)
+  let hi = -Infinity;
+  let lo = Infinity;
+  for (let i = 0; i < recent.length; i += 1) {
+    if (recent[i].high > hi) hi = recent[i].high;
+    if (recent[i].low < lo) lo = recent[i].low;
+  }
+  const rangeSpan = Math.max(hi - lo, 1e-9);
+  const pos = (last.close - lo) / rangeSpan; // 0 = bottom support, 1 = top resistance
+  // Support bounce / upper-half trend blend: never blindly zero inside neutral mid-range
+  const rangeZoneScore =
+    pos <= 0.25 && last.close >= last.open
+      ? 0.65
+      : pos >= 0.75 && last.close <= last.open
+        ? -0.65
+        : Math.max(-0.55, Math.min(0.55, (pos - 0.5) * 0.9 * (bodyFlowScore >= 0 ? 1 : -1) * Math.sign(bodyFlowScore || 1)));
+
+  return { wickScore, bodyFlowScore, rangeZoneScore };
 }
 
 function computeCandleStretchAudit(candles: Candle[] | undefined, candidateDir: CouncilVote): {
@@ -273,7 +321,8 @@ function voteDesk(
   macroScore: number,
   bookKnowledgeScore: number,
   riskBlocked = false,
-  rosterOut?: AnalystProfileVote[]
+  rosterOut?: AnalystProfileVote[],
+  isOtcDesk = false
 ): CouncilDeskSummary {
   let buy = 0;
   let sell = 0;
@@ -289,11 +338,13 @@ function voteDesk(
       const expYears = 10 + ((deskOffset * 3 + i * 7) % 25);
       const expFactor = expYears >= 25 ? 1.12 : expYears >= 18 ? 1.04 : 0.96;
       const ratio = i / Math.max(1, count - 1); // 0..1 across conservative -> momentum profiles
-      const wPrimary = (0.54 + ratio * 0.20) * expFactor;
-      const wSecondary = (0.26 - ratio * 0.08) * expFactor;
-      const wMacro = (0.18 - ratio * 0.06);
-      const wBooks = 0.16 * expFactor; // shared 43-book cross-check weighted by experience
-      const threshold = 0.20 + (1 - Math.abs(ratio - 0.5) * 1.3) * 0.14; // balanced decisive voting
+      const wPrimary = (0.56 + ratio * 0.18) * expFactor;
+      const wSecondary = (0.28 - ratio * 0.07) * expFactor;
+      const wMacro = (0.16 - ratio * 0.05);
+      const wBooks = 0.18 * expFactor; // shared 43-book cross-check weighted by experience
+      // Smooth monotonic threshold curve (NO inverted middle hump that used to leave 80-90 middle analysts on WAIT!)
+      const baseThreshold = isOtcDesk ? 0.14 : 0.16;
+      const threshold = baseThreshold + (1 - ratio) * 0.09;
 
       const composite =
         primaryScore * wPrimary +
@@ -387,18 +438,20 @@ export function evaluateAnalystCouncil150(
   // directly from the candle array so NONE of the 10 desks ever vote blind!
   // On fast OTC, use responsive windows (instead of stale 90-140 bar slopes) so macro desks stop
   // creating fake infighting against fresh 5s-60s / 2m-10m OTC trends.
-  const b1m = hasRealMh ? biasToScore(getMhBias(mh, '1m')) : windowSlopeScore(input.candles, 4);
-  const b5m = hasRealMh ? biasToScore(getMhBias(mh, '5m')) : windowSlopeScore(input.candles, input.isOtcMode ? 7 : 10);
-  const b15m = hasRealMh ? biasToScore(getMhBias(mh, '15m')) : windowSlopeScore(input.candles, input.isOtcMode ? 12 : 22);
+  const slopeDeadband = input.isOtcMode ? 0.10 : 0.14;
+  const otcSigs = input.isOtcMode ? computeOtcCandleSignals(input.candles) : null;
+  const b1m = hasRealMh ? biasToScore(getMhBias(mh, '1m')) : windowSlopeScore(input.candles, 4, slopeDeadband);
+  const b5m = hasRealMh ? biasToScore(getMhBias(mh, '5m')) : windowSlopeScore(input.candles, input.isOtcMode ? 7 : 10, slopeDeadband);
+  const b15m = hasRealMh ? biasToScore(getMhBias(mh, '15m')) : windowSlopeScore(input.candles, input.isOtcMode ? 12 : 22, slopeDeadband);
   const b10m =
     hasRealMh
       ? b5m !== 0 && b15m !== 0
         ? (b5m + b15m) / 2
         : b5m || b15m
-      : windowSlopeScore(input.candles, input.isOtcMode ? 9 : 15);
-  const b1h = hasRealMh ? biasToScore(getMhBias(mh, '1h')) : windowSlopeScore(input.candles, input.isOtcMode ? 18 : 45);
-  const b1d = hasRealMh ? biasToScore(getMhBias(mh, '1d')) : windowSlopeScore(input.candles, input.isOtcMode ? 28 : 90);
-  const b2d = hasRealMh ? biasToScore(getMhBias(mh, '2d')) : windowSlopeScore(input.candles, input.isOtcMode ? 40 : 140);
+      : windowSlopeScore(input.candles, input.isOtcMode ? 9 : 15, slopeDeadband);
+  const b1h = hasRealMh ? biasToScore(getMhBias(mh, '1h')) : windowSlopeScore(input.candles, input.isOtcMode ? 18 : 45, slopeDeadband);
+  const b1d = hasRealMh ? biasToScore(getMhBias(mh, '1d')) : windowSlopeScore(input.candles, input.isOtcMode ? 28 : 90, slopeDeadband);
+  const b2d = hasRealMh ? biasToScore(getMhBias(mh, '2d')) : windowSlopeScore(input.candles, input.isOtcMode ? 40 : 140, slopeDeadband);
   const macroAvg = (b1d + b2d) / 2;
 
   // Latest candle micro impulse for 1m desk responsiveness
@@ -439,6 +492,7 @@ export function evaluateAnalystCouncil150(
   else if (suite.proReadiness.zoneStatus === 'TRAP_DISCOUNT') zoneScore = 0.75;
   else if (mh?.zone === 'DISCOUNT') zoneScore = 0.35;
   else if (mh?.zone === 'PREMIUM') zoneScore = -0.35;
+  else if (otcSigs) zoneScore = otcSigs.rangeZoneScore || otcSigs.bodyFlowScore * 0.75;
   if (mh?.sweep === 'BULL_SWEEP') zoneScore = Math.min(1, zoneScore + 0.45);
   if (mh?.sweep === 'BEAR_SWEEP') zoneScore = Math.max(-1, zoneScore - 0.45);
 
@@ -494,30 +548,57 @@ export function evaluateAnalystCouncil150(
     : patScore;
 
   const roster: AnalystProfileVote[] | undefined = input.includeRoster ? [] : undefined;
-  const desks: CouncilDeskSummary[] = [
-    voteDesk('SCALP_1M', '1m Scalping Desk', '1m اسکیلپنگ ڈیسک', 15, 0, b1m || candleMicro, patScore, b5m, bookScore, spikeVeto, roster),
-    voteDesk('MOMENTUM_5M', '5m Momentum Desk', '5m مومینٹم ڈیسک', 15, 15, b5m || patScore, percScore, b15m, bookScore, false, roster),
-    voteDesk('FLOW_10M', '10m Intraday Desk', '10m انٹرا ڈے ڈیسک', 15, 30, b10m || patScore, ofScore, b1h, bookScore, false, roster),
-    voteDesk('STRUCTURE_15M', '15m Structure Desk', '15m اسٹرکچر ڈیسک', 15, 45, b15m || ictScore, b1h, macroAvg, bookScore, false, roster),
-    voteDesk('SWING_1H', '1H Swing Desk', '1H سوئنگ ڈیسک', 15, 60, b1h || patScore, macroAvg, b15m, bookScore, false, roster),
-    voteDesk('MACRO_1D_2D', '1D/2D Macro Desk', '1D/2D میکرو ڈیسک', 15, 75, macroAvg || b1h, b1h, zoneScore, bookScore, false, roster),
-    voteDesk('ICT_SMC', 'ICT / SMC Desk', 'ICT / SMC ڈیسک', 15, 90, ictScore, bookScore, b1h, bookScore, false, roster),
-    voteDesk('ZONES_SD', 'Supply & Demand Desk', 'ڈیمانڈ و سپلائی ڈیسک', 15, 105, zoneScore, ictScore, bookScore, bookScore, zoneTrapVeto, roster),
-    voteDesk('ORDERFLOW', '43-Book & AI Desk', '43 کتابیں و AI ڈیسک', 15, 120, (bookScore + percScore) / 2, ofScore, patScore, bookScore, false, roster),
-    voteDesk(
-      'RISK_NEWS',
-      isNewsBreakoutActive ? 'News Breakout Desk' : 'Risk & News Desk',
-      isNewsBreakoutActive ? 'نیوز بریک آؤٹ ڈیسک' : 'رسک اور نیوز ڈیسک',
-      15,
-      135,
-      newsBreakoutScore,
-      isNewsBreakoutActive ? candleMicro : macroAvg,
-      bookScore,
-      bookScore,
-      riskVetoActive,
-      roster
-    ),
-  ];
+  const otcMode = input.isOtcMode;
+  const desks: CouncilDeskSummary[] = otcMode
+    ? [
+        voteDesk('SCALP_1M', 'OTC Micro Tick Desk', 'OTC مائیکرو ٹک ڈیسک', 15, 0, b1m || candleMicro, patScore, otcSigs?.bodyFlowScore ?? b5m, bookScore, spikeVeto, roster, true),
+        voteDesk('MOMENTUM_5M', 'OTC Candle Momentum', 'OTC کینڈل مومینٹم', 15, 15, b5m || otcSigs?.bodyFlowScore || patScore, percScore || patScore, b15m, bookScore, false, roster, true),
+        voteDesk('FLOW_10M', 'OTC Wick Rejection', 'OTC وک ریجیکشن ڈیسک', 15, 30, otcSigs?.wickScore || b10m || patScore, ofScore || otcSigs?.bodyFlowScore || patScore, b1m, bookScore, false, roster, true),
+        voteDesk('STRUCTURE_15M', 'OTC Short Structure', 'OTC شارٹ اسٹرکچر', 15, 45, b15m || ictScore, b1h || b5m, macroAvg || patScore, bookScore, false, roster, true),
+        voteDesk('SWING_1H', 'OTC Channel Trend', 'OTC چینل ٹرینڈ ڈیسک', 15, 60, b1h || b15m || patScore, macroAvg || b10m, b15m, bookScore, false, roster, true),
+        voteDesk('MACRO_1D_2D', 'OTC Cycle & Range', 'OTC سائیکل و رینج', 15, 75, macroAvg || b1h || otcSigs?.bodyFlowScore || patScore, b1h || b15m, zoneScore, bookScore, false, roster, true),
+        voteDesk('ICT_SMC', 'OTC OB / FVG Desk', 'OTC OB / FVG ڈیسک', 15, 90, ictScore || patScore, bookScore, b1h || b5m, bookScore, false, roster, true),
+        voteDesk('ZONES_SD', 'OTC S&D Bounce Desk', 'OTC سپورٹ و ریزسٹنس', 15, 105, zoneScore || otcSigs?.rangeZoneScore || patScore, ictScore, bookScore, bookScore, zoneTrapVeto, roster, true),
+        voteDesk('ORDERFLOW', 'OTC Body & AI Desk', 'OTC باڈی فلو و AI', 15, 120, ((otcSigs?.bodyFlowScore ?? bookScore) + bookScore + (percScore || patScore)) / 3, ofScore, patScore, bookScore, false, roster, true),
+        voteDesk(
+          'RISK_NEWS',
+          'OTC Trap & Spike Shield',
+          'OTC ٹریپ و اسپائک شیلڈ',
+          15,
+          135,
+          patScore || otcSigs?.bodyFlowScore || candleMicro,
+          otcSigs?.wickScore || macroAvg || b5m,
+          bookScore,
+          bookScore,
+          riskVetoActive,
+          roster,
+          true
+        ),
+      ]
+    : [
+        voteDesk('SCALP_1M', '1m Scalping Desk', '1m اسکیلپنگ ڈیسک', 15, 0, b1m || candleMicro, patScore, b5m, bookScore, spikeVeto, roster),
+        voteDesk('MOMENTUM_5M', '5m Momentum Desk', '5m مومینٹم ڈیسک', 15, 15, b5m || patScore, percScore, b15m, bookScore, false, roster),
+        voteDesk('FLOW_10M', '10m Intraday Desk', '10m انٹرا ڈے ڈیسک', 15, 30, b10m || patScore, ofScore, b1h, bookScore, false, roster),
+        voteDesk('STRUCTURE_15M', '15m Structure Desk', '15m اسٹرکچر ڈیسک', 15, 45, b15m || ictScore, b1h, macroAvg, bookScore, false, roster),
+        voteDesk('SWING_1H', '1H Swing Desk', '1H سوئنگ ڈیسک', 15, 60, b1h || patScore, macroAvg, b15m, bookScore, false, roster),
+        voteDesk('MACRO_1D_2D', '1D/2D Macro Desk', '1D/2D میکرو ڈیسک', 15, 75, macroAvg || b1h, b1h, zoneScore, bookScore, false, roster),
+        voteDesk('ICT_SMC', 'ICT / SMC Desk', 'ICT / SMC ڈیسک', 15, 90, ictScore, bookScore, b1h, bookScore, false, roster),
+        voteDesk('ZONES_SD', 'Supply & Demand Desk', 'ڈیمانڈ و سپلائی ڈیسک', 15, 105, zoneScore, ictScore, bookScore, bookScore, zoneTrapVeto, roster),
+        voteDesk('ORDERFLOW', '43-Book & AI Desk', '43 کتابیں و AI ڈیسک', 15, 120, (bookScore + percScore) / 2, ofScore, patScore, bookScore, false, roster),
+        voteDesk(
+          'RISK_NEWS',
+          isNewsBreakoutActive ? 'News Breakout Desk' : 'Risk & News Desk',
+          isNewsBreakoutActive ? 'نیوز بریک آؤٹ ڈیسک' : 'رسک اور نیوز ڈیسک',
+          15,
+          135,
+          newsBreakoutScore,
+          isNewsBreakoutActive ? candleMicro : macroAvg,
+          bookScore,
+          bookScore,
+          riskVetoActive,
+          roster
+        ),
+      ];
 
   const buyVotes = desks.reduce((s, d) => s + d.buy, 0);
   const sellVotes = desks.reduce((s, d) => s + d.sell, 0);

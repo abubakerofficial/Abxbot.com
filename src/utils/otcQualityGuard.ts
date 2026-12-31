@@ -60,7 +60,110 @@ export const TIGHT_CROSS_FX_SYMBOLS = new Set<string>([
   'EURGBP_OTC',
   'GBPCAD',
   'GBPCAD_OTC',
+  'CADCHF',
+  'CADCHF_OTC',
+  'CHFCAD',
+  'CHFCAD_OTC',
+  'AUDCAD_OTC',
+  'NZDCAD_OTC',
+  'USDCHF_OTC',
 ]);
+
+export function isJpyOtcSymbol(symbol: string): boolean {
+  const upper = symbol.toUpperCase();
+  return upper.includes('JPY') && upper.includes('OTC');
+}
+
+export interface OtcLastSecondGuardResult {
+  blocked: boolean;
+  reasonCode: 'OK' | 'OPPOSING_WICK_REJECTION' | 'LAST_CANDLE_FLIP';
+  reasonEn: string;
+  reasonUr: string;
+  opposingWickRatio: number;
+}
+
+/**
+ * Pure OTC last-second reversal shield:
+ * Stops entering UP/DOWN on the final candle tick when the active OTC bar
+ * already printed a heavy opposing rejection wick or flipped sharply against
+ * the candidate direction (prevents classic USDJPY_OTC / CADCHF_OTC last-second losses).
+ */
+export function detectOtcLastSecondReversal(
+  candles: Candle[],
+  direction: 'UP' | 'DOWN'
+): OtcLastSecondGuardResult {
+  if (candles.length < 2) {
+    return {
+      blocked: false,
+      reasonCode: 'OK',
+      reasonEn: '',
+      reasonUr: '',
+      opposingWickRatio: 0,
+    };
+  }
+  const last = candles[candles.length - 1];
+  const prev = candles[candles.length - 2];
+  const span = Math.max(last.high - last.low, 0);
+  if (span <= 0) {
+    return {
+      blocked: false,
+      reasonCode: 'OK',
+      reasonEn: '',
+      reasonUr: '',
+      opposingWickRatio: 0,
+    };
+  }
+
+  const upperWick = Math.max(0, last.high - Math.max(last.open, last.close));
+  const lowerWick = Math.max(0, Math.min(last.open, last.close) - last.low);
+  const body = Math.abs(last.close - last.open);
+  const opposingWick = direction === 'UP' ? upperWick : lowerWick;
+  const opposingWickRatio = opposingWick / span;
+  const bodyRatio = body / span;
+
+  // Heavy opposing rejection wick (e.g. >= 50% wick pushing back against entry, with smaller body)
+  if (opposingWickRatio >= 0.5 && bodyRatio <= 0.45) {
+    return {
+      blocked: true,
+      reasonCode: 'OPPOSING_WICK_REJECTION',
+      reasonEn: `Last-second opposing wick rejection (${Math.round(opposingWickRatio * 100)}%) — OTC trade held to avoid reversal.`,
+      reasonUr: `آخری لمحے پر مخالف وک ریجیکشن (${Math.round(opposingWickRatio * 100)}%) — غلط ٹریڈ روک دی گئی ہے۔`,
+      opposingWickRatio,
+    };
+  }
+
+  // Sharp last-bar color flip engulfing the prior candle body against entry direction
+  const prevBody = Math.abs(prev.close - prev.open);
+  const lastOpposes =
+    (direction === 'UP' && last.close < last.open) ||
+    (direction === 'DOWN' && last.close > last.open);
+  const prevAligned =
+    (direction === 'UP' && prev.close > prev.open) ||
+    (direction === 'DOWN' && prev.close < prev.open);
+  if (
+    lastOpposes &&
+    prevAligned &&
+    prevBody > 0 &&
+    body >= prevBody * 0.85 &&
+    bodyRatio >= 0.55
+  ) {
+    return {
+      blocked: true,
+      reasonCode: 'LAST_CANDLE_FLIP',
+      reasonEn: 'Last OTC candle flipped strongly against signal direction — entry blocked.',
+      reasonUr: 'آخری OTC کینڈل اچانک مخالف سمت پلٹ گئی — نقصان سے بچنے کے لیے انٹری روک دی گئی ہے۔',
+      opposingWickRatio,
+    };
+  }
+
+  return {
+    blocked: false,
+    reasonCode: 'OK',
+    reasonEn: '',
+    reasonUr: '',
+    opposingWickRatio,
+  };
+}
 
 export type FeedQualityReasonCode =
   | 'OK'

@@ -145,6 +145,7 @@ interface TopBotBarProps {
   onToggleTradeMusic?: () => void;
   onScanNow: () => void;
   activeTrade: TradeRecord | null;
+  otherActiveTrade?: TradeRecord | null;
   lastSettledTrade: TradeRecord | null;
   currentPrice: number;
   nowMs: number;
@@ -204,6 +205,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   onToggleTradeMusic,
   onScanNow,
   activeTrade,
+  otherActiveTrade = null,
   lastSettledTrade,
   currentPrice,
   nowMs,
@@ -1474,6 +1476,45 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                 {lang === 'ur' ? v05Intel.planSummaryUr : v05Intel.planSummaryEn}
               </p>
             </div>
+
+            {/* Cross-Pair Active Trade Strip: when user switches to another pair while a trade is running, keep showing its LIVE ticking countdown */}
+            {!activeTrade && otherActiveTrade && (() => {
+              const otherLeftSec = Math.max(0, Math.ceil((otherActiveTrade.expiryTime - nowMs) / 1000));
+              const otherIsUp = otherActiveTrade.direction === 'UP';
+              return (
+                <button
+                  type="button"
+                  data-testid="other-active-trade-timer"
+                  onClick={() => onSelectRecommendedPair?.(otherActiveTrade.symbol)}
+                  className="mt-1.5 w-full flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-[4px] bg-cyan-950/75 border border-cyan-400/60 hover:bg-cyan-900/75 transition-colors text-left cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-[10.5px] sm:text-[11.5px] font-mono font-bold text-cyan-100">
+                    <span className="inline-block w-2 h-2 rounded-full bg-cyan-300 animate-pulse" />
+                    <span>
+                      {lang === 'ur' ? 'جاری ٹریڈ:' : 'RUNNING:'}{' '}
+                      <strong className="text-white">{otherActiveTrade.asset}</strong>
+                    </span>
+                    <span className={otherIsUp ? 'text-emerald-300' : 'text-rose-300'}>
+                      {otherIsUp ? 'BUY ▲' : 'SELL ▼'}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[10.5px] sm:text-[11.5px]">
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-400/60 text-amber-200 font-extrabold">
+                      {otherLeftSec > 0
+                        ? lang === 'ur'
+                          ? `${otherLeftSec}s باقی`
+                          : `${otherLeftSec}s left`
+                        : lang === 'ur'
+                          ? 'سیٹل ہو رہا ہے...'
+                          : 'Settling...'}
+                    </span>
+                    <span className="text-cyan-200 underline text-[10px]">
+                      {lang === 'ur' ? 'واپس جائیں' : 'Open'}
+                    </span>
+                  </span>
+                </button>
+              );
+            })()}
 
             {/* Always-Visible ENTRY / EXIT / END Clock Strip right under the live timer (auto-clears at 0s / NEXT_READY) */}
             {!isMarketClosed && cyclePhase !== 'NEXT_READY' && (activeTrade || (cyclePhase === 'LOCKED' && lockedCall)) && (() => {

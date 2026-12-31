@@ -43,6 +43,7 @@ import {
 import {
   evaluateTimeframePlaybook,
 } from './timeframePlaybook.ts';
+import { detectOtcLastSecondReversal } from './otcQualityGuard.ts';
 import { formatPrice } from './indicators.ts';
 import {
   computeDynamicBookConsensus,
@@ -1466,16 +1467,20 @@ export function evaluateLivePattern(
         (!isCandidateUp && strategyConsensus.bullVotes >= strategyConsensus.bearVotes + oppVoteMargin))
   );
   const qPack = isOtcMode ? strategyConsensus?.quotexPack : undefined;
+  const otcLastSecondGuard = isOtcMode
+    ? detectOtcLastSecondReversal(recentCandles, isCandidateUp ? 'UP' : 'DOWN')
+    : null;
   const blockedByOtcAntiTrap = Boolean(
     isOtcMode &&
-      qPack &&
-      ((isCandidateUp && qPack.exhaustionTrap === 'BULL_EXHAUSTION') ||
-        (!isCandidateUp && qPack.exhaustionTrap === 'BEAR_EXHAUSTION') ||
-        (isCandidateUp && qPack.dominantBias === 'DOWN') ||
-        (!isCandidateUp && qPack.dominantBias === 'UP') ||
-        (qPack.bodyDominanceOk === false &&
-          !hasVerifiedReversal &&
-          rawEdge < 24))
+      (otcLastSecondGuard?.blocked ||
+        (qPack &&
+          ((isCandidateUp && qPack.exhaustionTrap === 'BULL_EXHAUSTION') ||
+            (!isCandidateUp && qPack.exhaustionTrap === 'BEAR_EXHAUSTION') ||
+            (isCandidateUp && qPack.dominantBias === 'DOWN') ||
+            (!isCandidateUp && qPack.dominantBias === 'UP') ||
+            (qPack.bodyDominanceOk === false &&
+              !hasVerifiedReversal &&
+              rawEdge < 24))))
   );
 
   // Full 7-Timeframe Top-Down Matrix Guard (Forex Real only — disabled in streamlined OTC so macro charts never cancel 1m binary setups).
@@ -1886,6 +1891,8 @@ export function evaluateLivePattern(
         ? `${smartMoneyTrap.activeTrap.titleEn} (${smartMoneyTrap.activeTrap.strengthPct}%)`
         : blockedByEndingPoint && forexHoldPlan?.endingPointReasonEn
         ? forexHoldPlan.endingPointReasonEn.slice(0, 62)
+        : blockedByOtcAntiTrap && otcLastSecondGuard?.blocked
+        ? otcLastSecondGuard.reasonEn
         : blockedByOtcAntiTrap && qPack?.antiTrapNoteEn
         ? qPack.antiTrapNoteEn
         : !coreRelax && blockedByDeadRange
@@ -1913,6 +1920,8 @@ export function evaluateLivePattern(
         ? smartMoneyTrap.activeTrap.titleUr
         : blockedByEndingPoint && forexHoldPlan?.endingPointReasonUr
         ? forexHoldPlan.endingPointReasonUr.slice(0, 58)
+        : blockedByOtcAntiTrap && otcLastSecondGuard?.blocked
+        ? otcLastSecondGuard.reasonUr
         : blockedByOtcAntiTrap && qPack?.antiTrapNoteUr
         ? qPack.antiTrapNoteUr
         : !coreRelax && blockedByDeadRange
@@ -2210,6 +2219,8 @@ export function evaluateLivePattern(
                       ? `Orderflow Opposition Guard: live delta (${orderflow?.buyPressurePct ?? 50}% Buy) opposes ${isCandidateUp ? 'BUY' : 'SELL'} — waiting for smart money alignment.`
                       : blockedByStrategyOpposition
                         ? `Strategy Consensus Guard: ${isOtcMode ? '16-Strategy Quotex OTC Pack' : '16-Strategy ICT/SMC Engine'} favors opposite side (${strategyConsensus?.bullVotes ?? 0} UP / ${strategyConsensus?.bearVotes ?? 0} DOWN) — waiting.`
+                        : blockedByOtcAntiTrap && otcLastSecondGuard?.blocked
+                          ? otcLastSecondGuard.reasonEn
                         : blockedByOtcAntiTrap && qPack?.antiTrapNoteEn
                           ? `Quotex OTC Anti-Trap Guard: ${qPack.antiTrapNoteEn}`
                           : (candleOpposes || candleNeutralUnconfirmed) && candleScan
@@ -2278,6 +2289,8 @@ export function evaluateLivePattern(
                       ? `آرڈر فلو گارڈ: لائیو آرڈر فلو (${orderflow?.buyPressurePct ?? 50}% بائے) ${isCandidateUp ? 'بائے' : 'سیل'} کے خلاف ہے — انتظار کریں۔`
                       : blockedByStrategyOpposition
                         ? `سٹریٹجی گارڈ: زیادہ تر سٹریٹجیز مخالف سمت میں ہیں (${strategyConsensus?.bullVotes ?? 0} اپ / ${strategyConsensus?.bearVotes ?? 0} ڈاؤن) — انتظار کریں۔`
+                        : blockedByOtcAntiTrap && otcLastSecondGuard?.blocked
+                          ? otcLastSecondGuard.reasonUr
                         : blockedByOtcAntiTrap && qPack?.antiTrapNoteUr
                           ? `کوٹیکس OTC اینٹی ٹریپ گارڈ: ${qPack.antiTrapNoteUr}`
                           : (candleOpposes || candleNeutralUnconfirmed) && candleScan

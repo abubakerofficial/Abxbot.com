@@ -566,14 +566,15 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     const weightedScoreOk =
       typeof livePattern?.weightedConsensus?.score !== 'number' ||
       livePattern.weightedConsensus.score >= minWeightedScore;
-    // Fast OTC anti-slip guard: abort immediately if live price snapped sharply against entry direction during verify
+    // Fast OTC anti-slip guard: abort immediately if live price snapped against entry direction during verify
     const adverseMovePct =
       isOtcLive && state.pending.initialPrice > 0
         ? state.pending.direction === 'UP'
           ? (state.pending.initialPrice - currentPrice) / state.pending.initialPrice
           : (currentPrice - state.pending.initialPrice) / state.pending.initialPrice
         : 0;
-    const antiSlipOk = !(isOtcLive && expirySeconds <= 60 && adverseMovePct >= 0.0008);
+    const maxAllowedSlipPct = expirySeconds <= 60 ? 0.00045 : expirySeconds <= 300 ? 0.0006 : 0.0012;
+    const antiSlipOk = !(isOtcLive && adverseMovePct >= maxAllowedSlipPct);
     const stillValid = Boolean(
       currentPrice > 0 &&
         antiSlipOk &&

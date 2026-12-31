@@ -320,3 +320,36 @@ test('computeSmartForexPipPlan strictly caps Gold 15m SL even with abnormal spre
   assert.ok(plan.slPips <= 62, `Expected Gold 15m SL <= 62p, got ${plan.slPips}`);
   assert.ok(plan.slUsd <= 6.21, `Expected Gold 15m SL USD <= $6.21, got $${plan.slUsd}`);
 });
+
+test('OTC council uses OTC-only desk labels and keeps middle analysts actively voting (no idle WAIT block)', () => {
+  const candles: Candle[] = Array.from({ length: 48 }, (_, i) => {
+    const base = 153.0 + i * 0.015;
+    return {
+      time: 1_700_000_000 + i * 60,
+      open: base,
+      high: base + 0.025,
+      low: base - 0.008,
+      close: base + 0.020,
+      volume: 130,
+    };
+  });
+  const report = evaluateAnalystCouncil150({
+    symbol: 'USDJPY_OTC',
+    timeframe: '1m',
+    expirySeconds: 60,
+    livePattern: makePattern('UP'),
+    candles,
+    currentPrice: candles[candles.length - 1].close,
+    nowMs: Date.parse('2026-12-31T10:00:00Z'),
+    isOtcMode: true,
+    multiHorizon: null,
+  });
+
+  assert.equal(report.totalAnalysts, 150);
+  assert.equal(report.approved, true);
+  assert.ok(report.buyVotes >= 110, `Expected decisive OTC active voting >= 110, got ${report.buyVotes} (wait=${report.waitVotes})`);
+  assert.ok(report.waitVotes <= 30, `Expected <= 30 WAIT analysts in clear OTC trend, got ${report.waitVotes}`);
+  for (const desk of report.desks) {
+    assert.match(desk.labelEn, /OTC/);
+  }
+});

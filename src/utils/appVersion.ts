@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.8';
+export const APP_VERSION = 'v0.5.9';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Continuous OTC & Forex scanning, 1-2s pre-entry notifications, top mobile AI pair signals, scoped key updates & timer stability.';
+  'Strict OTC-only strategies, USD/JPY & CAD/CHF last-second reversal guard, balanced 150-analyst voting (no idle middle WAIT), and live cross-pair trade timer.';
 export const APP_UPDATE_NOTE_UR =
-  'او ٹی سی اور فوریکس مسلسل سکیننگ، ٹریڈ سے 1-2 سیکنڈ پہلے نوٹیفکیشن، موبائل پر اوپر لائیو پیئرز اور کی کے مطابق اپ ڈیٹ۔';
+  'او ٹی سی پیئرز میں صرف او ٹی سی سٹریٹجیز، USD/JPY اور CAD/CHF آخری سیکنڈ ریورسل گارڈ، 150 اینالسٹ کی متوازن ووٹنگ اور پیئر بدلنے پر لائیو ٹائمر۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();

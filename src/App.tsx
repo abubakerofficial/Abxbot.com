@@ -1052,6 +1052,11 @@ export default function App() {
     [trades]
   );
 
+  const otherActiveTrade = useMemo(
+    () => trades.find((tr) => tr.outcome === 'ACTIVE' && tr.symbol !== selectedSymbol) ?? null,
+    [trades, selectedSymbol]
+  );
+
   useEffect(() => {
     const isTradeLocked = Boolean(
       anyActiveUserTrade ||
@@ -1464,6 +1469,8 @@ export default function App() {
             ? resolveForexPairSymbol(nextSymbol)
             : nextSymbol;
       setSyncLivePatternState(null);
+      lastWorkerTickEmitRef.current = 0;
+      setNowMs(Date.now() + serverOffsetMsRef.current);
       setSelectedSymbol(targetSymbol);
     },
     [licensedScope, marketFilter]
@@ -3509,6 +3516,56 @@ export default function App() {
             )
         )
       );
+    }
+
+    // Off-screen expired binary trades (when user switches from Pair A to Pair B mid-countdown):
+    // Settle cleanly using latest cached radar price once expired (or fallback to entry after 15s grace)
+    // so an off-screen trade NEVER hangs frozen at 0s or blocks the new pair!
+    const dueOffScreenBinary = tradesRef.current.filter(
+      (tr) =>
+        tr.outcome === 'ACTIVE' &&
+        tr.symbol !== selectedSymbol &&
+        tr.tradeMode !== 'forex' &&
+        nowMs >= tr.expiryTime
+    );
+    if (dueOffScreenBinary.length > 0) {
+      const offMap = new Map<
+        string,
+        { outcome: 'PROFIT' | 'LOSS' | 'TIE'; profitLoss: number; exitPrice: number }
+      >();
+      for (const tr of dueOffScreenBinary) {
+        const radarHit = radarItemsRef.current.find(
+          (r) => r.symbol === tr.symbol && Number.isFinite(r.price) && r.price > 0
+        );
+        if (!radarHit && nowMs < tr.expiryTime + 15_000) continue;
+        const offExit = radarHit?.price ?? tr.entryPrice;
+        const res = evaluateTradeOutcome(
+          tr.direction,
+          tr.entryPrice,
+          offExit,
+          tr.stake,
+          tr.payoutRate,
+          getAssetBySymbol(tr.symbol).decimals
+        );
+        offMap.set(tr.id, { ...res, exitPrice: offExit });
+      }
+      if (offMap.size > 0) {
+        setTrades((prev) =>
+          prev.map((tr) => {
+            const hit = offMap.get(tr.id);
+            if (!hit || tr.outcome !== 'ACTIVE') return tr;
+            return {
+              ...tr,
+              exitPrice: hit.exitPrice,
+              outcome: hit.outcome,
+              profitLoss: hit.profitLoss,
+            };
+          })
+        );
+        for (const id of offMap.keys()) {
+          if (id.startsWith('auto-')) settledCycleIdsRef.current.add(id.slice(5));
+        }
+      }
     }
 
     // Guard strictly so switching symbols mid-expiry never settles a trade against another pair's price
@@ -5617,6 +5674,7 @@ export default function App() {
               onToggleTradeMusic={handleToggleTradeMusic}
               onScanNow={() => void handleScanLiveChart(false)}
               activeTrade={activeTrade}
+              otherActiveTrade={otherActiveTrade}
               lastSettledTrade={lastSettledTrade}
               currentPrice={effectiveCurrentPrice}
               nowMs={nowMs}
