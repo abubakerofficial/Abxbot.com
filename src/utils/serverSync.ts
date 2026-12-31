@@ -12,7 +12,6 @@ import {
   computeCurrencyStrengthAndSmt,
   evaluateSpreadGuard,
 } from './institutionalEngine.ts';
-import { generateSubSecondOtcTick } from './liveTickEngine.ts';
 import {
   fetchMarketCandlesData,
   fetchServerMultiTimeframeBundle,
@@ -218,7 +217,9 @@ async function refreshCanonicalSyncSnapshot(
         btcC,
       ] = await Promise.all([
         fetchMarketCandlesData(symbol, timeframe, 220),
-        fetchServerMultiTimeframeBundle(symbol).catch(() => null),
+        isOtcIsolated
+          ? Promise.resolve(null)
+          : fetchServerMultiTimeframeBundle(symbol).catch(() => null),
         isOtcIsolated ? Promise.resolve(null) : getFastCachedIntelligence(symbol),
         getBackendOtcRadarSnapshot(timeframe, expirySeconds, marketFilter).catch(() => ({
           updatedAt: serverNowMs,
@@ -234,7 +235,7 @@ async function refreshCanonicalSyncSnapshot(
         isOtcIsolated ? Promise.resolve(null) : fetchMarketCandlesData('BTCUSDT', '15m', 28).catch(() => null),
       ]);
 
-      let candles = candlesRes.candles;
+      const candles = candlesRes.candles;
       const marketStatus = getMarketSessionStatus(
         symbol,
         serverNowMs,
@@ -242,14 +243,13 @@ async function refreshCanonicalSyncSnapshot(
         { hasData: candles.length >= 10 }
       );
 
-      if (marketStatus.isOpen && isOtcSymbol(symbol) && candles.length > 0) {
-        candles = generateSubSecondOtcTick(candles, symbol, serverNowMs, timeframe).candles;
-      }
-
+      // Keep OTC technical indicators, pattern detection, and trade cycle anchored strictly
+      // to real fetched candles (never synthetic sine-wave ticks that trigger false reversals).
       const tech = computeTechnicalSummary(candles);
-      const mtfMatrix = mtfBundle ? analyzeMultiTimeframeMatrix(mtfBundle) : null;
-      const htfTrend =
-        mtfMatrix && mtfMatrix.macroBias !== 'SIDEWAYS'
+      const mtfMatrix = !isOtcIsolated && mtfBundle ? analyzeMultiTimeframeMatrix(mtfBundle) : null;
+      const htfTrend = isOtcIsolated
+        ? tech.trend
+        : mtfMatrix && mtfMatrix.macroBias !== 'SIDEWAYS'
           ? mtfMatrix.macroBias
           : mtfBundle && mtfBundle['1h'].length >= 10
             ? computeTechnicalSummary(mtfBundle['1h']).trend

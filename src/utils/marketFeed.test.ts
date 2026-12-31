@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getAssetBySymbol } from '../data/assets.ts';
 import type { Candle } from '../types/trading.ts';
-import { areFxCandlesHealthy, pickHealthiestFxCandles } from './marketFeed.ts';
+import {
+  areFxCandlesHealthy,
+  deriveCrossCandles,
+  pickHealthiestFxCandles,
+} from './marketFeed.ts';
 
 function makeActiveBars(base: number, step = 0.0001): Candle[] {
   return Array.from({ length: 12 }, (_, idx) => {
@@ -36,6 +40,17 @@ test('EURCAD, EURCAD_OTC, EURGBP and EURGBP_OTC all map directly to live Swissqu
   assert.equal(getAssetBySymbol('EURGBP_OTC').swissquotePair, 'EUR/GBP');
 });
 
+test('EURUSD_OTC and GBPUSD_OTC use live Swissquote + Kraken FX instead of stale Binance spotBinanceSymbol', () => {
+  const eur = getAssetBySymbol('EURUSD_OTC');
+  const gbp = getAssetBySymbol('GBPUSD_OTC');
+  assert.equal(eur.spotBinanceSymbol, undefined);
+  assert.equal(gbp.spotBinanceSymbol, undefined);
+  assert.equal(eur.krakenPair, 'EURUSD');
+  assert.equal(gbp.krakenPair, 'GBPUSD');
+  assert.equal(eur.swissquotePair, 'EUR/USD');
+  assert.equal(gbp.swissquotePair, 'GBP/USD');
+});
+
 test('areFxCandlesHealthy rejects frozen/flat Kraken 1m FX feeds', () => {
   assert.equal(areFxCandlesHealthy(makeFlatBars(0.83439)), false);
   assert.equal(areFxCandlesHealthy(makeActiveBars(0.83455, 0.00005)), true);
@@ -53,3 +68,22 @@ test('pickHealthiestFxCandles picks active Yahoo bars over dead-flat offset Krak
   // Bar ranges remain intact (not flattened)
   assert.ok(picked[picked.length - 1].high > picked[picked.length - 1].low);
 });
+
+test('deriveCrossCandles builds healthy live CADCHF and GBPJPY candles aligned to Swissquote spot', () => {
+  const usdChf = makeActiveBars(0.8748, 0.0002);
+  const usdCad = makeActiveBars(1.4458, 0.00015);
+  const sqCadChf = 0.60495;
+  const cadChf = deriveCrossCandles(usdChf, usdCad, 'div', 5, sqCadChf);
+  assert.equal(cadChf.length, 12);
+  assert.ok(Math.abs(cadChf[cadChf.length - 1].close - sqCadChf) < 0.0001);
+  assert.equal(areFxCandlesHealthy(cadChf), true);
+
+  const gbpUsd = makeActiveBars(1.267, 0.0002);
+  const usdJpy = makeActiveBars(163.7, 0.04);
+  const sqGbpJpy = 206.4;
+  const gbpJpy = deriveCrossCandles(gbpUsd, usdJpy, 'mul', 3, sqGbpJpy);
+  assert.equal(gbpJpy.length, 12);
+  assert.ok(Math.abs(gbpJpy[gbpJpy.length - 1].close - sqGbpJpy) < 0.02);
+  assert.equal(areFxCandlesHealthy(gbpJpy), true);
+});
+

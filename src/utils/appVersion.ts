@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.11';
+export const APP_VERSION = 'v0.5.12';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Added JPY/cross whipsaw & wick-chop shield (EUR/JPY, GBP/JPY, AUD/CHF, CAD/CHF), fast 1m/2m reversal guard, and post-loss ping-pong cooldown.';
+  'Hardened server against crashes/SSE disconnects, replaced stale Binance EUR/GBP OTC feeds with live Swissquote + Kraken FX cross candles, and removed synthetic sine-wave ticks & Forex MTF lag from OTC signals.';
 export const APP_UPDATE_NOTE_UR =
-  'EUR/JPY، GBP/JPY، AUD/CHF اور CAD/CHF کے لیے وِک چوپ شیلڈ، فاسٹ 1-2 منٹ ریورسل گارڈ، اور لاس کے بعد فوری الٹی پلٹی روکنے کے لیے کول ڈاؤن۔';
+  'سرور کریش اور ڈس کنیکٹ سے محفوظ کیا گیا، پرانی Binance EUR/GBP OTC فیڈ ہٹا کر لائیو Swissquote اور Kraken کراس کینڈلز جوڑی گئیں، اور OTC سگنلز سے مصنوعی ویو اور Forex MTF لگ ہٹایا گیا۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();

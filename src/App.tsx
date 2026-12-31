@@ -127,7 +127,7 @@ import {
   fetchMultiTimeframeBundle,
   type MultiTimeframeCandleBundle,
 } from './utils/marketFeed';
-import { applyLiveTickToCandles, generateSubSecondOtcTick } from './utils/liveTickEngine';
+import { applyLiveTickToCandles } from './utils/liveTickEngine';
 import { assessFeedAndPairQuality, isRemovedPairSymbol, isTightCrossFxSymbol } from './utils/otcQualityGuard';
 import {
   ALL_FOREX_SYMBOLS,
@@ -3044,15 +3044,8 @@ export default function App() {
     }
 
     // 2. Real Forex / Commodities & Mapped `_OTC` Pairs:
-    // Stream authentic sub-second Exness/MT5 & broker SSE quotes first (zero synthetic drift while live).
-    // For `_OTC` pairs ONLY, gently fall back to wall-clock micro-ticks if no live quote arrives (e.g. weekend FX close).
-    const isCurrentOtc = isOtcSymbol(selectedSymbol);
-    let lastRealTickAt = 0;
+    // Stream authentic sub-second Exness/MT5, Swissquote, Kraken & broker SSE quotes ONLY (no synthetic sine-wave ticks).
     let lastRealPrice = 0;
-    const expectedKey = `${selectedSymbol}:${timeframe}`;
-    let lastFallbackTickEmit = 0;
-    let lastSeedVersion = -1;
-    let workingCandles: Candle[] = [];
 
     const startTickRestFallback = () => {
       if (fallbackPollId !== null || cancelled) return;
@@ -3094,14 +3087,7 @@ export default function App() {
             parsed.data.price > 0
           ) {
             const price = Number(parsed.data.price.toFixed(decimals));
-            const priceMoved = lastRealPrice > 0 && price !== lastRealPrice;
             lastRealPrice = price;
-            if (!isCurrentOtc || priceMoved || parsed.data.feedSource === 'EXNESS_MT5') {
-              lastRealTickAt = Date.now();
-            }
-            if (isCurrentOtc && !priceMoved && Date.now() - lastRealTickAt > 2000) {
-              return;
-            }
             const bidVal =
               typeof parsed.data.bid === 'number' && parsed.data.bid > 0
                 ? parsed.data.bid
@@ -3187,22 +3173,8 @@ export default function App() {
               payload.price > 0
             ) {
               const price = Number(payload.price.toFixed(decimals));
-              const isTrueRealtimeSource =
-                payload.feedSource === 'SWISSQUOTE_BBO' ||
-                payload.feedSource === 'EXNESS_MT5' ||
-                payload.feedSource === 'BINANCE_WS';
-              const quoteIsFresh =
-                typeof payload.quoteTs === 'number' &&
-                payload.quoteTs > 0 &&
-                Date.now() - payload.quoteTs < 2800;
-              const priceMoved = lastRealPrice > 0 && price !== lastRealPrice;
-              lastRealPrice = price;
-              if (!isCurrentOtc || priceMoved || (isTrueRealtimeSource && quoteIsFresh)) {
-                lastRealTickAt = Date.now();
-              }
-              // For OTC pairs, ignore stale/repeated identical cached SSE quotes so the smooth live tick engine keeps the chart flowing!
-              if (isCurrentOtc && !priceMoved && Date.now() - lastRealTickAt > 1800) {
-                return;
+              if (price !== lastRealPrice) {
+                lastRealPrice = price;
               }
               const bidVal =
                 typeof payload.bid === 'number' && payload.bid > 0 ? payload.bid : undefined;
@@ -3256,48 +3228,6 @@ export default function App() {
       }
     };
     connectMarketSse();
-
-    if (isCurrentOtc) {
-      otcTickId = window.setInterval(() => {
-        if (cancelled) return;
-        if (typeof document !== 'undefined' && document.hidden) {
-          if (Date.now() - lastHiddenOtcTickRef.current < 900) return;
-          lastHiddenOtcTickRef.current = Date.now();
-        }
-        // Stay hands-off only while genuinely fresh/moving real quotes are arriving
-        if (Date.now() - lastRealTickAt < 2200) return;
-        if (loadedFeedRef.current.key !== expectedKey) return;
-        if (lastSeedVersion !== loadedFeedRef.current.version || workingCandles.length === 0) {
-          workingCandles = candlesRef.current;
-          lastSeedVersion = loadedFeedRef.current.version;
-        }
-        if (workingCandles.length === 0) return;
-
-        const now = Date.now() + serverOffsetMsRef.current;
-        const tick = generateSubSecondOtcTick(workingCandles, selectedSymbol, now, timeframe);
-        if (tick.price > 0) {
-          workingCandles = tick.candles;
-          liveQuoteRef.current = {
-            symbol: selectedSymbol,
-            price: tick.price,
-            timeMs: Date.now(),
-            feedSource: 'OTC_SYNC',
-          };
-
-          if (Date.now() - lastFallbackTickEmit >= 260) {
-            lastFallbackTickEmit = Date.now();
-            candlesRef.current = workingCandles;
-            setLiveTickQuote({ symbol: selectedSymbol, price: tick.price });
-            setCandles(workingCandles);
-            setPriceTicks((prev) => {
-              const lastTick = prev[prev.length - 1];
-              if (lastTick && now - lastTick.timeMs < 240) return prev;
-              return [...prev.slice(-119), { timeMs: now, price: tick.price }];
-            });
-          }
-        }
-      }, 220);
-    }
 
     return () => {
       cancelled = true;

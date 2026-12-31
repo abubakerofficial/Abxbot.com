@@ -660,7 +660,7 @@ interface CachedRadarEntry {
 
 const backendRadarCache = new Map<string, CachedRadarEntry>();
 const backendRadarInFlight = new Map<string, Promise<CachedRadarEntry>>();
-const BACKEND_RADAR_TTL_MS = 1_800;
+const BACKEND_RADAR_TTL_MS = 4_000;
 let workerTimer: ReturnType<typeof setInterval> | null = null;
 const activeTimeframes = new Set<Timeframe>(['1m', '2m', '5m']);
 
@@ -724,7 +724,9 @@ export function startBackgroundOtcRadarWorker(): void {
   if (workerTimer) return;
 
   // Warm 1m OTC + Forex scan immediately on server boot
-  void getBackendOtcRadarSnapshot('1m', 60, 'all');
+  void getBackendOtcRadarSnapshot('1m', 60, 'all').catch((err) => {
+    console.warn('[AB Bot] Initial radar warm-up failed:', err instanceof Error ? err.message : err);
+  });
 
   const cycleOrder: Timeframe[] = ['1m', '2m', '5m', '15m', '30m', '1h', '4h', '1d'];
   let idx = 0;
@@ -732,6 +734,8 @@ export function startBackgroundOtcRadarWorker(): void {
     const tfPool = Array.from(activeTimeframes);
     const tf = tfPool.length > 0 ? tfPool[idx % tfPool.length] : cycleOrder[idx % cycleOrder.length];
     idx++;
-    void getBackendOtcRadarSnapshot(tf, timeframeToSeconds(tf), 'all');
-  }, 3000);
+    void getBackendOtcRadarSnapshot(tf, timeframeToSeconds(tf), 'all').catch((err) => {
+      console.warn('[AB Bot] Background radar tick failed:', err instanceof Error ? err.message : err);
+    });
+  }, 4_500);
 }

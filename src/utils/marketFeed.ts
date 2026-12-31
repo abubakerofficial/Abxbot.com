@@ -253,6 +253,8 @@ function mapIntervalToKrakenMinutes(interval: string): number {
   }
 }
 
+const krakenInFlight = new Map<string, Promise<Candle[]>>();
+
 export async function fetchKrakenOhlcCandles(
   krakenPair: string,
   interval: string,
@@ -265,51 +267,64 @@ export async function fetchKrakenOhlcCandles(
     const out = interval === '2m' ? aggregateCandlesToInterval(cached.candles, 120) : cached.candles;
     return out.slice(-limit);
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2400);
-  try {
-    const resp = await fetch(
-      `https://api.kraken.com/0/public/OHLC?pair=${encodeURIComponent(krakenPair)}&interval=${kMin}`,
-      {
-        signal: controller.signal,
-        headers: { Accept: 'application/json' },
-      }
-    );
-    clearTimeout(timer);
-    if (!resp.ok) return (cached?.candles ?? []).slice(-limit);
-    const json = (await resp.json()) as {
-      result?: Record<string, unknown>;
-    };
-    const resObj = json?.result;
-    if (!resObj || typeof resObj !== 'object') return (cached?.candles ?? []).slice(-limit);
-    let rows: unknown[] = [];
-    for (const [k, v] of Object.entries(resObj)) {
-      if (k !== 'last' && Array.isArray(v) && v.length > 0) {
-        rows = v;
-        break;
-      }
-    }
-    const parsed: Candle[] = rows
-      .filter((r): r is unknown[] => Array.isArray(r) && r.length >= 5)
-      .map((r) => ({
-        time: Math.floor(Number(r[0])),
-        open: Number(r[1]),
-        high: Number(r[2]),
-        low: Number(r[3]),
-        close: Number(r[4]),
-        volume: Number(r[6]) > 0 ? Number(r[6]) : 100,
-      }))
-      .filter((c) => Number.isFinite(c.close) && c.close > 0);
-    const normalized = sanitizeChronologicalCandles(parsed);
-    if (normalized.length >= 10) {
-      krakenCache.set(key, { fetchedAt: Date.now(), candles: normalized });
-      const out = interval === '2m' ? aggregateCandlesToInterval(normalized, 120) : normalized;
-      return out.slice(-limit);
-    }
-  } catch {
-    clearTimeout(timer);
+  const existingFlight = krakenInFlight.get(key);
+  if (existingFlight) {
+    const bars = await existingFlight;
+    const out = interval === '2m' ? aggregateCandlesToInterval(bars, 120) : bars;
+    return out.slice(-limit);
   }
-  return (cached?.candles ?? []).slice(-limit);
+  const pending = (async (): Promise<Candle[]> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2400);
+    try {
+      const resp = await fetch(
+        `https://api.kraken.com/0/public/OHLC?pair=${encodeURIComponent(krakenPair)}&interval=${kMin}`,
+        {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        }
+      );
+      clearTimeout(timer);
+      if (!resp.ok) return cached?.candles ?? [];
+      const json = (await resp.json()) as {
+        result?: Record<string, unknown>;
+      };
+      const resObj = json?.result;
+      if (!resObj || typeof resObj !== 'object') return cached?.candles ?? [];
+      let rows: unknown[] = [];
+      for (const [k, v] of Object.entries(resObj)) {
+        if (k !== 'last' && Array.isArray(v) && v.length > 0) {
+          rows = v;
+          break;
+        }
+      }
+      const parsed: Candle[] = rows
+        .filter((r): r is unknown[] => Array.isArray(r) && r.length >= 5)
+        .map((r) => ({
+          time: Math.floor(Number(r[0])),
+          open: Number(r[1]),
+          high: Number(r[2]),
+          low: Number(r[3]),
+          close: Number(r[4]),
+          volume: Number(r[6]) > 0 ? Number(r[6]) : 100,
+        }))
+        .filter((c) => Number.isFinite(c.close) && c.close > 0);
+      const normalized = sanitizeChronologicalCandles(parsed);
+      if (normalized.length >= 10) {
+        krakenCache.set(key, { fetchedAt: Date.now(), candles: normalized });
+        return normalized;
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+    return cached?.candles ?? [];
+  })().finally(() => {
+    krakenInFlight.delete(key);
+  });
+  krakenInFlight.set(key, pending);
+  const full = await pending;
+  const out = interval === '2m' ? aggregateCandlesToInterval(full, 120) : full;
+  return out.slice(-limit);
 }
 
 const liveTickBuffer = new Map<string, Array<{ timeMs: number; price: number }>>();
@@ -732,9 +747,10 @@ interface YahooChartCacheEntry {
 }
 
 const yahooChartCache = new Map<string, YahooChartCacheEntry>();
+const yahooChartInFlight = new Map<string, Promise<Candle[]>>();
 const yahooFailureCooldown = new Map<string, number>();
-const YAHOO_CHART_TTL_MS = 2_000;
-const YAHOO_FAIL_COOLDOWN_MS = 8_000;
+const YAHOO_CHART_TTL_MS = 15_000;
+const YAHOO_FAIL_COOLDOWN_MS = 45_000;
 
 function mapIntervalToYahoo(interval: string): { yahooInterval: string; range: string } {
   switch (interval) {
@@ -776,89 +792,106 @@ export async function fetchYahooChartCandles(
   if (lastFailAt && Date.now() - lastFailAt < YAHOO_FAIL_COOLDOWN_MS) {
     return cached?.candles.slice(-limit) ?? [];
   }
-
-  const { yahooInterval, range } = mapIntervalToYahoo(interval);
-  const endpoints = [
-    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=${yahooInterval}&range=${range}`,
-    `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=${yahooInterval}&range=${range}`,
-  ];
-
-  for (const url of endpoints) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2000);
-    try {
-      const resp = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'Mozilla/5.0 (compatible; ABBotScanner/1.0)',
-        },
-      });
-      clearTimeout(timer);
-      if (!resp.ok) continue;
-
-      const json = (await resp.json()) as {
-        chart?: {
-          result?: Array<{
-            timestamp?: number[];
-            indicators?: {
-              quote?: Array<{
-                open?: Array<number | null>;
-                high?: Array<number | null>;
-                low?: Array<number | null>;
-                close?: Array<number | null>;
-                volume?: Array<number | null>;
-              }>;
-            };
-          }>;
-        };
-      };
-
-      const res = json?.chart?.result?.[0];
-      const ts = res?.timestamp;
-      const quote = res?.indicators?.quote?.[0];
-      if (!Array.isArray(ts) || !quote || !Array.isArray(quote.close)) continue;
-
-      const parsed: Candle[] = [];
-      for (let i = 0; i < ts.length; i++) {
-        const c = quote.close[i];
-        const o = quote.open?.[i] ?? c;
-        const h = quote.high?.[i] ?? c;
-        const l = quote.low?.[i] ?? c;
-        const v = quote.volume?.[i] ?? 100;
-        if (
-          typeof ts[i] === 'number' &&
-          typeof c === 'number' &&
-          Number.isFinite(c) &&
-          c > 0 &&
-          typeof o === 'number' &&
-          typeof h === 'number' &&
-          typeof l === 'number'
-        ) {
-          parsed.push({
-            time: Math.floor(ts[i]),
-            open: o,
-            high: Math.max(h, o, c),
-            low: Math.min(l, o, c),
-            close: c,
-            volume: typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 100,
-          });
-        }
-      }
-
-      const normalized = sanitizeChronologicalCandles(parsed);
-      if (normalized.length >= 10) {
-        yahooFailureCooldown.delete(cacheKey);
-        yahooChartCache.set(cacheKey, { fetchedAt: Date.now(), candles: normalized });
-        return normalized.slice(-limit);
-      }
-    } catch {
-      clearTimeout(timer);
-    }
+  const inFlight = yahooChartInFlight.get(cacheKey);
+  if (inFlight) {
+    const bars = await inFlight;
+    return bars.slice(-limit);
   }
 
-  yahooFailureCooldown.set(cacheKey, Date.now());
-  return cached?.candles.slice(-limit) ?? [];
+  const pending = (async (): Promise<Candle[]> => {
+    const { yahooInterval, range } = mapIntervalToYahoo(interval);
+    const endpoints = [
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=${yahooInterval}&range=${range}`,
+      `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=${yahooInterval}&range=${range}`,
+    ];
+
+    for (const url of endpoints) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2200);
+      try {
+        const resp = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'Mozilla/5.0 (compatible; ABBotScanner/1.0)',
+          },
+        });
+        clearTimeout(timer);
+        if (resp.status === 429) {
+          // Stop hammering query2 immediately when Yahoo rate-limits us
+          break;
+        }
+        if (!resp.ok) continue;
+
+        const json = (await resp.json()) as {
+          chart?: {
+            result?: Array<{
+              timestamp?: number[];
+              indicators?: {
+                quote?: Array<{
+                  open?: Array<number | null>;
+                  high?: Array<number | null>;
+                  low?: Array<number | null>;
+                  close?: Array<number | null>;
+                  volume?: Array<number | null>;
+                }>;
+              };
+            }>;
+          };
+        };
+
+        const res = json?.chart?.result?.[0];
+        const ts = res?.timestamp;
+        const quote = res?.indicators?.quote?.[0];
+        if (!Array.isArray(ts) || !quote || !Array.isArray(quote.close)) continue;
+
+        const parsed: Candle[] = [];
+        for (let i = 0; i < ts.length; i++) {
+          const c = quote.close[i];
+          const o = quote.open?.[i] ?? c;
+          const h = quote.high?.[i] ?? c;
+          const l = quote.low?.[i] ?? c;
+          const v = quote.volume?.[i] ?? 100;
+          if (
+            typeof ts[i] === 'number' &&
+            typeof c === 'number' &&
+            Number.isFinite(c) &&
+            c > 0 &&
+            typeof o === 'number' &&
+            typeof h === 'number' &&
+            typeof l === 'number'
+          ) {
+            parsed.push({
+              time: Math.floor(ts[i]),
+              open: o,
+              high: Math.max(h, o, c),
+              low: Math.min(l, o, c),
+              close: c,
+              volume: typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 100,
+            });
+          }
+        }
+
+        const normalized = sanitizeChronologicalCandles(parsed);
+        if (normalized.length >= 10) {
+          yahooFailureCooldown.delete(cacheKey);
+          yahooChartCache.set(cacheKey, { fetchedAt: Date.now(), candles: normalized });
+          return normalized;
+        }
+      } catch {
+        clearTimeout(timer);
+      }
+    }
+
+    yahooFailureCooldown.set(cacheKey, Date.now());
+    return cached?.candles ?? [];
+  })().finally(() => {
+    yahooChartInFlight.delete(cacheKey);
+  });
+
+  yahooChartInFlight.set(cacheKey, pending);
+  const full = await pending;
+  return full.slice(-limit);
 }
 
 /**
@@ -989,6 +1022,70 @@ export function pickHealthiestFxCandles(
     }
   }
   return chosen;
+}
+
+const KRAKEN_CROSS_RECIPES: Record<string, { legA: string; legB: string; op: 'mul' | 'div' }> = {
+  CADCHF: { legA: 'USDCHF', legB: 'USDCAD', op: 'div' },
+  GBPJPY: { legA: 'GBPUSD', legB: 'USDJPY', op: 'mul' },
+  GBPCHF: { legA: 'GBPUSD', legB: 'USDCHF', op: 'mul' },
+  GBPCAD: { legA: 'GBPUSD', legB: 'USDCAD', op: 'mul' },
+  GBPAUD: { legA: 'GBPUSD', legB: 'AUDUSD', op: 'div' },
+  AUDCHF: { legA: 'AUDUSD', legB: 'USDCHF', op: 'mul' },
+  AUDCAD: { legA: 'AUDUSD', legB: 'USDCAD', op: 'mul' },
+  CADJPY: { legA: 'USDJPY', legB: 'USDCAD', op: 'div' },
+  CHFJPY: { legA: 'USDJPY', legB: 'USDCHF', op: 'div' },
+};
+
+/**
+ * Pure helper: derives live OHLC cross candles from two timestamp-aligned FX major series
+ * (e.g. CADCHF = USDCHF / USDCAD, GBPJPY = GBPUSD * USDJPY) and optionally anchors smoothly
+ * to the live Swissquote spot quote.
+ */
+export function deriveCrossCandles(
+  barsA: Candle[],
+  barsB: Candle[],
+  op: 'mul' | 'div',
+  decimals: number,
+  anchorSpot: number | null = null
+): Candle[] {
+  if (barsA.length < 10 || barsB.length < 10) return [];
+  const mapB = new Map<number, Candle>();
+  for (const bar of barsB) {
+    if (bar.close > 0 && bar.open > 0 && bar.low > 0 && bar.high > 0) {
+      mapB.set(bar.time, bar);
+    }
+  }
+  const combine = (a: number, b: number) => (op === 'mul' ? a * b : a / Math.max(b, 1e-9));
+  const out: Candle[] = [];
+  for (const a of barsA) {
+    const b = mapB.get(a.time);
+    if (!b || a.close <= 0 || a.open <= 0 || a.low <= 0 || a.high <= 0) continue;
+    const open = combine(a.open, b.open);
+    const close = combine(a.close, b.close);
+    const hiCandidate = op === 'mul' ? a.high * b.high : a.high / Math.max(b.low, 1e-9);
+    const loCandidate = op === 'mul' ? a.low * b.low : a.low / Math.max(b.high, 1e-9);
+    const high = Math.max(open, close, hiCandidate);
+    const low = Math.min(open, close, loCandidate);
+    if (!Number.isFinite(open) || !Number.isFinite(close) || close <= 0) continue;
+    out.push({
+      time: a.time,
+      open: Number(open.toFixed(decimals)),
+      high: Number(high.toFixed(decimals)),
+      low: Number(low.toFixed(decimals)),
+      close: Number(close.toFixed(decimals)),
+      volume: Number(Math.max(1, (a.volume + b.volume) * 0.5).toFixed(2)),
+    });
+  }
+  const normalized = sanitizeChronologicalCandles(out);
+  if (normalized.length < 10) return [];
+  if (anchorSpot && anchorSpot > 0) {
+    const lastClose = normalized[normalized.length - 1].close;
+    const relGap = lastClose > 0 ? Math.abs(anchorSpot - lastClose) / lastClose : 0;
+    if (relGap > 0.00012 && relGap <= 0.04) {
+      return alignCandlesToBrokerSpot(normalized, anchorSpot, decimals);
+    }
+  }
+  return normalized;
 }
 
 async function fetchBtcGoldRatioCandles(interval: string, limit: number, decimals: number): Promise<Candle[]> {
@@ -1296,7 +1393,23 @@ async function fetchMarketCandlesDataUncached(
       }
     }
 
-    const baseBars = pickHealthiestFxCandles(krakenBars, yahooBars, sq?.mid ?? null, asset.decimals);
+    let baseBars = pickHealthiestFxCandles(krakenBars, yahooBars, sq?.mid ?? null, asset.decimals);
+
+    // Derive live cross candles from two Kraken USD majors when direct Kraken & Yahoo are unavailable/429
+    if (baseBars.length < 10 || !areFxCandlesHealthy(baseBars)) {
+      const baseCode = symbol.replace(/_OTC$/i, '');
+      const recipe = KRAKEN_CROSS_RECIPES[baseCode];
+      if (recipe) {
+        const [legA, legB] = await Promise.all([
+          fetchKrakenOhlcCandles(recipe.legA, interval, limit),
+          fetchKrakenOhlcCandles(recipe.legB, interval, limit),
+        ]);
+        const derived = deriveCrossCandles(legA, legB, recipe.op, asset.decimals, sq?.mid ?? null);
+        if (derived.length >= 10 && (baseBars.length < 10 || areFxCandlesHealthy(derived))) {
+          baseBars = derived;
+        }
+      }
+    }
 
     if (baseBars.length >= 10) {
       const merged = foldLiveSpotAndBuffer(

@@ -63,6 +63,33 @@ const audioAi = process.env.GEMINI_API_KEY
 
 const voiceClipCache = new Map<string, string>();
 
+// Prevent transient upstream or disconnected-socket errors from taking down the live trading server.
+process.on('unhandledRejection', (reason) => {
+  console.error('[AB Bot] Unhandled promise rejection:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[AB Bot] Uncaught exception:', err);
+});
+
+type AsyncRouteHandler = (req: express.Request, res: express.Response) => Promise<void>;
+
+function safeAsync(handler: AsyncRouteHandler): express.RequestHandler {
+  return (req, res, next) => {
+    Promise.resolve(handler(req, res)).catch((err) => {
+      if (res.headersSent) {
+        console.error(`[AB Bot] Post-header async error on ${req.method} ${req.path}:`, err);
+        try {
+          if (!res.writableEnded && !res.destroyed) res.end();
+        } catch {
+          // socket already closed
+        }
+        return;
+      }
+      next(err);
+    });
+  };
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
@@ -93,12 +120,12 @@ async function startServer() {
     });
   });
 
-  app.get('/api/geo', async (req, res) => {
+  app.get('/api/geo', safeAsync(async (req, res) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
     res.setHeader('Pragma', 'no-cache');
     const result = await detectRequestGeo(req);
     res.json(result);
-  });
+  }));
 
   app.get('/api/otc/self-correct', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
@@ -106,31 +133,35 @@ async function startServer() {
   });
 
   app.post('/api/otc/self-correct/outcome', (req, res) => {
-    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
-    const outcome = String(body.outcome ?? '').toUpperCase();
-    const symbol = String(body.symbol ?? '').trim().toUpperCase();
-    if ((outcome !== 'PROFIT' && outcome !== 'LOSS' && outcome !== 'TIE') || !ALLOWED_SYMBOLS.has(symbol)) {
-      res.status(400).json({ error: 'Invalid OTC learning payload.' });
-      return;
+    try {
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const outcome = String(body.outcome ?? '').toUpperCase();
+      const symbol = String(body.symbol ?? '').trim().toUpperCase();
+      if ((outcome !== 'PROFIT' && outcome !== 'LOSS' && outcome !== 'TIE') || !ALLOWED_SYMBOLS.has(symbol)) {
+        res.status(400).json({ error: 'Invalid OTC learning payload.' });
+        return;
+      }
+      const result = recordSharedOtcOutcome({
+        outcome: outcome as 'PROFIT' | 'LOSS' | 'TIE',
+        tradeId: typeof body.tradeId === 'string' ? body.tradeId : undefined,
+        symbol,
+        asset: typeof body.asset === 'string' ? body.asset : undefined,
+        patternName: typeof body.patternName === 'string' ? body.patternName : undefined,
+        direction: body.direction === 'DOWN' ? 'DOWN' : body.direction === 'UP' ? 'UP' : undefined,
+        entryPrice: typeof body.entryPrice === 'number' ? body.entryPrice : undefined,
+        exitPrice: typeof body.exitPrice === 'number' ? body.exitPrice : undefined,
+        reasonCode: typeof body.reasonCode === 'string' ? body.reasonCode : undefined,
+        lessonEn: typeof body.lessonEn === 'string' ? body.lessonEn : undefined,
+        lessonUr: typeof body.lessonUr === 'string' ? body.lessonUr : undefined,
+        recordedAt: typeof body.recordedAt === 'number' ? body.recordedAt : undefined,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to record OTC outcome.' });
     }
-    const result = recordSharedOtcOutcome({
-      outcome: outcome as 'PROFIT' | 'LOSS' | 'TIE',
-      tradeId: typeof body.tradeId === 'string' ? body.tradeId : undefined,
-      symbol,
-      asset: typeof body.asset === 'string' ? body.asset : undefined,
-      patternName: typeof body.patternName === 'string' ? body.patternName : undefined,
-      direction: body.direction === 'DOWN' ? 'DOWN' : body.direction === 'UP' ? 'UP' : undefined,
-      entryPrice: typeof body.entryPrice === 'number' ? body.entryPrice : undefined,
-      exitPrice: typeof body.exitPrice === 'number' ? body.exitPrice : undefined,
-      reasonCode: typeof body.reasonCode === 'string' ? body.reasonCode : undefined,
-      lessonEn: typeof body.lessonEn === 'string' ? body.lessonEn : undefined,
-      lessonUr: typeof body.lessonUr === 'string' ? body.lessonUr : undefined,
-      recordedAt: typeof body.recordedAt === 'number' ? body.recordedAt : undefined,
-    });
-    res.json({ ok: true, ...result });
   });
 
-  app.get('/api/market/sync', async (req, res) => {
+  app.get('/api/market/sync', safeAsync(async (req, res) => {
     const rawSymbol = String(req.query.symbol ?? 'EURUSD_OTC').toUpperCase();
     const rawTf = String(req.query.timeframe ?? '1m').toLowerCase();
     const rawExpiry = Number(req.query.expiry ?? 60);
@@ -187,9 +218,9 @@ async function startServer() {
       return;
     }
     res.json({ ...snapshot, council150, regionCode });
-  });
+  }));
 
-  app.get('/api/market/candles', async (req, res) => {
+  app.get('/api/market/candles', safeAsync(async (req, res) => {
     const rawSymbol = String(req.query.symbol ?? 'EURUSDT').toUpperCase();
     const rawInterval = String(req.query.interval ?? '1m').toLowerCase();
     const rawLimit = Number(req.query.limit ?? 220);
@@ -214,9 +245,9 @@ async function startServer() {
       source: data.source,
       candles: data.candles,
     });
-  });
+  }));
 
-  app.get('/api/market/tick', async (req, res) => {
+  app.get('/api/market/tick', safeAsync(async (req, res) => {
     const rawSymbol = String(req.query.symbol ?? 'EURUSDT').toUpperCase();
     if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
       res.status(400).json({ error: 'Unsupported market symbol.' });
@@ -224,7 +255,7 @@ async function startServer() {
     }
     const tick = await fetchLiveZeroLagQuote(rawSymbol);
     res.json(tick);
-  });
+  }));
 
   app.get('/api/market/exness-bridge', (req, res) => {
     const rawSymbol = req.query.symbol ? String(req.query.symbol).toUpperCase() : undefined;
@@ -282,12 +313,48 @@ async function startServer() {
     let inFlight = false;
     let lastClosedSentAt = 0;
     let lastExnessPushAt = 0;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let unsubscribeExness: (() => void) | null = null;
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (unsubscribeExness) {
+        unsubscribeExness();
+        unsubscribeExness = null;
+      }
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      try {
+        if (!res.writableEnded && !res.destroyed) {
+          res.end();
+        }
+      } catch {
+        // client socket already dropped
+      }
+    };
+
+    const safeWrite = (payload: string): boolean => {
+      if (closed || res.writableEnded || res.destroyed) {
+        cleanup();
+        return false;
+      }
+      try {
+        res.write(payload);
+        return true;
+      } catch {
+        cleanup();
+        return false;
+      }
+    };
 
     // Immediate zero-polling push when Exness MT5 tick arrives
-    const unsubscribeExness = subscribeExnessTicks(rawSymbol, (tick) => {
+    unsubscribeExness = subscribeExnessTicks(rawSymbol, (tick) => {
       if (closed) return;
       lastExnessPushAt = Date.now();
-      res.write(
+      safeWrite(
         `data: ${JSON.stringify({
           symbol: rawSymbol,
           price: tick.mid,
@@ -324,7 +391,7 @@ async function startServer() {
           if (now - lastClosedSentAt < 1800) return;
           lastClosedSentAt = now;
         }
-        res.write(`data: ${JSON.stringify(quote)}\n\n`);
+        safeWrite(`data: ${JSON.stringify(quote)}\n\n`);
       } catch {
         // ignore transient upstream hiccup
       } finally {
@@ -333,19 +400,16 @@ async function startServer() {
     };
 
     void pushTick();
-    const timer = setInterval(() => {
+    timer = setInterval(() => {
       void pushTick();
-    }, 75);
+    }, 150);
 
-    req.on('close', () => {
-      closed = true;
-      unsubscribeExness();
-      clearInterval(timer);
-      res.end();
-    });
+    req.on('close', cleanup);
+    req.on('error', cleanup);
+    res.on('error', cleanup);
   });
 
-  app.get('/api/market/otc-radar', async (req, res) => {
+  app.get('/api/market/otc-radar', safeAsync(async (req, res) => {
     const rawTf = String(req.query.timeframe ?? '1m').toLowerCase();
     const tf: Timeframe = ALLOWED_INTERVALS.has(rawTf) ? (rawTf as Timeframe) : '1m';
     const rawExpiry = Number(req.query.expiry ?? 60);
@@ -377,9 +441,9 @@ async function startServer() {
       return;
     }
     res.json({ ...snapshot, regionCode });
-  });
+  }));
 
-  app.get('/api/market/mtf', async (req, res) => {
+  app.get('/api/market/mtf', safeAsync(async (req, res) => {
     const rawSymbol = String(req.query.symbol ?? 'EURUSDT').toUpperCase();
     if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
       res.status(400).json({ error: 'Unsupported market symbol.' });
@@ -387,9 +451,9 @@ async function startServer() {
     }
     const bundle = await fetchServerMultiTimeframeBundle(rawSymbol);
     res.json({ symbol: rawSymbol, bundle });
-  });
+  }));
 
-  app.get('/api/market/intelligence', async (req, res) => {
+  app.get('/api/market/intelligence', safeAsync(async (req, res) => {
     const rawSymbol = String(req.query.symbol ?? 'EURUSDT').toUpperCase();
     if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
       res.status(400).json({ error: 'Unsupported market symbol.' });
@@ -397,7 +461,7 @@ async function startServer() {
     }
     const report = await fetchLiveMarketIntelligence(rawSymbol);
     res.json(report);
-  });
+  }));
 
   app.post('/api/news/analyze-trade', async (req, res) => {
     try {
@@ -432,7 +496,7 @@ async function startServer() {
   const maleTtsModels = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'] as const;
   const maleTtsCooldownUntil = new Map<string, number>();
 
-  app.post('/api/voice', async (req, res) => {
+  app.post('/api/voice', safeAsync(async (req, res) => {
     const rawText =
       req.body && typeof req.body === 'object' && typeof (req.body as { text?: unknown }).text === 'string'
         ? (req.body as { text: string }).text.trim()
@@ -504,14 +568,14 @@ async function startServer() {
       }
     }
     res.json({ available: false });
-  });
+  }));
 
-  app.post('/api/analyze', async (req, res) => {
+  app.post('/api/analyze', safeAsync(async (req, res) => {
     const result = await analyzeChartWithGemini(
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {}
     );
     res.status(result.status).json(result.payload);
-  });
+  }));
 
   // Always return clean JSON for /api errors (e.g. 413 Payload Too Large or malformed JSON)
   app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -632,4 +696,7 @@ export class ErrorOverlay extends HTMLElement {}
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('[AB Bot] Fatal startup error:', err);
+  process.exitCode = 1;
+});
