@@ -4,9 +4,15 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import {
+  APP_UPDATE_NOTE_EN,
+  APP_UPDATE_NOTE_UR,
+  APP_UPDATE_SCOPE,
+  APP_VERSION,
+} from './src/utils/appVersion.ts';
 
 export default defineConfig(() => {
-  const appVersion = 'v0.5.1';
+  const appVersion = APP_VERSION;
   const commitSha = (process.env.VERCEL_GIT_COMMIT_SHA || '').trim().slice(0, 7);
   const builtAt = new Date().toISOString();
   const buildId = commitSha ? `${appVersion}-${commitSha}-${builtAt}` : `${appVersion}-${builtAt}`;
@@ -61,7 +67,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          cacheId: 'ab-bot-v051',
+          cacheId: `ab-bot-${appVersion.replace(/[^a-z0-9]/gi, '')}`,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           skipWaiting: true,
           clientsClaim: true,
@@ -129,7 +135,17 @@ export default defineConfig(() => {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
             res.setHeader('Pragma', 'no-cache');
             res.setHeader('Expires', '0');
-            res.end(JSON.stringify({ version: appVersion, buildId, builtAt, commit: commitSha || undefined }));
+            res.end(
+              JSON.stringify({
+                version: appVersion,
+                updateScope: APP_UPDATE_SCOPE,
+                noteEn: APP_UPDATE_NOTE_EN,
+                noteUr: APP_UPDATE_NOTE_UR,
+                buildId,
+                builtAt,
+                commit: commitSha || undefined,
+              })
+            );
           });
         },
         closeBundle(error?: Error): void {
@@ -138,7 +154,19 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir)) {
             fs.writeFileSync(
               path.join(distDir, 'version.json'),
-              JSON.stringify({ version: appVersion, buildId, builtAt, commit: commitSha || undefined }, null, 2),
+              JSON.stringify(
+                {
+                  version: appVersion,
+                  updateScope: APP_UPDATE_SCOPE,
+                  noteEn: APP_UPDATE_NOTE_EN,
+                  noteUr: APP_UPDATE_NOTE_UR,
+                  buildId,
+                  builtAt,
+                  commit: commitSha || undefined,
+                },
+                null,
+                2
+              ),
               'utf8'
             );
           }

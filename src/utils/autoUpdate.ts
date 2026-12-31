@@ -1,8 +1,14 @@
+import type { UpdateScope } from './appVersion.ts';
+
 export type AutoUpdateStatus = 'idle' | 'available' | 'updating';
 
 export interface AutoUpdateState {
   status: AutoUpdateStatus;
   remoteBuildId: string | null;
+  remoteVersion?: string;
+  updateScope?: UpdateScope;
+  noteEn?: string;
+  noteUr?: string;
 }
 
 export interface AutoUpdateDecisionInput {
@@ -25,6 +31,10 @@ export interface VersionCheckGateInput {
 export interface VersionPayload {
   buildId: string;
   builtAt?: string;
+  version?: string;
+  updateScope?: UpdateScope;
+  noteEn?: string;
+  noteUr?: string;
 }
 
 export const AUTO_UPDATE_RELOAD_GUARD_KEY = 'ab_bot_last_reloaded_build';
@@ -120,14 +130,38 @@ export function parseVersionPayload(rawText: string): VersionPayload | null {
   const trimmed = rawText.trim();
   if (!trimmed.startsWith('{')) return null;
   try {
-    const parsed = JSON.parse(trimmed) as { buildId?: unknown; builtAt?: unknown };
+    const parsed = JSON.parse(trimmed) as {
+      buildId?: unknown;
+      builtAt?: unknown;
+      version?: unknown;
+      updateScope?: unknown;
+      noteEn?: unknown;
+      noteUr?: unknown;
+    };
     if (typeof parsed?.buildId !== 'string' || !parsed.buildId.trim()) {
       return null;
     }
-    return {
+    const result: VersionPayload = {
       buildId: parsed.buildId.trim(),
       builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : undefined,
     };
+    if (typeof parsed.version === 'string' && parsed.version.trim()) {
+      result.version = parsed.version.trim();
+    }
+    if (
+      parsed.updateScope === 'OTC' ||
+      parsed.updateScope === 'FOREX' ||
+      parsed.updateScope === 'BOTH'
+    ) {
+      result.updateScope = parsed.updateScope;
+    }
+    if (typeof parsed.noteEn === 'string' && parsed.noteEn.trim()) {
+      result.noteEn = parsed.noteEn.trim();
+    }
+    if (typeof parsed.noteUr === 'string' && parsed.noteUr.trim()) {
+      result.noteUr = parsed.noteUr.trim();
+    }
+    return result;
   } catch {
     return null;
   }
@@ -452,9 +486,24 @@ export async function checkForAppUpdate(options?: {
     });
 
     if (action === 'auto_reload') {
+      emit({
+        status: 'updating',
+        remoteBuildId: payload.buildId,
+        remoteVersion: payload.version,
+        updateScope: payload.updateScope,
+        noteEn: payload.noteEn,
+        noteUr: payload.noteUr,
+      });
       scheduleAutoReload(payload.buildId, 700);
     } else if (action === 'notify_defer') {
-      emit({ status: 'available', remoteBuildId: payload.buildId });
+      emit({
+        status: 'available',
+        remoteBuildId: payload.buildId,
+        remoteVersion: payload.version,
+        updateScope: payload.updateScope,
+        noteEn: payload.noteEn,
+        noteUr: payload.noteUr,
+      });
     }
   } catch {
     // offline, abort timeout, or transient network hiccup — retry on next wake/focus/interval

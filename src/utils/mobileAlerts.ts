@@ -187,3 +187,44 @@ export function buildPickupAlertCopy(params: {
     speechText: `${name.en} ${dirEn} trade arrived. Pick it up now!`,
   };
 }
+
+export function buildPreEntryAlertCopy(params: {
+  assetName: string;
+  direction: 'UP' | 'DOWN';
+  confidence: number;
+  secondsAway?: number;
+  marketMode?: 'otc' | 'forex';
+  lang: Language;
+  vipTier?: VipPriorityTier;
+}): PickupAlertCopy {
+  const {
+    assetName,
+    direction,
+    confidence,
+    secondsAway = 2,
+    marketMode = 'otc',
+    lang,
+    vipTier = null,
+  } = params;
+  const dirEn = direction === 'UP' ? 'UP (BUY)' : 'DOWN (SELL)';
+  const dirUr = direction === 'UP' ? 'اپ (UP / BUY)' : 'ڈاؤن (DOWN / SELL)';
+  const modeEn = marketMode === 'forex' ? 'FOREX' : 'OTC';
+  const modeUr = marketMode === 'forex' ? 'فوریکس' : 'OTC';
+  const name = getFriendlyPickupName(assetName, vipTier);
+  const conf = Math.max(0, Math.min(100, Math.round(confidence)));
+  const sec = Math.max(1, Math.min(5, Math.round(secondsAway)));
+
+  if (lang === 'ur') {
+    return {
+      title: `${vipTier ? 'VIP ' : ''}${sec}s میں ${modeUr} ٹریڈ: ${name.ur}`,
+      body: `${name.ur} پر ${dirUr} ٹریڈ ${sec} سیکنڈ میں لگنے والی ہے (${conf}%) — ایپ کھولیں!`,
+      speechText: `تیار رہیں! ${name.ur} کی ${dirUr} ٹریڈ ${sec} سیکنڈ میں لگنے والی ہے۔`,
+    };
+  }
+  return {
+    title: `${vipTier ? 'VIP ' : ''}${modeEn} Trade in ~${sec}s: ${name.en}`,
+    body: `${name.en} ${dirEn} is locking in ~${sec}s (${conf}%) — open AB Bot now!`,
+    speechText: `Get ready! ${name.en} ${dirEn} trade in ${sec} seconds.`,
+  };
+}
+

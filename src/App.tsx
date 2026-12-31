@@ -154,6 +154,7 @@ import {
 } from './utils/regionFilter';
 import {
   buildPickupAlertCopy,
+  buildPreEntryAlertCopy,
   getNotificationPermissionState,
   releaseScreenWakeLock,
   requestLockScreenNotificationPermission,
@@ -161,6 +162,7 @@ import {
   sendLockScreenTradeNotification,
   type NotificationPermissionState,
 } from './utils/mobileAlerts';
+import { APP_VERSION } from './utils/appVersion';
 import { getMarketSessionStatus } from './utils/marketHours';
 import { getGlobalMarketSession } from './utils/marketSessions';
 import {
@@ -662,6 +664,8 @@ export default function App() {
   useEffect(() => {
     radarItemsRef.current = radarItems;
   }, [radarItems]);
+  const lastPreEntryNotifMapRef = useRef<Map<string, number>>(new Map());
+  const lastRadarNotifMapRef = useRef<Map<string, number>>(new Map());
   const syncReqSeqRef = useRef<number>(0);
   const syncBackoffUntilRef = useRef<number>(0);
   const tradeCycleRef = useRef<TradeCycleState>(tradeCycle);
@@ -1226,6 +1230,41 @@ export default function App() {
       setWakeLockActive(false);
     }
   }, [lang]);
+
+  // Notify installed/backgrounded users automatically when another OTC or Forex pair confirms
+  useEffect(() => {
+    if (!autoScan || notifPermission !== 'granted') return;
+    const confirmedOther = effectiveRadarItems.find(
+      (item) =>
+        !item.isClosed &&
+        (!item.marketStatus || item.marketStatus.isOpen) &&
+        item.symbol !== selectedSymbol &&
+        item.confirmed &&
+        (item.direction === 'UP' || item.direction === 'DOWN')
+    );
+    if (!confirmedOther || (confirmedOther.direction !== 'UP' && confirmedOther.direction !== 'DOWN')) return;
+    const now = Date.now();
+    const dedupeKey = `${confirmedOther.symbol}:${confirmedOther.direction}`;
+    const lastSentAt = lastRadarNotifMapRef.current.get(dedupeKey) ?? 0;
+    if (now - lastSentAt < 45_000) return;
+    lastRadarNotifMapRef.current.set(dedupeKey, now);
+    const isOtcPair = isOtcSymbol(confirmedOther.symbol);
+    const preCopy = buildPreEntryAlertCopy({
+      assetName: confirmedOther.displayName,
+      direction: confirmedOther.direction,
+      confidence: confirmedOther.confidence,
+      secondsAway: 1,
+      marketMode: isOtcPair ? 'otc' : 'forex',
+      lang,
+      vipTier: getVipPriorityTier(confirmedOther.symbol),
+    });
+    void sendLockScreenTradeNotification({
+      title: preCopy.title,
+      body: preCopy.body,
+      tag: `ab-bot-radar-${confirmedOther.symbol}-${confirmedOther.direction}`,
+      urgent: true,
+    });
+  }, [autoScan, notifPermission, effectiveRadarItems, selectedSymbol, lang]);
 
   // Keep Screen Wake Lock alive while scanning & alerts are granted so mobile doesn't sleep mid-session
   useEffect(() => {
@@ -2166,7 +2205,7 @@ export default function App() {
             lastReadyAtRef.current !== nextCycle.pending.startedAt
           ) {
             lastReadyAtRef.current = nextCycle.pending.startedAt;
-            // Subtle chime only during 2s verification — voice fires ONCE when trade is truly LOCKED
+            // Subtle chime + 1-2s pre-entry lock-screen notification (deduplicated per pair/direction)
             playGetReadyHornAlert(
               nextCycle.pending.direction,
               asset.displayName,
@@ -2175,6 +2214,30 @@ export default function App() {
               false,
               voiceMarketMode
             );
+            const preKey = `${asset.symbol}:${nextCycle.pending.direction}`;
+            const nowNotif = Date.now();
+            if (nowNotif - (lastPreEntryNotifMapRef.current.get(preKey) ?? 0) >= 12_000) {
+              lastPreEntryNotifMapRef.current.set(preKey, nowNotif);
+              const secsAway = Math.max(
+                1,
+                Math.min(3, Math.ceil((nextCycle.pending.verifyUntil - serverSyncedNow) / 1000))
+              );
+              const preCopy = buildPreEntryAlertCopy({
+                assetName: asset.displayName,
+                direction: nextCycle.pending.direction,
+                confidence: nextCycle.pending.confidence,
+                secondsAway: secsAway,
+                marketMode: isOtcSymbol(asset.symbol) ? 'otc' : 'forex',
+                lang,
+                vipTier: getVipPriorityTier(asset.symbol),
+              });
+              void sendLockScreenTradeNotification({
+                title: preCopy.title,
+                body: preCopy.body,
+                tag: `ab-bot-pre-${asset.symbol}-${nextCycle.pending.direction}`,
+                urgent: true,
+              });
+            }
           }
 
           if (
@@ -3323,13 +3386,15 @@ export default function App() {
     };
   }, [selectedSymbol, autoScan, isStrictOtcActive]);
 
-  // Continuous Background OTC-First Radar (fallback when /api/market/sync is offline)
+  // Continuous Background OTC & Forex Radar (never stops scanning across views or hidden tabs)
   const isWaitingForSetup = tradeCycle.phase === 'WAITING' && !activeTrade;
   useEffect(() => {
-    if (!autoScan || activeView === 'journal') return;
+    if (!autoScan) return;
     let cancelled = false;
     const runRadar = async () => {
-      if (Date.now() - lastSyncOkAtRef.current < 22_000) return;
+      const hasFreshRadar = radarItemsRef.current.length > 0;
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      if (hasFreshRadar && !isHidden && Date.now() - lastSyncOkAtRef.current < 16_000) return;
       if (Date.now() < syncBackoffUntilRef.current) return;
       try {
         const resp = await fetch(
@@ -4151,7 +4216,7 @@ export default function App() {
       lastReadyAtRef.current !== result.enteredGetReady.startedAt
     ) {
       lastReadyAtRef.current = result.enteredGetReady.startedAt;
-      // Subtle chime only during 2s verification — voice fires ONCE when trade is truly LOCKED
+      // Subtle chime + 1-2s pre-entry lock-screen notification (deduplicated per pair/direction)
       playGetReadyHornAlert(
         result.enteredGetReady.direction,
         asset.displayName,
@@ -4160,6 +4225,30 @@ export default function App() {
         false,
         voiceMarketMode
       );
+      const preKey = `${asset.symbol}:${result.enteredGetReady.direction}`;
+      const nowNotif = Date.now();
+      if (nowNotif - (lastPreEntryNotifMapRef.current.get(preKey) ?? 0) >= 12_000) {
+        lastPreEntryNotifMapRef.current.set(preKey, nowNotif);
+        const secsAway = Math.max(
+          1,
+          Math.min(3, Math.ceil((result.enteredGetReady.verifyUntil - nowMs) / 1000))
+        );
+        const preCopy = buildPreEntryAlertCopy({
+          assetName: asset.displayName,
+          direction: result.enteredGetReady.direction,
+          confidence: result.enteredGetReady.confidence,
+          secondsAway: secsAway,
+          marketMode: isOtcSymbol(asset.symbol) ? 'otc' : 'forex',
+          lang,
+          vipTier: getVipPriorityTier(asset.symbol),
+        });
+        void sendLockScreenTradeNotification({
+          title: preCopy.title,
+          body: preCopy.body,
+          tag: `ab-bot-pre-${asset.symbol}-${result.enteredGetReady.direction}`,
+          urgent: true,
+        });
+      }
     }
 
     if (
@@ -5330,7 +5419,7 @@ export default function App() {
                   {t(lang, 'brandName')}
                 </span>
                 <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[8.5px] font-mono font-extrabold leading-none">
-                  v0.5.7
+                  {APP_VERSION}
                 </span>
               </div>
               <div className="text-[9.5px] text-emerald-300/80 leading-none mt-0.5 font-mono truncate">
@@ -5414,7 +5503,7 @@ export default function App() {
             <span className="ab-hacker-dp w-8 h-8 shrink-0 inline-block lg:hidden">
               <img
                 src={abHackerDp}
-                alt="AB Bot v0.5.7"
+                alt={`AB Bot ${APP_VERSION}`}
                 className="w-full h-full object-cover"
               />
             </span>
@@ -5435,7 +5524,7 @@ export default function App() {
               AB Bot by Abubakar
             </span>
             <span className="hidden sm:inline ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[10px] font-mono font-extrabold whitespace-nowrap shrink-0">
-              v0.5.7
+              {APP_VERSION}
             </span>
             <span className="text-slate-600 hidden md:inline" aria-hidden="true">
               /
@@ -5499,7 +5588,7 @@ export default function App() {
         </header>
 
         <OfflineIndicator lang={lang} />
-        <AppUpdateBanner lang={lang} />
+        <AppUpdateBanner lang={lang} licensedScope={licensedScope} />
 
         {/* Main Workspace: Fluid wide layout maximizing center chart across laptops & desktop monitors */}
         <main className="flex-1 min-w-0 px-2 sm:px-3.5 lg:px-4 py-2 sm:py-3 pb-[66px] lg:pb-8 max-w-[1720px] w-full mx-auto space-y-2 sm:space-y-3 overflow-x-clip">
@@ -5535,6 +5624,7 @@ export default function App() {
               onLaunchFloatBar={() => handleLaunchFloatBar(false)}
               recommendedPair={recommendedRadarItem}
               otherPairAlerts={otherPairAlerts}
+              radarItems={effectiveRadarItems}
               onSelectRecommendedPair={handleOpenConfirmedAlert}
               otcOnlyMode={otcOnlyMode}
               onToggleOtcOnly={handleToggleOtcOnly}

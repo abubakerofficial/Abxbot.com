@@ -68,6 +68,7 @@ import { getVipPriorityTier, type PairRadarItem } from '../utils/pairRadar';
 import type { NotificationPermissionState } from '../utils/mobileAlerts';
 import type { ReversalAlertResult } from '../utils/reversalGuard';
 import { rankAndQueueIncomingSignals } from '../utils/signalQueue';
+import { APP_VERSION } from '../utils/appVersion';
 
 const EXPIRY_HORIZONS = [
   { label: '5s', seconds: 5 },
@@ -151,6 +152,7 @@ interface TopBotBarProps {
   onLaunchFloatBar: () => void;
   recommendedPair?: PairRadarItem | null;
   otherPairAlerts?: PairRadarItem[];
+  radarItems?: PairRadarItem[];
   onSelectRecommendedPair?: (symbol: string) => void;
   otcOnlyMode: boolean;
   onToggleOtcOnly: () => void;
@@ -209,6 +211,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   onLaunchFloatBar,
   recommendedPair,
   otherPairAlerts,
+  radarItems,
   onSelectRecommendedPair,
   otcOnlyMode,
   onToggleOtcOnly,
@@ -1084,7 +1087,13 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                         : 'bg-[#ff3b5c] text-white'
                     }`}
                   >
-                    {lang === 'ur' ? 'کنفرم — ابھی سٹارٹ!' : 'CONFIRMED · STARTING NOW'}
+                    {cyclePhase === 'GET_READY' && isLocalStart
+                      ? lang === 'ur'
+                        ? `کنفرمیشن جاری · ~${cycleRemainingSec}s`
+                        : `VERIFYING · ~${cycleRemainingSec}s`
+                      : lang === 'ur'
+                        ? 'کنفرم — ابھی ٹریڈ!'
+                        : 'CONFIRMED · READY NOW'}
                   </span>
                   <span className="px-1 py-0.5 rounded-[3px] text-[9px] font-mono font-bold bg-black/40 border border-white/20 text-white/90">
                     {modeTag}
@@ -1103,13 +1112,13 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   {isLocalStart
                     ? cyclePhase === 'GET_READY'
                       ? lang === 'ur'
-                        ? `${pairLabel} · ${isUpDir ? 'UP (خریدیں)' : 'DOWN (بیچیں)'} کنفرم ٹریڈ آدھے سیکنڈ میں سٹارٹ ہو رہی ہے (${confVal}%)`
-                        : `${pairLabel} · ${isUpDir ? 'UP / BUY' : 'DOWN / SELL'} CONFIRMED — STARTING IN ~${cycleRemainingSec}s (${confVal}%)`
+                        ? `${pairLabel} · ${isUpDir ? 'UP (خریدیں)' : 'DOWN (بیچیں)'} ٹریڈ ~${cycleRemainingSec}s میں لاک ہونے والی ہے (${confVal}%)`
+                        : `${pairLabel} · ${isUpDir ? 'UP / BUY' : 'DOWN / SELL'} LOCKING IN ~${cycleRemainingSec}s (${confVal}%)`
                       : lang === 'ur'
                         ? `${pairLabel} · ابھی ${isUpDir ? 'UP (خریدیں)' : 'DOWN (بیچیں)'} ٹریڈ لگائیں! (${confVal}%) · ${cycleRemainingSec}s باقی`
                         : `${pairLabel} · TAKE ${isUpDir ? 'UP / BUY' : 'DOWN / SELL'} NOW! (${confVal}%) · ${cycleRemainingSec}s left`
                     : lang === 'ur'
-                      ? `${pairLabel} · ${isUpDir ? 'UP (خریدیں)' : 'DOWN (بیچیں)'} کنفرم ٹریڈ تیار ہے (${confVal}%) — انتظار میں نہیں!`
+                      ? `${pairLabel} · ${isUpDir ? 'UP (خریدیں)' : 'DOWN (بیچیں)'} کنفرم ٹریڈ تیار ہے (${confVal}%)`
                       : `${pairLabel} · ${isUpDir ? 'UP / BUY' : 'DOWN / SELL'} CONFIRMED — READY NOW (${confVal}%)`}
                 </div>
               </div>
@@ -1257,12 +1266,12 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
                   />
                 </span>
                 <span className="sm:hidden inline-flex items-center gap-1">
-                  <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[9px] font-extrabold">v0.5.7</span>
+                  <span className="ab-v05-badge px-1 py-[1px] rounded-[3px] text-[9px] font-extrabold">{APP_VERSION}</span>
                   <span>{assetName} · {forexOnlyMode ? timeframe.toUpperCase() : expiryLabel.toUpperCase()}</span>
                 </span>
                 <span className="hidden sm:inline-flex items-center gap-1.5">
                   <span className="font-bold text-slate-100">AB Bot</span>
-                  <span className="ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[9.5px] font-extrabold">v0.5.7</span>
+                  <span className="ab-v05-badge px-1.5 py-[1px] rounded-[3px] text-[9.5px] font-extrabold">{APP_VERSION}</span>
                   <span>· {assetName} ·{' '}
                   {effectiveHeroActive
                     ? forexOnlyMode
@@ -2191,6 +2200,80 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
           <span>{scanError}</span>
         </div>
       )}
+
+      {/* Always-Visible Top Live AI Pair Signals Strip (shows OTC/Forex signals right at the top on mobile — no scrolling!) */}
+      {radarItems && radarItems.length > 0 && onSelectRecommendedPair && (() => {
+        const rankedTop = [...radarItems]
+          .filter((item) => !item.isClosed && (!item.marketStatus || item.marketStatus.isOpen))
+          .sort((a, b) => {
+            const score = (p: PairRadarItem) =>
+              p.confirmed && p.direction !== 'SKIP'
+                ? 300 + p.confidence
+                : p.upcomingStatus === 'INCOMING'
+                  ? 150 + p.confidence
+                  : p.confidence;
+            return score(b) - score(a);
+          })
+          .slice(0, 10);
+        if (rankedTop.length === 0) return null;
+        return (
+          <div
+            data-testid="top-live-pair-strip"
+            aria-label="Top live AI pair signals"
+            className="px-2 sm:px-4 py-1.5 border-t border-slate-800/80 bg-[#070d16]/90 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+          >
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/40 text-[9px] sm:text-[10px] font-mono font-bold text-cyan-200 whitespace-nowrap shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              {forexOnlyMode ? 'AI FOREX' : otcOnlyMode ? 'AI OTC' : 'AI LIVE'}
+            </span>
+            {rankedTop.map((item) => {
+              const isSelected = item.symbol === symbol;
+              const isConfirmedUp = item.confirmed && item.direction === 'UP';
+              const isConfirmedDown = item.confirmed && item.direction === 'DOWN';
+              const isSoon = !item.confirmed && item.upcomingStatus === 'INCOMING';
+              return (
+                <button
+                  key={item.symbol}
+                  type="button"
+                  onClick={() => onSelectRecommendedPair(item.symbol)}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[9.5px] sm:text-[10.5px] font-mono font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    isConfirmedUp
+                      ? 'bg-emerald-950/60 border-emerald-500/60 text-emerald-200 hover:bg-emerald-900/70'
+                      : isConfirmedDown
+                        ? 'bg-rose-950/60 border-rose-500/60 text-rose-200 hover:bg-rose-900/70'
+                        : isSoon
+                          ? 'bg-sky-950/50 border-sky-500/50 text-sky-200 hover:bg-sky-900/60'
+                          : isSelected
+                            ? 'bg-blue-600/20 border-blue-500/60 text-slate-100'
+                            : 'bg-[#0f172a] border-slate-800 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <span>{item.displayName}</span>
+                  <span
+                    className={
+                      isConfirmedUp
+                        ? 'text-emerald-400'
+                        : isConfirmedDown
+                          ? 'text-rose-400'
+                          : isSoon
+                            ? 'text-sky-300'
+                            : 'text-slate-400'
+                    }
+                  >
+                    {isConfirmedUp
+                      ? `▲ ${item.confidence}%`
+                      : isConfirmedDown
+                        ? `▼ ${item.confidence}%`
+                        : isSoon
+                          ? `SOON ${item.checksPassed}/${item.totalChecks}`
+                          : 'WAIT'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {isMarketClosed && (() => {
         const openNow = (otherPairAlerts ?? [])

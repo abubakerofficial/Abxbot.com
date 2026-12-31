@@ -8,6 +8,12 @@ import { ALLOWED_SYMBOLS, getAssetBySymbol } from './src/data/assets.ts';
 import type { Timeframe } from './src/types/trading.ts';
 import { analyzeChartWithGemini } from './src/utils/aiBrain.ts';
 import {
+  APP_UPDATE_NOTE_EN,
+  APP_UPDATE_NOTE_UR,
+  APP_UPDATE_SCOPE,
+  APP_VERSION,
+} from './src/utils/appVersion.ts';
+import {
   getExnessBridgeTelemetry,
   ingestExnessCandles,
   ingestExnessTick,
@@ -62,18 +68,29 @@ async function startServer() {
   app.use(express.json({ limit: '15mb' }));
   startBackgroundOtcRadarWorker();
 
-  const SERVER_APP_VERSION = 'v0.5.7';
-  const SERVER_BOOT_BUILD_ID = `v057-${new Date().toISOString()}`;
+  const SERVER_APP_VERSION = APP_VERSION;
+  const SERVER_BOOT_BUILD_ID = `${APP_VERSION.replace(/[^a-z0-9]/gi, '')}-${new Date().toISOString()}`;
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', app: 'AB Bot by Abubakar', version: SERVER_APP_VERSION });
+    res.json({
+      status: 'ok',
+      app: 'AB Bot by Abubakar',
+      version: SERVER_APP_VERSION,
+      updateScope: APP_UPDATE_SCOPE,
+    });
   });
 
   app.get('/api/version', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
-    res.json({ version: SERVER_APP_VERSION, buildId: SERVER_BOOT_BUILD_ID });
+    res.json({
+      version: SERVER_APP_VERSION,
+      updateScope: APP_UPDATE_SCOPE,
+      noteEn: APP_UPDATE_NOTE_EN,
+      noteUr: APP_UPDATE_NOTE_UR,
+      buildId: SERVER_BOOT_BUILD_ID,
+    });
   });
 
   app.get('/api/geo', async (req, res) => {
