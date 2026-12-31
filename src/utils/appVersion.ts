@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.10';
+export const APP_VERSION = 'v0.5.11';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Fixed GET_READY notification loop so confirmed trades lock properly, honest radar signal alerts, and clear Ref Feed -> Live Quotex Scan workflow.';
+  'Added JPY/cross whipsaw & wick-chop shield (EUR/JPY, GBP/JPY, AUD/CHF, CAD/CHF), fast 1m/2m reversal guard, and post-loss ping-pong cooldown.';
 export const APP_UPDATE_NOTE_UR =
-  'نوٹیفکیشن آنے کے بعد ٹریڈ لاک نہ ہونے والا مسئلہ حل، واضح سگنل الرٹ، اور اصلی لائیو Quotex گراف کے لیے اسکین شارٹ کٹ۔';
+  'EUR/JPY، GBP/JPY، AUD/CHF اور CAD/CHF کے لیے وِک چوپ شیلڈ، فاسٹ 1-2 منٹ ریورسل گارڈ، اور لاس کے بعد فوری الٹی پلٹی روکنے کے لیے کول ڈاؤن۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();

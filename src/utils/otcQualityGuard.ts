@@ -64,10 +64,31 @@ export const TIGHT_CROSS_FX_SYMBOLS = new Set<string>([
   'CADCHF_OTC',
   'CHFCAD',
   'CHFCAD_OTC',
+  'AUDCHF',
+  'AUDCHF_OTC',
+  'GBPAUD',
+  'GBPAUD_OTC',
   'AUDCAD_OTC',
   'NZDCAD_OTC',
   'USDCHF_OTC',
+  'EURJPY',
+  'EURJPY_OTC',
+  'GBPJPY',
+  'GBPJPY_OTC',
+  'CADJPY',
+  'CADJPY_OTC',
+  'AUDJPY',
+  'AUDJPY_OTC',
+  'NZDJPY',
+  'NZDJPY_OTC',
+  'CHFJPY',
+  'CHFJPY_OTC',
 ]);
+
+export function isVolatileJpyCrossSymbol(symbol: string): boolean {
+  const upper = symbol.toUpperCase();
+  return /(EUR|GBP|CAD|AUD|NZD|CHF|USD)JPY/.test(upper);
+}
 
 export function isJpyOtcSymbol(symbol: string): boolean {
   const upper = symbol.toUpperCase();
@@ -169,6 +190,7 @@ export type FeedQualityReasonCode =
   | 'OK'
   | 'SIMULATED_FEED'
   | 'DEAD_FLAT_CANDLES'
+  | 'WHIPSAW_CHOP'
   | 'EXOTIC_LOW_CONVICTION';
 
 export interface FeedQualityAssessment {
@@ -261,6 +283,46 @@ export function assessFeedAndPairQuality(params: {
       reasonEn: `${symbol} candles are stepped/choppy (${uniqueCloses} active closes) — waiting for real movement.`,
       reasonUr: `${symbol} کی کینڈلز ابھی سست یا پھنسی ہوئی ہیں — غلط ٹریڈ روک دی گئی ہے، صاف حرکت کا انتظار کریں۔`,
     };
+  }
+
+  // Whipsaw / Giant-Wick & Alternating Ping-Pong Chop Shield (stops EUR/JPY & GBP/JPY 1m spike traps!)
+  if (recent.length >= 8) {
+    const last8 = recent.slice(-8);
+    let wickDominatedCount = 0;
+    for (let i = 0; i < last8.length; i += 1) {
+      const c = last8[i];
+      const span = c.high - c.low;
+      if (span <= 0) continue;
+      const body = Math.abs(c.close - c.open);
+      const totalWick = span - body;
+      if (totalWick / span >= 0.62) wickDominatedCount += 1;
+    }
+    const last6 = recent.slice(-6);
+    let colorFlips = 0;
+    let prevSign = 0;
+    for (let i = 0; i < last6.length; i += 1) {
+      const diff = last6[i].close - last6[i].open;
+      const sign = diff > 0 ? 1 : diff < 0 ? -1 : 0;
+      if (sign !== 0) {
+        if (prevSign !== 0 && sign !== prevSign) colorFlips += 1;
+        prevSign = sign;
+      }
+    }
+    const isJpyCross = isVolatileJpyCrossSymbol(upper);
+    if (
+      wickDominatedCount >= 5 ||
+      ((isJpyCross || isTightCross) && (wickDominatedCount >= 4 || colorFlips >= 4))
+    ) {
+      return {
+        tradable: false,
+        isExotic,
+        flatRatio,
+        uniqueCloses,
+        reasonCode: 'WHIPSAW_CHOP',
+        reasonEn: `${symbol} is in whipsaw/wick chop (${wickDominatedCount}/8 spike-wick bars, ${colorFlips} flips) — paused to avoid losses.`,
+        reasonUr: `${symbol} ابھی سخت وک اور اوپر نیچے کی چوپ مارکیٹ میں ہے (${wickDominatedCount}/8 وِک بارز) — مسلسل نقصان سے بچنے کے لیے ٹریڈ روک دی گئی ہے۔`,
+      };
+    }
   }
 
   if (

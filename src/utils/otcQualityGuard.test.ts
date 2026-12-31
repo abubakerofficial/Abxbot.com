@@ -11,8 +11,8 @@ function makeCandles(closes: number[], flat = false): Candle[] {
   return closes.map((c, idx) => ({
     time: 1700000000 + idx * 60,
     open: flat ? c : c - 0.02,
-    high: flat ? c : c + 0.05,
-    low: flat ? c : c - 0.05,
+    high: flat ? c : c + 0.01,
+    low: flat ? c : c - 0.03,
     close: c,
     volume: 100,
   }));
@@ -186,4 +186,52 @@ test('CADCHF_OTC is protected as tight cross and detectOtcLastSecondReversal blo
   const flipRes = detectOtcLastSecondReversal(flipBars, 'UP');
   assert.equal(flipRes.blocked, true);
   assert.equal(flipRes.reasonCode, 'LAST_CANDLE_FLIP');
+});
+
+test('assessFeedAndPairQuality blocks EURJPY giant-wick whipsaw and GBPJPY alternating chop', async () => {
+  const { isVolatileJpyCrossSymbol } = await import('./otcQualityGuard.ts');
+  assert.equal(isVolatileJpyCrossSymbol('EURJPY'), true);
+  assert.equal(isVolatileJpyCrossSymbol('GBPJPY_OTC'), true);
+  assert.equal(isVolatileJpyCrossSymbol('EURUSD'), false);
+
+  // Giant-wick bars like the EUR/JPY 1m screenshot (tiny body, huge spikes)
+  const spikeWicks: Candle[] = Array.from({ length: 10 }, (_, i) => ({
+    time: 1700000000 + i * 60,
+    open: 171.68 + i * 0.002,
+    high: 171.75 + i * 0.002,
+    low: 171.62 + i * 0.002,
+    close: 171.69 + i * 0.002,
+    volume: 150,
+  }));
+  const wickChop = assessFeedAndPairQuality({
+    symbol: 'EURJPY',
+    source: 'live',
+    candles: spikeWicks,
+    confidence: 84,
+  });
+  assert.equal(wickChop.tradable, false);
+  assert.equal(wickChop.reasonCode, 'WHIPSAW_CHOP');
+
+  // Alternating green-red-green-red ping-pong chop on GBP/JPY with distinct closes
+  const pingPong: Candle[] = Array.from({ length: 10 }, (_, i) => {
+    const isUp = i % 2 === 0;
+    const base = 195.0 + i * 0.008;
+    const delta = isUp ? 0.04 : -0.04;
+    return {
+      time: 1700000000 + i * 60,
+      open: base,
+      high: Math.max(base, base + delta) + 0.01,
+      low: Math.min(base, base + delta) - 0.01,
+      close: base + delta,
+      volume: 140,
+    };
+  });
+  const flipChop = assessFeedAndPairQuality({
+    symbol: 'GBPJPY',
+    source: 'live',
+    candles: pingPong,
+    confidence: 86,
+  });
+  assert.equal(flipChop.tradable, false);
+  assert.equal(flipChop.reasonCode, 'WHIPSAW_CHOP');
 });

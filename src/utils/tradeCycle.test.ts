@@ -1244,4 +1244,63 @@ test('confirmed setup with raw minor bookBrain.veto locks cleanly instead of loo
   assert.equal(locked.newlyLocked?.direction, 'UP');
 });
 
+test('post-loss cooldown blocks immediate opposite-direction ping-pong re-entry on same pair', () => {
+  const t0 = 1_700_000_000_000;
+  const afterLoss: TradeCycleState = {
+    ...createInitialTradeCycle('GBP/JPY', 60, t0, 'binary'),
+    phase: 'WAITING',
+    waitStartedAt: t0 - 5000,
+    lastOutcome: {
+      id: 'loss-1',
+      asset: 'GBP/JPY',
+      direction: 'UP',
+      entryPrice: 195.10,
+      exitPrice: 195.02,
+      expirySeconds: 60,
+      outcome: 'LOSS',
+      patternName: 'Test',
+      patternNameUr: 'ٹیسٹ',
+      confidence: 76,
+      settledAt: t0 - 15_000,
+      settledCandleTime: 900,
+    },
+  };
+
+  // 15s after a LOSS, flipping to SELL on the same pair MUST stay blocked in WAITING
+  const blockedFlip = advanceTradeCycle({
+    state: afterLoss,
+    asset: 'GBP/JPY',
+    expirySeconds: 60,
+    mode: 'binary',
+    currentPrice: 195.01,
+    latestCandleTime: 960,
+    livePattern: {
+      ...makeConfirmedPattern('DOWN', 60),
+      confidence: 80,
+      checksPassed: 5,
+      totalChecks: 6,
+    },
+    nowMs: t0,
+  });
+  assert.equal(blockedFlip.nextState.phase, 'WAITING');
+
+  // After 65s cooldown expires with strong conviction (>= min + 5), new entry proceeds
+  const allowedAfterCooldown = advanceTradeCycle({
+    state: afterLoss,
+    asset: 'GBP/JPY',
+    expirySeconds: 60,
+    mode: 'binary',
+    currentPrice: 195.01,
+    latestCandleTime: 1020,
+    livePattern: {
+      ...makeConfirmedPattern('DOWN', 60),
+      confidence: 82,
+      checksPassed: 5,
+      totalChecks: 6,
+    },
+    nowMs: t0 + 50_000,
+  });
+  assert.equal(allowedAfterCooldown.nextState.phase, 'GET_READY');
+});
+
 

@@ -730,6 +730,23 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     livePattern.checksPassed >= thresholds.minChecks &&
     livePattern.confidence >= thresholds.minConfidence
   ) {
+    const isSameAssetLoss = Boolean(
+      state.lastOutcome &&
+        state.lastOutcome.asset === asset &&
+        state.lastOutcome.outcome === 'LOSS'
+    );
+    const postLossCooldownMs = Math.max(45_000, Math.min(120_000, expirySeconds * 1000));
+    const inPostLossCooldown = Boolean(
+      isSameAssetLoss &&
+        state.lastOutcome &&
+        nowMs - state.lastOutcome.settledAt < postLossCooldownMs
+    );
+    const postLossExtraConfidenceOk = Boolean(
+      !isSameAssetLoss ||
+        !state.lastOutcome ||
+        nowMs - state.lastOutcome.settledAt >= 180_000 ||
+        livePattern.confidence >= Math.min(92, thresholds.minConfidence + 5)
+    );
     const recentlySettledSameCandle = Boolean(
       state.lastOutcome &&
         state.lastOutcome.asset === asset &&
@@ -740,6 +757,8 @@ export function advanceTradeCycle(input: AdvanceCycleInput): AdvanceCycleResult 
     );
     const waitedEnough =
       !recentlySettledSameCandle &&
+      !inPostLossCooldown &&
+      postLossExtraConfidenceOk &&
       (state.phase === 'PRE_ALERT' ||
         nowMs - state.waitStartedAt >= (expirySeconds <= 30 ? 80 : 120));
     if (waitedEnough) {

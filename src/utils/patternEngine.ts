@@ -1467,20 +1467,21 @@ export function evaluateLivePattern(
         (!isCandidateUp && strategyConsensus.bullVotes >= strategyConsensus.bearVotes + oppVoteMargin))
   );
   const qPack = isOtcMode ? strategyConsensus?.quotexPack : undefined;
-  const otcLastSecondGuard = isOtcMode
+  const applyFastReversalGuard = isOtcMode || (!isSwingHorizon && expirySeconds <= 120);
+  const otcLastSecondGuard = applyFastReversalGuard
     ? detectOtcLastSecondReversal(recentCandles, isCandidateUp ? 'UP' : 'DOWN')
     : null;
   const blockedByOtcAntiTrap = Boolean(
-    isOtcMode &&
-      (otcLastSecondGuard?.blocked ||
-        (qPack &&
-          ((isCandidateUp && qPack.exhaustionTrap === 'BULL_EXHAUSTION') ||
-            (!isCandidateUp && qPack.exhaustionTrap === 'BEAR_EXHAUSTION') ||
-            (isCandidateUp && qPack.dominantBias === 'DOWN') ||
-            (!isCandidateUp && qPack.dominantBias === 'UP') ||
-            (qPack.bodyDominanceOk === false &&
-              !hasVerifiedReversal &&
-              rawEdge < 24))))
+    (applyFastReversalGuard && otcLastSecondGuard?.blocked) ||
+      (isOtcMode &&
+        qPack &&
+        ((isCandidateUp && qPack.exhaustionTrap === 'BULL_EXHAUSTION') ||
+          (!isCandidateUp && qPack.exhaustionTrap === 'BEAR_EXHAUSTION') ||
+          (isCandidateUp && qPack.dominantBias === 'DOWN') ||
+          (!isCandidateUp && qPack.dominantBias === 'UP') ||
+          (qPack.bodyDominanceOk === false &&
+            !hasVerifiedReversal &&
+            rawEdge < 24)))
   );
 
   // Full 7-Timeframe Top-Down Matrix Guard (Forex Real only — disabled in streamlined OTC so macro charts never cancel 1m binary setups).
