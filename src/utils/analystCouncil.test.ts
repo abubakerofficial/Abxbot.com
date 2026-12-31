@@ -353,3 +353,111 @@ test('OTC council uses OTC-only desk labels and keeps middle analysts actively v
     assert.match(desk.labelEn, /OTC/);
   }
 });
+
+test('150-analyst council NEVER confirms BUY/SELL over BULL TRAP, SKIP, flat feed, or closed market', () => {
+  const uptrendBars: Candle[] = Array.from({ length: 30 }, (_, i) => {
+    const base = 0.032 + i * 0.00008;
+    return {
+      time: 1_700_000_000 + i * 300,
+      open: base,
+      high: base + 0.00012,
+      low: base - 0.00004,
+      close: base + 0.0001,
+      volume: 200,
+    };
+  });
+
+  const bullTrapPattern = {
+    ...makePattern('UP'),
+    direction: 'SKIP' as const,
+    confirmed: false,
+    tradeVerdictStatus: 'WRONG_TRADE' as const,
+    reasonEn: 'BULL TRAP · Sellers Took Control: Price spiked above resistance.',
+    reasonUr: 'بل ٹریپ · سیلرز نے کنٹرول سنبھال لیا۔',
+  } as unknown as LivePatternReadout;
+
+  const trapReport = evaluateAnalystCouncil150({
+    symbol: 'ETHBTC',
+    timeframe: '5m',
+    expirySeconds: 300,
+    livePattern: bullTrapPattern,
+    candles: uptrendBars,
+    currentPrice: uptrendBars[uptrendBars.length - 1].close,
+    nowMs: Date.parse('2026-12-31T21:35:00Z'),
+    isOtcMode: false,
+    multiHorizon: null,
+  });
+
+  assert.equal(trapReport.approved, false);
+  assert.equal(trapReport.riskVetoActive, true);
+  assert.equal(trapReport.consensusDirection, 'WAIT');
+  assert.equal(trapReport.ownerDecision.approved, false);
+  assert.equal(trapReport.ownerDecision.verdict, 'HOLD — RISK VETO');
+  assert.match(trapReport.ownerDecision.orderEn, /BULL TRAP/i);
+
+  const closedReport = evaluateAnalystCouncil150({
+    symbol: 'PAXGUSDT',
+    timeframe: '15m',
+    expirySeconds: 900,
+    livePattern: null,
+    candles: uptrendBars,
+    currentPrice: 3575.71,
+    nowMs: Date.parse('2026-12-31T21:35:00Z'),
+    isOtcMode: false,
+    multiHorizon: null,
+  });
+
+  assert.equal(closedReport.approved, false);
+  assert.equal(closedReport.riskVetoActive, true);
+  assert.equal(closedReport.consensusDirection, 'WAIT');
+});
+
+test('150-analyst council approves confirmed Gold 2.7x breakout cleanly without false LATE_CHASE block', () => {
+  const base: Candle[] = Array.from({ length: 20 }, (_, i) => {
+    const open = 3544 + i * 0.3;
+    return {
+      time: 1_700_000_000 + i * 300,
+      open,
+      high: open + 1.1,
+      low: open - 0.4,
+      close: open + 0.5,
+      volume: 180,
+    };
+  });
+  const lastBase = base[base.length - 1];
+  // Healthy institutional 2.7x Gold breakout bar (2.73 * 1.50 median range = 4.10)
+  const goldBreakout: Candle[] = [
+    ...base.slice(0, -1),
+    {
+      time: lastBase.time,
+      open: lastBase.open,
+      high: lastBase.open + 4.1,
+      low: lastBase.open - 0.1,
+      close: lastBase.open + 3.9,
+      volume: 310,
+    },
+  ];
+  const goldConfirmed = {
+    ...makePattern('UP'),
+    confirmed: true,
+    tradeVerdictStatus: 'TAKE_TRADE' as const,
+    mtfMatrix: { macroBias: 'UPTREND' },
+  } as unknown as LivePatternReadout;
+
+  const report = evaluateAnalystCouncil150({
+    symbol: 'XAUUSD',
+    timeframe: '5m',
+    expirySeconds: 300,
+    livePattern: goldConfirmed,
+    candles: goldBreakout,
+    currentPrice: goldBreakout[goldBreakout.length - 1].close,
+    nowMs: Date.parse('2026-12-31T14:00:00Z'),
+    isOtcMode: false,
+    multiHorizon: null,
+  });
+
+  assert.equal(report.approved, true, `Expected approved=true, got ${report.ownerDecision.verdict} (${report.ownerDecision.headlineEn})`);
+  assert.equal(report.consensusDirection, 'BUY');
+  assert.equal(report.ownerDecision.verdict, 'CONFIRM BUY');
+});
+

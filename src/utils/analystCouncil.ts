@@ -278,7 +278,11 @@ function computeOtcCandleSignals(candles: Candle[] | undefined): {
   return { wickScore, bodyFlowScore, rangeZoneScore };
 }
 
-function computeCandleStretchAudit(candles: Candle[] | undefined, candidateDir: CouncilVote): {
+function computeCandleStretchAudit(
+  candles: Candle[] | undefined,
+  candidateDir: CouncilVote,
+  isOtcMode = true
+): {
   stretchRatio: number;
   twoBarRunRatio: number;
   isLateChase: boolean;
@@ -304,8 +308,12 @@ function computeCandleStretchAudit(candles: Candle[] | undefined, candidateDir: 
   const lastMoveDir: CouncilVote =
     last.close > last.open ? 'BUY' : last.close < last.open ? 'SELL' : 'WAIT';
   const chasingSameWay = candidateDir === 'WAIT' || lastMoveDir === candidateDir;
-  const isLateChase = chasingSameWay && (stretchRatio >= 2.45 || twoBarRunRatio >= 2.85);
-  const isFreshEarly = !isLateChase && stretchRatio <= 1.5 && twoBarRunRatio <= 2.25;
+  // On Forex/Gold/Crypto, real institutional expansion breakouts routinely print 2.5x-3.1x bars.
+  // Keep strict 2.45x/2.85x chase guard on fast binary OTC while letting genuine Gold/Forex breakouts through.
+  const singleBarLimit = isOtcMode ? 2.45 : 3.35;
+  const twoBarLimit = isOtcMode ? 2.85 : 3.75;
+  const isLateChase = chasingSameWay && (stretchRatio >= singleBarLimit || twoBarRunRatio >= twoBarLimit);
+  const isFreshEarly = !isLateChase && stretchRatio <= 1.55 && twoBarRunRatio <= 2.35;
 
   return { stretchRatio, twoBarRunRatio, isLateChase, isFreshEarly };
 }
@@ -468,6 +476,46 @@ export function evaluateAnalystCouncil150(
   const patConf01 = Math.max(0.35, Math.min(1, (lp?.confidence ?? 55) / 100));
   const patScore = patDir * patConf01;
 
+  // Core 4 Pillars (EMA + RSI + ICT + VWAP) & MTF Matrix boost for Forex, Gold, BTC, ETH
+  // so confirmed institutional pullbacks/reversals aren't drowned out by lagging raw candle slopes!
+  const corePillarsDir =
+    !input.isOtcMode && lp?.corePillars
+      ? lp.corePillars.direction === 'UP'
+        ? Math.min(1, 0.55 + (lp.corePillars.alignedCount / 4) * 0.45)
+        : lp.corePillars.direction === 'DOWN'
+          ? -Math.min(1, 0.55 + (lp.corePillars.alignedCount / 4) * 0.45)
+          : 0
+      : 0;
+  const mtfMacroScore =
+    !input.isOtcMode && lp?.mtfMatrix
+      ? lp.mtfMatrix.macroBias === 'UPTREND'
+        ? 0.85
+        : lp.mtfMatrix.macroBias === 'DOWNTREND'
+          ? -0.85
+          : 0
+      : 0;
+
+  // Hard Safety Sync: NEVER scream CONFIRM BUY / CONFIRM SELL when livePattern is missing (market closed)
+  // or actively blocked (BULL TRAP, BEAR TRAP, flat/frozen feed, whipsaw chop, support/resistance ending point,
+  // Chart Self-Backtest Shield, WRONG_TRADE).
+  const marketClosedNoPattern = lp === null;
+  const patternBlockedByEngine = Boolean(
+    lp &&
+      (lp.direction === 'SKIP' ||
+        lp.confirmed === false ||
+        lp.tradeVerdictStatus === 'WRONG_TRADE')
+  );
+  const engineBlockReasonEn = marketClosedNoPattern
+    ? 'Market is closed or live pattern scan is initializing — council is standing aside.'
+    : patternBlockedByEngine
+      ? lp?.reasonEn || 'Primary strategy engine blocked this setup (trap, chop, flat feed, or low confluence).'
+      : null;
+  const engineBlockReasonUr = marketClosedNoPattern
+    ? 'مارکیٹ بند ہے یا لائیو پیٹرن اسکین شروع ہو رہا ہے — کونسل محفوظ انتظار میں ہے۔'
+    : patternBlockedByEngine
+      ? lp?.reasonUr || 'مین انجن نے یہ سیٹ اپ روک دیا (ٹریپ، چوپ، فریز فیڈ یا کم کنفرمیشن)۔'
+      : null;
+
   // 41-Book MBBS Trading Knowledge signal (reads every trading book already built into AB Bot!)
   const booksBull = lp?.fortyBookAudit?.bullChecks ?? 0;
   const booksBear = lp?.fortyBookAudit?.bearChecks ?? 0;
@@ -525,41 +573,56 @@ export function evaluateAnalystCouncil150(
     !isNewsBreakoutActive &&
     (suite.proReadiness.zoneStatus === 'TRAP_PREMIUM' ||
       suite.proReadiness.zoneStatus === 'TRAP_DISCOUNT');
-  const riskVetoActive = newsVeto || spikeVeto || zoneTrapVeto;
+  const riskVetoActive =
+    newsVeto || spikeVeto || zoneTrapVeto || marketClosedNoPattern || patternBlockedByEngine;
 
-  const riskVetoReasonEn = newsVeto
-    ? `Risk Desk veto: High-impact news pause (${suite.newsPause.countdownText ?? ''}).`
-    : spikeVeto
-      ? `Risk Desk veto: Spike Shield active (${suite.volatilityShield.recentPeakRatio.toFixed(1)}x bar).`
-      : zoneTrapVeto
-        ? suite.proReadiness.blockReasonEn
-        : null;
-  const riskVetoReasonUr = newsVeto
-    ? `رسک ڈیسک ویٹو: ہائی امپیکٹ نیوز پاز (${suite.newsPause.countdownText ?? ''})۔`
-    : spikeVeto
-      ? `رسک ڈیسک ویٹو: اسپائک شیلڈ فعال (${suite.volatilityShield.recentPeakRatio.toFixed(1)}x کینڈل)۔`
-      : zoneTrapVeto
-        ? suite.proReadiness.blockReasonUr
-        : null;
+  const riskVetoReasonEn = marketClosedNoPattern
+    ? engineBlockReasonEn
+    : patternBlockedByEngine
+      ? engineBlockReasonEn
+      : newsVeto
+        ? `Risk Desk veto: High-impact news pause (${suite.newsPause.countdownText ?? ''}).`
+        : spikeVeto
+          ? `Risk Desk veto: Spike Shield active (${suite.volatilityShield.recentPeakRatio.toFixed(1)}x bar).`
+          : zoneTrapVeto
+            ? suite.proReadiness.blockReasonEn
+            : null;
+  const riskVetoReasonUr = marketClosedNoPattern
+    ? engineBlockReasonUr
+    : patternBlockedByEngine
+      ? engineBlockReasonUr
+      : newsVeto
+        ? `رسک ڈیسک ویٹو: ہائی امپیکٹ نیوز پاز (${suite.newsPause.countdownText ?? ''})۔`
+        : spikeVeto
+          ? `رسک ڈیسک ویٹو: اسپائک شیلڈ فعال (${suite.volatilityShield.recentPeakRatio.toFixed(1)}x کینڈل)۔`
+          : zoneTrapVeto
+            ? suite.proReadiness.blockReasonUr
+            : null;
 
   // Dynamic news/breakout boost so Risk & News desk actively votes WITH confirmed post-news momentum
   const newsBreakoutScore = isNewsBreakoutActive
     ? (patScore !== 0 ? patScore : candleMicro) * 1.15
     : patScore;
 
+  // Blend confirmed Core 4 Pillars (EMA+RSI+ICT+VWAP) & MTF bias cleanly for Forex/Gold/Crypto desks
+  const isEngineConfirmedLive = !marketClosedNoPattern && !patternBlockedByEngine && lp?.confirmed === true;
+  const fxPrimaryBoost = isEngineConfirmedLive && corePillarsDir !== 0 ? corePillarsDir : patScore;
+  const fxMacroBoost = hasRealMh ? macroAvg : mtfMacroScore || (isEngineConfirmedLive ? corePillarsDir : macroAvg);
+  const deskHardPause = marketClosedNoPattern || patternBlockedByEngine;
+
   const roster: AnalystProfileVote[] | undefined = input.includeRoster ? [] : undefined;
   const otcMode = input.isOtcMode;
   const desks: CouncilDeskSummary[] = otcMode
     ? [
-        voteDesk('SCALP_1M', 'OTC Micro Tick Desk', 'OTC مائیکرو ٹک ڈیسک', 15, 0, b1m || candleMicro, patScore, otcSigs?.bodyFlowScore ?? b5m, bookScore, spikeVeto, roster, true),
-        voteDesk('MOMENTUM_5M', 'OTC Candle Momentum', 'OTC کینڈل مومینٹم', 15, 15, b5m || otcSigs?.bodyFlowScore || patScore, percScore || patScore, b15m, bookScore, false, roster, true),
-        voteDesk('FLOW_10M', 'OTC Wick Rejection', 'OTC وک ریجیکشن ڈیسک', 15, 30, otcSigs?.wickScore || b10m || patScore, ofScore || otcSigs?.bodyFlowScore || patScore, b1m, bookScore, false, roster, true),
-        voteDesk('STRUCTURE_15M', 'OTC Short Structure', 'OTC شارٹ اسٹرکچر', 15, 45, b15m || ictScore, b1h || b5m, macroAvg || patScore, bookScore, false, roster, true),
-        voteDesk('SWING_1H', 'OTC Channel Trend', 'OTC چینل ٹرینڈ ڈیسک', 15, 60, b1h || b15m || patScore, macroAvg || b10m, b15m, bookScore, false, roster, true),
-        voteDesk('MACRO_1D_2D', 'OTC Cycle & Range', 'OTC سائیکل و رینج', 15, 75, macroAvg || b1h || otcSigs?.bodyFlowScore || patScore, b1h || b15m, zoneScore, bookScore, false, roster, true),
-        voteDesk('ICT_SMC', 'OTC OB / FVG Desk', 'OTC OB / FVG ڈیسک', 15, 90, ictScore || patScore, bookScore, b1h || b5m, bookScore, false, roster, true),
-        voteDesk('ZONES_SD', 'OTC S&D Bounce Desk', 'OTC سپورٹ و ریزسٹنس', 15, 105, zoneScore || otcSigs?.rangeZoneScore || patScore, ictScore, bookScore, bookScore, zoneTrapVeto, roster, true),
-        voteDesk('ORDERFLOW', 'OTC Body & AI Desk', 'OTC باڈی فلو و AI', 15, 120, ((otcSigs?.bodyFlowScore ?? bookScore) + bookScore + (percScore || patScore)) / 3, ofScore, patScore, bookScore, false, roster, true),
+        voteDesk('SCALP_1M', 'OTC Micro Tick Desk', 'OTC مائیکرو ٹک ڈیسک', 15, 0, b1m || candleMicro, patScore, otcSigs?.bodyFlowScore ?? b5m, bookScore, spikeVeto || deskHardPause, roster, true),
+        voteDesk('MOMENTUM_5M', 'OTC Candle Momentum', 'OTC کینڈل مومینٹم', 15, 15, b5m || otcSigs?.bodyFlowScore || patScore, percScore || patScore, b15m, bookScore, deskHardPause, roster, true),
+        voteDesk('FLOW_10M', 'OTC Wick Rejection', 'OTC وک ریجیکشن ڈیسک', 15, 30, otcSigs?.wickScore || b10m || patScore, ofScore || otcSigs?.bodyFlowScore || patScore, b1m, bookScore, deskHardPause, roster, true),
+        voteDesk('STRUCTURE_15M', 'OTC Short Structure', 'OTC شارٹ اسٹرکچر', 15, 45, b15m || ictScore, b1h || b5m, macroAvg || patScore, bookScore, deskHardPause, roster, true),
+        voteDesk('SWING_1H', 'OTC Channel Trend', 'OTC چینل ٹرینڈ ڈیسک', 15, 60, b1h || b15m || patScore, macroAvg || b10m, b15m, bookScore, deskHardPause, roster, true),
+        voteDesk('MACRO_1D_2D', 'OTC Cycle & Range', 'OTC سائیکل و رینج', 15, 75, macroAvg || b1h || otcSigs?.bodyFlowScore || patScore, b1h || b15m, zoneScore, bookScore, deskHardPause, roster, true),
+        voteDesk('ICT_SMC', 'OTC OB / FVG Desk', 'OTC OB / FVG ڈیسک', 15, 90, ictScore || patScore, bookScore, b1h || b5m, bookScore, deskHardPause, roster, true),
+        voteDesk('ZONES_SD', 'OTC S&D Bounce Desk', 'OTC سپورٹ و ریزسٹنس', 15, 105, zoneScore || otcSigs?.rangeZoneScore || patScore, ictScore, bookScore, bookScore, zoneTrapVeto || deskHardPause, roster, true),
+        voteDesk('ORDERFLOW', 'OTC Body & AI Desk', 'OTC باڈی فلو و AI', 15, 120, ((otcSigs?.bodyFlowScore ?? bookScore) + bookScore + (percScore || patScore)) / 3, ofScore, patScore, bookScore, deskHardPause, roster, true),
         voteDesk(
           'RISK_NEWS',
           'OTC Trap & Spike Shield',
@@ -576,15 +639,15 @@ export function evaluateAnalystCouncil150(
         ),
       ]
     : [
-        voteDesk('SCALP_1M', '1m Scalping Desk', '1m اسکیلپنگ ڈیسک', 15, 0, b1m || candleMicro, patScore, b5m, bookScore, spikeVeto, roster),
-        voteDesk('MOMENTUM_5M', '5m Momentum Desk', '5m مومینٹم ڈیسک', 15, 15, b5m || patScore, percScore, b15m, bookScore, false, roster),
-        voteDesk('FLOW_10M', '10m Intraday Desk', '10m انٹرا ڈے ڈیسک', 15, 30, b10m || patScore, ofScore, b1h, bookScore, false, roster),
-        voteDesk('STRUCTURE_15M', '15m Structure Desk', '15m اسٹرکچر ڈیسک', 15, 45, b15m || ictScore, b1h, macroAvg, bookScore, false, roster),
-        voteDesk('SWING_1H', '1H Swing Desk', '1H سوئنگ ڈیسک', 15, 60, b1h || patScore, macroAvg, b15m, bookScore, false, roster),
-        voteDesk('MACRO_1D_2D', '1D/2D Macro Desk', '1D/2D میکرو ڈیسک', 15, 75, macroAvg || b1h, b1h, zoneScore, bookScore, false, roster),
-        voteDesk('ICT_SMC', 'ICT / SMC Desk', 'ICT / SMC ڈیسک', 15, 90, ictScore, bookScore, b1h, bookScore, false, roster),
-        voteDesk('ZONES_SD', 'Supply & Demand Desk', 'ڈیمانڈ و سپلائی ڈیسک', 15, 105, zoneScore, ictScore, bookScore, bookScore, zoneTrapVeto, roster),
-        voteDesk('ORDERFLOW', '43-Book & AI Desk', '43 کتابیں و AI ڈیسک', 15, 120, (bookScore + percScore) / 2, ofScore, patScore, bookScore, false, roster),
+        voteDesk('SCALP_1M', '1m Scalping Desk', '1m اسکیلپنگ ڈیسک', 15, 0, isEngineConfirmedLive ? fxPrimaryBoost : (b1m || candleMicro), patScore, b5m || fxMacroBoost, bookScore, spikeVeto || deskHardPause, roster),
+        voteDesk('MOMENTUM_5M', '5m Momentum Desk', '5m مومینٹم ڈیسک', 15, 15, isEngineConfirmedLive ? fxPrimaryBoost : (b5m || patScore), percScore || patScore, b15m || fxMacroBoost, bookScore, deskHardPause, roster),
+        voteDesk('FLOW_10M', '10m Intraday Desk', '10m انٹرا ڈے ڈیسک', 15, 30, b10m || fxPrimaryBoost, ofScore, b1h || fxMacroBoost, bookScore, deskHardPause, roster),
+        voteDesk('STRUCTURE_15M', '15m Structure Desk', '15m اسٹرکچر ڈیسک', 15, 45, isEngineConfirmedLive ? (ictScore || fxPrimaryBoost) : (b15m || ictScore), b1h || patScore, fxMacroBoost, bookScore, deskHardPause, roster),
+        voteDesk('SWING_1H', '1H Swing Desk', '1H سوئنگ ڈیسک', 15, 60, hasRealMh ? (b1h || patScore) : (mtfMacroScore || b1h || patScore), fxMacroBoost, b15m || patScore, bookScore, deskHardPause, roster),
+        voteDesk('MACRO_1D_2D', '1D/2D Macro Desk', '1D/2D میکرو ڈیسک', 15, 75, hasRealMh ? (macroAvg || b1h) : (mtfMacroScore || macroAvg || b1h || patScore), b1h || patScore, zoneScore || patScore, bookScore, deskHardPause, roster),
+        voteDesk('ICT_SMC', 'ICT / SMC Desk', 'ICT / SMC ڈیسک', 15, 90, ictScore || fxPrimaryBoost, bookScore, fxMacroBoost, bookScore, deskHardPause, roster),
+        voteDesk('ZONES_SD', 'Supply & Demand Desk', 'ڈیمانڈ و سپلائی ڈیسک', 15, 105, zoneScore || patScore, ictScore, bookScore, bookScore, zoneTrapVeto || deskHardPause, roster),
+        voteDesk('ORDERFLOW', '43-Book & AI Desk', '43 کتابیں و AI ڈیسک', 15, 120, (bookScore + (percScore || fxPrimaryBoost)) / 2, ofScore, patScore, bookScore, deskHardPause, roster),
         voteDesk(
           'RISK_NEWS',
           isNewsBreakoutActive ? 'News Breakout Desk' : 'Risk & News Desk',
@@ -592,7 +655,7 @@ export function evaluateAnalystCouncil150(
           15,
           135,
           newsBreakoutScore,
-          isNewsBreakoutActive ? candleMicro : macroAvg,
+          isNewsBreakoutActive ? candleMicro : fxMacroBoost,
           bookScore,
           bookScore,
           riskVetoActive,
@@ -664,7 +727,7 @@ export function evaluateAnalystCouncil150(
       : 'ALIGNED';
 
   // Anti-Late / Exhaustion Chase Audit (STOPS late losing entries after candle already moved!)
-  const stretch = computeCandleStretchAudit(input.candles, candidateDirection);
+  const stretch = computeCandleStretchAudit(input.candles, candidateDirection, input.isOtcMode);
   const timingStatus: ChiefOwnerDecision['timingStatus'] = stretch.isLateChase
     ? 'LATE_CHASE'
     : stretch.isFreshEarly

@@ -731,7 +731,7 @@ export function evaluateVolatilityCrashShield(input: {
 
   const isSpike =
     spikeRatio >= spikeThreshold ||
-    bodyRatio >= spikeThreshold * 1.15 ||
+    (spikeRatio >= elevatedThreshold * 1.35 && bodyRatio >= spikeThreshold * 1.45) ||
     recentPeakRatio >= spikeThreshold * 1.25;
   const isElevated =
     !isSpike && (spikeRatio >= elevatedThreshold || recentPeakRatio >= elevatedThreshold * 1.15);

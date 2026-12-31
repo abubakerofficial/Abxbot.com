@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.12';
+export const APP_VERSION = 'v0.5.13';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Hardened server against crashes/SSE disconnects, replaced stale Binance EUR/GBP OTC feeds with live Swissquote + Kraken FX cross candles, and removed synthetic sine-wave ticks & Forex MTF lag from OTC signals.';
+  'Synced the 150-analyst council strictly with primary engine safety blocks (traps, flat feeds, chop, closed markets) so it never shouts BUY on a bull trap, and stopped council slope infighting from delaying valid Gold, Forex, BTC, and ETH signals.';
 export const APP_UPDATE_NOTE_UR =
-  'سرور کریش اور ڈس کنیکٹ سے محفوظ کیا گیا، پرانی Binance EUR/GBP OTC فیڈ ہٹا کر لائیو Swissquote اور Kraken کراس کینڈلز جوڑی گئیں، اور OTC سگنلز سے مصنوعی ویو اور Forex MTF لگ ہٹایا گیا۔';
+  '150 اینالسٹ کونسل کو مین انجن کے ساتھ مکمل سنک کر دیا گیا ہے تاکہ ٹریپ یا فریز فیڈ پر کبھی غلط BUY/SELL نہ آئے، اور گولڈ، فوریکس، BTC و ETH کے تیز کنفرم سگنلز کو کونسل کی آپسی لڑائی سے روکنا ختم کیا گیا۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();

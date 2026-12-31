@@ -2166,14 +2166,12 @@ export default function App() {
                     isStrictOtcActive || !forexOnlyMode ? null : multiHorizonRef.current,
                 })
               : null;
-          // Only veto incoming confirmed server transitions on real safety risks (risk veto, infighting, late chase)
-          // so desktop/PC browsers never silently drop valid trades over a 1-2 vote stale client cache delta.
+          // Only veto incoming confirmed server transitions on real safety risks (news pause, spike shield, trap/engine veto)
+          // so Gold, Forex, BTC, ETH, and OTC trades fire fast without 150-analyst slope infighting dropping them.
           const incomingCouncilBlocked = Boolean(
             incomingCouncilReport &&
               !incomingCouncilReport.ownerDecision.approved &&
-              (incomingCouncilReport.riskVetoActive ||
-                incomingCouncilReport.ownerDecision.balanceStatus === 'INFIGHTING' ||
-                incomingCouncilReport.ownerDecision.timingStatus === 'LATE_CHASE')
+              incomingCouncilReport.riskVetoActive
           );
           const nextCycle =
             incomingRejected || incomingCouncilBlocked
@@ -4156,12 +4154,12 @@ export default function App() {
               isStrictOtcActive || !forexOnlyMode ? null : multiHorizonSnapshot,
           })
         : null;
+    // Only block confirmed primary signals on real risk vetoes (news pause, spike shield, trap/engine block)
+    // instead of choking healthy Gold/Forex/BTC/ETH pullback and breakout setups with 150-analyst slope infighting.
     const localCouncilBlocked = Boolean(
       localCouncilReport &&
         !localCouncilReport.ownerDecision.approved &&
-        (localCouncilReport.riskVetoActive ||
-          localCouncilReport.ownerDecision.balanceStatus === 'INFIGHTING' ||
-          localCouncilReport.ownerDecision.timingStatus === 'LATE_CHASE')
+        localCouncilReport.riskVetoActive
     );
     const gatedPattern =
       (localAutoProBlocked || localCouncilBlocked) && livePattern
