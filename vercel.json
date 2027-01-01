@@ -1,6 +1,14 @@
 {
   "rewrites": [
     {
+      "source": "/api/dual-ai/status",
+      "destination": "/api/dual-ai?action=status"
+    },
+    {
+      "source": "/api/dual-ai/debate",
+      "destination": "/api/dual-ai?action=debate"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/$1"
     },

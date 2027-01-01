@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.17';
+export const APP_VERSION = 'v0.5.18';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Added OpenRouter auto-routing + exact error diagnostics for DeepSeek, eased over-strict stacking guards on Gold/BTC/Forex and OTC while keeping real safety shields locked, and aligned Forex R:R accurately with clamped SL/TP1/TP2.';
+  'Fixed Vercel deployment limit by merging Dual-AI status and debate into one serverless function (12/12 Hobby plan limit), keeping all v0.5.15-v0.5.17 fixes live for all license key holders.';
 export const APP_UPDATE_NOTE_UR =
-  'DeepSeek کے لیے آٹو OpenRouter راؤٹنگ اور اصل ایرر ڈیٹیل شامل، گولڈ/BTC/فوریکس اور OTC پر غیر ضروری بلاکس نرم (سیفٹی شیلڈز برقرار)، اور فوریکس R:R کو اصل SL/TP1/TP2 کے عین مطابق درست کر دیا گیا۔';
+  'Vercel کی 12 فنکشن حد ٹھیک کر دی گئی (Dual-AI کو ایک فنکشن میں یکجا کیا گیا)، تاکہ v0.5.15 سے v0.5.18 تک کی تمام اپڈیٹس تمام لائسنس کی ہولڈرز پر لائیو ہو سکیں۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();
