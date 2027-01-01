@@ -221,7 +221,11 @@ let pendingRegistration: ServiceWorkerRegistration | null = null;
 function emit(next: AutoUpdateState): void {
   if (
     currentState.status === next.status &&
-    currentState.remoteBuildId === next.remoteBuildId
+    currentState.remoteBuildId === next.remoteBuildId &&
+    currentState.remoteVersion === next.remoteVersion &&
+    currentState.updateScope === next.updateScope &&
+    currentState.noteEn === next.noteEn &&
+    currentState.noteUr === next.noteUr
   ) {
     return;
   }
@@ -472,9 +476,23 @@ export async function checkForAppUpdate(options?: {
     }
 
     if (isReloadGuardActive(guard, payload.buildId, nowMs)) {
-      if (currentState.status === 'updating') {
-        emit({ status: 'idle', remoteBuildId: null });
+      const sameTriedBuild = (guard?.buildId ?? '').trim() === payload.buildId.trim();
+      if (sameTriedBuild) {
+        if (currentState.status === 'updating') {
+          emit({ status: 'idle', remoteBuildId: null });
+        }
+        return;
       }
+      // A genuinely newer deploy arrived during the reload cooldown — show the banner
+      // immediately to all licensed users so they see it and can tap UPDATE NOW safely.
+      emit({
+        status: 'available',
+        remoteBuildId: payload.buildId,
+        remoteVersion: payload.version,
+        updateScope: payload.updateScope,
+        noteEn: payload.noteEn,
+        noteUr: payload.noteUr,
+      });
       return;
     }
 

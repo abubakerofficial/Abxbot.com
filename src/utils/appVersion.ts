@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.15';
+export const APP_VERSION = 'v0.5.16';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Fixed the HTTP 404 error on Dual-AI Trading Desk by adding serverless /api/dual-ai/status and /api/dual-ai/debate endpoints so live Primary Brain and DeepSeek cross-confirmation work on both local and deployed hosting.';
+  'Improved live update delivery for all active license key holders so newer builds appear immediately in the update banner even right after a recent refresh, alongside the Dual-AI Trading Desk HTTP 404 fix.';
 export const APP_UPDATE_NOTE_UR =
-  'Dual-AI ٹریڈنگ ڈیسک کا HTTP 404 ایرر فکس کر دیا گیا ہے۔ اب /api/dual-ai/status اور /api/dual-ai/debate لائیو ڈپلائیڈ سرور (Vercel) پر بھی مکمل کام کریں گے۔';
+  'تمام ایکٹیو لائسنس کی ہولڈرز کے لیے لائیو اپ ڈیٹ بینر کو بہتر بنا دیا گیا ہے تاکہ ہر نیا ورژن (Dual-AI 404 فکس سمیت) فوراً شو ہو اور خود بخود ایکٹیویٹ ہو سکے۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();
