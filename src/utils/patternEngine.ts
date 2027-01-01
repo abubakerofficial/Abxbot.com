@@ -1320,8 +1320,8 @@ export function evaluateLivePattern(
   );
   const atrVal = technical.atr14 ?? 0;
   const distFromEma21 = atrVal > 0 ? (technical.currentPrice - technical.ema21) / atrVal : 0;
-  const emaStretchLimit = isOtcMode ? (coreRelax ? 1.85 : 1.55) : coreRelax ? 2.6 : 2.1;
-  const rsiSupportsStretchBlock = isCandidateUp ? technical.rsi14 >= 64 : technical.rsi14 <= 36;
+  const emaStretchLimit = isOtcMode ? (coreRelax ? 1.95 : 1.65) : coreRelax ? 3.15 : 2.45;
+  const rsiSupportsStretchBlock = isCandidateUp ? technical.rsi14 >= 66 : technical.rsi14 <= 34;
   const extremeRunawayStretch = Math.abs(distFromEma21) >= 5.2;
   const blockedByEma21Stretch = Boolean(
     recentCandles.length >= 25 &&
@@ -1481,7 +1481,7 @@ export function evaluateLivePattern(
           (!isCandidateUp && qPack.dominantBias === 'UP') ||
           (qPack.bodyDominanceOk === false &&
             !hasVerifiedReversal &&
-            rawEdge < 24)))
+            rawEdge < 16)))
   );
 
   // Full 7-Timeframe Top-Down Matrix Guard (Forex Real only — disabled in streamlined OTC so macro charts never cancel 1m binary setups).
@@ -1639,7 +1639,7 @@ export function evaluateLivePattern(
   const blockedBySmartMoneyTrap = Boolean(
     !isOtcMode &&
       smartMoneyTrap?.opposesCandidate &&
-      !(coreRelax && orderflowSupportsCandidate && (smartMoneyTrap.activeTrap?.strengthPct ?? 0) < 70)
+      !(coreRelax && (smartMoneyTrap.activeTrap?.strengthPct ?? 0) < 80)
   );
   // v0.4 Hard Anti-Counter-Trend Bias Lock: strict on 1H/4H/1D swings, relaxed on intraday (<1H) when 3+/4 core pillars align
   const blockedByV04BiasLock = Boolean(
@@ -1668,21 +1668,25 @@ export function evaluateLivePattern(
   // Sam Seiden Demand/Supply Wall Guard:
   // NEVER sell right on top of a nearby fresh Demand zone or buy straight into a Supply wall!
   const dsAtr = technical.atr14 && technical.atr14 > 0 ? technical.atr14 : technical.currentPrice * 0.001;
+  const wallTouchFactor = coreRelax ? 0.42 : 0.68;
+  const strongCoreBreakout = coreRelax && effectiveRawEdge >= 22;
   const sellingIntoDemandWall = Boolean(
     !isOtcMode &&
+      !strongCoreBreakout &&
       !isCandidateUp &&
       samSeiden?.bestDemand &&
       samSeiden.bestDemand.freshness !== 'WEAK_TESTED' &&
       technical.currentPrice >= samSeiden.bestDemand.distalLine &&
-      technical.currentPrice - samSeiden.bestDemand.proximalLine <= dsAtr * 0.85
+      technical.currentPrice - samSeiden.bestDemand.proximalLine <= dsAtr * wallTouchFactor
   );
   const buyingIntoSupplyWall = Boolean(
     !isOtcMode &&
+      !strongCoreBreakout &&
       isCandidateUp &&
       samSeiden?.bestSupply &&
       samSeiden.bestSupply.freshness !== 'WEAK_TESTED' &&
       technical.currentPrice <= samSeiden.bestSupply.distalLine &&
-      samSeiden.bestSupply.proximalLine - technical.currentPrice <= dsAtr * 0.85
+      samSeiden.bestSupply.proximalLine - technical.currentPrice <= dsAtr * wallTouchFactor
   );
   const blockedByOpposingDemandSupply = sellingIntoDemandWall || buyingIntoSupplyWall;
 
@@ -2541,12 +2545,20 @@ export function evaluateLivePattern(
       ? Math.max(0.1, Math.round((clampedTp1Delta / rawTp1Delta) * smartPlan.tp1Pips * 10) / 10)
       : smartPlan.tp1Pips;
   const takeProfit2 = smartPlan.tp2Price;
+  const actualSlDist = Math.abs(entryPrice - stopLoss);
+  const actualTp1Dist = Math.abs(takeProfit1 - entryPrice);
+  const actualTp2Dist = Math.abs(takeProfit2 - entryPrice);
+  const honestRrTarget = actualTp2Dist > actualTp1Dist ? actualTp2Dist : actualTp1Dist;
+  const honestRiskReward =
+    actualSlDist > 0 && honestRrTarget > 0
+      ? `1:${(honestRrTarget / actualSlDist).toFixed(1)}`
+      : smartPlan.riskRewardTp2;
   const tradeSetup = {
     entryPrice,
     stopLoss,
     takeProfit1,
     takeProfit2,
-    riskRewardRatio: smartPlan.riskRewardTp3,
+    riskRewardRatio: honestRiskReward,
   };
   const newsDriven = Boolean(
     !isOtcMode && inActiveNewsWindow && newsTradeActiveDir === (isUp ? 'UP' : 'DOWN')

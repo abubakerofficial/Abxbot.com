@@ -55,6 +55,7 @@ export interface DualAiStatus {
   primaryModel: string;
   deepseekConfigured: boolean;
   deepseekModel: string;
+  deepseekProvider: 'OpenRouter' | 'DeepSeek' | 'Custom';
   deepseekEndpointValid: boolean;
   brainBooksCount: number;
 }
@@ -84,6 +85,7 @@ export interface DualAiDebateResult {
 
 const DEFAULT_PRIMARY_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
+const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 const DEFAULT_DEEPSEEK_MODEL = 'deepseek-chat';
 const AI_REQUEST_TIMEOUT_MS = 12_000;
 const DEBATE_CACHE_TTL_MS = 20_000;
@@ -230,6 +232,64 @@ export function normalizeDeepSeekChatUrl(baseUrl: string): string {
   if (clean.endsWith('/chat/completions')) return clean;
   if (clean.endsWith('/v1')) return `${clean}/chat/completions`;
   return `${clean}/chat/completions`;
+}
+
+/**
+ * Resolves the effective HTTPS endpoint for DeepSeek-compatible requests.
+ * If DEEPSEEK_BASE_URL is unset/default AND the user supplied an OpenRouter-style
+ * key (sk-or-...) or provider-prefixed model (e.g. "deepseek/deepseek-v4.1-flash-1214"),
+ * automatically routes to OpenRouter's public HTTPS endpoint.
+ */
+export function resolveDeepSeekEndpoint(params: {
+  rawBaseUrl?: string | null;
+  model?: string | null;
+  apiKey?: string | null;
+}): {
+  valid: boolean;
+  baseUrl: string;
+  provider: 'OpenRouter' | 'DeepSeek' | 'Custom';
+  isOpenRouter: boolean;
+  error?: string;
+} {
+  const rawBase = String(params.rawBaseUrl ?? '').trim();
+  const model = String(params.model ?? '').trim();
+  const key = String(params.apiKey ?? '').trim();
+  const looksLikeOpenRouterKey = key.startsWith('sk-or-');
+  const looksLikeOpenRouterModel = model.includes('/');
+  const baseIsUnsetOrDefaultDeepSeek =
+    !rawBase || rawBase.replace(/\/+$/, '').toLowerCase() === DEFAULT_DEEPSEEK_BASE_URL;
+
+  const effectiveRaw =
+    baseIsUnsetOrDefaultDeepSeek && (looksLikeOpenRouterKey || looksLikeOpenRouterModel)
+      ? OPENROUTER_BASE_URL
+      : rawBase || DEFAULT_DEEPSEEK_BASE_URL;
+
+  const checked = validateDeepSeekBaseUrl(effectiveRaw);
+  if (!checked.valid) {
+    return { valid: false, baseUrl: checked.baseUrl, provider: 'Custom', isOpenRouter: false, error: checked.error };
+  }
+  let host = '';
+  try {
+    host = new URL(checked.baseUrl).hostname.toLowerCase();
+  } catch {
+    host = '';
+  }
+  const isOpenRouter = host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
+  const provider: 'OpenRouter' | 'DeepSeek' | 'Custom' = isOpenRouter
+    ? 'OpenRouter'
+    : host === 'api.deepseek.com'
+      ? 'DeepSeek'
+      : 'Custom';
+  return { valid: true, baseUrl: checked.baseUrl, provider, isOpenRouter };
+}
+
+function sanitizeUpstreamErrorMessage(raw: string, apiKey: string): string {
+  let clean = raw.replace(/\s+/g, ' ').trim();
+  if (apiKey && apiKey.length >= 6) {
+    clean = clean.split(apiKey).join('[redacted]');
+  }
+  clean = clean.replace(/sk-[a-zA-Z0-9_-]{8,}/g, '[redacted]');
+  return cleanShortText(clean, 150, '');
 }
 
 function clampConfidence(raw: unknown): number {
@@ -521,16 +581,21 @@ export function computeDualAiConsensus(params: {
 export function getDualAiStatus(): DualAiStatus {
   const primaryAiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
   const deepseekKey = process.env.DEEPSEEK_API_KEY?.trim() || '';
-  const urlCheck = validateDeepSeekBaseUrl(process.env.DEEPSEEK_BASE_URL);
   const rawModel = String(process.env.DEEPSEEK_MODEL ?? '').trim() || DEFAULT_DEEPSEEK_MODEL;
   const deepseekModel = ALLOWED_DEEPSEEK_MODELS.test(rawModel) ? rawModel : DEFAULT_DEEPSEEK_MODEL;
+  const resolved = resolveDeepSeekEndpoint({
+    rawBaseUrl: process.env.DEEPSEEK_BASE_URL,
+    model: deepseekModel,
+    apiKey: deepseekKey,
+  });
 
   return {
     primaryAiConfigured,
     primaryModel: DEFAULT_PRIMARY_MODEL,
-    deepseekConfigured: Boolean(deepseekKey) && urlCheck.valid,
+    deepseekConfigured: Boolean(deepseekKey) && resolved.valid,
     deepseekModel,
-    deepseekEndpointValid: urlCheck.valid,
+    deepseekProvider: resolved.provider,
+    deepseekEndpointValid: resolved.valid,
     brainBooksCount: TRADING_BOOKS.length,
   };
 }
@@ -723,14 +788,18 @@ async function queryPrimaryBrain(prompt: string): Promise<DualAiParticipantOpini
 async function queryDeepSeek(prompt: string): Promise<DualAiParticipantOpinion> {
   const started = Date.now();
   const apiKey = process.env.DEEPSEEK_API_KEY?.trim() || '';
-  const urlCheck = validateDeepSeekBaseUrl(process.env.DEEPSEEK_BASE_URL);
   const rawModel = String(process.env.DEEPSEEK_MODEL ?? '').trim() || DEFAULT_DEEPSEEK_MODEL;
   const model = ALLOWED_DEEPSEEK_MODELS.test(rawModel) ? rawModel : DEFAULT_DEEPSEEK_MODEL;
+  const urlCheck = resolveDeepSeekEndpoint({
+    rawBaseUrl: process.env.DEEPSEEK_BASE_URL,
+    model,
+    apiKey,
+  });
 
   const baseMeta = {
     provider: 'DEEPSEEK' as const,
-    labelEn: 'DeepSeek Reasoner',
-    labelUr: 'ڈیپ سیک ریزنر',
+    labelEn: urlCheck.isOpenRouter ? 'DeepSeek (OpenRouter)' : 'DeepSeek Reasoner',
+    labelUr: urlCheck.isOpenRouter ? 'ڈیپ سیک (OpenRouter)' : 'ڈیپ سیک ریزنر',
     model,
   };
 
@@ -778,14 +847,20 @@ async function queryDeepSeek(prompt: string): Promise<DualAiParticipantOpinion> 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
 
+  const reqHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  };
+  if (urlCheck.isOpenRouter) {
+    reqHeaders['HTTP-Referer'] = 'https://ab-bot-by-abubakar.app';
+    reqHeaders['X-Title'] = 'AB Bot by Abubakar';
+  }
+
   try {
     const response = await fetch(endpoint, {
       method: 'POST',
       signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
+      headers: reqHeaders,
       body: JSON.stringify({
         model,
         response_format: { type: 'json_object' },
@@ -805,14 +880,32 @@ async function queryDeepSeek(prompt: string): Promise<DualAiParticipantOpinion> 
 
     const latencyMs = Date.now() - started;
     if (!response.ok) {
-      const hint =
+      let upstreamMsg = '';
+      try {
+        const errJson = (await response.json()) as { error?: { message?: string } | string; message?: string };
+        const rawErr =
+          typeof errJson?.error === 'string'
+            ? errJson.error
+            : typeof errJson?.error?.message === 'string'
+              ? errJson.error.message
+              : typeof errJson?.message === 'string'
+                ? errJson.message
+                : '';
+        upstreamMsg = rawErr ? sanitizeUpstreamErrorMessage(rawErr, apiKey) : '';
+      } catch {
+        upstreamMsg = '';
+      }
+      const baseHint =
         response.status === 401 || response.status === 403
-          ? 'DeepSeek API key rejected — check DEEPSEEK_API_KEY in Settings > Secrets.'
+          ? `${urlCheck.provider} API key rejected (${response.status}) — check DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL & DEEPSEEK_MODEL in Settings > Secrets.`
           : response.status === 402
-            ? 'DeepSeek account balance/quota required.'
-            : response.status === 429
-              ? 'DeepSeek rate limit reached — retry shortly.'
-              : `DeepSeek HTTP ${response.status}`;
+            ? `${urlCheck.provider} account balance/credits required.`
+            : response.status === 404
+              ? `${urlCheck.provider} model/endpoint not found (${model}).`
+              : response.status === 429
+                ? `${urlCheck.provider} rate limit reached — retry shortly.`
+                : `${urlCheck.provider} HTTP ${response.status}`;
+      const hint = upstreamMsg ? `${baseHint} [${upstreamMsg}]` : baseHint;
       return {
         ...baseMeta,
         configured: true,
@@ -828,10 +921,10 @@ async function queryDeepSeek(prompt: string): Promise<DualAiParticipantOpinion> 
         reasonEn: hint,
         reasonUr:
           response.status === 401 || response.status === 403
-            ? 'DEEPSEEK_API_KEY درست نہیں ہے — Settings > Secrets میں چیک کریں۔'
+            ? `${urlCheck.provider} کی API key ریجیکٹ ہوئی (${response.status})${upstreamMsg ? `: ${upstreamMsg}` : ''} — Settings > Secrets چیک کریں۔`
             : response.status === 429
-              ? 'DeepSeek کی رفتار کی حد پوری ہو گئی، کچھ دیر بعد کوشش کریں۔'
-              : `DeepSeek سرور ایرر (${response.status})`,
+              ? `${urlCheck.provider} کی رفتار کی حد پوری ہو گئی، کچھ دیر بعد کوشش کریں۔`
+              : `${urlCheck.provider} سرور ایرر (${response.status})${upstreamMsg ? `: ${upstreamMsg}` : ''}`,
         riskFlags: ['UPSTREAM_ERROR'],
         error: hint,
       };

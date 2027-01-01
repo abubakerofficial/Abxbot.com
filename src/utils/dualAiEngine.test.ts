@@ -4,6 +4,7 @@ import {
   computeDualAiConsensus,
   normalizeDeepSeekChatUrl,
   parseStrictAiOpinion,
+  resolveDeepSeekEndpoint,
   validateDeepSeekBaseUrl,
   type DualAiParticipantOpinion,
 } from './dualAiEngine.ts';
@@ -133,3 +134,61 @@ test('computeDualAiConsensus confirms dual agreement, blocks conflicts, honors e
   assert.equal(none.verdict, 'UNAVAILABLE');
   assert.equal(none.activeAiCount, 0);
 });
+
+test('resolveDeepSeekEndpoint auto-routes OpenRouter keys/models and preserves strict HTTPS/SSRF checks', () => {
+  // Provider-prefixed model with unset base URL -> OpenRouter
+  const byModel = resolveDeepSeekEndpoint({
+    rawBaseUrl: '',
+    model: 'deepseek/deepseek-v4.1-flash-1214',
+    apiKey: 'demo-token',
+  });
+  assert.equal(byModel.valid, true);
+  assert.equal(byModel.provider, 'OpenRouter');
+  assert.equal(byModel.isOpenRouter, true);
+  assert.equal(byModel.baseUrl, 'https://openrouter.ai/api/v1');
+  assert.equal(normalizeDeepSeekChatUrl(byModel.baseUrl), 'https://openrouter.ai/api/v1/chat/completions');
+
+  // Default api.deepseek.com with sk-or- key -> auto-routes to OpenRouter
+  const byKey = resolveDeepSeekEndpoint({
+    rawBaseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-chat',
+    apiKey: 'sk-or-v1-testkey123456',
+  });
+  assert.equal(byKey.valid, true);
+  assert.equal(byKey.provider, 'OpenRouter');
+  assert.equal(byKey.isOpenRouter, true);
+  assert.equal(byKey.baseUrl, 'https://openrouter.ai/api/v1');
+
+  // Direct DeepSeek model and non-OpenRouter key stays on api.deepseek.com
+  const direct = resolveDeepSeekEndpoint({
+    rawBaseUrl: undefined,
+    model: 'deepseek-chat',
+    apiKey: 'ds-direct-token-123456',
+  });
+  assert.equal(direct.valid, true);
+  assert.equal(direct.provider, 'DeepSeek');
+  assert.equal(direct.isOpenRouter, false);
+  assert.equal(direct.baseUrl, 'https://api.deepseek.com');
+
+  // Explicit custom valid HTTPS base URL is respected
+  const custom = resolveDeepSeekEndpoint({
+    rawBaseUrl: 'https://gateway.example.com/v1/',
+    model: 'deepseek/deepseek-chat',
+    apiKey: 'custom-token',
+  });
+  assert.equal(custom.valid, true);
+  assert.equal(custom.provider, 'Custom');
+  assert.equal(custom.isOpenRouter, false);
+  assert.equal(custom.baseUrl, 'https://gateway.example.com/v1');
+
+  // Private or plain HTTP custom URLs remain blocked
+  assert.equal(
+    resolveDeepSeekEndpoint({ rawBaseUrl: 'http://gateway.example.com/v1', model: 'deepseek-chat' }).valid,
+    false
+  );
+  assert.equal(
+    resolveDeepSeekEndpoint({ rawBaseUrl: 'https://127.0.0.1/v1', model: 'deepseek-chat' }).valid,
+    false
+  );
+});
+
