@@ -11,7 +11,7 @@ import { parseVersionPayload } from './autoUpdate.ts';
 import { buildPreEntryAlertCopy } from './mobileAlerts.ts';
 
 test('APP_VERSION is bumped and scope helpers route updates cleanly to OTC, FOREX, and ALL keys', () => {
-  assert.equal(APP_VERSION, 'v0.5.14');
+  assert.equal(APP_VERSION, 'v0.5.15');
   assert.equal(APP_UPDATE_SCOPE, 'BOTH');
 
   assert.equal(doesUpdateApplyToKeyScope('BOTH', 'ALL'), true);

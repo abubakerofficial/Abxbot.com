@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.14';
+export const APP_VERSION = 'v0.5.15';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Added the Dual-AI Trading Desk pairing Primary Trading Brain with DeepSeek in parallel on the server for live cross-confirmation, entry zones, target pips, SL/TP, and honest disagreement holds. Add DEEPSEEK_API_KEY in Settings > Secrets to activate DeepSeek.';
+  'Fixed the HTTP 404 error on Dual-AI Trading Desk by adding serverless /api/dual-ai/status and /api/dual-ai/debate endpoints so live Primary Brain and DeepSeek cross-confirmation work on both local and deployed hosting.';
 export const APP_UPDATE_NOTE_UR =
-  'نیا ڈوئل AI ٹریڈنگ ڈیسک شامل کر دیا گیا ہے جو سرور پر Primary Brain اور DeepSeek کو بیک وقت چلا کر دوہری کنفرمیشن، انٹری زون، ٹارگٹ پپس اور SL/TP دیتا ہے۔ DeepSeek فعال کرنے کے لیے Settings > Secrets میں DEEPSEEK_API_KEY شامل کریں۔';
+  'Dual-AI ٹریڈنگ ڈیسک کا HTTP 404 ایرر فکس کر دیا گیا ہے۔ اب /api/dual-ai/status اور /api/dual-ai/debate لائیو ڈپلائیڈ سرور (Vercel) پر بھی مکمل کام کریں گے۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();

@@ -53,6 +53,7 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
   lang,
 }) => {
   const [status, setStatus] = React.useState<DualAiStatus | null>(null);
+  const [statusState, setStatusState] = React.useState<'loading' | 'ready' | 'error'>('loading');
   const [result, setResult] = React.useState<DualAiDebateResult | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -62,11 +63,16 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
   const fetchStatus = React.useCallback(async (signal?: AbortSignal) => {
     try {
       const res = await fetch('/api/dual-ai/status', { signal, cache: 'no-store' });
-      if (!res.ok) return;
+      if (!res.ok) {
+        setStatusState('error');
+        return;
+      }
       const data = (await res.json()) as DualAiStatus;
       setStatus(data);
-    } catch {
-      // Status check is non-blocking; full errors surface when running a debate.
+      setStatusState('ready');
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setStatusState('error');
     }
   }, []);
 
@@ -109,7 +115,10 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
         }
         const typed = data as DualAiDebateResult;
         setResult(typed);
-        if (typed.status) setStatus(typed.status);
+        if (typed.status) {
+          setStatus(typed.status);
+          setStatusState('ready');
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Unable to reach Dual-AI desk.');
       } finally {
@@ -121,6 +130,12 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
 
   const primaryLive = status?.primaryAiConfigured ?? false;
   const deepseekLive = status?.deepseekConfigured ?? false;
+  const statusBadgeText = (isLive: boolean) => {
+    if (statusState === 'loading') return lang === 'ur' ? 'چیک جاری' : 'CHECKING';
+    if (statusState === 'error') return lang === 'ur' ? 'آف لائن' : 'API 404/ERR';
+    if (isLive) return 'LIVE';
+    return lang === 'ur' ? 'کی درکار' : 'KEY PENDING';
+  };
 
   const renderParticipantCard = (opinion: DualAiParticipantOpinion) => (
     <div
@@ -213,25 +228,33 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
           <span
             data-testid="dual-ai-primary-status"
             className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[10px] font-bold whitespace-nowrap ${
-              primaryLive
-                ? 'border-emerald-400/60 bg-emerald-950/55 text-emerald-200'
-                : 'border-amber-500/50 bg-amber-950/45 text-amber-200'
+              statusState === 'loading'
+                ? 'border-slate-600/70 bg-slate-900/60 text-slate-300'
+                : statusState === 'error'
+                  ? 'border-red-500/60 bg-red-950/50 text-red-200'
+                  : primaryLive
+                    ? 'border-emerald-400/60 bg-emerald-950/55 text-emerald-200'
+                    : 'border-amber-500/50 bg-amber-950/45 text-amber-200'
             }`}
           >
             <Brain className="w-3 h-3 shrink-0" />
-            {lang === 'ur' ? 'Primary' : 'Primary'}: {primaryLive ? 'LIVE' : 'KEY PENDING'}
+            Primary: {statusBadgeText(primaryLive)}
           </span>
 
           <span
             data-testid="dual-ai-deepseek-status"
             className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[10px] font-bold whitespace-nowrap ${
-              deepseekLive
-                ? 'border-emerald-400/60 bg-emerald-950/55 text-emerald-200'
-                : 'border-amber-500/50 bg-amber-950/45 text-amber-200'
+              statusState === 'loading'
+                ? 'border-slate-600/70 bg-slate-900/60 text-slate-300'
+                : statusState === 'error'
+                  ? 'border-red-500/60 bg-red-950/50 text-red-200'
+                  : deepseekLive
+                    ? 'border-emerald-400/60 bg-emerald-950/55 text-emerald-200'
+                    : 'border-amber-500/50 bg-amber-950/45 text-amber-200'
             }`}
           >
             <MessageSquare className="w-3 h-3 shrink-0" />
-            DeepSeek: {deepseekLive ? 'LIVE' : 'KEY PENDING'}
+            DeepSeek: {statusBadgeText(deepseekLive)}
           </span>
         </div>
 
