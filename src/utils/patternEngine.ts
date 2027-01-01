@@ -424,7 +424,7 @@ export function evaluateLivePattern(
       ? 'otc'
       : 'forex';
   const isOtcMode = operatingMode === 'otc';
-  const forexEngineProfile: ForexEngineProfile = options?.forexEngineProfile ?? 'PRO_CORE';
+  const forexEngineProfile: ForexEngineProfile = options?.forexEngineProfile ?? 'LEGACY_BACKUP';
   const isProCoreForex = !isOtcMode && forexEngineProfile === 'PRO_CORE';
   // STRICT MODE 2 ISOLATION: Quotex OTC MUST ignore real-world News Brain & external exchange orderbooks!
   const effectiveIntel: MarketIntelligenceReport | null = isOtcMode ? null : marketIntelligence;

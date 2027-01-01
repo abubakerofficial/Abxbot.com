@@ -30,7 +30,7 @@ export const FilterTransparencyPanel: React.FC<FilterTransparencyPanelProps> = (
   otcOnlyMode,
   lang,
   defaultOpen = false,
-  forexEngineProfile = 'PRO_CORE',
+  forexEngineProfile = 'LEGACY_BACKUP',
   onChangeForexEngineProfile,
 }) => {
   const [open, setOpen] = React.useState(defaultOpen);

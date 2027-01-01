@@ -516,10 +516,16 @@ export default function App() {
     import('./utils/forexEngineProfile').ForexEngineProfile
   >(() => {
     try {
+      const migrated = localStorage.getItem('ab_bot_fx_profile_backup_restored_v0520');
+      if (!migrated) {
+        localStorage.setItem('ab_bot_fx_engine_profile_v1', 'LEGACY_BACKUP');
+        localStorage.setItem('ab_bot_fx_profile_backup_restored_v0520', '1');
+        return 'LEGACY_BACKUP';
+      }
       const saved = localStorage.getItem('ab_bot_fx_engine_profile_v1');
-      return saved === 'LEGACY_BACKUP' ? 'LEGACY_BACKUP' : 'PRO_CORE';
+      return saved === 'PRO_CORE' ? 'PRO_CORE' : 'LEGACY_BACKUP';
     } catch {
-      return 'PRO_CORE';
+      return 'LEGACY_BACKUP';
     }
   });
   const handleChangeForexEngineProfile = useCallback(

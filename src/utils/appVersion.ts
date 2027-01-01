@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.18';
+export const APP_VERSION = 'v0.5.20';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Fixed Vercel deployment limit by merging Dual-AI status and debate into one serverless function (12/12 Hobby plan limit), keeping all v0.5.15-v0.5.17 fixes live for all license key holders.';
+  'Restored saved LEGACY_BACKUP engine profile as default across desktop, mobile, and server (auto-migrated once; PRO CORE toggle still available), removed Claude setup, and kept Dual-AI (Primary + DeepSeek) within the 12/12 Vercel limit.';
 export const APP_UPDATE_NOTE_UR =
-  'Vercel کی 12 فنکشن حد ٹھیک کر دی گئی (Dual-AI کو ایک فنکشن میں یکجا کیا گیا)، تاکہ v0.5.15 سے v0.5.18 تک کی تمام اپڈیٹس تمام لائسنس کی ہولڈرز پر لائیو ہو سکیں۔';
+  'محفوظ شدہ پرانا بیک اپ (LEGACY_BACKUP) انجن سیٹ اپ دوبارہ ڈیفالٹ کر دیا گیا ہے، کلاؤڈ ہٹا کر صرف Dual-AI (Primary + DeepSeek) برقرار رکھا گیا ہے۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();

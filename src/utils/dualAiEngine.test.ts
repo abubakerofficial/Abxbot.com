@@ -5,6 +5,7 @@ import {
   normalizeDeepSeekChatUrl,
   parseStrictAiOpinion,
   resolveDeepSeekEndpoint,
+  sanitizeUpstreamErrorMessage,
   validateDeepSeekBaseUrl,
   type DualAiParticipantOpinion,
 } from './dualAiEngine.ts';
@@ -17,7 +18,7 @@ function makeOpinion(
     provider,
     labelEn: provider === 'PRIMARY_BRAIN' ? 'Primary Trading Brain' : 'DeepSeek Reasoner',
     labelUr: provider === 'PRIMARY_BRAIN' ? 'پرائمری ٹریڈنگ برین' : 'ڈیپ سیک ریزنر',
-    model: provider === 'PRIMARY_BRAIN' ? 'gemini-helium' : 'deepseek-chat',
+    model: provider === 'PRIMARY_BRAIN' ? 'gemini-3.5-flash-lite' : 'deepseek-chat',
     configured: true,
     ok: true,
     latencyMs: 320,
@@ -191,4 +192,19 @@ test('resolveDeepSeekEndpoint auto-routes OpenRouter keys/models and preserves s
     false
   );
 });
+
+test('sanitizeUpstreamErrorMessage redacts sk-or- and sk- API tokens and literal keys', () => {
+  const redacted = sanitizeUpstreamErrorMessage(
+    'Invalid token sk-or-v1-9876543210fedcba and sk-live1234567890abcdef',
+    'custom-secret-999'
+  );
+  assert.equal(redacted.includes('sk-or-'), false);
+  assert.equal(redacted.includes('sk-live'), false);
+  assert.match(redacted, /\[redacted\]/);
+
+  const literal = sanitizeUpstreamErrorMessage('Bad auth custom-secret-999 rejected', 'custom-secret-999');
+  assert.equal(literal.includes('custom-secret-999'), false);
+  assert.match(literal, /\[redacted\]/);
+});
+
 

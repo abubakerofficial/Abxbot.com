@@ -130,9 +130,14 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
 
   const primaryLive = status?.primaryAiConfigured ?? false;
   const deepseekLive = status?.deepseekConfigured ?? false;
+  const missingKeyNames: string[] = [];
+  if (status) {
+    if (!status.primaryAiConfigured) missingKeyNames.push('GEMINI_API_KEY');
+    if (!status.deepseekConfigured) missingKeyNames.push('DEEPSEEK_API_KEY');
+  }
   const statusBadgeText = (isLive: boolean) => {
     if (statusState === 'loading') return lang === 'ur' ? 'چیک جاری' : 'CHECKING';
-    if (statusState === 'error') return lang === 'ur' ? 'آف لائن' : 'API 404/ERR';
+    if (statusState === 'error') return lang === 'ur' ? 'آف لائن' : 'API ERR';
     if (isLive) return 'LIVE';
     return lang === 'ur' ? 'کی درکار' : 'KEY PENDING';
   };
@@ -284,8 +289,8 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
         </button>
       </div>
 
-      {/* Honest setup hint when DeepSeek key isn't added yet (never renders an API key input box) */}
-      {status && (!status.deepseekConfigured || !status.primaryAiConfigured) && (
+      {/* Honest setup hint listing only missing server env vars (never renders an API key input box) */}
+      {status && missingKeyNames.length > 0 && (
         <div
           data-testid="dual-ai-setup-note"
           className="rounded-[3px] border border-amber-500/35 bg-amber-950/25 px-2 py-1.5 text-[10.5px] text-amber-100/95 flex items-start gap-1.5"
@@ -293,8 +298,8 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
           <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
           <span>
             {lang === 'ur'
-              ? 'لائیو دوہری بحث کے لیے Settings > Secrets میں DEEPSEEK_API_KEY شامل کریں (اور Primary کے لیے GEMINI_API_KEY)۔ جب تک کی نہیں لگتی، جعلی جواب نہیں دیا جاتا۔'
-              : 'Add DEEPSEEK_API_KEY (and GEMINI_API_KEY for Primary Brain) in Settings > Secrets to enable live parallel confirmation. Unconfigured AIs are never simulated.'}
+              ? `باقی AI آن کرنے کے لیے Vercel → Settings → Environment Variables (یا Settings > Secrets) میں ${missingKeyNames.join(', ')} شامل کریں۔ بغیر کی والے AI کا جعلی جواب نہیں دیا جاتا۔`
+              : `Add ${missingKeyNames.join(', ')} in Vercel → Settings → Environment Variables (and Settings > Secrets for preview) to enable live parallel confirmation. Unconfigured AIs are never simulated.`}
           </span>
         </div>
       )}

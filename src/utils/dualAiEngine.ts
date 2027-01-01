@@ -283,11 +283,12 @@ export function resolveDeepSeekEndpoint(params: {
   return { valid: true, baseUrl: checked.baseUrl, provider, isOpenRouter };
 }
 
-function sanitizeUpstreamErrorMessage(raw: string, apiKey: string): string {
+export function sanitizeUpstreamErrorMessage(raw: string, apiKey: string): string {
   let clean = raw.replace(/\s+/g, ' ').trim();
   if (apiKey && apiKey.length >= 6) {
     clean = clean.split(apiKey).join('[redacted]');
   }
+  clean = clean.replace(/sk-ant-[a-zA-Z0-9_-]{8,}/g, '[redacted]');
   clean = clean.replace(/sk-[a-zA-Z0-9_-]{8,}/g, '[redacted]');
   return cleanShortText(clean, 150, '');
 }
@@ -382,35 +383,24 @@ export function computeDualAiConsensus(params: {
   engineBlockReasonUr?: string;
 }): DualAiConsensus {
   const { primary, deepseek, engineDirection, engineConfirmed, engineBlockReasonEn, engineBlockReasonUr } = params;
-  const active = [primary, deepseek].filter((o) => o.configured && o.ok);
+  const participants = [primary, deepseek];
+  const active = participants.filter((o) => o.configured && o.ok);
   const debateLog: DualAiConsensus['debateLog'] = [];
 
-  if (primary.ok) {
-    debateLog.push({
-      speaker: 'PRIMARY_BRAIN',
-      textEn: `${primary.direction} (${primary.confidence}%) — ${primary.reasonEn}`,
-      textUr: `${primary.direction} (${primary.confidence}%) — ${primary.reasonUr}`,
-    });
-  } else if (primary.configured) {
-    debateLog.push({
-      speaker: 'PRIMARY_BRAIN',
-      textEn: `Unavailable: ${primary.error || 'upstream error'}`,
-      textUr: `دستیاب نہیں: ${primary.error || 'کنکشن میں مسئلہ'}`,
-    });
-  }
-
-  if (deepseek.ok) {
-    debateLog.push({
-      speaker: 'DEEPSEEK',
-      textEn: `${deepseek.direction} (${deepseek.confidence}%) — ${deepseek.reasonEn}`,
-      textUr: `${deepseek.direction} (${deepseek.confidence}%) — ${deepseek.reasonUr}`,
-    });
-  } else if (deepseek.configured) {
-    debateLog.push({
-      speaker: 'DEEPSEEK',
-      textEn: `Unavailable: ${deepseek.error || 'upstream error'}`,
-      textUr: `دستیاب نہیں: ${deepseek.error || 'کنکشن میں مسئلہ'}`,
-    });
+  for (const p of participants) {
+    if (p.ok) {
+      debateLog.push({
+        speaker: p.provider,
+        textEn: `${p.direction} (${p.confidence}%) — ${p.reasonEn}`,
+        textUr: `${p.direction} (${p.confidence}%) — ${p.reasonUr}`,
+      });
+    } else if (p.configured) {
+      debateLog.push({
+        speaker: p.provider,
+        textEn: `Unavailable: ${p.error || 'upstream error'}`,
+        textUr: `دستیاب نہیں: ${p.error || 'کنکشن میں مسئلہ'}`,
+      });
+    }
   }
 
   // Hard safety rule: never override an active engine block (trap, flat feed, closed market, chop)
@@ -450,8 +440,8 @@ export function computeDualAiConsensus(params: {
       activeAiCount: 0,
       headlineEn: 'Dual-AI Pending API Keys',
       headlineUr: 'دونوں AI کے لیے سیکرٹ کیز درکار ہیں',
-      summaryEn: 'Add DEEPSEEK_API_KEY (and GEMINI_API_KEY) in Settings > Secrets to enable live AI debate.',
-      summaryUr: 'لائیو Dual-AI بحث شروع کرنے کے لیے Settings > Secrets میں DEEPSEEK_API_KEY شامل کریں۔',
+      summaryEn: 'Add DEEPSEEK_API_KEY (and GEMINI_API_KEY) in Vercel Environment Variables (or Settings > Secrets).',
+      summaryUr: 'لائیو Dual-AI کنفرمیشن کے لیے Vercel Environment Variables (یا Settings > Secrets) میں سیکرٹ کیز شامل کریں۔',
       debateLog,
     };
   }
@@ -465,7 +455,7 @@ export function computeDualAiConsensus(params: {
     debateLog.push({
       speaker: 'DESK_ARBITRATOR',
       textEn: matchesEngine
-        ? `${only.labelEn} aligns with engine ${engineDirection}. Connect the second AI in Settings > Secrets for dual confirmation.`
+        ? `${only.labelEn} aligns with engine ${engineDirection}. Connect the second AI for dual confirmation.`
         : `${only.labelEn} says ${only.direction}, contradicting engine ${engineDirection}. Holding trade.`,
       textUr: matchesEngine
         ? `${only.labelUr} انجن کے ${dirLabel} سگنل سے متفق ہے۔ دوہری کنفرمیشن کے لیے دوسرا AI بھی منسلک کریں۔`
@@ -484,16 +474,16 @@ export function computeDualAiConsensus(params: {
         ? `ایک AI کنفرم — ${dirLabel} (${combinedConfidence}%)`
         : 'AI اور انجن میں اختلاف — انتظار کریں',
       summaryEn: matchesEngine
-        ? `Only ${only.labelEn} is currently live; add the second key in Settings > Secrets for full Dual-AI cross-check.`
+        ? `Only ${only.labelEn} is currently live; add DEEPSEEK_API_KEY in Vercel Environment Variables (or Settings > Secrets) for dual confirmation.`
         : `${only.labelEn} disagreed with the live engine direction, so trade is held for safety.`,
       summaryUr: matchesEngine
-        ? `فی الحال صرف ${only.labelUr} لائیو ہے؛ مکمل دوہری کنفرمیشن کے لیے دوسری کی Settings > Secrets میں لگائیں۔`
+        ? `فی الحال صرف ${only.labelUr} لائیو ہے؛ مکمل دوہری کنفرمیشن کے لیے DEEPSEEK_API_KEY لگائیں۔`
         : `${only.labelUr} اور مین انجن ایک سمت میں نہیں ہیں، اس لیے ابھی ٹریڈ روکی گئی ہے۔`,
       debateLog,
     };
   }
 
-  // Both AIs returned valid opinions
+  // Both live AIs returned valid opinions
   if (primary.direction === 'SKIP' || deepseek.direction === 'SKIP') {
     const skipper = primary.direction === 'SKIP' ? primary.labelEn : deepseek.labelEn;
     const skipperUr = primary.direction === 'SKIP' ? primary.labelUr : deepseek.labelUr;

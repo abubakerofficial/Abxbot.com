@@ -237,7 +237,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
   wakeLockActive = false,
   onEnableLockScreenAlerts,
   reversalAlert = null,
-  forexEngineProfile = 'PRO_CORE',
+  forexEngineProfile = 'LEGACY_BACKUP',
   onChangeForexEngineProfile,
   candles,
   lang,
