@@ -33,6 +33,7 @@ import {
   saveAiProFiltersConfig,
 } from '../utils/aiProFilters';
 import { evaluateAnalystCouncil150 } from '../utils/analystCouncil';
+import { DualAiDebateCard } from './DualAiDebateCard';
 
 interface AiProFiltersPanelProps {
   symbol?: string;
@@ -345,6 +346,14 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
               {lang === 'ur' ? 'OTC آزاد' : 'OTC Independent'}
             </span>
           )}
+
+          <span
+            data-testid="ai-pro-dual-ai-chip"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border border-red-500/45 bg-red-950/45 text-red-100 font-mono text-[10.5px] font-bold whitespace-nowrap"
+          >
+            <Sparkles className="w-3 h-3 text-cyan-300 shrink-0" />
+            {lang === 'ur' ? 'Dual-AI: Primary + DeepSeek' : 'Dual-AI: Primary + DeepSeek'}
+          </span>
         </div>
 
         <div className="flex items-center gap-1.5 text-slate-400 shrink-0 text-[11px] font-semibold">
@@ -470,6 +479,15 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
                 {council.spikeRadar.windowLabelEn} · {council.spikeRadar.intensityPct}%
               </span>
             </div>
+
+            {/* Dual-AI Trading Desk: Primary Brain + DeepSeek Parallel Cross-Check */}
+            <DualAiDebateCard
+              symbol={symbol}
+              timeframe={timeframe}
+              expirySeconds={expirySeconds}
+              isOtcMode={isOtcMode}
+              lang={lang}
+            />
 
             {/* TIER 2: Chief Owner / Master Arbitrator Command Card */}
             <div

@@ -42,6 +42,7 @@ import {
 import { detectRequestGeo, getHeaderCountryCode } from './src/utils/serverGeo.ts';
 import { getCanonicalSyncSnapshot } from './src/utils/serverSync.ts';
 import { evaluateAnalystCouncil150 } from './src/utils/analystCouncil.ts';
+import { getDualAiStatus, runDualAiDebate } from './src/utils/dualAiEngine.ts';
 import { isOtcSymbol } from './src/utils/pairRadar.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -568,6 +569,55 @@ async function startServer() {
       }
     }
     res.json({ available: false });
+  }));
+
+  app.get('/api/dual-ai/status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.json(getDualAiStatus());
+  });
+
+  app.post('/api/dual-ai/debate', safeAsync(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const rawSymbol = String(body.symbol ?? '').trim().toUpperCase();
+    const rawTf = String(body.timeframe ?? '1m').trim().toLowerCase();
+    const rawExpiry = Number(body.expirySeconds ?? 60);
+    const forceRefresh = body.forceRefresh === true;
+
+    if (!ALLOWED_SYMBOLS.has(rawSymbol)) {
+      res.status(400).json({ error: 'Unsupported market symbol.' });
+      return;
+    }
+    if (!ALLOWED_INTERVALS.has(rawTf)) {
+      res.status(400).json({ error: 'Unsupported chart timeframe.' });
+      return;
+    }
+    const expirySeconds = Number.isFinite(rawExpiry)
+      ? Math.min(86400, Math.max(5, Math.floor(rawExpiry)))
+      : 60;
+    const isOtcMode = Boolean(body.isOtcMode) || isOtcSymbol(rawSymbol);
+    const marketFilter = isOtcMode ? 'otc' : 'forex';
+
+    const snapshot = await getCanonicalSyncSnapshot(rawSymbol, rawTf as Timeframe, expirySeconds, marketFilter);
+    const snapCandles = Array.isArray(snapshot.candles) ? snapshot.candles : [];
+    const currentPrice =
+      typeof snapshot.currentPrice === 'number' && snapshot.currentPrice > 0
+        ? snapshot.currentPrice
+        : snapCandles[snapCandles.length - 1]?.close ?? 0;
+
+    const result = await runDualAiDebate({
+      symbol: rawSymbol,
+      timeframe: rawTf,
+      expirySeconds,
+      isOtcMode,
+      candles: snapCandles,
+      currentPrice,
+      livePattern: snapshot.livePattern ?? null,
+      marketIntelligence: isOtcMode ? null : snapshot.marketIntelligence ?? null,
+      forceRefresh,
+    });
+    res.json(result);
   }));
 
   app.post('/api/analyze', safeAsync(async (req, res) => {

@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.13';
+export const APP_VERSION = 'v0.5.14';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Synced the 150-analyst council strictly with primary engine safety blocks (traps, flat feeds, chop, closed markets) so it never shouts BUY on a bull trap, and stopped council slope infighting from delaying valid Gold, Forex, BTC, and ETH signals.';
+  'Added the Dual-AI Trading Desk pairing Primary Trading Brain with DeepSeek in parallel on the server for live cross-confirmation, entry zones, target pips, SL/TP, and honest disagreement holds. Add DEEPSEEK_API_KEY in Settings > Secrets to activate DeepSeek.';
 export const APP_UPDATE_NOTE_UR =
-  '150 اینالسٹ کونسل کو مین انجن کے ساتھ مکمل سنک کر دیا گیا ہے تاکہ ٹریپ یا فریز فیڈ پر کبھی غلط BUY/SELL نہ آئے، اور گولڈ، فوریکس، BTC و ETH کے تیز کنفرم سگنلز کو کونسل کی آپسی لڑائی سے روکنا ختم کیا گیا۔';
+  'نیا ڈوئل AI ٹریڈنگ ڈیسک شامل کر دیا گیا ہے جو سرور پر Primary Brain اور DeepSeek کو بیک وقت چلا کر دوہری کنفرمیشن، انٹری زون، ٹارگٹ پپس اور SL/TP دیتا ہے۔ DeepSeek فعال کرنے کے لیے Settings > Secrets میں DEEPSEEK_API_KEY شامل کریں۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();
