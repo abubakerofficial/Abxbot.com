@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.21';
+export const APP_VERSION = 'v0.5.22';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Removed the extra AI Pro Filter & 150-analyst blocking wrapper from the live desk; trades now run cleanly on the 43 trading books, indicators, experience memory (LEGACY_BACKUP), and direct Dual-AI (Google Gemini + DeepSeek).';
+  'Fixed Dual-AI header badges to honestly display ERROR (red) when a configured AI call fails (e.g. 401/403) instead of misleading LIVE, and clarified Vercel/Secrets DeepSeek endpoint setup guidance.';
 export const APP_UPDATE_NOTE_UR =
-  'اضافی AI پرو فلٹر اور 150 بندوں والا بلاکنگ ریپر ہٹا دیا گیا؛ اب ٹریڈز سیدھے 43 کتابوں، انڈیکیٹرز، تجربے (LEGACY_BACKUP) اور براہِ راست Dual-AI (Gemini + DeepSeek) پر چلیں گی۔';
+  'ڈوئل AI ہیڈر بیجز درست کر دیے گئے ہیں: اب جب کسی کنفیگرڈ AI کا کال فیل ہو (جیسے 401) تو جھوٹے LIVE کی بجائے سرخ ERROR دکھائے گا اور Vercel/Secrets سیٹ اپ رہنمائی صاف کر دی گئی ہے۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();

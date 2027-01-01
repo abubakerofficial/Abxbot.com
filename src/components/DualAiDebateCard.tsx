@@ -130,16 +130,39 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
 
   const primaryLive = status?.primaryAiConfigured ?? false;
   const deepseekLive = status?.deepseekConfigured ?? false;
+  const primaryLastError = Boolean(
+    result &&
+      result.symbol === activeSymbol &&
+      result.timeframe === timeframe &&
+      result.primary.configured &&
+      !result.primary.ok
+  );
+  const deepseekLastError = Boolean(
+    result &&
+      result.symbol === activeSymbol &&
+      result.timeframe === timeframe &&
+      result.deepseek.configured &&
+      !result.deepseek.ok
+  );
   const missingKeyNames: string[] = [];
   if (status) {
     if (!status.primaryAiConfigured) missingKeyNames.push('GEMINI_API_KEY');
     if (!status.deepseekConfigured) missingKeyNames.push('DEEPSEEK_API_KEY');
   }
-  const statusBadgeText = (isLive: boolean) => {
+  const statusBadgeText = (isLive: boolean, hasCallError: boolean) => {
     if (statusState === 'loading') return lang === 'ur' ? 'چیک جاری' : 'CHECKING';
     if (statusState === 'error') return lang === 'ur' ? 'آف لائن' : 'API ERR';
+    if (hasCallError) return lang === 'ur' ? 'ایرر' : 'ERROR';
     if (isLive) return 'LIVE';
     return lang === 'ur' ? 'کی درکار' : 'KEY PENDING';
+  };
+  const statusBadgeTone = (isLive: boolean, hasCallError: boolean) => {
+    if (statusState === 'loading') return 'border-slate-600/70 bg-slate-900/60 text-slate-300';
+    if (statusState === 'error' || hasCallError) {
+      return 'border-red-500/65 bg-red-950/60 text-red-200';
+    }
+    if (isLive) return 'border-emerald-400/60 bg-emerald-950/55 text-emerald-200';
+    return 'border-amber-500/50 bg-amber-950/45 text-amber-200';
   };
 
   const renderParticipantCard = (opinion: DualAiParticipantOpinion) => (
@@ -232,34 +255,24 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
 
           <span
             data-testid="dual-ai-primary-status"
-            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[10px] font-bold whitespace-nowrap ${
-              statusState === 'loading'
-                ? 'border-slate-600/70 bg-slate-900/60 text-slate-300'
-                : statusState === 'error'
-                  ? 'border-red-500/60 bg-red-950/50 text-red-200'
-                  : primaryLive
-                    ? 'border-emerald-400/60 bg-emerald-950/55 text-emerald-200'
-                    : 'border-amber-500/50 bg-amber-950/45 text-amber-200'
-            }`}
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[10px] font-bold whitespace-nowrap ${statusBadgeTone(
+              primaryLive,
+              primaryLastError
+            )}`}
           >
             <Brain className="w-3 h-3 shrink-0" />
-            Primary: {statusBadgeText(primaryLive)}
+            Primary: {statusBadgeText(primaryLive, primaryLastError)}
           </span>
 
           <span
             data-testid="dual-ai-deepseek-status"
-            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[10px] font-bold whitespace-nowrap ${
-              statusState === 'loading'
-                ? 'border-slate-600/70 bg-slate-900/60 text-slate-300'
-                : statusState === 'error'
-                  ? 'border-red-500/60 bg-red-950/50 text-red-200'
-                  : deepseekLive
-                    ? 'border-emerald-400/60 bg-emerald-950/55 text-emerald-200'
-                    : 'border-amber-500/50 bg-amber-950/45 text-amber-200'
-            }`}
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[10px] font-bold whitespace-nowrap ${statusBadgeTone(
+              deepseekLive,
+              deepseekLastError
+            )}`}
           >
             <MessageSquare className="w-3 h-3 shrink-0" />
-            DeepSeek: {statusBadgeText(deepseekLive)}
+            DeepSeek: {statusBadgeText(deepseekLive, deepseekLastError)}
           </span>
         </div>
 

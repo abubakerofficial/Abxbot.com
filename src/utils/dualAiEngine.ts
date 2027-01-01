@@ -885,9 +885,13 @@ async function queryDeepSeek(prompt: string): Promise<DualAiParticipantOpinion> 
       } catch {
         upstreamMsg = '';
       }
+      const configFixNote =
+        urlCheck.provider === 'Custom' || model.includes('/')
+          ? ' For official DeepSeek use DEEPSEEK_BASE_URL=https://api.deepseek.com and DEEPSEEK_MODEL=deepseek-chat.'
+          : '';
       const baseHint =
         response.status === 401 || response.status === 403
-          ? `${urlCheck.provider} API key rejected (${response.status}) — check DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL & DEEPSEEK_MODEL in Settings > Secrets.`
+          ? `${urlCheck.provider} API key rejected (${response.status}) — check DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL & DEEPSEEK_MODEL in Vercel Environment Variables / Settings > Secrets.${configFixNote}`
           : response.status === 402
             ? `${urlCheck.provider} account balance/credits required.`
             : response.status === 404
@@ -911,7 +915,7 @@ async function queryDeepSeek(prompt: string): Promise<DualAiParticipantOpinion> 
         reasonEn: hint,
         reasonUr:
           response.status === 401 || response.status === 403
-            ? `${urlCheck.provider} کی API key ریجیکٹ ہوئی (${response.status})${upstreamMsg ? `: ${upstreamMsg}` : ''} — Settings > Secrets چیک کریں۔`
+            ? `${urlCheck.provider} کی API key ریجیکٹ ہوئی (${response.status})${upstreamMsg ? `: ${upstreamMsg}` : ''} — Vercel Environment Variables / Settings > Secrets میں درست DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL=https://api.deepseek.com اور DEEPSEEK_MODEL=deepseek-chat لگائیں۔`
             : response.status === 429
               ? `${urlCheck.provider} کی رفتار کی حد پوری ہو گئی، کچھ دیر بعد کوشش کریں۔`
               : `${urlCheck.provider} سرور ایرر (${response.status})${upstreamMsg ? `: ${upstreamMsg}` : ''}`,
