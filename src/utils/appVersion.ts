@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.22';
+export const APP_VERSION = 'v0.5.23';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Fixed Dual-AI header badges to honestly display ERROR (red) when a configured AI call fails (e.g. 401/403) instead of misleading LIVE, and clarified Vercel/Secrets DeepSeek endpoint setup guidance.';
+  'Moved Vite/PWA browser type references into src/vite-env.d.ts and removed strict compilerOptions.types from root tsconfig.json to eliminate all 12 Vercel TS2688 red build log errors during /api serverless compilation.';
 export const APP_UPDATE_NOTE_UR =
-  'ڈوئل AI ہیڈر بیجز درست کر دیے گئے ہیں: اب جب کسی کنفیگرڈ AI کا کال فیل ہو (جیسے 401) تو جھوٹے LIVE کی بجائے سرخ ERROR دکھائے گا اور Vercel/Secrets سیٹ اپ رہنمائی صاف کر دی گئی ہے۔';
+  'Vercel بلڈ لاگز کے تمام 12 سرخ TS2688 ایررز ختم کر دیے گئے ہیں: براؤزر Vite/PWA ٹائپ ریفرنسز src/vite-env.d.ts میں منتقل کر دیے گئے ہیں تاکہ /api سرورلیس بلڈ صاف چلے۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();
