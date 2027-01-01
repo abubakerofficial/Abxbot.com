@@ -113,11 +113,6 @@ import {
   resolveInitialPcWindowMode,
 } from './utils/mobileLayout';
 import { analyzeMultiHorizons } from './utils/multiHorizonBrain';
-import {
-  evaluateAiProFiltersSuite,
-  loadAiProFiltersConfig,
-} from './utils/aiProFilters';
-import { evaluateAnalystCouncil150 } from './utils/analystCouncil';
 import { parseSafeJsonText } from './utils/imagePrep';
 import {
   alignCandlesToBrokerSpot,
@@ -2147,47 +2142,14 @@ export default function App() {
             snap.tradeCycle.locked &&
             (settledCycleIdsRef.current.has(snap.tradeCycle.locked.id) ||
               snap.tradeCycle.locked.expiresAt <= serverSyncedNow);
-          const incomingCouncilReport =
-            prevCycle.phase === 'WAITING' &&
-            (snap.tradeCycle.phase === 'PRE_ALERT' ||
-              snap.tradeCycle.phase === 'GET_READY' ||
-              snap.tradeCycle.phase === 'LOCKED')
-              ? evaluateAnalystCouncil150({
-                  symbol: selectedSymbol,
-                  timeframe,
-                  expirySeconds: effectiveExpirySeconds,
-                  livePattern: snap.livePattern ?? livePattern,
-                  candles:
-                    Array.isArray(snap.candles) && snap.candles.length > 0
-                      ? snap.candles
-                      : candlesRef.current,
-                  currentPrice: getLatestLivePrice(),
-                  nowMs: serverSyncedNow,
-                  isOtcMode: isStrictOtcActive || !forexOnlyMode,
-                  marketIntelligence:
-                    isStrictOtcActive || !forexOnlyMode
-                      ? null
-                      : snap.marketIntelligence ?? marketIntelRef.current,
-                  multiHorizon:
-                    isStrictOtcActive || !forexOnlyMode ? null : multiHorizonRef.current,
-                })
-              : null;
-          // Only veto incoming confirmed server transitions on real safety risks (news pause, spike shield, trap/engine veto)
-          // so Gold, Forex, BTC, ETH, and OTC trades fire fast without 150-analyst slope infighting dropping them.
-          const incomingCouncilBlocked = Boolean(
-            incomingCouncilReport &&
-              !incomingCouncilReport.ownerDecision.approved &&
-              incomingCouncilReport.riskVetoActive
-          );
-          const nextCycle =
-            incomingRejected || incomingCouncilBlocked
-              ? prevCycle
-              : reconcileActiveTradeCycle(
-                  prevCycle,
-                  snap.tradeCycle,
-                  serverSyncedNow,
-                  hasAnyExternalTrade
-                );
+          const nextCycle = incomingRejected
+            ? prevCycle
+            : reconcileActiveTradeCycle(
+                prevCycle,
+                snap.tradeCycle,
+                serverSyncedNow,
+                hasAnyExternalTrade
+              );
           setTradeCycle(nextCycle);
 
           if (!snapIsOpen || !snapFeedQuality.tradable) {
@@ -4121,56 +4083,6 @@ export default function App() {
     if (!activeFeedQuality.tradable) return;
     const latestCandleTime = candles[candles.length - 1]?.time ?? 0;
     const hasAnyExternalTrade = Boolean(anyActiveUserTrade);
-    const localAutoProBlocked =
-      !isStrictOtcActive &&
-      forexOnlyMode &&
-      tradeCycle.phase === 'WAITING' &&
-      livePattern &&
-      (livePattern.direction === 'UP' || livePattern.direction === 'DOWN') &&
-      evaluateAiProFiltersSuite({
-        config: loadAiProFiltersConfig(),
-        symbol: asset.symbol,
-        timeframe,
-        expirySeconds: effectiveExpirySeconds,
-        livePattern,
-        signal: null,
-        candles,
-        currentPrice: getLatestLivePrice(),
-        nowMs,
-        isOtcMode: false,
-        marketIntelligence: effectiveMarketIntelligence,
-        multiHorizon: multiHorizonSnapshot,
-      }).proReadiness.shouldBlockForexEntry;
-    const localCouncilReport =
-      tradeCycle.phase === 'WAITING' &&
-      livePattern &&
-      (livePattern.direction === 'UP' || livePattern.direction === 'DOWN')
-        ? evaluateAnalystCouncil150({
-            symbol: asset.symbol,
-            timeframe,
-            expirySeconds: effectiveExpirySeconds,
-            livePattern,
-            candles,
-            currentPrice: getLatestLivePrice(),
-            nowMs,
-            isOtcMode: isStrictOtcActive || !forexOnlyMode,
-            marketIntelligence:
-              isStrictOtcActive || !forexOnlyMode ? null : effectiveMarketIntelligence,
-            multiHorizon:
-              isStrictOtcActive || !forexOnlyMode ? null : multiHorizonSnapshot,
-          })
-        : null;
-    // Only block confirmed primary signals on real risk vetoes (news pause, spike shield, trap/engine block)
-    // instead of choking healthy Gold/Forex/BTC/ETH pullback and breakout setups with 150-analyst slope infighting.
-    const localCouncilBlocked = Boolean(
-      localCouncilReport &&
-        !localCouncilReport.ownerDecision.approved &&
-        localCouncilReport.riskVetoActive
-    );
-    const gatedPattern =
-      (localAutoProBlocked || localCouncilBlocked) && livePattern
-        ? { ...livePattern, direction: 'SKIP' as const }
-        : livePattern;
     const result = advanceTradeCycle({
       state: tradeCycle,
       asset: asset.displayName,
@@ -4178,7 +4090,7 @@ export default function App() {
       mode: forexOnlyMode ? 'forex' : 'binary',
       currentPrice: getLatestLivePrice(),
       latestCandleTime,
-      livePattern: gatedPattern,
+      livePattern,
       nowMs,
       hasExternalActiveTrade: hasAnyExternalTrade,
     });

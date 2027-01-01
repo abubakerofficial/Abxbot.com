@@ -806,8 +806,8 @@ async function queryDeepSeek(prompt: string): Promise<DualAiParticipantOpinion> 
       stopLoss: '—',
       takeProfit: '—',
       entryTiming: '—',
-      reasonEn: 'Add DEEPSEEK_API_KEY in Settings > Secrets to enable live DeepSeek cross-confirmation.',
-      reasonUr: 'لائیو ڈیپ سیک کنفرمیشن کے لیے Settings > Secrets میں DEEPSEEK_API_KEY لگائیں۔',
+      reasonEn: 'Add DEEPSEEK_API_KEY in Vercel Environment Variables (or Settings > Secrets) to enable live DeepSeek cross-confirmation.',
+      reasonUr: 'لائیو ڈیپ سیک کنفرمیشن کے لیے Vercel Environment Variables (یا Settings > Secrets) میں DEEPSEEK_API_KEY لگائیں۔',
       riskFlags: ['KEY_MISSING'],
       error: 'DEEPSEEK_API_KEY not set',
     };

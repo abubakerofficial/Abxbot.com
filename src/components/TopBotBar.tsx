@@ -36,7 +36,7 @@ import type {
   TradeRecord,
 } from '../types/trading';
 import type { ChartFeedTelemetry } from './CandlestickChart';
-import { AiProFiltersPanel } from './AiProFiltersPanel';
+import { DualAiDebateCard } from './DualAiDebateCard';
 import { FilterTransparencyPanel } from './FilterTransparencyPanel';
 import { ForexSlTpGuideCard } from './ForexSlTpGuideCard';
 import { computeForexTradeGuide } from '../utils/forexTradeGuide';
@@ -2991,22 +2991,13 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         />
       )}
 
-      {/* Optional Non-Destructive AI Pro Filters (Signal Intelligence) */}
-      <AiProFiltersPanel
+      {/* Dual-AI Trading Desk (Google Gemini Primary Brain + DeepSeek only) */}
+      <DualAiDebateCard
         symbol={symbol}
-        decimals={decimals}
         timeframe={timeframe}
         expirySeconds={expirySeconds}
-        livePattern={livePattern}
-        signal={signal}
-        candles={candles}
-        currentPrice={currentPrice}
-        nowMs={nowMs}
-        otcOnlyMode={otcOnlyMode}
-        marketIntelligence={marketIntelligence}
-        multiHorizon={multiHorizon}
+        isOtcMode={otcOnlyMode}
         lang={lang}
-        defaultOpen={false}
       />
     </section>
   );

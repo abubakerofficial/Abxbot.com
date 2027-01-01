@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.20';
+export const APP_VERSION = 'v0.5.21';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Restored saved LEGACY_BACKUP engine profile as default across desktop, mobile, and server (auto-migrated once; PRO CORE toggle still available), removed Claude setup, and kept Dual-AI (Primary + DeepSeek) within the 12/12 Vercel limit.';
+  'Removed the extra AI Pro Filter & 150-analyst blocking wrapper from the live desk; trades now run cleanly on the 43 trading books, indicators, experience memory (LEGACY_BACKUP), and direct Dual-AI (Google Gemini + DeepSeek).';
 export const APP_UPDATE_NOTE_UR =
-  'محفوظ شدہ پرانا بیک اپ (LEGACY_BACKUP) انجن سیٹ اپ دوبارہ ڈیفالٹ کر دیا گیا ہے، کلاؤڈ ہٹا کر صرف Dual-AI (Primary + DeepSeek) برقرار رکھا گیا ہے۔';
+  'اضافی AI پرو فلٹر اور 150 بندوں والا بلاکنگ ریپر ہٹا دیا گیا؛ اب ٹریڈز سیدھے 43 کتابوں، انڈیکیٹرز، تجربے (LEGACY_BACKUP) اور براہِ راست Dual-AI (Gemini + DeepSeek) پر چلیں گی۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();
