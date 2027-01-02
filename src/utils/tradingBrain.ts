@@ -867,7 +867,7 @@ export function analyzeNextCandleSetup(candles: Candle[], atr14: number): Candle
     const curBull = recent6[i].close >= recent6[i].open;
     if (prevBull !== curBull) flips++;
   }
-  const isAlternatingChop = recent6.length >= 6 && flips >= 4;
+  const isAlternatingChop = recent6.length >= 6 && flips >= 5;
 
   // 1b. Bob Volman / Al Brooks Barbwire Overlapping Doji/Spinning-Top Noise Check
   const recent4 = closed.slice(-4);
@@ -1623,7 +1623,7 @@ export function evaluateTradingBookBrain(
       'ال بروکس کلائمکس فلٹر: اچانک بہت بڑی سرخ کینڈل کے بعد باؤنس کا خطرہ ہے — ڈاؤن (DOWN) روک دیا گیا۔';
   } else if (
     candles.length >= 25 &&
-    (adxData.adx < 11.5 || (adxData.adx < 17 && !hasStrongReversalTrigger))
+    (adxData.adx < 9.5 || (adxData.adx < 13.5 && !hasStrongReversalTrigger))
   ) {
     veto = true;
     vetoDirection = 'BOTH';

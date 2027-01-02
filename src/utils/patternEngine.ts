@@ -1492,12 +1492,13 @@ export function evaluateLivePattern(
       ((isCandidateUp && timeframePlaybook.bias === 'UP') ||
         (!isCandidateUp && timeframePlaybook.bias === 'DOWN'))
   );
+  const isFastIntradayHorizon = isScalpHorizon || (!isSwingHorizon && expirySeconds <= 300);
   const blockedByMtfConflict = Boolean(
     !isOtcMode &&
       !allowPlaybookIntradayRelief &&
       hasMtf &&
       mtfMatrix &&
-      (isScalpHorizon
+      (isFastIntradayHorizon
         ? (isCandidateUp && mtfMatrix.intradayBias === 'DOWN') ||
           (!isCandidateUp && mtfMatrix.intradayBias === 'UP')
         : isSwingHorizon
