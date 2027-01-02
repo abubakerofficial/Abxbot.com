@@ -352,7 +352,7 @@ export const AiProFiltersPanel: React.FC<AiProFiltersPanelProps> = ({
             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border border-red-500/45 bg-red-950/45 text-red-100 font-mono text-[10.5px] font-bold whitespace-nowrap"
           >
             <Sparkles className="w-3 h-3 text-cyan-300 shrink-0" />
-            {lang === 'ur' ? 'Dual-AI: Primary + DeepSeek' : 'Dual-AI: Primary + DeepSeek'}
+            {lang === 'ur' ? 'AI: Gemini Brain' : 'AI: Gemini Brain'}
           </span>
         </div>
 

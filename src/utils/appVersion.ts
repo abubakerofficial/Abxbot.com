@@ -6,12 +6,12 @@ export type LicenseScope = 'ALL' | 'OTC' | 'FOREX';
  * Bump APP_VERSION on every single update (even small fixes) so users and admin
  * can immediately confirm the new build is live on mobile and desktop.
  */
-export const APP_VERSION = 'v0.5.23';
+export const APP_VERSION = 'v0.5.24';
 export const APP_UPDATE_SCOPE: UpdateScope = 'BOTH';
 export const APP_UPDATE_NOTE_EN =
-  'Moved Vite/PWA browser type references into src/vite-env.d.ts and removed strict compilerOptions.types from root tsconfig.json to eliminate all 12 Vercel TS2688 red build log errors during /api serverless compilation.';
+  'Removed DeepSeek completely so the desk runs strictly on Google Gemini (GEMINI_API_KEY) + 43 trading books + indicators + LEGACY_BACKUP experience, and relaxed the over-strict generic chart backtest veto (8+ samples, <38% OTC / <36% FX) so clean high-score setups fire properly.';
 export const APP_UPDATE_NOTE_UR =
-  'Vercel بلڈ لاگز کے تمام 12 سرخ TS2688 ایررز ختم کر دیے گئے ہیں: براؤزر Vite/PWA ٹائپ ریفرنسز src/vite-env.d.ts میں منتقل کر دیے گئے ہیں تاکہ /api سرورلیس بلڈ صاف چلے۔';
+  'DeepSeek مکمل ختم کر دیا گیا؛ اب بوٹ صرف Google Gemini API کی + 43 کتابوں + انڈیکیٹرز + LEGACY_BACKUP تجربے پر چلے گا۔ ساتھ ہی حد سے زیادہ سخت جنرک بیک ٹیسٹ ویٹو ہلکا کر دیا گیا ہے تاکہ صاف اور مضبوط سیٹ اپ ٹریڈز ضائع نہ ہوں۔';
 
 export function normalizeUpdateScope(raw: unknown): UpdateScope {
   const upper = String(raw ?? '').trim().toUpperCase();

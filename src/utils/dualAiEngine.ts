@@ -6,14 +6,13 @@ import { TRADING_BOOKS } from '../data/tradingBooks.ts';
 export type DualAiDirection = 'UP' | 'DOWN' | 'SKIP';
 
 export type DualAiVerdict =
-  | 'DUAL_CONFIRMED'
+  | 'GEMINI_CONFIRMED'
   | 'DISAGREE_HOLD'
   | 'RISK_HOLD'
-  | 'SINGLE_AI_ONLY'
   | 'UNAVAILABLE';
 
 export interface DualAiParticipantOpinion {
-  provider: 'PRIMARY_BRAIN' | 'DEEPSEEK';
+  provider: 'PRIMARY_BRAIN';
   labelEn: string;
   labelUr: string;
   model: string;
@@ -44,7 +43,7 @@ export interface DualAiConsensus {
   summaryEn: string;
   summaryUr: string;
   debateLog: Array<{
-    speaker: 'PRIMARY_BRAIN' | 'DEEPSEEK' | 'DESK_ARBITRATOR';
+    speaker: 'PRIMARY_BRAIN' | 'DESK_ARBITRATOR';
     textEn: string;
     textUr: string;
   }>;
@@ -53,10 +52,6 @@ export interface DualAiConsensus {
 export interface DualAiStatus {
   primaryAiConfigured: boolean;
   primaryModel: string;
-  deepseekConfigured: boolean;
-  deepseekModel: string;
-  deepseekProvider: 'OpenRouter' | 'DeepSeek' | 'Custom';
-  deepseekEndpointValid: boolean;
   brainBooksCount: number;
 }
 
@@ -71,7 +66,6 @@ export interface DualAiDebateResult {
   totalLatencyMs: number;
   status: DualAiStatus;
   primary: DualAiParticipantOpinion;
-  deepseek: DualAiParticipantOpinion;
   consensus: DualAiConsensus;
   engineContext: {
     direction: DualAiDirection;
@@ -84,14 +78,9 @@ export interface DualAiDebateResult {
 }
 
 const DEFAULT_PRIMARY_MODEL = 'gemini-3.5-flash-lite';
-const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
-const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
-const DEFAULT_DEEPSEEK_MODEL = 'deepseek-chat';
 const AI_REQUEST_TIMEOUT_MS = 12_000;
 const DEBATE_CACHE_TTL_MS = 20_000;
 const MAX_DEBATE_CACHE_ENTRIES = 60;
-
-const ALLOWED_DEEPSEEK_MODELS = /^[a-zA-Z0-9._:/-]{2,64}$/;
 
 const OPINION_JSON_SCHEMA = {
   type: 'object',
@@ -153,146 +142,6 @@ const OPINION_JSON_SCHEMA = {
   ],
 };
 
-function isPrivateOrLocalHostname(rawHost: string): boolean {
-  const host = rawHost.trim().toLowerCase().replace(/^\[|\]$/g, '');
-  if (!host) return true;
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.local') ||
-    host === 'metadata.google.internal' ||
-    host === '0.0.0.0' ||
-    host === '::1' ||
-    host === '::'
-  ) {
-    return true;
-  }
-
-  // IPv6 private/link-local/unique-local blocks
-  if (host.includes(':')) {
-    if (
-      host.startsWith('fc') ||
-      host.startsWith('fd') ||
-      host.startsWith('fe80') ||
-      host.startsWith('::ffff:127.') ||
-      host.startsWith('::ffff:10.') ||
-      host.startsWith('::ffff:192.168.') ||
-      host.startsWith('::ffff:169.254.')
-    ) {
-      return true;
-    }
-  }
-
-  // IPv4 literal checks
-  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4Match) {
-    const a = Number(ipv4Match[1]);
-    const b = Number(ipv4Match[2]);
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-  }
-
-  return false;
-}
-
-/**
- * Validates that DEEPSEEK_BASE_URL is a strict public HTTPS URL.
- * Rejects plain HTTP, embedded credentials, loopback, link-local, and private network hosts.
- */
-export function validateDeepSeekBaseUrl(raw?: string | null): { valid: boolean; baseUrl: string; error?: string } {
-  const trimmed = String(raw ?? '').trim() || DEFAULT_DEEPSEEK_BASE_URL;
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return { valid: false, baseUrl: DEFAULT_DEEPSEEK_BASE_URL, error: 'DEEPSEEK_BASE_URL is not a valid URL.' };
-  }
-  if (parsed.protocol !== 'https:') {
-    return { valid: false, baseUrl: DEFAULT_DEEPSEEK_BASE_URL, error: 'DEEPSEEK_BASE_URL must use https://.' };
-  }
-  if (parsed.username || parsed.password) {
-    return { valid: false, baseUrl: DEFAULT_DEEPSEEK_BASE_URL, error: 'DEEPSEEK_BASE_URL must not contain credentials.' };
-  }
-  if (isPrivateOrLocalHostname(parsed.hostname)) {
-    return {
-      valid: false,
-      baseUrl: DEFAULT_DEEPSEEK_BASE_URL,
-      error: 'DEEPSEEK_BASE_URL must point to a public HTTPS host.',
-    };
-  }
-  const cleanPath = parsed.pathname.replace(/\/+$/, '');
-  return { valid: true, baseUrl: `${parsed.origin}${cleanPath}` };
-}
-
-export function normalizeDeepSeekChatUrl(baseUrl: string): string {
-  const clean = baseUrl.replace(/\/+$/, '');
-  if (clean.endsWith('/chat/completions')) return clean;
-  if (clean.endsWith('/v1')) return `${clean}/chat/completions`;
-  return `${clean}/chat/completions`;
-}
-
-/**
- * Resolves the effective HTTPS endpoint for DeepSeek-compatible requests.
- * If DEEPSEEK_BASE_URL is unset/default AND the user supplied an OpenRouter-style
- * key (sk-or-...) or provider-prefixed model (e.g. "deepseek/deepseek-v4.1-flash-1214"),
- * automatically routes to OpenRouter's public HTTPS endpoint.
- */
-export function resolveDeepSeekEndpoint(params: {
-  rawBaseUrl?: string | null;
-  model?: string | null;
-  apiKey?: string | null;
-}): {
-  valid: boolean;
-  baseUrl: string;
-  provider: 'OpenRouter' | 'DeepSeek' | 'Custom';
-  isOpenRouter: boolean;
-  error?: string;
-} {
-  const rawBase = String(params.rawBaseUrl ?? '').trim();
-  const model = String(params.model ?? '').trim();
-  const key = String(params.apiKey ?? '').trim();
-  const looksLikeOpenRouterKey = key.startsWith('sk-or-');
-  const looksLikeOpenRouterModel = model.includes('/');
-  const baseIsUnsetOrDefaultDeepSeek =
-    !rawBase || rawBase.replace(/\/+$/, '').toLowerCase() === DEFAULT_DEEPSEEK_BASE_URL;
-
-  const effectiveRaw =
-    baseIsUnsetOrDefaultDeepSeek && (looksLikeOpenRouterKey || looksLikeOpenRouterModel)
-      ? OPENROUTER_BASE_URL
-      : rawBase || DEFAULT_DEEPSEEK_BASE_URL;
-
-  const checked = validateDeepSeekBaseUrl(effectiveRaw);
-  if (!checked.valid) {
-    return { valid: false, baseUrl: checked.baseUrl, provider: 'Custom', isOpenRouter: false, error: checked.error };
-  }
-  let host = '';
-  try {
-    host = new URL(checked.baseUrl).hostname.toLowerCase();
-  } catch {
-    host = '';
-  }
-  const isOpenRouter = host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
-  const provider: 'OpenRouter' | 'DeepSeek' | 'Custom' = isOpenRouter
-    ? 'OpenRouter'
-    : host === 'api.deepseek.com'
-      ? 'DeepSeek'
-      : 'Custom';
-  return { valid: true, baseUrl: checked.baseUrl, provider, isOpenRouter };
-}
-
-export function sanitizeUpstreamErrorMessage(raw: string, apiKey: string): string {
-  let clean = raw.replace(/\s+/g, ' ').trim();
-  if (apiKey && apiKey.length >= 6) {
-    clean = clean.split(apiKey).join('[redacted]');
-  }
-  clean = clean.replace(/sk-ant-[a-zA-Z0-9_-]{8,}/g, '[redacted]');
-  clean = clean.replace(/sk-[a-zA-Z0-9_-]{8,}/g, '[redacted]');
-  return cleanShortText(clean, 150, '');
-}
-
 function clampConfidence(raw: unknown): number {
   const n = Number(raw);
   if (!Number.isFinite(n)) return 50;
@@ -316,7 +165,7 @@ function cleanShortText(raw: unknown, maxLen: number, fallback: string): string 
 export function parseStrictAiOpinion(
   rawText: string | undefined | null,
   meta: {
-    provider: 'PRIMARY_BRAIN' | 'DEEPSEEK';
+    provider: 'PRIMARY_BRAIN';
     labelEn: string;
     labelUr: string;
     model: string;
@@ -325,7 +174,6 @@ export function parseStrictAiOpinion(
 ): DualAiParticipantOpinion | null {
   if (!rawText || typeof rawText !== 'string') return null;
   let candidate = rawText.trim();
-  // Strip optional markdown code fences
   const fenceMatch = candidate.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenceMatch && fenceMatch[1]) {
     candidate = fenceMatch[1].trim();
@@ -348,8 +196,8 @@ export function parseStrictAiOpinion(
   const riskFlags = Array.isArray(parsed.riskFlags)
     ? parsed.riskFlags
         .filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
-        .slice(0, 6)
-        .map((f) => cleanShortText(f, 48, ''))
+        .slice(0, 5)
+        .map((f) => cleanShortText(f, 40, ''))
         .filter(Boolean)
     : [];
 
@@ -363,44 +211,40 @@ export function parseStrictAiOpinion(
     latencyMs: meta.latencyMs,
     direction,
     confidence: clampConfidence(parsed.confidence),
-    entryZone: cleanShortText(parsed.entryZone, 80, 'Wait for candle confirmation'),
-    targetPips: cleanShortText(parsed.targetPips, 40, 'N/A'),
-    stopLoss: cleanShortText(parsed.stopLoss, 40, 'N/A'),
-    takeProfit: cleanShortText(parsed.takeProfit, 40, 'N/A'),
-    entryTiming: cleanShortText(parsed.entryTiming, 80, 'Wait for next candle close'),
-    reasonEn: cleanShortText(parsed.reasonEn, 240, 'Structure reviewed without clear edge.'),
-    reasonUr: cleanShortText(parsed.reasonUr, 240, 'مارکیٹ اسٹرکچر کا جائزہ لیا گیا۔'),
+    entryZone: cleanShortText(parsed.entryZone, 48, 'Market'),
+    targetPips: cleanShortText(parsed.targetPips, 36, 'N/A'),
+    stopLoss: cleanShortText(parsed.stopLoss, 36, 'N/A'),
+    takeProfit: cleanShortText(parsed.takeProfit, 36, 'N/A'),
+    entryTiming: cleanShortText(parsed.entryTiming, 60, direction === 'SKIP' ? 'WAIT' : 'Next candle open'),
+    reasonEn: cleanShortText(parsed.reasonEn, 200, 'Live market structure evaluated.'),
+    reasonUr: cleanShortText(parsed.reasonUr, 220, 'لائیو مارکیٹ اسٹرکچر کا تجزیہ مکمل۔'),
     riskFlags,
   };
 }
 
 export function computeDualAiConsensus(params: {
   primary: DualAiParticipantOpinion;
-  deepseek: DualAiParticipantOpinion;
   engineDirection: DualAiDirection;
   engineConfirmed: boolean;
   engineBlockReasonEn?: string;
   engineBlockReasonUr?: string;
 }): DualAiConsensus {
-  const { primary, deepseek, engineDirection, engineConfirmed, engineBlockReasonEn, engineBlockReasonUr } = params;
-  const participants = [primary, deepseek];
-  const active = participants.filter((o) => o.configured && o.ok);
+  const { primary, engineDirection, engineConfirmed, engineBlockReasonEn, engineBlockReasonUr } = params;
+  const activeCount = primary.configured && primary.ok ? 1 : 0;
   const debateLog: DualAiConsensus['debateLog'] = [];
 
-  for (const p of participants) {
-    if (p.ok) {
-      debateLog.push({
-        speaker: p.provider,
-        textEn: `${p.direction} (${p.confidence}%) — ${p.reasonEn}`,
-        textUr: `${p.direction} (${p.confidence}%) — ${p.reasonUr}`,
-      });
-    } else if (p.configured) {
-      debateLog.push({
-        speaker: p.provider,
-        textEn: `Unavailable: ${p.error || 'upstream error'}`,
-        textUr: `دستیاب نہیں: ${p.error || 'کنکشن میں مسئلہ'}`,
-      });
-    }
+  if (primary.ok) {
+    debateLog.push({
+      speaker: 'PRIMARY_BRAIN',
+      textEn: `${primary.direction} (${primary.confidence}%) — ${primary.reasonEn}`,
+      textUr: `${primary.direction} (${primary.confidence}%) — ${primary.reasonUr}`,
+    });
+  } else if (primary.configured) {
+    debateLog.push({
+      speaker: 'PRIMARY_BRAIN',
+      textEn: `Unavailable: ${primary.error || 'upstream error'}`,
+      textUr: `دستیاب نہیں: ${primary.error || 'کنکشن میں مسئلہ'}`,
+    });
   }
 
   // Hard safety rule: never override an active engine block (trap, flat feed, closed market, chop)
@@ -417,7 +261,7 @@ export function computeDualAiConsensus(params: {
       direction: 'SKIP',
       combinedConfidence: 0,
       agreeCount: 0,
-      activeAiCount: active.length,
+      activeAiCount: activeCount,
       headlineEn: 'RISK HOLD — Wait for Clean Setup',
       headlineUr: 'رسک ہولڈ — صاف سیٹ اپ کا انتظار کریں',
       summaryEn: blockEn,
@@ -426,11 +270,11 @@ export function computeDualAiConsensus(params: {
     };
   }
 
-  if (active.length === 0) {
+  if (activeCount === 0) {
     debateLog.push({
       speaker: 'DESK_ARBITRATOR',
-      textEn: 'Neither live AI is connected right now. Using deterministic 43-book engine readout only.',
-      textUr: 'اس وقت دونوں میں سے کوئی لائیو AI منسلک نہیں۔ صرف 43 کتابوں کے انجن کا ڈیٹا دکھایا جا رہا ہے۔',
+      textEn: 'Gemini AI is not connected right now. Using deterministic 43-book engine readout only.',
+      textUr: 'اس وقت جیمنائی AI منسلک نہیں۔ صرف 43 کتابوں کے انجن کا ڈیٹا دکھایا جا رہا ہے۔',
     });
     return {
       verdict: 'UNAVAILABLE',
@@ -438,154 +282,79 @@ export function computeDualAiConsensus(params: {
       combinedConfidence: 0,
       agreeCount: 0,
       activeAiCount: 0,
-      headlineEn: 'Dual-AI Pending API Keys',
-      headlineUr: 'دونوں AI کے لیے سیکرٹ کیز درکار ہیں',
-      summaryEn: 'Add DEEPSEEK_API_KEY (and GEMINI_API_KEY) in Vercel Environment Variables (or Settings > Secrets).',
-      summaryUr: 'لائیو Dual-AI کنفرمیشن کے لیے Vercel Environment Variables (یا Settings > Secrets) میں سیکرٹ کیز شامل کریں۔',
+      headlineEn: 'Gemini AI Pending Key',
+      headlineUr: 'جیمنائی API کی درکار ہے',
+      summaryEn: 'Add GEMINI_API_KEY in Vercel Environment Variables (or Settings > Secrets) to enable live AI confirmation.',
+      summaryUr: 'لائیو AI کنفرمیشن کے لیے Vercel Environment Variables (یا Settings > Secrets) میں GEMINI_API_KEY شامل کریں۔',
       debateLog,
     };
   }
 
-  if (active.length === 1) {
-    const only = active[0];
-    const matchesEngine = only.direction === engineDirection;
-    const verdict: DualAiVerdict = matchesEngine ? 'SINGLE_AI_ONLY' : 'DISAGREE_HOLD';
-    const dirLabel = only.direction === 'UP' ? 'BUY' : only.direction === 'DOWN' ? 'SELL' : 'WAIT';
-    const combinedConfidence = matchesEngine ? only.confidence : Math.min(45, only.confidence);
+  if (primary.direction === 'SKIP') {
     debateLog.push({
       speaker: 'DESK_ARBITRATOR',
-      textEn: matchesEngine
-        ? `${only.labelEn} aligns with engine ${engineDirection}. Connect the second AI for dual confirmation.`
-        : `${only.labelEn} says ${only.direction}, contradicting engine ${engineDirection}. Holding trade.`,
-      textUr: matchesEngine
-        ? `${only.labelUr} انجن کے ${dirLabel} سگنل سے متفق ہے۔ دوہری کنفرمیشن کے لیے دوسرا AI بھی منسلک کریں۔`
-        : `${only.labelUr} نے ${only.direction} کہا جو انجن کے ${engineDirection} کے خلاف ہے، اس لیے انتظار کریں۔`,
+      textEn: 'Gemini advised SKIP/WAIT. Holding trade for cleaner price action.',
+      textUr: 'جیمنائی نے انتظار کا مشورہ دیا ہے، اس لیے صاف سیٹ اپ تک رک جائیں۔',
     });
     return {
-      verdict,
-      direction: matchesEngine ? only.direction : 'SKIP',
-      combinedConfidence,
-      agreeCount: matchesEngine ? 1 : 0,
+      verdict: 'DISAGREE_HOLD',
+      direction: 'SKIP',
+      combinedConfidence: primary.confidence,
+      agreeCount: 0,
       activeAiCount: 1,
-      headlineEn: matchesEngine
-        ? `SINGLE AI READY — ${dirLabel} (${combinedConfidence}%)`
-        : 'AI vs Engine Disagree — Hold',
-      headlineUr: matchesEngine
-        ? `ایک AI کنفرم — ${dirLabel} (${combinedConfidence}%)`
-        : 'AI اور انجن میں اختلاف — انتظار کریں',
-      summaryEn: matchesEngine
-        ? `Only ${only.labelEn} is currently live; add DEEPSEEK_API_KEY in Vercel Environment Variables (or Settings > Secrets) for dual confirmation.`
-        : `${only.labelEn} disagreed with the live engine direction, so trade is held for safety.`,
-      summaryUr: matchesEngine
-        ? `فی الحال صرف ${only.labelUr} لائیو ہے؛ مکمل دوہری کنفرمیشن کے لیے DEEPSEEK_API_KEY لگائیں۔`
-        : `${only.labelUr} اور مین انجن ایک سمت میں نہیں ہیں، اس لیے ابھی ٹریڈ روکی گئی ہے۔`,
+      headlineEn: 'AI Caution — Wait for Clean Entry',
+      headlineUr: 'AI احتیاط — صاف انٹری کا انتظار کریں',
+      summaryEn: 'Gemini flagged risk or uncertainty on this candle. Waiting protects against choppy entries.',
+      summaryUr: 'جیمنائی نے اس کینڈل پر خطرہ دیکھا ہے، اس لیے صاف موقع تک انتظار بہتر ہے۔',
       debateLog,
     };
   }
 
-  // Both live AIs returned valid opinions
-  if (primary.direction === 'SKIP' || deepseek.direction === 'SKIP') {
-    const skipper = primary.direction === 'SKIP' ? primary.labelEn : deepseek.labelEn;
-    const skipperUr = primary.direction === 'SKIP' ? primary.labelUr : deepseek.labelUr;
+  if (primary.direction !== engineDirection) {
     debateLog.push({
       speaker: 'DESK_ARBITRATOR',
-      textEn: `${skipper} advised SKIP/WAIT. Holding trade until both AIs agree.`,
-      textUr: `${skipperUr} نے انتظار کا مشورہ دیا ہے، اس لیے ٹریڈ روک دی گئی ہے۔`,
+      textEn: `Gemini says ${primary.direction}, contradicting engine ${engineDirection}. Holding trade.`,
+      textUr: `جیمنائی نے ${primary.direction} کہا جو انجن کے ${engineDirection} کے خلاف ہے، اس لیے انتظار کریں۔`,
     });
     return {
       verdict: 'DISAGREE_HOLD',
       direction: 'SKIP',
-      combinedConfidence: Math.round((primary.confidence + deepseek.confidence) / 2),
+      combinedConfidence: Math.min(45, primary.confidence),
       agreeCount: 0,
-      activeAiCount: 2,
-      headlineEn: 'AI Caution — Wait for Alignment',
-      headlineUr: 'AI احتیاط — دونوں کی رضامندی کا انتظار کریں',
-      summaryEn: `${skipper} flagged uncertainty on this candle. Waiting protects against choppy entries.`,
-      summaryUr: `${skipperUr} نے اس کینڈل پر خطرہ دیکھا ہے، اس لیے صاف موقع تک انتظار بہتر ہے۔`,
+      activeAiCount: 1,
+      headlineEn: 'AI vs Engine Disagree — Hold',
+      headlineUr: 'AI اور انجن میں اختلاف — انتظار کریں',
+      summaryEn: `Gemini disagreed with the live 43-book engine direction (${engineDirection}), so trade is held for safety.`,
+      summaryUr: `جیمنائی اور مین انجن (${engineDirection}) ایک سمت میں نہیں ہیں، اس لیے ابھی ٹریڈ روکی گئی ہے۔`,
       debateLog,
     };
   }
 
-  if (primary.direction !== deepseek.direction) {
-    debateLog.push({
-      speaker: 'DESK_ARBITRATOR',
-      textEn: `SPLIT VOTE: Primary says ${primary.direction} vs DeepSeek says ${deepseek.direction}. Holding trade.`,
-      textUr: `مختلف رائے: Primary نے ${primary.direction} اور DeepSeek نے ${deepseek.direction} کہا۔ ٹریڈ روک دی گئی۔`,
-    });
-    return {
-      verdict: 'DISAGREE_HOLD',
-      direction: 'SKIP',
-      combinedConfidence: Math.min(48, Math.round(Math.abs(primary.confidence - deepseek.confidence) + 20)),
-      agreeCount: 0,
-      activeAiCount: 2,
-      headlineEn: 'DISAGREE — HOLD (No Trade)',
-      headlineUr: 'اختلاف رائے — ٹریڈ نہ لگائیں',
-      summaryEn: `Primary Trading Brain says ${primary.direction} while DeepSeek says ${deepseek.direction}. Skipping conflicted setup.`,
-      summaryUr: `Primary Brain کی رائے ${primary.direction} اور DeepSeek کی رائے ${deepseek.direction} ہے، اس لیے ٹریڈ نہ لگائیں۔`,
-      debateLog,
-    };
-  }
-
-  const agreedDir = primary.direction;
-  if (agreedDir !== engineDirection) {
-    debateLog.push({
-      speaker: 'DESK_ARBITRATOR',
-      textEn: `Both AIs picked ${agreedDir}, but live engine says ${engineDirection}. Holding for sync.`,
-      textUr: `دونوں AI نے ${agreedDir} کہا مگر مین انجن ${engineDirection} کہہ رہا ہے۔ سنک ہونے تک انتظار کریں۔`,
-    });
-    return {
-      verdict: 'DISAGREE_HOLD',
-      direction: 'SKIP',
-      combinedConfidence: 45,
-      agreeCount: 2,
-      activeAiCount: 2,
-      headlineEn: 'WAIT — Syncing With Live Engine',
-      headlineUr: 'انتظار — مین انجن کے ساتھ سنک ہو رہا ہے',
-      summaryEn: `Both AIs agree on ${agreedDir}, waiting for live candle engine to confirm the same direction.`,
-      summaryUr: `دونوں AI ${agreedDir} پر متفق ہیں، مین انجن کی تصدیق کا انتظار کریں۔`,
-      debateLog,
-    };
-  }
-
-  const avgConf = Math.round(primary.confidence * 0.5 + deepseek.confidence * 0.5);
-  const dirLabel = agreedDir === 'UP' ? 'BUY' : 'SELL';
+  const dirLabel = primary.direction === 'UP' ? 'BUY' : 'SELL';
   debateLog.push({
     speaker: 'DESK_ARBITRATOR',
-    textEn: `DUAL CONFIRMED ${dirLabel} (${avgConf}%) — Both AIs & live engine aligned. No trade is guaranteed; manage risk.`,
-    textUr: `دوہری کنفرمیشن ${dirLabel} (${avgConf}%) — دونوں AI اور مین انجن متفق ہیں۔ رسک مینجمنٹ لازمی رکھیں۔`,
+    textEn: `GEMINI CONFIRMED ${dirLabel} (${primary.confidence}%) — Live engine & 43 books aligned. No trade is guaranteed; manage risk.`,
+    textUr: `جیمنائی کنفرم ${dirLabel} (${primary.confidence}%) — لائیو انجن اور 43 کتابیں متفق ہیں۔ رسک مینجمنٹ لازمی رکھیں۔`,
   });
   return {
-    verdict: 'DUAL_CONFIRMED',
-    direction: agreedDir,
-    combinedConfidence: avgConf,
-    agreeCount: 2,
-    activeAiCount: 2,
-    headlineEn: `DUAL CONFIRMED — ${dirLabel} (${avgConf}%)`,
-    headlineUr: `دونوں AI کنفرم — ${dirLabel} (${avgConf}%)`,
-    summaryEn: `Primary Trading Brain (${primary.confidence}%) and DeepSeek (${deepseek.confidence}%) both align on ${dirLabel} with the live 43-book engine.`,
-    summaryUr: `Primary Brain (${primary.confidence}%) اور DeepSeek (${deepseek.confidence}%) دونوں مین انجن کے ساتھ ${dirLabel} پر متفق ہیں۔`,
+    verdict: 'GEMINI_CONFIRMED',
+    direction: primary.direction,
+    combinedConfidence: primary.confidence,
+    agreeCount: 1,
+    activeAiCount: 1,
+    headlineEn: `GEMINI CONFIRMED — ${dirLabel} (${primary.confidence}%)`,
+    headlineUr: `جیمنائی کنفرم — ${dirLabel} (${primary.confidence}%)`,
+    summaryEn: `Google Gemini (${primary.confidence}%) aligns on ${dirLabel} with the live 43-book engine and indicators.`,
+    summaryUr: `گوگل جیمنائی (${primary.confidence}%) اور 43 کتابوں کا انجن دونوں ${dirLabel} پر متفق ہیں۔`,
     debateLog,
   };
 }
 
 export function getDualAiStatus(): DualAiStatus {
   const primaryAiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const deepseekKey = process.env.DEEPSEEK_API_KEY?.trim() || '';
-  const rawModel = String(process.env.DEEPSEEK_MODEL ?? '').trim() || DEFAULT_DEEPSEEK_MODEL;
-  const deepseekModel = ALLOWED_DEEPSEEK_MODELS.test(rawModel) ? rawModel : DEFAULT_DEEPSEEK_MODEL;
-  const resolved = resolveDeepSeekEndpoint({
-    rawBaseUrl: process.env.DEEPSEEK_BASE_URL,
-    model: deepseekModel,
-    apiKey: deepseekKey,
-  });
-
   return {
     primaryAiConfigured,
     primaryModel: DEFAULT_PRIMARY_MODEL,
-    deepseekConfigured: Boolean(deepseekKey) && resolved.valid,
-    deepseekModel,
-    deepseekProvider: resolved.provider,
-    deepseekEndpointValid: resolved.valid,
     brainBooksCount: TRADING_BOOKS.length,
   };
 }
@@ -624,19 +393,12 @@ function buildCompactMarketPrompt(params: {
           confidence: lp.confidence,
           status: lp.tradeVerdictStatus,
           reasonEn: lp.reasonEn,
-          htfTrend: lp.htfTrend ?? null,
-          trapWarning: lp.smartMoneyTrap?.activeTrap ? lp.smartMoneyTrap.activeTrap.titleEn : null,
-          buyerPressurePct: lp.smartMoneyTrap?.buyerPressurePct ?? null,
-          sellerPressurePct: lp.smartMoneyTrap?.sellerPressurePct ?? null,
-          buyerZone: lp.smartMoneyTrap?.buyerZone
-            ? { low: lp.smartMoneyTrap.buyerZone.low, high: lp.smartMoneyTrap.buyerZone.high }
-            : null,
-          sellerZone: lp.smartMoneyTrap?.sellerZone
-            ? { low: lp.smartMoneyTrap.sellerZone.low, high: lp.smartMoneyTrap.sellerZone.high }
-            : null,
-          tradeSetup: lp.tradeSetup ?? null,
-          tradePlan: lp.tradePlan
-            ? { slPips: lp.tradePlan.slPips, tp1Pips: lp.tradePlan.tp1Pips, tp2Pips: lp.tradePlan.tp2Pips }
+          checksPassed: lp.checksPassed,
+          totalChecks: lp.totalChecks,
+          smartMoneyTrap: lp.smartMoneyTrap?.activeTrap
+            ? {
+                title: lp.smartMoneyTrap.activeTrap.titleEn,
+              }
             : null,
         }
       : null,
@@ -664,8 +426,8 @@ function buildCompactMarketPrompt(params: {
 }
 
 const SYSTEM_INSTRUCTION =
-  'You are an institutional market analyst inside the Dual-AI Trading Desk. ' +
-  'Analyze structure, liquidity zones, momentum, and trap risk using the provided live OHLC candles and engine snapshot. ' +
+  'You are the Primary Trading Brain (Google Gemini) for an institutional trading desk. ' +
+  'Analyze structure, liquidity zones, momentum, and trap risk using the provided live OHLC candles and 43-book engine snapshot. ' +
   'Respond strictly with a single valid JSON object matching the requested schema. No markdown fences or extra prose.';
 
 let sharedPrimaryAi: GoogleGenAI | null = null;
@@ -686,8 +448,8 @@ async function queryPrimaryBrain(prompt: string): Promise<DualAiParticipantOpini
   const client = getPrimaryAiClient();
   const baseMeta = {
     provider: 'PRIMARY_BRAIN' as const,
-    labelEn: 'Primary Trading Brain',
-    labelUr: 'پرائمری ٹریڈنگ برین',
+    labelEn: 'Primary Trading Brain (Gemini)',
+    labelUr: 'پرائمری ٹریڈنگ برین (جیمنائی)',
     model: DEFAULT_PRIMARY_MODEL,
   };
   if (!client) {
@@ -703,8 +465,8 @@ async function queryPrimaryBrain(prompt: string): Promise<DualAiParticipantOpini
       stopLoss: '—',
       takeProfit: '—',
       entryTiming: '—',
-      reasonEn: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
-      reasonUr: 'Settings > Secrets میں GEMINI_API_KEY موجود نہیں ہے۔',
+      reasonEn: 'GEMINI_API_KEY is not configured in Vercel Environment Variables / Settings > Secrets.',
+      reasonUr: 'Vercel Environment Variables / Settings > Secrets میں GEMINI_API_KEY موجود نہیں ہے۔',
       riskFlags: ['KEY_MISSING'],
       error: 'GEMINI_API_KEY not set',
     };
@@ -725,7 +487,7 @@ async function queryPrimaryBrain(prompt: string): Promise<DualAiParticipantOpini
       store: false,
     });
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Primary AI timeout (12s)')), AI_REQUEST_TIMEOUT_MS);
+      timer = setTimeout(() => reject(new Error('Gemini AI timeout (12s)')), AI_REQUEST_TIMEOUT_MS);
     });
     const interaction = await Promise.race([call, timeout]);
     const latencyMs = Date.now() - started;
@@ -743,16 +505,16 @@ async function queryPrimaryBrain(prompt: string): Promise<DualAiParticipantOpini
         stopLoss: '—',
         takeProfit: '—',
         entryTiming: '—',
-        reasonEn: 'Primary AI returned an unreadable response.',
-        reasonUr: 'پرائمری AI کا جواب صحیح فارمیٹ میں نہیں آیا۔',
+        reasonEn: 'Gemini AI returned an unreadable response.',
+        reasonUr: 'جیمنائی AI کا جواب صحیح فارمیٹ میں نہیں آیا۔',
         riskFlags: ['PARSE_ERROR'],
-        error: 'Invalid JSON response from Primary AI',
+        error: 'Invalid JSON response from Gemini AI',
       };
     }
     return parsed;
   } catch (err) {
     const latencyMs = Date.now() - started;
-    const msg = err instanceof Error ? err.message : 'Primary AI request failed';
+    const msg = err instanceof Error ? err.message : 'Gemini AI request failed';
     return {
       ...baseMeta,
       configured: true,
@@ -765,213 +527,13 @@ async function queryPrimaryBrain(prompt: string): Promise<DualAiParticipantOpini
       stopLoss: '—',
       takeProfit: '—',
       entryTiming: '—',
-      reasonEn: `Primary AI error: ${cleanShortText(msg, 120, 'request failed')}`,
-      reasonUr: 'پرائمری AI سے رابطہ نہیں ہو سکا۔',
+      reasonEn: `Gemini AI error: ${cleanShortText(msg, 120, 'request failed')}`,
+      reasonUr: 'جیمنائی AI سے رابطہ نہیں ہو سکا۔',
       riskFlags: ['UPSTREAM_ERROR'],
-      error: cleanShortText(msg, 140, 'Primary AI error'),
+      error: cleanShortText(msg, 140, 'Gemini AI error'),
     };
   } finally {
     if (timer) clearTimeout(timer);
-  }
-}
-
-async function queryDeepSeek(prompt: string): Promise<DualAiParticipantOpinion> {
-  const started = Date.now();
-  const apiKey = process.env.DEEPSEEK_API_KEY?.trim() || '';
-  const rawModel = String(process.env.DEEPSEEK_MODEL ?? '').trim() || DEFAULT_DEEPSEEK_MODEL;
-  const model = ALLOWED_DEEPSEEK_MODELS.test(rawModel) ? rawModel : DEFAULT_DEEPSEEK_MODEL;
-  const urlCheck = resolveDeepSeekEndpoint({
-    rawBaseUrl: process.env.DEEPSEEK_BASE_URL,
-    model,
-    apiKey,
-  });
-
-  const baseMeta = {
-    provider: 'DEEPSEEK' as const,
-    labelEn: urlCheck.isOpenRouter ? 'DeepSeek (OpenRouter)' : 'DeepSeek Reasoner',
-    labelUr: urlCheck.isOpenRouter ? 'ڈیپ سیک (OpenRouter)' : 'ڈیپ سیک ریزنر',
-    model,
-  };
-
-  if (!apiKey) {
-    return {
-      ...baseMeta,
-      configured: false,
-      ok: false,
-      latencyMs: 0,
-      direction: 'SKIP',
-      confidence: 0,
-      entryZone: '—',
-      targetPips: '—',
-      stopLoss: '—',
-      takeProfit: '—',
-      entryTiming: '—',
-      reasonEn: 'Add DEEPSEEK_API_KEY in Vercel Environment Variables (or Settings > Secrets) to enable live DeepSeek cross-confirmation.',
-      reasonUr: 'لائیو ڈیپ سیک کنفرمیشن کے لیے Vercel Environment Variables (یا Settings > Secrets) میں DEEPSEEK_API_KEY لگائیں۔',
-      riskFlags: ['KEY_MISSING'],
-      error: 'DEEPSEEK_API_KEY not set',
-    };
-  }
-
-  if (!urlCheck.valid) {
-    return {
-      ...baseMeta,
-      configured: false,
-      ok: false,
-      latencyMs: 0,
-      direction: 'SKIP',
-      confidence: 0,
-      entryZone: '—',
-      targetPips: '—',
-      stopLoss: '—',
-      takeProfit: '—',
-      entryTiming: '—',
-      reasonEn: urlCheck.error || 'Invalid DeepSeek endpoint URL.',
-      reasonUr: 'DEEPSEEK_BASE_URL درست HTTPS ایڈریس نہیں ہے۔',
-      riskFlags: ['CONFIG_ERROR'],
-      error: urlCheck.error || 'Invalid endpoint',
-    };
-  }
-
-  const endpoint = normalizeDeepSeekChatUrl(urlCheck.baseUrl);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
-
-  const reqHeaders: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${apiKey}`,
-  };
-  if (urlCheck.isOpenRouter) {
-    reqHeaders['HTTP-Referer'] = 'https://ab-bot-by-abubakar.app';
-    reqHeaders['X-Title'] = 'AB Bot by Abubakar';
-  }
-
-  try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: reqHeaders,
-      body: JSON.stringify({
-        model,
-        response_format: { type: 'json_object' },
-        temperature: 0.15,
-        max_tokens: 450,
-        messages: [
-          {
-            role: 'system',
-            content:
-              `${SYSTEM_INSTRUCTION} Required JSON keys: ` +
-              'direction ("UP"|"DOWN"|"SKIP"), confidence (0-95), entryZone, targetPips, stopLoss, takeProfit, entryTiming, reasonEn, reasonUr, riskFlags (string[]).',
-          },
-          { role: 'user', content: prompt },
-        ],
-      }),
-    });
-
-    const latencyMs = Date.now() - started;
-    if (!response.ok) {
-      let upstreamMsg = '';
-      try {
-        const errJson = (await response.json()) as { error?: { message?: string } | string; message?: string };
-        const rawErr =
-          typeof errJson?.error === 'string'
-            ? errJson.error
-            : typeof errJson?.error?.message === 'string'
-              ? errJson.error.message
-              : typeof errJson?.message === 'string'
-                ? errJson.message
-                : '';
-        upstreamMsg = rawErr ? sanitizeUpstreamErrorMessage(rawErr, apiKey) : '';
-      } catch {
-        upstreamMsg = '';
-      }
-      const configFixNote =
-        urlCheck.provider === 'Custom' || model.includes('/')
-          ? ' For official DeepSeek use DEEPSEEK_BASE_URL=https://api.deepseek.com and DEEPSEEK_MODEL=deepseek-chat.'
-          : '';
-      const baseHint =
-        response.status === 401 || response.status === 403
-          ? `${urlCheck.provider} API key rejected (${response.status}) — check DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL & DEEPSEEK_MODEL in Vercel Environment Variables / Settings > Secrets.${configFixNote}`
-          : response.status === 402
-            ? `${urlCheck.provider} account balance/credits required.`
-            : response.status === 404
-              ? `${urlCheck.provider} model/endpoint not found (${model}).`
-              : response.status === 429
-                ? `${urlCheck.provider} rate limit reached — retry shortly.`
-                : `${urlCheck.provider} HTTP ${response.status}`;
-      const hint = upstreamMsg ? `${baseHint} [${upstreamMsg}]` : baseHint;
-      return {
-        ...baseMeta,
-        configured: true,
-        ok: false,
-        latencyMs,
-        direction: 'SKIP',
-        confidence: 0,
-        entryZone: '—',
-        targetPips: '—',
-        stopLoss: '—',
-        takeProfit: '—',
-        entryTiming: '—',
-        reasonEn: hint,
-        reasonUr:
-          response.status === 401 || response.status === 403
-            ? `${urlCheck.provider} کی API key ریجیکٹ ہوئی (${response.status})${upstreamMsg ? `: ${upstreamMsg}` : ''} — Vercel Environment Variables / Settings > Secrets میں درست DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL=https://api.deepseek.com اور DEEPSEEK_MODEL=deepseek-chat لگائیں۔`
-            : response.status === 429
-              ? `${urlCheck.provider} کی رفتار کی حد پوری ہو گئی، کچھ دیر بعد کوشش کریں۔`
-              : `${urlCheck.provider} سرور ایرر (${response.status})${upstreamMsg ? `: ${upstreamMsg}` : ''}`,
-        riskFlags: ['UPSTREAM_ERROR'],
-        error: hint,
-      };
-    }
-
-    const payload = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const content = payload?.choices?.[0]?.message?.content;
-    const parsed = parseStrictAiOpinion(content, { ...baseMeta, latencyMs });
-    if (!parsed) {
-      return {
-        ...baseMeta,
-        configured: true,
-        ok: false,
-        latencyMs,
-        direction: 'SKIP',
-        confidence: 0,
-        entryZone: '—',
-        targetPips: '—',
-        stopLoss: '—',
-        takeProfit: '—',
-        entryTiming: '—',
-        reasonEn: 'DeepSeek returned an unreadable JSON response.',
-        reasonUr: 'DeepSeek کا جواب درست فارمیٹ میں نہیں آیا۔',
-        riskFlags: ['PARSE_ERROR'],
-        error: 'Invalid JSON response from DeepSeek',
-      };
-    }
-    return parsed;
-  } catch (err) {
-    const latencyMs = Date.now() - started;
-    const isAbort = err instanceof Error && err.name === 'AbortError';
-    const msg = isAbort ? 'DeepSeek timeout (12s)' : err instanceof Error ? err.message : 'DeepSeek connection error';
-    return {
-      ...baseMeta,
-      configured: true,
-      ok: false,
-      latencyMs,
-      direction: 'SKIP',
-      confidence: 0,
-      entryZone: '—',
-      targetPips: '—',
-      stopLoss: '—',
-      takeProfit: '—',
-      entryTiming: '—',
-      reasonEn: cleanShortText(msg, 120, 'DeepSeek error'),
-      reasonUr: isAbort ? 'DeepSeek نے وقت پر جواب نہیں دیا۔' : 'DeepSeek سے رابطہ نہیں ہو سکا۔',
-      riskFlags: ['NETWORK_ERROR'],
-      error: cleanShortText(msg, 140, 'DeepSeek error'),
-    };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -998,7 +560,6 @@ export async function runDualAiDebate(params: {
     params.isOtcMode ? 'OTC' : 'FX',
     params.livePattern?.direction ?? 'NONE',
     status.primaryAiConfigured ? '1' : '0',
-    status.deepseekConfigured ? '1' : '0',
   ].join(':');
 
   if (!params.forceRefresh) {
@@ -1047,11 +608,10 @@ export async function runDualAiDebate(params: {
       marketIntelligence: params.marketIntelligence,
     });
 
-    const [primary, deepseek] = await Promise.all([queryPrimaryBrain(prompt), queryDeepSeek(prompt)]);
+    const primary = await queryPrimaryBrain(prompt);
 
     const consensus = computeDualAiConsensus({
       primary,
-      deepseek,
       engineDirection: engineDir,
       engineConfirmed,
       engineBlockReasonEn,
@@ -1069,7 +629,6 @@ export async function runDualAiDebate(params: {
       totalLatencyMs: Date.now() - startedAll,
       status,
       primary,
-      deepseek,
       consensus,
       engineContext: {
         direction: engineDir,
@@ -1083,7 +642,7 @@ export async function runDualAiDebate(params: {
       },
     };
 
-    const hasUpstreamFailure = (primary.configured && !primary.ok) || (deepseek.configured && !deepseek.ok);
+    const hasUpstreamFailure = primary.configured && !primary.ok;
     if (!hasUpstreamFailure) {
       if (debateCache.size >= MAX_DEBATE_CACHE_ENTRIES) {
         const oldestKey = debateCache.keys().next().value;

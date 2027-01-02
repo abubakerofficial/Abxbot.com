@@ -1690,8 +1690,8 @@ export function evaluateTradingBookBrain(
       'Volman Headroom Filter: price is directly above Major Support floor without breakdown volume — blocking DOWN trap.';
     vetoReasonUr =
       'وولمین ہیڈ روم فلٹر: قیمت عین سپورٹ کے اوپر ہے — یہاں DOWN لگانا لاس کا ٹریپ ہے۔';
-  } else if (backtest.total >= 5 && backtest.winRate < (otcIsolated ? 48 : 46)) {
-    const minWinPct = otcIsolated ? 48 : 46;
+  } else if (backtest.total >= 8 && backtest.winRate < (otcIsolated ? 38 : 36)) {
+    const minWinPct = otcIsolated ? 38 : 36;
     veto = true;
     vetoDirection = 'BOTH';
     vetoReasonEn = `${otcIsolated ? 'OTC Pattern Backtest Shield' : 'Chart Self-Backtest Shield'}: ${playbookNameEn} hit only ${backtest.wins}/${backtest.total} (${backtest.winRate}%) on recent bars — skipping low-edge trap (<${minWinPct}%).`;
@@ -1746,9 +1746,9 @@ export function evaluateTradingBookBrain(
     softPenaltyPts -= 10;
     softPenaltyNotes.push('Minervini soft overextension (2.45–3.2x ATR): -10 pts');
   }
-  if (backtest.total >= 5 && backtest.winRate >= 48 && backtest.winRate < 52) {
+  if (backtest.total >= 8 && backtest.winRate >= 38 && backtest.winRate < 48) {
     softPenaltyPts -= 8;
-    softPenaltyNotes.push(`Borderline backtest ${backtest.winRate}% (48–52%): -8 pts`);
+    softPenaltyNotes.push(`Borderline backtest ${backtest.winRate}% (38–48%): -8 pts`);
   }
 
   return {

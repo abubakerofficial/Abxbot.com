@@ -2991,7 +2991,7 @@ export const TopBotBar: React.FC<TopBotBarProps> = ({
         />
       )}
 
-      {/* Dual-AI Trading Desk (Google Gemini Primary Brain + DeepSeek only) */}
+      {/* Gemini Trading Brain (Google Gemini + 43 books only, DeepSeek removed) */}
       <DualAiDebateCard
         symbol={symbol}
         timeframe={timeframe}

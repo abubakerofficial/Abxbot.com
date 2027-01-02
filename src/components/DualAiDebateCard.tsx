@@ -4,7 +4,6 @@ import {
   Brain,
   CheckCircle2,
   Loader2,
-  MessageSquare,
   RefreshCw,
   ShieldAlert,
   Sparkles,
@@ -25,8 +24,7 @@ interface DualAiDebateCardProps {
 }
 
 const VERDICT_TONES: Record<DualAiDebateResult['consensus']['verdict'], string> = {
-  DUAL_CONFIRMED: 'border-emerald-400/80 bg-emerald-950/60 text-emerald-100',
-  SINGLE_AI_ONLY: 'border-cyan-400/70 bg-cyan-950/50 text-cyan-100',
+  GEMINI_CONFIRMED: 'border-emerald-400/80 bg-emerald-950/60 text-emerald-100',
   DISAGREE_HOLD: 'border-amber-400/75 bg-amber-950/50 text-amber-100',
   RISK_HOLD: 'border-red-500/75 bg-red-950/55 text-red-100',
   UNAVAILABLE: 'border-slate-600/80 bg-slate-900/70 text-slate-200',
@@ -82,7 +80,6 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
     return () => controller.abort();
   }, [fetchStatus]);
 
-  // Clear stale pair debate when user switches symbol or timeframe.
   React.useEffect(() => {
     setResult((prev) =>
       prev && (prev.symbol !== activeSymbol || prev.timeframe !== timeframe) ? null : prev
@@ -90,7 +87,7 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
     setError(null);
   }, [activeSymbol, timeframe]);
 
-  const runDebate = React.useCallback(
+  const runAnalysis = React.useCallback(
     async (forceRefresh = false) => {
       setLoading(true);
       setError(null);
@@ -110,7 +107,7 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
         if (!res.ok) {
           throw new Error(
             (data && typeof data.error === 'string' && data.error) ||
-              `Dual-AI request failed (HTTP ${res.status})`
+              `Gemini AI request failed (HTTP ${res.status})`
           );
         }
         const typed = data as DualAiDebateResult;
@@ -120,7 +117,7 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
           setStatusState('ready');
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to reach Dual-AI desk.');
+        setError(err instanceof Error ? err.message : 'Unable to reach Gemini Trading Brain.');
       } finally {
         setLoading(false);
       }
@@ -129,7 +126,6 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
   );
 
   const primaryLive = status?.primaryAiConfigured ?? false;
-  const deepseekLive = status?.deepseekConfigured ?? false;
   const primaryLastError = Boolean(
     result &&
       result.symbol === activeSymbol &&
@@ -137,38 +133,25 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
       result.primary.configured &&
       !result.primary.ok
   );
-  const deepseekLastError = Boolean(
-    result &&
-      result.symbol === activeSymbol &&
-      result.timeframe === timeframe &&
-      result.deepseek.configured &&
-      !result.deepseek.ok
-  );
-  const missingKeyNames: string[] = [];
-  if (status) {
-    if (!status.primaryAiConfigured) missingKeyNames.push('GEMINI_API_KEY');
-    if (!status.deepseekConfigured) missingKeyNames.push('DEEPSEEK_API_KEY');
-  }
-  const statusBadgeText = (isLive: boolean, hasCallError: boolean) => {
+  const statusBadgeText = () => {
     if (statusState === 'loading') return lang === 'ur' ? 'چیک جاری' : 'CHECKING';
     if (statusState === 'error') return lang === 'ur' ? 'آف لائن' : 'API ERR';
-    if (hasCallError) return lang === 'ur' ? 'ایرر' : 'ERROR';
-    if (isLive) return 'LIVE';
+    if (primaryLastError) return lang === 'ur' ? 'ایرر' : 'ERROR';
+    if (primaryLive) return 'LIVE';
     return lang === 'ur' ? 'کی درکار' : 'KEY PENDING';
   };
-  const statusBadgeTone = (isLive: boolean, hasCallError: boolean) => {
+  const statusBadgeTone = () => {
     if (statusState === 'loading') return 'border-slate-600/70 bg-slate-900/60 text-slate-300';
-    if (statusState === 'error' || hasCallError) {
+    if (statusState === 'error' || primaryLastError) {
       return 'border-red-500/65 bg-red-950/60 text-red-200';
     }
-    if (isLive) return 'border-emerald-400/60 bg-emerald-950/55 text-emerald-200';
+    if (primaryLive) return 'border-emerald-400/60 bg-emerald-950/55 text-emerald-200';
     return 'border-amber-500/50 bg-amber-950/45 text-amber-200';
   };
 
-  const renderParticipantCard = (opinion: DualAiParticipantOpinion) => (
+  const renderOpinionCard = (opinion: DualAiParticipantOpinion) => (
     <div
-      key={opinion.provider}
-      data-testid={`dual-ai-card-${opinion.provider.toLowerCase()}`}
+      data-testid="dual-ai-card-primary_brain"
       className="rounded-[4px] border border-slate-700/80 bg-[#050b12]/90 px-2.5 py-2 space-y-1.5 font-mono"
     >
       <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -204,7 +187,7 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
       </p>
 
       {opinion.ok && (
-        <div className="grid grid-cols-2 gap-1 pt-0.5 text-[10px] text-slate-300">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 pt-0.5 text-[10px] text-slate-300">
           <div className="rounded-[3px] border border-slate-800 bg-slate-950/70 px-1.5 py-0.5 truncate">
             <span className="text-slate-500">{lang === 'ur' ? 'زون: ' : 'Entry: '}</span>
             {opinion.entryZone}
@@ -228,7 +211,7 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
         <div className="flex flex-wrap gap-1 pt-0.5">
           {opinion.riskFlags.map((flag, idx) => (
             <span
-              key={`${opinion.provider}-flag-${idx}`}
+              key={`gemini-flag-${idx}`}
               className="px-1.5 py-0.5 rounded-[3px] border border-amber-500/40 bg-amber-950/40 text-amber-200 text-[9.5px] font-semibold"
             >
               {flag}
@@ -242,45 +225,36 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
   return (
     <section
       data-testid="dual-ai-debate-card"
-      aria-label={lang === 'ur' ? 'ڈوئل AI ٹریڈنگ ڈیسک' : 'Dual-AI Trading Desk'}
+      aria-label={lang === 'ur' ? 'جیمنائی ٹریڈنگ برین' : 'Gemini Trading Brain'}
       className="rounded-[4px] border border-cyan-500/40 bg-gradient-to-br from-[#06121b] via-[#040a10] to-[#13080d] px-2.5 py-2.5 space-y-2"
     >
-      {/* Header + status badges + run button */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <Sparkles className="w-4 h-4 text-cyan-300 shrink-0" />
           <span className="font-mono text-[11.5px] font-black tracking-wide text-[#e6f4f9]">
-            {lang === 'ur' ? 'ڈوئل AI کنفرمیشن ڈیسک' : 'Dual-AI Trading Desk'}
+            {lang === 'ur' ? 'جیمنائی ٹریڈنگ برین' : 'Gemini Trading Brain'}
           </span>
 
           <span
             data-testid="dual-ai-primary-status"
-            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[10px] font-bold whitespace-nowrap ${statusBadgeTone(
-              primaryLive,
-              primaryLastError
-            )}`}
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[10px] font-bold whitespace-nowrap ${statusBadgeTone()}`}
           >
             <Brain className="w-3 h-3 shrink-0" />
-            Primary: {statusBadgeText(primaryLive, primaryLastError)}
+            Gemini: {statusBadgeText()}
           </span>
 
-          <span
-            data-testid="dual-ai-deepseek-status"
-            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border font-mono text-[10px] font-bold whitespace-nowrap ${statusBadgeTone(
-              deepseekLive,
-              deepseekLastError
-            )}`}
-          >
-            <MessageSquare className="w-3 h-3 shrink-0" />
-            DeepSeek: {statusBadgeText(deepseekLive, deepseekLastError)}
-          </span>
+          {status && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] border border-slate-700/80 bg-slate-900/60 font-mono text-[10px] text-slate-300 whitespace-nowrap">
+              {status.brainBooksCount} Books
+            </span>
+          )}
         </div>
 
         <button
           type="button"
           data-testid="dual-ai-run-btn"
           disabled={loading}
-          onClick={() => runDebate(Boolean(result))}
+          onClick={() => runAnalysis(Boolean(result))}
           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[3px] border border-cyan-400/70 bg-cyan-600/30 hover:bg-cyan-500/40 disabled:opacity-60 text-cyan-50 font-mono text-[11px] font-bold cursor-pointer transition-colors shrink-0"
         >
           {loading ? (
@@ -291,19 +265,18 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
           {loading
             ? lang === 'ur'
               ? 'تجزیہ جاری...'
-              : 'Consulting AIs...'
+              : 'Analyzing...'
             : result
               ? lang === 'ur'
                 ? 'دوبارہ چیک کریں'
-                : 'Re-run Debate'
+                : 'Re-run Check'
               : lang === 'ur'
-                ? 'دونوں AI سے کنفرم کریں'
-                : 'Run Dual-AI Debate'}
+                ? 'جیمنائی سے کنفرم کریں'
+                : 'Confirm with Gemini'}
         </button>
       </div>
 
-      {/* Honest setup hint listing only missing server env vars (never renders an API key input box) */}
-      {status && missingKeyNames.length > 0 && (
+      {status && !status.primaryAiConfigured && (
         <div
           data-testid="dual-ai-setup-note"
           className="rounded-[3px] border border-amber-500/35 bg-amber-950/25 px-2 py-1.5 text-[10.5px] text-amber-100/95 flex items-start gap-1.5"
@@ -311,8 +284,8 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
           <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
           <span>
             {lang === 'ur'
-              ? `باقی AI آن کرنے کے لیے Vercel → Settings → Environment Variables (یا Settings > Secrets) میں ${missingKeyNames.join(', ')} شامل کریں۔ بغیر کی والے AI کا جعلی جواب نہیں دیا جاتا۔`
-              : `Add ${missingKeyNames.join(', ')} in Vercel → Settings → Environment Variables (and Settings > Secrets for preview) to enable live parallel confirmation. Unconfigured AIs are never simulated.`}
+              ? 'لائیو AI کنفرمیشن آن کرنے کے لیے Vercel → Settings → Environment Variables (یا Settings > Secrets) میں GEMINI_API_KEY شامل کریں۔'
+              : 'Add GEMINI_API_KEY in Vercel → Settings → Environment Variables (and Settings > Secrets for preview) to enable live Gemini confirmation.'}
           </span>
         </div>
       )}
@@ -328,7 +301,6 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
         </div>
       )}
 
-      {/* Results: Verdict Banner + Side-by-Side Opinions + Compact Debate Log */}
       {result && (
         <div className="space-y-2">
           <div
@@ -337,7 +309,7 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[11.5px] font-black">
-                {result.consensus.verdict === 'DUAL_CONFIRMED' ? (
+                {result.consensus.verdict === 'GEMINI_CONFIRMED' ? (
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                 ) : (
                   <ShieldAlert className="w-4 h-4 shrink-0" />
@@ -356,30 +328,7 @@ export const DualAiDebateCard: React.FC<DualAiDebateCardProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-            {renderParticipantCard(result.primary)}
-            {renderParticipantCard(result.deepseek)}
-          </div>
-
-          {result.consensus.debateLog.length > 0 && (
-            <div className="rounded-[3px] border border-slate-800 bg-black/40 px-2 py-1.5 space-y-1 font-mono text-[10.5px]">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">
-                {lang === 'ur' ? 'مباحثہ خلاصہ' : 'Desk Exchange'}
-              </div>
-              {result.consensus.debateLog.map((line, i) => (
-                <div key={`debate-${i}`} className="text-slate-200 leading-snug">
-                  <span className="font-bold text-cyan-300">
-                    {line.speaker === 'PRIMARY_BRAIN'
-                      ? 'Primary:'
-                      : line.speaker === 'DEEPSEEK'
-                        ? 'DeepSeek:'
-                        : 'Desk:'}
-                  </span>{' '}
-                  {lang === 'ur' ? line.textUr : line.textEn}
-                </div>
-              ))}
-            </div>
-          )}
+          {renderOpinionCard(result.primary)}
         </div>
       )}
     </section>
